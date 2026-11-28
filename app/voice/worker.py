@@ -606,7 +606,9 @@ async def entrypoint(ctx: JobContext):
     # Con el respaldo del equipo, la apertura del agente va despues de lo que se hablo en la espera.
     opening = fallback["opening"] if team_started is not None else state.messages[0].text
     phone = metadata.get("phone")
-    caller_number = caller_number or phone or ""
+    # Prueba del panel: no hay quien llame; el número simulado queda en progress.call y también es el
+    # `cliente` de la derivación, como en una llamada real.
+    caller_number = caller_number or phone or (state.progress.call or {}).get("phone") or ""
 
     def update_call(**values) -> None:
         with sessions() as s:

@@ -261,8 +261,9 @@ texto).
   equipo no tiene bloque `whatsapp`, así que no sale nunca.
 - **Plantillas** (`handoff_areas.whatsapp`): `params` es una lista ordenada (Meta recibe por posición): `area`, `persona`,
   `cliente`, `resumen`, `horario`, `nombre` o cualquier nombre `[a-z][a-z0-9_]*` de una variable del pre-call; sin valor va
-  `-`. `cliente` (el teléfono de quien llama o escribe) puede ir en las cuatro plantillas, también antes de aceptar, para
-  que la persona del equipo pueda devolver el llamado; con menos de 8 dígitos (caller oculto), va `-`. El resumen del LLM
+  `-`. `cliente` (el teléfono de quien llama o escribe; en la prueba del panel, el número simulado, si lo hay) puede ir en
+  las cuatro plantillas, también antes de aceptar, para que la persona del equipo pueda devolver el llamado; con menos
+  de 8 dígitos (caller oculto), va `-`. El resumen del LLM
   (hasta 4 s) solo se pide si una plantilla lo lleva. El envío usa la cuenta del área, que tiene que ser del cliente, estar
   activa y conectada, con plan con WhatsApp; tope de 20 s. Si falla,
   queda `handoff.whatsapp_failed` con el motivo y la derivación sigue: nada de esto lanza.

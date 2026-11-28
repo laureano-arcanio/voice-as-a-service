@@ -1,6 +1,7 @@
 """Pruebas del panel con número de quien llama simulado y herramientas automáticas (`caller_phone` y `workflows` en
-`POST /calls` y `POST /conversations`): solo con la sesión del panel, el número llega a la llamada, al prompt y a las
-herramientas ({{call.phone}}), y nunca a la metadata del worker (no se marca)."""
+`POST /calls` y `POST /conversations`): solo con la sesión del panel, el número llega a la llamada, al prompt, a las
+herramientas ({{call.phone}}) y a `{{cliente}}` de la derivación, y nunca a la metadata del worker (no se marca)."""
+import asyncio
 import json
 
 import pytest
@@ -10,13 +11,24 @@ from app.agents.templates import reference_data
 from app.api.deps import MCP_INTERNAL_HEADER, MCP_INTERNAL_SECRET
 from app.config import settings
 from app.conversation import variables
-from app.models import CallRow
+from app.models import CallMode, CallRow, WaAccount
 from app.tools import runtime
+from app.whatsapp import team_notify
 
 from .test_api import V1, admin, client_user, make_agent  # noqa: F401  (admin: fixture)
+from .test_handoff_transfer import FakeGraph
 from .test_mcp import Mcp, new_key
 from .test_oauth import connect, register
-from .voice_harness import add_agent, add_tool, identify_tool, new_client
+from .voice_harness import (
+    CALLER,
+    Harness,
+    add_agent,
+    add_tool,
+    identify_tool,
+    inbound_attributes,
+    new_client,
+    seed_call,
+)
 
 PHONE = "+5493514440000"
 BASE = "https://fichas.test"
@@ -176,6 +188,66 @@ def test_mcp_does_not_expose_the_fields(api, admin):  # noqa: F811
     for name in ("start_call", "test_agent_start"):
         props = tools[name]["inputSchema"]["properties"]
         assert "caller_phone" not in props and "workflows" not in props and "agent_id" in props
+
+
+# ---------- derivación: {{cliente}} con el número simulado ----------
+
+SIMULADO = "+5493513962551"
+TEMPLATE = {"name": "conectar_comercial", "language": "es_AR", "params": ["area", "cliente"]}
+
+
+def whatsapp_area(api, admin, monkeypatch):  # noqa: F811
+    """Cliente con un área de derivación cuya plantilla lleva {{cliente}}, su cuenta de WhatsApp y el Graph falso."""
+    client = new_client(admin)
+    ids = [admin.post(f"{V1}/team", params={"client_id": client["id"]},
+                      json={"name": name, "phone": phone, "whatsapp_notify": True}).json()["id"]
+           for name, phone in (("Ana", "3511111111"), ("Juan", "3512222222"))]
+    r = admin.post(f"{V1}/handoff-areas", params={"client_id": client["id"]},
+                   json={"name": "Ventas", "description": "Precios", "member_ids": ids})
+    assert r.status_code == 201, r.text
+    area = r.json()["id"]
+    agent = add_agent(admin, client, area=area)
+    with api.sessions() as s:
+        account = WaAccount(client_id=client["id"], agent_id=agent["id"], phone_number_id="111", waba_id="222",
+                            display_phone_number="+54 351 000", name="Prueba")
+        s.add(account)
+        s.commit()
+        account_id = account.id
+    r = admin.patch(f"{V1}/handoff-areas/{area}",
+                    json={"whatsapp": {"account_id": account_id, "call_template": TEMPLATE}})
+    assert r.status_code == 200, r.text
+    graph = FakeGraph()
+    monkeypatch.setattr(team_notify, "GraphClient", lambda token, version: graph)
+    return client, agent, graph
+
+
+def derive(api, monkeypatch, graph, metadata, *, attributes=None) -> list[list[str]]:
+    """Corre la llamada y deriva a Ventas mientras dura: los parámetros de cada plantilla mandada."""
+    h = Harness(api, monkeypatch, script={"+5493511111111": "no_answer", "+5493512222222": "no_answer"})
+
+    async def during(h):
+        await h.session.agent.on_handoff("Ventas", False)
+
+    asyncio.run(h.run(metadata, attributes=attributes, during=during))
+    return [params for _, _, params in graph.sent]
+
+
+def test_panel_test_call_derives_with_the_simulated_number(api, admin, monkeypatch):  # noqa: F811
+    # El número simulado no va en la metadata (no se marca): sale de la conversación, como en una llamada real.
+    client, agent, graph = whatsapp_area(api, admin, monkeypatch)
+    conv = seed_call(api, agent["id"], client["id"], CallMode.prueba, phone=SIMULADO)
+    assert derive(api, monkeypatch, graph, {"conversation_id": conv}) == [["Ventas", SIMULADO]] * 2
+
+
+def test_panel_test_call_without_number_derives_with_a_dash(api, admin, monkeypatch):  # noqa: F811
+    client, agent, graph = whatsapp_area(api, admin, monkeypatch)
+    conv = seed_call(api, agent["id"], client["id"], CallMode.prueba)
+    assert derive(api, monkeypatch, graph, {"conversation_id": conv}) == [["Ventas", "-"]] * 2
+
+
+def test_inbound_call_derives_with_the_caller_from_sip(api, admin, monkeypatch):  # noqa: F811
+    _, _, graph = whatsapp_area(api, admin, monkeypatch)
+    assert derive(api, monkeypatch, graph, {}, attributes=inbound_attributes()) == [["Ventas", CALLER]] * 2
 
 
 # ---------- texto ----------
