@@ -6,7 +6,8 @@ import { ModalAutocomplete, ModalSelect } from '@/components/ModalDropdown';
 import { useFeatureLock } from '@/features/billing/features';
 import { useWaAccounts, useWaTemplates } from '@/features/whatsapp/api';
 import { placeholderNumbers, templateBody } from '@/features/whatsapp/templates';
-import { BASE_VARIABLES, type TemplateDraft, WAIT_SECONDS, type WhatsappDraft } from './whatsappDraft';
+import { type TemplateVariable, useTemplateVariables } from './templateVariables';
+import { type TemplateDraft, WAIT_SECONDS, type WhatsappDraft } from './whatsappDraft';
 
 const key = (name: string, language: string) => `${name}::${language}`;
 
@@ -37,7 +38,8 @@ function TemplateField({
   templates: WaTemplate[];
   value: TemplateDraft | null;
   onChange: (next: TemplateDraft | null) => void;
-  variables: string[];
+  /** Lo que ofrece cada `{{n}}`, con qué es y cuándo llega. */
+  variables: TemplateVariable[];
   /** Si la plantilla tiene que llevar boton de respuesta rapida (rotacion), no llevarlo, o da igual. */
   expect: 'button' | 'no_button';
 }) {
@@ -65,6 +67,7 @@ function TemplateField({
   };
   const setParam = (i: number, text: string) =>
     value && onChange({ ...value, params: value.params.map((p, j) => (j === i ? text : p)) });
+  const detail = new Map(variables.map((v) => [v.name, v.detail]));
 
   return (
     <Stack gap="xs">
@@ -102,10 +105,25 @@ function TemplateField({
             label={`Valor de {{${i + 1}}}`}
             description={
               i === 0
-                ? 'Elegí uno o escribí un dato que traiga la herramienta de «Antes de la conversación» del agente. Si ese dato no llega, va «-».'
+                ? 'Elegí una de la lista o escribí el nombre de otra variable. Están las de la plataforma, las del pre-call del agente y las que asignan las herramientas de la conversación (sólo si ya corrieron); las del post-call no llegan a la plantilla. Si el dato no llega, va «-».'
                 : undefined
             }
-            data={variables}
+            data={variables.map((v) => v.name)}
+            renderOption={({ option }) => {
+              const text = detail.get(option.value);
+              return (
+                <>
+                  <Text size="sm" className="mono">
+                    {option.value}
+                  </Text>
+                  {text && (
+                    <Text size="xs" c="dimmed">
+                      {text}
+                    </Text>
+                  )}
+                </>
+              );
+            }}
             value={value.params[i] ?? ''}
             onChange={(text) => setParam(i, text)}
             classNames={{ input: 'mono' }}
@@ -126,10 +144,13 @@ export function AreaWhatsapp({
   value,
   onChange,
   delivery,
+  clientId,
 }: {
   value: WhatsappDraft;
   onChange: (next: WhatsappDraft) => void;
   delivery: 'call' | 'whatsapp';
+  /** El cliente del área: de ahí salen sus agentes y herramientas. */
+  clientId: string | undefined;
 }) {
   const lock = useFeatureLock('whatsapp');
   if (lock.locked)
@@ -144,25 +165,26 @@ export function AreaWhatsapp({
         </Text>
       </Alert>
     );
-  return <WhatsappConnected value={value} onChange={onChange} delivery={delivery} />;
+  return <WhatsappConnected value={value} onChange={onChange} delivery={delivery} clientId={clientId} />;
 }
 
 function WhatsappConnected({
   value,
   onChange,
   delivery,
+  clientId,
 }: {
   value: WhatsappDraft;
   onChange: (next: WhatsappDraft) => void;
   delivery: 'call' | 'whatsapp';
+  clientId: string | undefined;
 }) {
   const accounts = useWaAccounts();
   const notice = delivery === 'whatsapp';
   const templates = useWaTemplates(value.accountId || undefined);
   const approved = (templates.data ?? []).filter((t) => t.status === 'APPROVED');
-  // `cliente` (el telefono de la persona) no sale antes de aceptar: solo lo llevan el aviso y la de al aceptar.
-  const phoneVars = BASE_VARIABLES;
-  const noPhoneVars = BASE_VARIABLES.filter((v) => v !== 'cliente');
+  // Una sola lista para los cuatro momentos: la plantilla es la misma y el valor se resuelve al enviar.
+  const variables = useTemplateVariables(clientId);
 
   return (
     <QueryState query={accounts}>
@@ -225,7 +247,7 @@ function WhatsappConnected({
                         templates={approved}
                         value={value.template}
                         onChange={(template) => onChange({ ...value, template })}
-                        variables={phoneVars}
+                        variables={variables}
                         expect="no_button"
                       />
                     ) : (
@@ -250,7 +272,7 @@ function WhatsappConnected({
                               templates={approved}
                               value={value.callTemplate}
                               onChange={(callTemplate) => onChange({ ...value, callTemplate })}
-                              variables={noPhoneVars}
+                              variables={variables}
                               expect="no_button"
                             />
                           )}
@@ -258,7 +280,7 @@ function WhatsappConnected({
                         <Stack gap="xs">
                           <Switch
                             label="Al aceptar"
-                            description="A quien marca 1 y queda conectada, con los datos de «Antes de la conversación»; puede llevar el teléfono (cliente). Sin botón."
+                            description="A quien marca 1 y queda conectada, con los datos de «Antes de la conversación». Sin botón."
                             checked={value.acceptOn}
                             onChange={(e) =>
                               onChange({
@@ -275,7 +297,7 @@ function WhatsappConnected({
                               templates={approved}
                               value={value.acceptTemplate}
                               onChange={(acceptTemplate) => onChange({ ...value, acceptTemplate })}
-                              variables={phoneVars}
+                              variables={variables}
                               expect="no_button"
                             />
                           )}
@@ -301,7 +323,7 @@ function WhatsappConnected({
                                 templates={approved}
                                 value={value.template}
                                 onChange={(template) => onChange({ ...value, template })}
-                                variables={noPhoneVars}
+                                variables={variables}
                                 expect="button"
                               />
                               <NumberInput

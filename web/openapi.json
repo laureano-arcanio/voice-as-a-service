@@ -24306,7 +24306,7 @@
         "type": "null"
        }
       ],
-      "description": "A la persona que acepta la derivación, sin botón; puede llevar cliente y los datos que trajo la herramienta de «Antes de la conversación»"
+      "description": "A la persona que acepta la derivación, sin botón; lleva las variables del equipo, ocultas incluidas (los datos del pre-call)"
      },
      "wait_seconds": {
       "type": "integer",
@@ -24346,7 +24346,7 @@
       "type": "array",
       "maxItems": 20,
       "title": "Params",
-      "description": "Valores del cuerpo, en orden: area, persona, cliente, resumen, horario o un dato que traiga la herramienta de «Antes de la conversación» del agente. Si el dato no llega, va -. cliente solo en la plantilla de un área delivery=whatsapp y en accept_template, que sale después de aceptar"
+      "description": "Valores del cuerpo, en orden: area, persona, cliente, resumen, horario, nombre o un dato del pre-call del agente. Si el dato no llega, va -"
      }
     },
     "type": "object",

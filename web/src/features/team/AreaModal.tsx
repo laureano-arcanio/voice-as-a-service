@@ -507,6 +507,7 @@ export function AreaModal({
           <AreaWhatsapp
             value={v.whatsapp}
             delivery={v.delivery}
+            clientId={clientId}
             onChange={(next) => {
               form.setFieldValue('whatsapp', next);
               form.clearFieldError('whatsapp');

@@ -749,6 +749,17 @@ async def test_summary_in_params_is_calculated(h):
     assert h.graph.log[-1][3] == ["Guardia", "Se desmayó"]
 
 
+async def test_rotation_carries_the_phone_and_the_profile_name(h):
+    """La rotacion por texto tambien lleva los datos de la persona: el telefono, para devolver el llamado, y el nombre
+    de su perfil."""
+    with h.sessions() as s:
+        area = s.get(HandoffArea, h.area_id)
+        area.whatsapp = {**area.whatsapp, "template": {**ROTATION, "params": ["area", "cliente", "nombre"]}}
+        s.commit()
+    await derive(h)
+    assert h.graph.log[-1][3] == ["Guardia", f"+{WA_ID}", "Contacto Prueba"]
+
+
 async def test_tap_from_other_number_has_no_effect(h):
     await derive(h)
     h.llm.turns[:] = [reply("Hola")]

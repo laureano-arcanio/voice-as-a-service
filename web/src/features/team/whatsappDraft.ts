@@ -1,7 +1,8 @@
 import type { HandoffArea } from '@/api/types';
 
 // Borrador del bloque `whatsapp` de un area (app/services/handoff.py, validate_whatsapp): cuenta, plantillas con
-// los valores de cada {{n}} y la espera por persona en la rotacion.
+// los valores de cada {{n}} (cualquier variable `[a-z][a-z0-9_]*`, en cualquier momento) y la espera por persona
+// en la rotacion.
 
 export type AreaWhatsapp = NonNullable<HandoffArea['whatsapp']>;
 
@@ -17,7 +18,7 @@ export interface WhatsappDraft {
   accountId: string;
   template: TemplateDraft | null;
   callTemplate: TemplateDraft | null;
-  /** A la persona que acepta la derivacion; a diferencia de las otras, puede llevar cliente. */
+  /** A la persona que acepta la derivacion. */
   acceptTemplate: TemplateDraft | null;
   waitSeconds: number | string;
   /** Un switch por momento (area de llamada); apagarlo deja la plantilla en null. */
@@ -27,8 +28,6 @@ export interface WhatsappDraft {
 }
 
 export const WAIT_SECONDS = { default: 120, min: 30, max: 3600 };
-/** Los valores que da la plataforma; ademas, cualquier variable del pre-call del agente. */
-export const BASE_VARIABLES = ['area', 'persona', 'cliente', 'resumen', 'horario'];
 const PARAM_NAME = /^[a-z][a-z0-9_]*$/;
 
 const toTemplate = (t: AreaWhatsapp['template']): TemplateDraft | null =>
@@ -67,14 +66,12 @@ export function fromWhatsappDraft(d: WhatsappDraft, delivery: string): AreaWhats
   };
 }
 
-function templateError(t: TemplateDraft, label: string, allowClient: boolean): string | null {
+function templateError(t: TemplateDraft, label: string): string | null {
   for (const [i, p] of t.params.entries()) {
     const name = p.trim();
     if (!name) return `${label}: elegí qué valor va en {{${i + 1}}}.`;
     if (!PARAM_NAME.test(name))
-      return `${label}: «${name}» no es un nombre válido (minúsculas, números y _).`;
-    if (name === 'cliente' && !allowClient)
-      return `${label}: el teléfono de la persona (cliente) no sale antes de que alguien acepte.`;
+      return `${label}: «${name}» no es un nombre válido. Escribilo sin llaves, en minúsculas, con números y _.`;
   }
   return null;
 }
@@ -100,10 +97,9 @@ export function whatsappError(d: WhatsappDraft, delivery: string): string | null
   }
   const label = notice ? 'Plantilla del aviso' : 'Plantilla de rotación';
   const err =
-    (d.template && templateError(d.template, label, notice)) ||
-    (call && templateError(call, 'Plantilla de la llamada', false)) ||
-    // Al aceptar ya se entregó el teléfono de la persona: cliente puede ir.
-    (accept && templateError(accept, 'Plantilla al aceptar', true)) ||
+    (d.template && templateError(d.template, label)) ||
+    (call && templateError(call, 'Plantilla de la llamada')) ||
+    (accept && templateError(accept, 'Plantilla al aceptar')) ||
     null;
   if (err) return err;
   const wait = d.waitSeconds;

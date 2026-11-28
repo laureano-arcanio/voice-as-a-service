@@ -28,23 +28,24 @@ describe('whatsapp del área', () => {
     expect(whatsappError({ ...empty, accountId: 'wa1' }, 'whatsapp')).toMatch(/plantilla/);
   });
 
-  it('cliente solo en el aviso y al aceptar; nombres inválidos y valores vacíos se rechazan', () => {
+  it('cliente va en cualquier plantilla; nombres inválidos y valores vacíos se rechazan', () => {
     const d = toWhatsappDraft(SAVED);
     const withParam = (param: string) => ({
       ...d,
       template: { ...d.template!, params: [param] },
     });
-    expect(whatsappError(withParam('cliente'), 'call')).toMatch(/no sale antes de que alguien acepte/);
+    // El teléfono de la persona puede ir en los cuatro momentos.
+    expect(whatsappError(withParam('cliente'), 'call')).toBeNull();
     expect(whatsappError(withParam('cliente'), 'whatsapp')).toBeNull();
     expect(
       whatsappError({ ...d, callTemplate: { ...d.callTemplate!, params: ['cliente'] } }, 'call'),
-    ).toMatch(/Plantilla de la llamada/);
-    // Al aceptar, el teléfono ya se entregó: cliente puede ir.
+    ).toBeNull();
     expect(
       whatsappError({ ...d, acceptTemplate: { ...d.acceptTemplate!, params: ['cliente'] } }, 'call'),
     ).toBeNull();
     expect(whatsappError(withParam(''), 'call')).toMatch(/elegí qué valor va en \{\{1\}\}/);
-    expect(whatsappError(withParam('Ficha'), 'call')).toMatch(/no es un nombre válido/);
+    expect(whatsappError(withParam('Ficha'), 'call')).toMatch(/sin llaves/);
+    expect(whatsappError(withParam('{{cliente}}'), 'call')).toMatch(/sin llaves/);
     expect(whatsappError(withParam('ficha_2'), 'call')).toBeNull();
   });
 

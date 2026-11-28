@@ -255,17 +255,16 @@ texto).
 - **Complemento de la llamada** (`call_template`, sin botón): a cada persona a la que se llama, una vez por derivación, sin
   demorar el marcado. Va sin botón para que no toquen «Aceptar» en vez de atender.
 - **Al aceptar** (`accept_template`, sin botón): a la persona que marca 1 y queda conectada, en una tarea que no demora la
-  conexión. Lleva las variables del equipo, ocultas incluidas (los datos de la ficha del pre-call), y a diferencia de las
-  otras plantillas puede llevar `cliente`: ya aceptó. Sin dedupe: si acepta otra derivación de la misma llamada, recibe
-  otra. Sin «Recibe WhatsApp» no sale ni queda falla; si el envío falla, `handoff.whatsapp_failed` y la llamada no se
-  entera. Un área de llamada puede tener solo esta plantilla; la entrante al equipo no tiene bloque `whatsapp`, así que no
-  sale nunca.
+  conexión. Lleva las variables del equipo, ocultas incluidas (los datos de la ficha del pre-call). Sin dedupe: si acepta
+  otra derivación de la misma llamada, recibe otra. Sin «Recibe WhatsApp» no sale ni queda falla; si el envío falla,
+  `handoff.whatsapp_failed` y la llamada no se entera. Un área de llamada puede tener solo esta plantilla; la entrante al
+  equipo no tiene bloque `whatsapp`, así que no sale nunca.
 - **Plantillas** (`handoff_areas.whatsapp`): `params` es una lista ordenada (Meta recibe por posición): `area`, `persona`,
-  `cliente`, `resumen`, `horario` o cualquier nombre `[a-z][a-z0-9_]*` de una variable del pre-call; sin valor va `-`.
-  `cliente` (el teléfono) solo en la plantilla de un área de aviso y en `accept_template`: se rechaza en `call_template` y
-  en la `template` de un área de llamada, porque antes de aceptar no se entrega el teléfono. Con menos de 8 dígitos
-  (caller oculto), `cliente` va `-`. El resumen del LLM (hasta 4 s) solo se pide si una plantilla lo lleva. El envío usa la
-  cuenta del área, que tiene que ser del cliente, estar activa y conectada, con plan con WhatsApp; tope de 20 s. Si falla,
+  `cliente`, `resumen`, `horario`, `nombre` o cualquier nombre `[a-z][a-z0-9_]*` de una variable del pre-call; sin valor va
+  `-`. `cliente` (el teléfono de quien llama o escribe) puede ir en las cuatro plantillas, también antes de aceptar, para
+  que la persona del equipo pueda devolver el llamado; con menos de 8 dígitos (caller oculto), va `-`. El resumen del LLM
+  (hasta 4 s) solo se pide si una plantilla lo lleva. El envío usa la cuenta del área, que tiene que ser del cliente, estar
+  activa y conectada, con plan con WhatsApp; tope de 20 s. Si falla,
   queda `handoff.whatsapp_failed` con el motivo y la derivación sigue: nada de esto lanza.
   **Al guardar** (API, UI y MCP), las plantillas nuevas o cambiadas (nombre, idioma, `params` o cuenta) se comprueban
   contra la lista de Meta de la cuenta: tiene que existir, estar `APPROVED` y llevar un valor por cada `{{n}}` del cuerpo;
@@ -285,8 +284,7 @@ texto).
 - **Por texto:** `transfer_call` solo con áreas con `template`; la rotación y el reenvío están en
   [WHATSAPP.md](WHATSAPP.md#derivación-a-personas-del-equipo).
 - **Límite aceptado, voz:** un operador desactivado mientras suena la cadena todavía puede ser llamado, oír el whisper con el
-  resumen y recibir la plantilla con el resumen y las variables del pre-call (nunca `cliente`). Sale de leer el código; no
-  se reprodujo.
+  resumen y recibir la plantilla con el resumen y las variables del pre-call. Sale de leer el código; no se reprodujo.
 
 ### Saliente directa
 

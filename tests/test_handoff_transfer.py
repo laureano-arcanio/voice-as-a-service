@@ -731,6 +731,16 @@ def test_complement_does_not_delay_the_dial(api, admin, monkeypatch):
     assert sorted(x[2][1] for x in chain.graph.sent) == ["María", "María"] and len(chain.graph.sent) == 2
 
 
+def test_complement_carries_the_phone(chain):
+    """El complemento puede pedir el telefono: la voz ya lo tenia en sus valores y ahora la plantilla lo lleva, para
+    devolver el llamado."""
+    chain.area("Ventas", ("Ana",), whatsapp=chain.whatsapp(
+        call_template={"name": "equipo_llamada", "language": "es_AR", "params": ["area", "cliente"]}))
+    chain.run(FakeLine({ANA: "no_answer"}), "Ventas")
+    [(_, name, params)] = chain.graph.sent
+    assert name == "equipo_llamada" and params == ["Ventas", "+5493513962553"]
+
+
 def test_complement_goes_once_per_person_in_the_chain(chain):
     guardia = chain.area("Guardia", ("Ana", "Juan"), whatsapp=chain.whatsapp(call_template=COMPLEMENT))
     chain.area("Entrada", ("Ana",), whatsapp=chain.whatsapp(call_template=COMPLEMENT), no_answer_area_id=guardia)

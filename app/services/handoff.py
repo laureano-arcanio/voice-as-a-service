@@ -407,9 +407,8 @@ def _template(raw, key: str) -> dict:
 
 
 def validate_whatsapp(s: Session, client_id: str, raw: dict | None, delivery: str) -> dict | None:
-    """El bloque `whatsapp` normalizado, o Invalid. La cuenta tiene que ser del cliente del area. El telefono de la
-    persona (`cliente`) no sale antes de que acepte: solo lo llevan la plantilla de un area de aviso y la de al
-    aceptar, que sale cuando ya acepto."""
+    """El bloque `whatsapp` normalizado, o Invalid. La cuenta tiene que ser del cliente del area. `cliente` (el telefono
+    de quien llama o escribe) puede ir en cualquiera de las plantillas; con menos de 8 digitos (caller oculto) va -."""
     if raw is None:
         if delivery == "whatsapp":
             raise Invalid("Un área que avisa por WhatsApp necesita su cuenta y su plantilla")
@@ -430,10 +429,6 @@ def validate_whatsapp(s: Session, client_id: str, raw: dict | None, delivery: st
     if isinstance(wait, bool) or not isinstance(wait, int) or not WAIT_SECONDS_MIN <= wait <= WAIT_SECONDS_MAX:
         raise Invalid(f"whatsapp.wait_seconds: entre {WAIT_SECONDS_MIN} y {WAIT_SECONDS_MAX}")
     out["wait_seconds"] = wait
-    if "cliente" in out.get("call_template", {}).get("params", []):
-        raise Invalid("whatsapp.call_template: no puede llevar cliente: el teléfono no sale antes de aceptar")
-    if delivery == "call" and "cliente" in out.get("template", {}).get("params", []):
-        raise Invalid("whatsapp.template: no puede llevar cliente en la rotación: el teléfono no sale antes de aceptar")
     return out
 
 

@@ -177,13 +177,12 @@ class TextHandoffs:
         values = variables.message_values(state, self.engine.workflow(state) if state is not None else None)
         return {k: "" if v is None else v for k, v in values.items() if k not in RESERVED_VARS}
 
-    def _template_values(self, thread: WaThread, *, contact: bool) -> dict:
-        """Para los params de una plantilla. contact: el aviso, que lleva el telefono; en la rotacion no sale antes de
-        aceptar, y por eso tampoco el nombre que escribio la persona en su perfil."""
+    def _template_values(self, thread: WaThread) -> dict:
+        """Para los params de una plantilla: las variables de la conversacion y los datos de la persona, que los dos
+        momentos llevan (el aviso y la rotacion)."""
         values = self._variables(thread.conversation_id)
-        if contact:
-            values["cliente"] = f"+{thread.wa_id}"
-            values["nombre"] = values.get("nombre") or thread.contact_name or ""
+        values["cliente"] = f"+{thread.wa_id}"
+        values["nombre"] = values.get("nombre") or thread.contact_name or ""
         return values
 
     def _texts(self, thread: WaThread, area: HandoffArea | None, member: TeamMember | None = None, *,
@@ -450,7 +449,7 @@ class TextHandoffs:
             current = self._renew(thread, "sending", current, SENDING_LEASE)
             return current is not None
 
-        values = self._template_values(thread, contact=True)
+        values = self._template_values(thread)
         if "resumen" in ((area.whatsapp or {}).get("template") or {}).get("params", []):
             values["resumen"] = await self._summary(thread.conversation_id)
         notice = await team_notify.notify_area(self.sessions, thread.client_id, area.id, values, thread.conversation_id,
@@ -464,7 +463,7 @@ class TextHandoffs:
         template_cfg = (area.whatsapp or {}).get("template")
         if not template_cfg:
             return False, lease     # sin plantilla: se saltea
-        values = self._template_values(thread, contact=False)
+        values = self._template_values(thread)
         if "resumen" in template_cfg.get("params", []) and step.members:
             values["resumen"] = await self._summary(thread.conversation_id)
         requested = step.tried

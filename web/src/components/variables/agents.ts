@@ -9,6 +9,13 @@ import type { DeclaredVariable } from './catalog';
 
 const str = (x: unknown): string => (typeof x === 'string' ? x : x == null ? '' : String(x));
 
+/** Un agente con su definición, como lo devuelve `useAgentDefinitions`. */
+export interface AgentDefinition {
+  id: string;
+  name: string;
+  definition: unknown;
+}
+
 /** Las `variables` de una definición de agente, en su orden y sin las filas sin nombre. */
 export function declaredInDefinition(definition: unknown): DeclaredVariable[] {
   const raw = (definition as { variables?: unknown } | null | undefined)?.variables;
@@ -21,10 +28,10 @@ export function declaredInDefinition(definition: unknown): DeclaredVariable[] {
 }
 
 /**
- * Las variables declaradas por los agentes indicados, sin repetir (gana el primero). Se piden sus
- * definiciones (`GET /agents/{id}`) porque la lista de agentes no las trae.
+ * Las definiciones de los agentes indicados (`GET /agents/{id}`, una por agente y compartidas por consulta).
+ * La lista de agentes no trae la definición.
  */
-export function useAgentVariables(agents: { id: string; name: string }[] | undefined): DeclaredVariable[] {
+export function useAgentDefinitions(agents: { id: string; name: string }[] | undefined): AgentDefinition[] {
   const refs = agents ?? [];
   const key = refs.map((a) => a.id).sort().join(',');
   const query = useQuery({
@@ -35,24 +42,32 @@ export function useAgentVariables(agents: { id: string; name: string }[] | undef
           const agent = await unwrap(
             api.GET('/api/v1/agents/{agent_id}', { params: { path: { agent_id: a.id } } }),
           );
-          return declaredInDefinition(agent.definition).map((v) => ({
-            name: v.name,
-            kind: 'declared' as const,
-            description: [v.description, `del agente ${a.name}`].filter(Boolean).join(' · '),
-          }));
+          return { id: a.id, name: a.name, definition: agent.definition };
         }),
       ),
     enabled: refs.length > 0,
     staleTime: 5 * 60_000,
   });
+  return useMemo(() => query.data ?? [], [query.data]);
+}
+
+/** Las variables declaradas por los agentes indicados, sin repetir (gana el primero), cada una con su agente. */
+export function useAgentVariables(agents: { id: string; name: string }[] | undefined): DeclaredVariable[] {
+  const definitions = useAgentDefinitions(agents);
   return useMemo(() => {
     const out: DeclaredVariable[] = [];
     const seen = new Set<string>();
-    for (const v of (query.data ?? []).flat()) {
-      if (seen.has(v.name)) continue;
-      seen.add(v.name);
-      out.push(v);
+    for (const agent of definitions) {
+      for (const v of declaredInDefinition(agent.definition)) {
+        if (seen.has(v.name)) continue;
+        seen.add(v.name);
+        out.push({
+          name: v.name,
+          kind: 'declared',
+          description: [v.description, `del agente ${agent.name}`].filter(Boolean).join(' · '),
+        });
+      }
     }
     return out;
-  }, [query.data]);
+  }, [definitions]);
 }

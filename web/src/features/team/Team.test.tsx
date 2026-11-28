@@ -101,6 +101,7 @@ function mockApi(extra: Record<string, () => Response> = {}) {
     'GET /api/v1/handoff-areas/defaults': () => jsonResponse(DEFAULTS),
     'GET /api/v1/variables/catalog': () => jsonResponse(CATALOG),
     'GET /api/v1/agents': () => jsonResponse([]),
+    'GET /api/v1/clients/c-1/tools': () => jsonResponse([]),
     'GET /api/v1/clients': () => jsonResponse([{ id: 'c-1', name: 'Acme' }]),
     ...extra,
   };
@@ -550,6 +551,30 @@ const TEMPLATES = [
   { ...tpl('en_revision', 'Texto {{1}}'), status: 'PENDING' },
 ];
 
+/** Una herramienta del cliente con sus `assign`, como la devuelve `GET /clients/{id}/tools`. */
+const clientTool = (slug: string, vars: string[]) => ({
+  id: `t-${slug}`,
+  slug,
+  type: 'http',
+  definition: { assign: vars.map((v) => ({ var: v, path: 'data.x' })) },
+  revision: 1,
+  secrets: [],
+  llm_tool: null,
+  used_by: [],
+  last_test_at: null,
+  last_test_ok: null,
+  last_test_detail: '',
+  created_at: '2026-10-20T12:00:00Z',
+  updated_at: '2026-10-20T12:00:00Z',
+});
+
+const AGENT = { id: 'ag-1', name: 'Agente de Ventas' };
+const AGENT_DEFINITION = {
+  workflows: { pre_call: { tool: 'nota_previa' }, post_call: { tool: 'cerrar' } },
+  tools: [{ tool: 'buscar_pedido' }],
+  variables: [{ name: 'deuda', description: 'Lo que debe' }],
+};
+
 const PLAN_WA = (enabled: boolean) => () =>
   jsonResponse({
     client_id: 'c-1',
@@ -869,13 +894,13 @@ describe('equipo: áreas con rutas y WhatsApp', () => {
     expect(
       within(tplList).queryByRole('option', { name: /en_revision/, hidden: true }),
     ).not.toBeInTheDocument();
-    // En el aviso sí se ofrece el teléfono de la persona.
+    // En el aviso también se ofrece el teléfono de la persona (la opción lleva su detalle).
     await userEvent.click(within(dialog).getByRole('textbox', { name: /Valor de \{\{3\}\}/ }));
     expect(
       await within(screen.getByRole('listbox', { name: /Valor de \{\{3\}\}/, hidden: true })).findByRole(
         'option',
         {
-          name: 'cliente',
+          name: /^cliente/,
           hidden: true,
         },
       ),
@@ -912,13 +937,13 @@ describe('equipo: áreas con rutas y WhatsApp', () => {
     ).not.toHaveProperty('call_template');
   });
 
-  it('en la rotación no deja usar cliente, y guarda rotación, llamada y espera; al reabrir conserva todo', async () => {
+  it('en la rotación ofrece cliente y lo guarda; guarda rotación, llamada y espera, y al reabrir conserva todo', async () => {
     const saved = {
       ...VENTAS,
       whatsapp: {
         account_id: 'wa1',
-        template: { name: 'equipo_rotacion', language: 'es_AR', params: ['area'] },
-        call_template: { name: 'equipo_llamada', language: 'es_AR', params: ['area'] },
+        template: { name: 'equipo_rotacion', language: 'es_AR', params: ['cliente'] },
+        call_template: { name: 'equipo_llamada', language: 'es_AR', params: ['cliente'] },
         wait_seconds: 90,
       },
     };
@@ -942,22 +967,14 @@ describe('equipo: áreas con rutas y WhatsApp', () => {
     await choose(dialog, /Plantilla al sonar/, /equipo_llamada/);
     const rotationValue = within(dialog).getAllByRole('textbox', { name: /Valor de \{\{1\}\}/ })[1]!;
     await userEvent.click(rotationValue);
-    // El teléfono de la persona no sale antes de que alguien acepte.
+    // El teléfono de la persona también se ofrece en la rotación (la opción lleva su detalle).
     const rotationList = within(
       screen.getAllByRole('listbox', { name: /Valor de \{\{1\}\}/, hidden: true })[1]!,
     );
-    expect(await rotationList.findByRole('option', { name: 'resumen', hidden: true })).toBeInTheDocument();
-    expect(rotationList.queryByRole('option', { name: 'cliente', hidden: true })).not.toBeInTheDocument();
+    expect(await rotationList.findByRole('option', { name: /^resumen/, hidden: true })).toBeInTheDocument();
+    expect(rotationList.getByRole('option', { name: /^cliente/, hidden: true })).toBeInTheDocument();
     await userEvent.type(rotationValue, 'cliente');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Guardar cambios' }));
-    expect(
-      await within(dialog).findByText(/el teléfono de la persona \(cliente\) no sale antes/),
-    ).toBeInTheDocument();
-    expect(calls.some((c) => c.method === 'PATCH')).toBe(false);
-
-    await userEvent.clear(rotationValue);
-    await userEvent.type(rotationValue, 'area');
-    await userEvent.type(within(dialog).getAllByRole('textbox', { name: /Valor de \{\{1\}\}/ })[0]!, 'area');
+    await userEvent.type(within(dialog).getAllByRole('textbox', { name: /Valor de \{\{1\}\}/ })[0]!, 'cliente');
     const wait = within(dialog).getByLabelText(/Espera por persona/);
     await userEvent.clear(wait);
     await userEvent.type(wait, '90');
@@ -981,6 +998,45 @@ describe('equipo: áreas con rutas y WhatsApp', () => {
     expect(within(dialog).getByRole('textbox', { name: /Plantilla al sonar/ })).toHaveValue(
       'equipo_llamada · es_AR',
     );
+  });
+
+  it('la lista de cada {{n}} trae plataforma, pre-call y herramientas, sin la del post-call', async () => {
+    const calls = mockApi({
+      ...waRoutes(),
+      'GET /api/v1/plan/features': PLAN_WA(true),
+      'GET /api/v1/agents': () => jsonResponse([AGENT]),
+      'GET /api/v1/agents/ag-1': () => jsonResponse({ ...AGENT, definition: AGENT_DEFINITION }),
+      'GET /api/v1/clients/c-1/tools': () =>
+        jsonResponse([
+          clientTool('nota_previa', ['nota']),
+          clientTool('buscar_pedido', ['pedido']),
+          clientTool('cerrar', ['resultado']),
+        ]),
+    });
+    renderWithProviders(<TeamPage />, { me: CLIENT_USER });
+    await userEvent.click(await screen.findByRole('button', { name: 'Editar el área Ventas' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Editar área Ventas' });
+    await choose(dialog, /Número que envía/, /555-0000/);
+    await userEvent.click(within(dialog).getByRole('switch', { name: /Rotación por WhatsApp de texto/ }));
+    await choose(dialog, /Plantilla de rotación/, /equipo_rotacion/);
+    await userEvent.click(within(dialog).getByRole('textbox', { name: /Valor de \{\{1\}\}/ }));
+    const list = within(screen.getByRole('listbox', { name: /Valor de \{\{1\}\}/, hidden: true }));
+    // Las de la plataforma, con su detalle.
+    expect(await list.findByRole('option', { name: /^cliente/, hidden: true })).toHaveTextContent(
+      /número oculto/,
+    );
+    expect(list.getByRole('option', { name: /^nombre/, hidden: true })).toHaveTextContent(/contacto/);
+    // El pre-call corre siempre; la herramienta de la conversación, sólo si ya corrió.
+    expect(await list.findByRole('option', { name: /^nota/, hidden: true })).toHaveTextContent(/siempre/);
+    expect(list.getByRole('option', { name: /^pedido/, hidden: true })).toHaveTextContent(
+      /sólo si ya corrió/,
+    );
+    expect(list.getByRole('option', { name: /^deuda/, hidden: true })).toHaveTextContent(
+      /declarada por el agente Agente de Ventas/,
+    );
+    // La del post-call no llega a una plantilla.
+    expect(list.queryByRole('option', { name: /^resultado/, hidden: true })).not.toBeInTheDocument();
+    expect(calls.some((c) => c.path === '/api/v1/agents/ag-1')).toBe(true);
   });
 
   it('un área con las tres plantillas manda el mismo whatsapp; apagar «Al sonar» quita call_template', async () => {

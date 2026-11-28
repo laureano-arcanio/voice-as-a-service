@@ -13,7 +13,8 @@ export type { PromptEditorProps } from './PromptEditor';
 export { VariableField } from './VariableField';
 export type { VariableFieldProps } from './VariableField';
 export { classify, resolveVariable, useVariableCatalog, variableOptions, isSystemVariable } from './catalog';
-export { declaredInDefinition, useAgentVariables } from './agents';
+export { declaredInDefinition, useAgentDefinitions, useAgentVariables } from './agents';
+export type { AgentDefinition } from './agents';
 export type {
   DeclaredVariable,
   ExtraVariable,

@@ -97,6 +97,7 @@ function mockApi(extra: Record<string, () => Response> = {}) {
     'GET /api/v1/handoff-areas/defaults': () => jsonResponse(DEFAULTS),
     'GET /api/v1/variables/catalog': () => jsonResponse(CATALOG),
     'GET /api/v1/agents': () => jsonResponse([]),
+    'GET /api/v1/clients/c-1/tools': () => jsonResponse([]),
     'GET /api/v1/clients': () => jsonResponse([{ id: 'c-1', name: 'Acme' }]),
     ...extra,
   };

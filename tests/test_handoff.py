@@ -463,9 +463,6 @@ def test_area_whatsapp_rules(api, admin):
         ({**good, "wait_seconds": 29}, "call"),
         ({**good, "wait_seconds": 3601}, "call"),
         ({"account_id": account, "template": template("Con Espacio")}, "call"),  # parametro invalido
-        ({"account_id": account, "template": template("cliente")}, "call"),      # telefono antes de aceptar
-        ({"account_id": account, "call_template": template("cliente")}, "call"),
-        ({**good, "call_template": template("cliente")}, "whatsapp"),
         ({"account_id": account, "call_template": template("area")}, "whatsapp"),  # el aviso necesita template
         (None, "whatsapp"),
     ]
@@ -487,14 +484,27 @@ def test_area_whatsapp_rules(api, admin):
                                     "template": {"name": "rotacion", "language": "es_AR", "params": []},
                                     "call_template": template("area", "nota_operador")}
 
-    # El aviso lleva cliente; volver a llamada con esa plantilla, no.
+    # El aviso lleva cliente y puede volver a llamada conservando la plantilla con el teléfono.
     aviso = new_area(admin, c["id"], "Aviso", delivery="whatsapp",
                      whatsapp={"account_id": account, "template": template("cliente", "resumen", "ficha")})
     assert aviso["delivery"] == "whatsapp" and aviso["whatsapp"]["template"]["params"][0] == "cliente"
-    r = admin.patch(f"{V1}/handoff-areas/{aviso['id']}", json={"delivery": "call"})
-    assert r.status_code == 422 and "cliente" in r.json()["detail"]
     # Sin plantilla, un aviso no queda.
     assert admin.patch(f"{V1}/handoff-areas/{aviso['id']}", json={"whatsapp": None}).status_code == 422
+    r = admin.patch(f"{V1}/handoff-areas/{aviso['id']}", json={"delivery": "call"})
+    assert r.status_code == 200, r.text
+    assert r.json()["whatsapp"]["template"]["params"] == ["cliente", "resumen", "ficha"]
+    got = admin.get(f"{V1}/handoff-areas/{aviso['id']}").json()
+    assert got["delivery"] == "call" and got["whatsapp"]["template"]["params"] == ["cliente", "resumen", "ficha"]
+
+    # El telefono tambien va en la plantilla de la rotacion de un area de llamada y en la del complemento.
+    telefono = new_area(admin, c["id"], "Telefono",
+                        whatsapp={"account_id": account, "call_template": template("area", "cliente", "nombre")})
+    assert telefono["whatsapp"]["call_template"]["params"] == ["area", "cliente", "nombre"]
+    r = patch(whatsapp={"account_id": account, "template": template("cliente"), "call_template": template("cliente")})
+    assert r.status_code == 200, r.text
+    got = admin.get(f"{V1}/handoff-areas/{area['id']}").json()["whatsapp"]
+    assert got["template"]["params"] == ["cliente"] and got["call_template"]["params"] == ["cliente"]
+
     # Cambiar otra cosa no revalida la cuenta.
     r = admin.patch(f"{V1}/handoff-areas/{aviso['id']}", json={"description": "Consultas"})
     assert r.status_code == 200 and r.json()["whatsapp"]["template"]["name"] == "equipo"

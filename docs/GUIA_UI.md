@@ -938,13 +938,16 @@ agente se elige en su definición, **Derivación a personas**.
      fuera del área; no entra en la rotación). Un solo destino: para más pasos, encadená áreas.
    - **WhatsApp:** el número que envía (de **WhatsApp**) y, en un área de llamada, un switch por momento, cada uno con
      su plantilla aprobada: **Al sonar** (a cada persona a la que se llama, sin botón), **Al aceptar** (a quien marca 1
-     y queda conectada, sin botón, puede llevar `cliente`) y **Rotación por WhatsApp de texto** (solo cuando el agente
-     de WhatsApp deriva un chat; con botón de respuesta rápida para aceptar; sin ella ese agente no deriva al área; en
-     una llamada no se usa). Un área de aviso tiene una sola **Plantilla del aviso** (sin botón). Para cada `{{n}}` se
-     elige una variable (`area`, `persona`, `resumen`, `horario`, `cliente` solo en el aviso y al aceptar) o se
-     escribe un dato que traiga la herramienta de «Antes de la conversación»; si ese dato no llega, va «-». **Espera
-     por persona** (30 a 3600 s, 120), con la rotación: lo que espera a que acepte antes de pasar a la siguiente.
-     Apagar un switch quita su plantilla; con un número elegido hace falta al menos un momento prendido.
+     y queda conectada, sin botón) y **Rotación por WhatsApp de texto** (solo cuando el agente de WhatsApp deriva un
+     chat; con botón de respuesta rápida para aceptar; sin ella ese agente no deriva al área; en una llamada no se
+     usa). Un área de aviso tiene una sola **Plantilla del aviso** (sin botón). El valor de cada `{{n}}` es cualquier
+     variable `[a-z][a-z0-9_]*`, en cualquier momento (también `cliente`, el teléfono de quien llama o escribe): el
+     campo ofrece las de la plataforma (`area`, `persona`, `cliente`, `nombre`, `resumen`, `horario`), las que asigna
+     el pre-call del agente y las de las herramientas de la conversación (sólo si ya corrieron), cada una con qué es y
+     cuándo llega, y deja escribir otro nombre. Las del post-call no se ofrecen (corre al terminar y no llega a la
+     plantilla). Si el dato no llega, va «-». **Espera por persona** (30 a 3600 s, 120), con la rotación: lo que
+     espera a que acepte antes de pasar a la siguiente. Apagar un switch quita su plantilla; con un número elegido
+     hace falta al menos un momento prendido.
 3. **Mensajes:** cada momento (antes de transferir, el aviso a la persona, no atiende, ocupado, fuera de
    horario, vuelta y despedida; por WhatsApp de texto, además, lo que se le dice al operador y a la persona) tiene un
    texto por defecto; se cambia por área, con `{{area}}`, `{{persona}}`, `{{cliente}}`, `{{resumen}}`, `{{horario}}`,
