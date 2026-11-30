@@ -11,7 +11,7 @@ from app.conversation.models import AgentTurn, ConversationState, Message
 from app.db import utcnow
 from app.llm import platform_tools
 from app.llm.prompt import build_turn_messages, build_system_prompt
-from app.models import CallMode, CallRow, CallStatus, Event, HandoffArea, HandoffLeg, TeamMember, WaAccount
+from app.models import CallMode, CallRow, CallStatus, Event, HandoffArea, HandoffLeg, TeamMember, WaAccount, WaMessage
 from app.services import calls as call_service
 from app.services import handoff, quota
 from app.voice import handoff as transfer
@@ -739,6 +739,10 @@ def test_complement_carries_the_phone(chain):
     chain.run(FakeLine({ANA: "no_answer"}), "Ventas")
     [(_, name, params)] = chain.graph.sent
     assert name == "equipo_llamada" and params == ["Ventas", "+5493513962553"]
+    with chain.api.sessions() as s:
+        [msg] = s.scalars(select(WaMessage).where(WaMessage.type == "team_notice"))
+    assert (msg.client_id, msg.detail["purpose"], msg.detail["person_name"]) == (
+        chain.client["id"], "complemento", "Ana")
 
 
 def test_complement_goes_once_per_person_in_the_chain(chain):

@@ -288,6 +288,12 @@ async def test_sender_respects_rate_and_finishes(sessions):
     assert first.wamid == "wamid.tpl1" and first.sent_at is not None
     out = messages(sessions, direction="out")
     assert {(m.type, m.status, m.conversation_id) for m in out} == {("template", "sent", None)}
+    # Cada envio guarda cliente, campaña, contacto y la plantilla con sus valores.
+    first_msg = next(m for m in out if m.wamid == "wamid.tpl1")
+    assert first_msg.client_id == w.client_id
+    assert first_msg.detail == {"purpose": "campana", "campaign_id": cid, "campaign_contact_id": first.id,
+                                "template": {"name": "demo", "language": "es_AR",
+                                             "params": [{"name": None, "value": "Ana0"}]}}
     clock.t += 10
     assert await sender.tick() == 0
     assert campaign(sessions, cid).status == "done" and campaign(sessions, cid).finished_at
@@ -325,6 +331,8 @@ async def test_sender_meta_errors(sessions):
     assert [r.status for r in recipients(sessions, cid)] == ["failed", "pending", "pending"]
     assert recipients(sessions, cid)[0].error["code"] == 100
     assert messages(sessions, direction="out", status="failed")[0].type == "template"
+    failed = messages(sessions, direction="out", status="failed")[0]
+    assert (failed.client_id, failed.detail["purpose"]) == (w.client_id, "campana")
     # Limite momentaneo: vuelve a pendiente y la campaña espera un minuto.
     w.graph.fail_template = GraphError("Rate limit", code=130429)
     clock.t += 5

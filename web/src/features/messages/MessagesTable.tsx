@@ -1,0 +1,212 @@
+import { Badge, Card, Group, Pagination, Select, Table, Text, Title, Tooltip } from '@mantine/core';
+import { IconArrowDownLeft, IconArrowUpRight } from '@tabler/icons-react';
+import { Dash } from '@/components/Badges';
+import { EmptyState, ErrorAlert } from '@/components/QueryState';
+import { RowLink } from '@/components/RowLink';
+import { useRowLink } from '@/components/useRowLink';
+import { PAGE_SIZE } from '@/features/calls/CallsTable';
+import { waErrorText } from '@/features/calls/CallDetailPage';
+import { useAreaPath } from '@/features/support/paths';
+import { formatDateTime, formatValue } from '@/lib/format';
+import type { MessageItem } from './api';
+import { STATUS, TYPE, errorText, kindLabel, phoneText } from './labels';
+
+const DIRECTIONS = [
+  { value: '', label: 'Todas las direcciones' },
+  { value: 'in', label: 'Entrante' },
+  { value: 'out', label: 'Saliente' },
+];
+const TYPES = [
+  { value: '', label: 'Todos los tipos' },
+  ...Object.entries(TYPE).map(([value, label]) => ({ value, label })),
+];
+const STATES = [
+  { value: '', label: 'Todos los estados' },
+  ...['active', 'closed', 'sent', 'delivered', 'read', 'failed'].map((value) => ({
+    value,
+    label: STATUS[value].label,
+  })),
+];
+
+/** Flecha de dirección: abajo y verde entrante, arriba y azul saliente. */
+export function DirectionIcon({ direction }: { direction: string }) {
+  const incoming = direction === 'in';
+  const label = incoming ? 'Entrante' : 'Saliente';
+  return (
+    <Tooltip label={label}>
+      <Text
+        span
+        c={incoming ? 'green' : 'blue'}
+        lh={1}
+        aria-label={label}
+        role="img"
+        style={{ display: 'inline-flex' }}
+      >
+        {incoming ? <IconArrowDownLeft size={18} /> : <IconArrowUpRight size={18} />}
+      </Text>
+    </Tooltip>
+  );
+}
+
+/** Estado con su badge; el error de un saliente va en el tooltip. */
+export function StatusBadge({ status, error }: { status: string; error?: Record<string, unknown> | null }) {
+  const s = STATUS[status] ?? { label: status, color: 'gray' };
+  const badge = <Badge color={s.color}>{s.label}</Badge>;
+  const text = errorText(error, waErrorText);
+  return text ? (
+    <Tooltip label={text} multiline maw={320}>
+      {badge}
+    </Tooltip>
+  ) : (
+    badge
+  );
+}
+
+/** Ruta de la fila: el chat abre su conversación; el saliente, su detalle. */
+export function messagePath(m: MessageItem): string {
+  return m.kind === 'chat' ? `/calls/${m.id}?from=mensajes` : `/mensajes/${m.id}`;
+}
+
+export function MessagesTable({
+  items,
+  total,
+  error,
+  loading,
+  showClient,
+  page,
+  direction,
+  type,
+  status,
+  onPage,
+  onDirection,
+  onType,
+  onStatus,
+}: {
+  items: MessageItem[];
+  total: number;
+  error: unknown;
+  loading: boolean;
+  showClient: boolean;
+  page: number;
+  direction: string | null;
+  type: string | null;
+  status: string | null;
+  onPage: (p: number) => void;
+  onDirection: (v: string | null) => void;
+  onType: (v: string | null) => void;
+  onStatus: (v: string | null) => void;
+}) {
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const areaPath = useAreaPath();
+  const rowLink = useRowLink();
+  return (
+    <Card>
+      <Group justify="space-between" mb="sm" wrap="wrap">
+        <Group gap="xs">
+          <Title order={4}>Mensajes</Title>
+          <Badge color="gray">{total}</Badge>
+        </Group>
+        <Group gap="xs">
+          <Select
+            size="xs"
+            data={DIRECTIONS}
+            value={direction ?? ''}
+            onChange={(v) => onDirection(v || null)}
+            allowDeselect={false}
+            w={190}
+            aria-label="Dirección"
+          />
+          <Select
+            size="xs"
+            data={TYPES}
+            value={type ?? ''}
+            onChange={(v) => onType(v || null)}
+            allowDeselect={false}
+            w={190}
+            aria-label="Tipo"
+          />
+          <Select
+            size="xs"
+            data={STATES}
+            value={status ?? ''}
+            onChange={(v) => onStatus(v || null)}
+            allowDeselect={false}
+            w={170}
+            aria-label="Estado"
+          />
+        </Group>
+      </Group>
+      {error ? (
+        <ErrorAlert error={error} />
+      ) : !loading && items.length === 0 ? (
+        <EmptyState>
+          Todavía no hay mensajes con estos filtros. Los chats y los mensajes que envía la plataforma por
+          WhatsApp aparecen acá; conectá un número en Canales › WhatsApp.
+        </EmptyState>
+      ) : (
+        <Table.ScrollContainer minWidth={900 + (showClient ? 130 : 0)}>
+          <Table highlightOnHover style={{ whiteSpace: 'nowrap' }}>
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Fecha</Table.Th>
+                {showClient && <Table.Th>Cliente</Table.Th>}
+                <Table.Th>Dirección</Table.Th>
+                <Table.Th>Tipo</Table.Th>
+                <Table.Th>Contacto</Table.Th>
+                <Table.Th>Número</Table.Th>
+                <Table.Th>Línea</Table.Th>
+                <Table.Th>Estado</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {items.map((m) => (
+                <Table.Tr key={`${m.kind}-${m.id}`} {...rowLink(areaPath(messagePath(m)))}>
+                  <Table.Td>
+                    <RowLink
+                      to={areaPath(messagePath(m))}
+                      label={`Ver ${m.kind === 'chat' ? 'chat' : 'mensaje'} del ${formatDateTime(m.created_at)}`}
+                    >
+                      {formatDateTime(m.created_at)}
+                    </RowLink>
+                  </Table.Td>
+                  {showClient && <Table.Td>{formatValue(m.client_name) || <Dash />}</Table.Td>}
+                  <Table.Td>
+                    <DirectionIcon direction={m.direction} />
+                  </Table.Td>
+                  <Table.Td>{kindLabel(m)}</Table.Td>
+                  <Table.Td>{formatValue(m.name) || <Dash />}</Table.Td>
+                  <Table.Td>
+                    {m.wa_id ? (
+                      <Text span className="mono">
+                        {phoneText(m.wa_id)}
+                      </Text>
+                    ) : (
+                      <Dash />
+                    )}
+                  </Table.Td>
+                  <Table.Td>
+                    {m.business_number ? (
+                      <Text span className="mono">
+                        {m.business_number}
+                      </Text>
+                    ) : (
+                      <Dash />
+                    )}
+                  </Table.Td>
+                  <Table.Td>
+                    <StatusBadge status={m.status} error={m.error} />
+                  </Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        </Table.ScrollContainer>
+      )}
+      {pages > 1 && (
+        <Group justify="flex-end" mt="sm">
+          <Pagination total={pages} value={Math.min(page, pages)} onChange={onPage} size="sm" />
+        </Group>
+      )}
+    </Card>
+  );
+}

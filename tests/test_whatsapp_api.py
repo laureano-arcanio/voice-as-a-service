@@ -235,6 +235,23 @@ def test_account_attendance_default_patch_and_config(api, admin, setup):
     assert other.patch(f"{V1}/whatsapp/accounts/{acc['id']}", json={"attendance": "owner"}).status_code == 404
 
 
+def test_account_show_owner_messages_patch(api, admin, setup):
+    """El Admin del cliente prende y apaga los ecos en Mensajes; otro cliente da 404; el rol Usuario, 403."""
+    c, _, acc = setup
+    assert acc["show_owner_messages"] is False
+    user = client_user(api, admin, c)
+    url = f"{V1}/whatsapp/accounts/{acc['id']}"
+    assert user.patch(url, json={"show_owner_messages": True}).json()["show_owner_messages"] is True
+    with api.sessions() as s:
+        assert s.get(WaAccount, acc["id"]).show_owner_messages is True
+    assert user.patch(url, json={"name": "z"}).json()["show_owner_messages"] is True   # no se pisa
+    assert user.patch(url, json={"show_owner_messages": False}).json()["show_owner_messages"] is False
+    other = client_user(api, admin, make_client(admin, slug="otro"), email="b@otro.com")
+    assert other.patch(url, json={"show_owner_messages": True}).status_code == 404
+    member = client_user(api, admin, c, email="m@acme.com", client_role="user")
+    assert member.patch(url, json={"show_owner_messages": True}).status_code == 403
+
+
 def test_manual_account_saves_attendance(api, admin, setup):
     c, agent, _ = setup
     r = admin.post(f"{V1}/whatsapp/accounts",

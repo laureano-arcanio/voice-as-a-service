@@ -21,7 +21,7 @@ from . import crypto
 # Estados de un saliente: nunca retrocede (los statuses llegan fuera de orden); failed gana.
 OUT_RANK = {"sent": 1, "delivered": 2, "read": 3}
 ACCOUNT_FIELDS = ("agent_id", "display_phone_number", "name", "access_token", "active", "waba_id",
-                  "attendance")
+                  "attendance", "show_owner_messages")
 ACCOUNT_STATUSES = ("connected", "pending", "disconnected")
 
 
@@ -195,11 +195,38 @@ def touch_thread(s: Session, conversation_id: str, at: datetime.datetime) -> Non
 
 # --- Mensajes ---
 
+VALUE_MAX = 1024     # largo de cada valor guardado en wa_messages.detail
+BODY_MAX = 4096      # largo del texto libre
+
+
+def clip_detail(detail: dict | None) -> dict | None:
+    """El `detail` de un mensaje con cada valor y el `body` cortados (lo usan los envios y la migracion 0068)."""
+    if not detail:
+        return None
+    out = dict(detail)
+    for key, value in out.items():
+        if key == "body" and isinstance(value, str):
+            out[key] = value[:BODY_MAX]
+        elif isinstance(value, str):
+            out[key] = value[:VALUE_MAX]
+    tpl = out.get("template")
+    if isinstance(tpl, dict):
+        tpl = dict(tpl)
+        tpl["params"] = [{**p, "value": str(p.get("value", ""))[:VALUE_MAX]} for p in tpl.get("params") or []]
+        out["template"] = tpl
+    return out
+
+
+def _account_client(s: Session, account_id: str | None) -> str | None:
+    account = s.get(WaAccount, account_id) if account_id else None
+    return account.client_id if account else None
+
+
 def record_inbound(s: Session, *, wamid: str, account_id: str | None, wa_id: str, type: str,
                    meta_ts: datetime.datetime | None) -> bool:
     """Registra el entrante y hace commit. False si el wamid ya estaba: Meta reenvia."""
-    s.add(WaMessage(wamid=wamid, account_id=account_id, direction="in", wa_id=wa_id, type=type,
-                    status="received", meta_ts=meta_ts))
+    s.add(WaMessage(wamid=wamid, account_id=account_id, client_id=_account_client(s, account_id), direction="in",
+                    wa_id=wa_id, type=type, status="received", meta_ts=meta_ts))
     try:
         s.commit()
     except IntegrityError:
@@ -256,20 +283,37 @@ def _advance(current: str, new: str) -> str:
 
 
 def record_outbound(s: Session, *, wamid: str | None, account_id: str | None, conversation_id: str | None,
-                    wa_id: str, type: str, status: str = "sent", error: dict | None = None) -> WaMessage:
+                    wa_id: str, type: str, status: str = "sent", error: dict | None = None,
+                    client_id: str | None = None, detail: dict | None = None) -> WaMessage:
     """Upsert por wamid: si un status llego antes que la respuesta de send_text, la fila
-    ya existe; se completa y se conserva el estado mas avanzado."""
+    ya existe; se completa (cliente y detalle solo si estaban vacios) y se conserva el estado mas avanzado.
+    Sin `client_id`, el de la cuenta."""
     msg = s.scalar(select(WaMessage).where(WaMessage.wamid == wamid)) if wamid else None
+    client_id = client_id or _account_client(s, account_id)
+    detail = clip_detail(detail)
     if msg is None:
-        msg = WaMessage(wamid=wamid, account_id=account_id, conversation_id=conversation_id, direction="out",
-                        wa_id=wa_id, type=type, status=status, error=error)
+        msg = WaMessage(wamid=wamid, account_id=account_id, client_id=client_id, conversation_id=conversation_id,
+                        direction="out", wa_id=wa_id, type=type, status=status, error=error, detail=detail)
         s.add(msg)
     else:
         msg.conversation_id = msg.conversation_id or conversation_id
         msg.account_id = msg.account_id or account_id
+        msg.client_id = msg.client_id or client_id
+        msg.detail = msg.detail or detail
         msg.type = type
         msg.status = _advance(msg.status, status)
         msg.error = msg.error or error
+    s.flush()
+    return msg
+
+
+def record_not_sent(s: Session, *, client_id: str, account_id: str | None, wa_id: str, type: str,
+                    conversation_id: str | None, reason: str, detail: dict | None = None) -> WaMessage:
+    """Un envio que fallo antes de llegar a Meta: sin wamid, estado `not_sent` (no cuenta como `failed` de Meta)."""
+    msg = WaMessage(wamid=None, account_id=account_id, client_id=client_id, conversation_id=conversation_id,
+                    direction="out", wa_id=wa_id or "", type=type, status="not_sent", error={"reason": reason},
+                    detail=clip_detail(detail))
+    s.add(msg)
     s.flush()
     return msg
 
@@ -280,7 +324,8 @@ def apply_status(s: Session, *, wamid: str, status: str, error: dict | None,
     msg = s.scalar(select(WaMessage).where(WaMessage.wamid == wamid))
     if msg is None:
         # Llego antes que la respuesta de send_text, o es de un envio fuera de la app (scripts/wa.py).
-        s.add(WaMessage(wamid=wamid, account_id=account_id, direction="out", wa_id=wa_id, type="other",
+        s.add(WaMessage(wamid=wamid, account_id=account_id, client_id=_account_client(s, account_id),
+                        direction="out", wa_id=wa_id, type="other",
                         status=status, error=error if status == "failed" else None, meta_ts=meta_ts))
         return
     msg.status = _advance(msg.status, status)

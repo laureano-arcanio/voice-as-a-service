@@ -23,7 +23,7 @@ import {
   IconPhoneOff,
 } from '@tabler/icons-react';
 import { useState } from 'react';
-import { Link, useParams } from 'react-router';
+import { Link, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '@/api/errors';
 import type { CallDetail, CallInfo } from '@/api/types';
 import {
@@ -62,7 +62,7 @@ import { useFreshFields } from './useFreshFields';
 import { asLatency } from './types';
 import { variableSourceLabel } from './variables';
 
-function Item({ label, children }: { label: string; children: React.ReactNode }) {
+export function Item({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <Stack gap={2}>
       <Text size="xs" c="dimmed">
@@ -227,7 +227,7 @@ function FieldsCard({ c }: { c: CallDetail }) {
 }
 
 /** Error de Meta de un envio fallido ({code, subcode, message}). */
-function waErrorText(err: Record<string, unknown> | null | undefined): string {
+export function waErrorText(err: Record<string, unknown> | null | undefined): string {
   if (!err) return '';
   const code = err.code != null ? String(err.code) : '';
   const hint = code === '131047' ? ' (pasaron más de 24 h desde el último mensaje del contacto)' : '';
@@ -588,17 +588,19 @@ export function CallDetailPage() {
   const live = isCallLive(query.data);
   const isAdmin = useIsAdmin();
   const areaPath = useAreaPath();
+  // Desde Mensajes (chats de WhatsApp) el botón vuelve a Mensajes.
+  const fromMessages = useSearchParams()[0].get('from') === 'mensajes';
 
   const back = (
     <Button
       component={Link}
-      to={areaPath('/calls')}
+      to={areaPath(fromMessages ? '/mensajes' : '/calls')}
       variant="subtle"
       size="compact-sm"
       leftSection={<IconArrowLeft size={16} />}
       w="fit-content"
     >
-      Conversaciones
+      {fromMessages ? 'Mensajes' : 'Conversaciones'}
     </Button>
   );
 

@@ -94,6 +94,7 @@ async def _close(graph) -> None:
 async def connect(s: Session, *, client_id: str, agent_id: str, code: str, waba_id: str, phone_number_id: str,
                   event: str, business_id: str | None = None, pin: str | None = None,
                   attendance: str = "agent", user_id: str | None = None,
+                  show_owner_messages: bool | None = None,
                   graph_factory: Callable[[str], GraphClient] | None = None) -> WaAccount:
     """Alta o reconexion de un numero del cliente. Hace commit."""
     factory = graph_factory or graph_for
@@ -191,6 +192,8 @@ async def connect(s: Session, *, client_id: str, agent_id: str, code: str, waba_
               "quality_rating": str(number.get("quality_rating") or "") or None, "connected_by": user_id}
     if on_biz_app is not None:
         fields["on_biz_app"] = on_biz_app
+    if show_owner_messages is not None:     # al reconectar sin el dato, no se pisa
+        fields["show_owner_messages"] = show_owner_messages
     account = store.account_by_pnid(s, phone_number_id)
     if account is not None and account.client_id != client_id:
         raise Conflict("Ese número de WhatsApp ya está conectado a otra cuenta")

@@ -18,16 +18,18 @@ export type WaOwnAppIn = components['schemas']['WaOwnAppIn'];
 export const waKeys = {
   all: ['wa-accounts'] as const,
   list: ['wa-accounts', 'list'] as const,
+  listFor: (clientId?: string) => ['wa-accounts', 'list', clientId ?? null] as const,
   config: ['wa-config'] as const,
   templates: (accountId: string) => ['wa-templates', accountId] as const,
 };
 
 /** Numeros de WhatsApp del cliente (o del cliente en soporte). El token, el PIN y el app secret
  * nunca vienen: solo has_token, has_pin y has_app_secret. */
-export function useWaAccounts() {
+export function useWaAccounts(clientId?: string) {
   return useQuery({
-    queryKey: waKeys.list,
-    queryFn: () => unwrap(api.GET('/api/v1/whatsapp/accounts')),
+    queryKey: clientId ? waKeys.listFor(clientId) : waKeys.list,
+    queryFn: () =>
+      unwrap(api.GET('/api/v1/whatsapp/accounts', { params: { query: { client_id: clientId } } })),
   });
 }
 

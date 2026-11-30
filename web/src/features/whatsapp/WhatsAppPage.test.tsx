@@ -208,6 +208,7 @@ describe('WhatsAppPage', () => {
       agent_id: 'ag-1',
       client_id: null,
       attendance: 'agent',
+      show_owner_messages: false,
       pin: null,
     });
   });
@@ -230,6 +231,42 @@ describe('WhatsAppPage', () => {
     await waitFor(() =>
       expect(calls.find((c) => c.method === 'PATCH')?.body).toMatchObject({ attendance: 'owner' }),
     );
+  });
+
+  it('edicion: el switch de ecos solo en coexistencia y se manda en el PATCH', async () => {
+    const calls = mockApi({
+      'GET /api/v1/whatsapp/accounts': () =>
+        jsonResponse([{ ...ACCOUNT, status: 'connected', source: 'coexistence', on_biz_app: true }]),
+      'GET /api/v1/whatsapp/config': () => jsonResponse(ENABLED),
+      'GET /api/v1/agents': () => jsonResponse([{ id: 'ag-1', name: 'Turnos' }]),
+      'GET /api/v1/whatsapp/accounts/wa-1/templates': () => jsonResponse([]),
+      'PATCH /api/v1/whatsapp/accounts/wa-1': () => jsonResponse({ ...ACCOUNT, show_owner_messages: true }),
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<WhatsAppPage />, { me: SUPPORT });
+    await user.click(await actionItem(user, /^Editar/));
+    const dialog = await screen.findByRole('dialog');
+    const sw = within(dialog).getByRole('switch', { name: /Mostrar en Mensajes/ });
+    expect(sw).not.toBeChecked();
+    await user.click(sw);
+    await user.click(within(dialog).getByRole('button', { name: 'Guardar' }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === 'PATCH')?.body).toMatchObject({ show_owner_messages: true }),
+    );
+  });
+
+  it('edicion: un número sin coexistencia no ofrece el switch de ecos', async () => {
+    mockApi({
+      'GET /api/v1/whatsapp/accounts': () => jsonResponse([{ ...ACCOUNT, status: 'connected' }]),
+      'GET /api/v1/whatsapp/config': () => jsonResponse(ENABLED),
+      'GET /api/v1/agents': () => jsonResponse([{ id: 'ag-1', name: 'Turnos' }]),
+      'GET /api/v1/whatsapp/accounts/wa-1/templates': () => jsonResponse([]),
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<WhatsAppPage />, { me: SUPPORT });
+    await user.click(await actionItem(user, /^Editar/));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).queryByRole('switch')).toBeNull();
   });
 
   it('modo Dueño: badge en la lista y ruteo por contacto deshabilitado con el motivo', async () => {
@@ -273,6 +310,7 @@ describe('WhatsAppPage', () => {
     await user.click(await screen.findByRole('option', { name: 'Dueño', hidden: true }));
     await user.click(within(dialog).getByRole('textbox', { name: 'Agente que responde' }));
     await user.click(await screen.findByRole('option', { name: 'Turnos', hidden: true }));
+    await user.click(within(dialog).getByRole('switch', { name: /Mostrar en Mensajes/ }));
     const connect = within(dialog).getByRole('button', { name: /Conectar WhatsApp/ });
     await waitFor(() => expect(connect).toBeEnabled());
     await user.click(connect);
@@ -288,7 +326,10 @@ describe('WhatsAppPage', () => {
     expect(await screen.findByText('Número conectado')).toBeInTheDocument();
     expect(screen.getByText(/sigue funcionando en tu app/)).toBeInTheDocument();
     expect(screen.getByText(/al menos cada 14 días/)).toBeInTheDocument();
-    expect(calls.find((c) => c.method === 'POST')?.body).toMatchObject({ attendance: 'owner' });
+    expect(calls.find((c) => c.method === 'POST')?.body).toMatchObject({
+      attendance: 'owner',
+      show_owner_messages: true,
+    });
   });
 
   it('alta cancelada en Meta: aviso y no llama a la API', async () => {

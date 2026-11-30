@@ -73,6 +73,14 @@ export const routes: RouteObject[] = [
         ...page(async () => (await import('@/features/calls/CallDetailPage')).CallDetailPage),
       },
       {
+        path: 'mensajes',
+        ...page(async () => (await import('@/features/messages/MessagesPage')).MessagesPage),
+      },
+      {
+        path: 'mensajes/:id',
+        ...page(async () => (await import('@/features/messages/MessageDetailPage')).MessageDetailPage),
+      },
+      {
         path: 'agents',
         ...page(async () => (await import('@/features/agents/AdminAgentsPage')).AdminAgentsPage),
       },
@@ -135,6 +143,14 @@ export const routes: RouteObject[] = [
       {
         path: 'calls/:id',
         ...page(async () => (await import('@/features/calls/CallDetailPage')).CallDetailPage),
+      },
+      {
+        path: 'mensajes',
+        ...page(async () => (await import('@/features/messages/MessagesPage')).MessagesPage),
+      },
+      {
+        path: 'mensajes/:id',
+        ...page(async () => (await import('@/features/messages/MessageDetailPage')).MessageDetailPage),
       },
       {
         path: 'outbound',

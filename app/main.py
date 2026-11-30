@@ -42,6 +42,7 @@ from .api.routers import (
     conversations,
     demo,
     direct_calls,
+    messages,
     handoff,
     inference,
     legal_versions,
@@ -142,7 +143,7 @@ def create_app() -> FastAPI:
     app.add_middleware(HttpsRedirectMiddleware)
 
     api = APIRouter(prefix=API_PREFIX)
-    for module in (auth, tiers, clients, phone_numbers, agents, agent_tests, users, api_keys, calls, conversations, voices, studio,
+    for module in (auth, tiers, clients, phone_numbers, agents, agent_tests, users, api_keys, calls, messages, conversations, voices, studio,
                    whatsapp, wa_campaigns, campaigns, contacts, inference, demo, billing, llm_connections,
                    llm_params, call_links, blocked_numbers, api_requests, handoff, plan, mcp_usage, consumer_requests,
                    legal_versions, tools, branding, reports, direct_calls, system, onboarding, variables):

@@ -1223,6 +1223,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Messages
+         * @description Chats y salientes, del más nuevo al más viejo.
+         */
+        get: operations["list_messages_api_v1_messages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/messages/{message_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Message */
+        get: operations["get_message_api_v1_messages__message_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/conversations": {
         parameters: {
             query?: never;
@@ -8180,6 +8217,155 @@ export interface components {
             /** Client Role */
             client_role?: ("admin" | "user") | null;
         };
+        /** MessageCampaign */
+        MessageCampaign: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** MessageDetail */
+        MessageDetail: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @description chat: conversación (id = conversation_id); message: saliente
+             * @enum {string}
+             */
+            kind: "chat" | "message";
+            /**
+             * Direction
+             * @enum {string}
+             */
+            direction: "in" | "out";
+            /**
+             * Type
+             * @description chat, team_notice, team_relay, template, app (escrito desde la app) u otro
+             */
+            type: string;
+            /**
+             * Purpose
+             * @description aviso, complemento, rotacion, acuse, contacto, respuesta, reenvio, campana o seguimiento; null en chats y filas sin detalle
+             */
+            purpose: string | null;
+            /** Created At */
+            created_at: string | null;
+            /** Client Id */
+            client_id: string | null;
+            /** Client Name */
+            client_name: string | null;
+            /** Wa Id */
+            wa_id: string;
+            /**
+             * Name
+             * @description Contacto o persona del equipo
+             */
+            name: string | null;
+            /** Business Number */
+            business_number: string | null;
+            /**
+             * Status
+             * @description chat: active o closed; saliente: sent, delivered, read, failed o not_sent
+             */
+            status: string;
+            /**
+             * Error
+             * @description code, subcode y message de Meta, o reason si no llegó a Meta
+             */
+            error: {
+                [key: string]: unknown;
+            } | null;
+            /** Conversation Id */
+            conversation_id: string | null;
+            /** Agent Name */
+            agent_name: string | null;
+            /** Area Name */
+            area_name: string | null;
+            /** Template Name */
+            template_name: string | null;
+            /**
+             * Detail
+             * @description purpose, area, persona, template {name, language, params}, body, campaña
+             */
+            detail: {
+                [key: string]: unknown;
+            };
+            /** Updated At */
+            updated_at: string | null;
+            /**
+             * Origin Kind
+             * @description Qué es conversation_id (la llamada o el chat que originó el mensaje; solo del mismo cliente)
+             */
+            origin_kind: ("call" | "chat") | null;
+            campaign: components["schemas"]["MessageCampaign"] | null;
+            /**
+             * Reply Conversation Id
+             * @description Conversación que abrió la respuesta a la campaña
+             */
+            reply_conversation_id: string | null;
+        };
+        /** MessageItem */
+        MessageItem: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @description chat: conversación (id = conversation_id); message: saliente
+             * @enum {string}
+             */
+            kind: "chat" | "message";
+            /**
+             * Direction
+             * @enum {string}
+             */
+            direction: "in" | "out";
+            /**
+             * Type
+             * @description chat, team_notice, team_relay, template, app (escrito desde la app) u otro
+             */
+            type: string;
+            /**
+             * Purpose
+             * @description aviso, complemento, rotacion, acuse, contacto, respuesta, reenvio, campana o seguimiento; null en chats y filas sin detalle
+             */
+            purpose: string | null;
+            /** Created At */
+            created_at: string | null;
+            /** Client Id */
+            client_id: string | null;
+            /** Client Name */
+            client_name: string | null;
+            /** Wa Id */
+            wa_id: string;
+            /**
+             * Name
+             * @description Contacto o persona del equipo
+             */
+            name: string | null;
+            /** Business Number */
+            business_number: string | null;
+            /**
+             * Status
+             * @description chat: active o closed; saliente: sent, delivered, read, failed o not_sent
+             */
+            status: string;
+            /**
+             * Error
+             * @description code, subcode y message de Meta, o reason si no llegó a Meta
+             */
+            error: {
+                [key: string]: unknown;
+            } | null;
+            /** Conversation Id */
+            conversation_id: string | null;
+            /** Agent Name */
+            agent_name: string | null;
+            /** Area Name */
+            area_name: string | null;
+            /** Template Name */
+            template_name: string | null;
+        };
         /** MessageOut */
         MessageOut: {
             /**
@@ -8215,6 +8401,13 @@ export interface components {
             owner?: boolean;
             /** Dtmf */
             dtmf?: string | null;
+        };
+        /** MessagePage */
+        MessagePage: {
+            /** Items */
+            items: components["schemas"]["MessageItem"][];
+            /** Total */
+            total: number;
         };
         /** MeterOut */
         MeterOut: {
@@ -12079,6 +12272,11 @@ export interface components {
              */
             attendance?: "agent" | "owner";
             /**
+             * Show Owner Messages
+             * @default false
+             */
+            show_owner_messages?: boolean;
+            /**
              * On Biz App
              * @description Coexistencia: el número sigue en la app de WhatsApp Business del dueño
              */
@@ -12146,6 +12344,11 @@ export interface components {
              * @description agent: responde el agente. owner: lo atiende el dueño y el agente no contesta
              */
             attendance?: ("agent" | "owner") | null;
+            /**
+             * Show Owner Messages
+             * @description Mensajes muestra lo que el dueño escribe desde la app de WhatsApp Business
+             */
+            show_owner_messages?: boolean | null;
             /** Display Phone Number */
             display_phone_number?: string | null;
             /** Name */
@@ -12580,6 +12783,12 @@ export interface components {
              * @enum {string}
              */
             attendance?: "agent" | "owner";
+            /**
+             * Show Owner Messages
+             * @description Mensajes muestra lo que el dueño escribe desde la app de WhatsApp Business (coexistencia)
+             * @default false
+             */
+            show_owner_messages?: boolean;
         };
         /**
          * WaTemplateButton
@@ -15362,6 +15571,81 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_messages_api_v1_messages_get: {
+        parameters: {
+            query?: {
+                client_id?: string | null;
+                /** @description Número de WhatsApp */
+                account_id?: string | null;
+                direction?: ("in" | "out") | null;
+                /** @description chat: conversación; team_notice y team_relay: avisos y reenvíos al equipo; template: plantilla de campaña; app: escrito desde la app de WhatsApp Business; other: el resto */
+                type?: ("chat" | "team_notice" | "team_relay" | "template" | "app" | "other") | null;
+                /** @description active y closed: chats; el resto, salientes (failed incluye los que no llegaron a Meta) */
+                status?: ("active" | "closed" | "sent" | "delivered" | "read" | "failed") | null;
+                date_from?: string | null;
+                date_to?: string | null;
+                /** @description Zona IANA de las fechas; default BILLING_TIMEZONE */
+                tz?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessagePage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_message_api_v1_messages__message_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageDetail"];
                 };
             };
             /** @description Validation Error */

@@ -558,7 +558,7 @@ class Transfer:
         if _uses_summary(template_cfg):
             values = values | {"resumen": await summary if summary is not None else FALLBACK_SUMMARY}
         await team_notify.send(self.sessions, self.client_id, area, member, template_cfg, self._team(values),
-                               self.conversation_id)
+                               self.conversation_id, purpose="complemento")
 
     def _spawn_complement(self, area: HandoffArea | TeamRing, member: TeamMember, values: dict,
                           summary: asyncio.Task | None) -> None:

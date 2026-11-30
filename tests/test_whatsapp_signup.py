@@ -163,6 +163,17 @@ def test_signup_saves_attendance(api, meta, acme):
     assert acc["attendance"] == "agent"
 
 
+def test_signup_show_owner_messages_default_save_and_reconnect(api, meta, acme):
+    _, agent, user = acme
+    acc = signup_ok(user, agent)
+    assert acc["show_owner_messages"] is False
+    acc = signup_ok(user, agent, show_owner_messages=True)
+    assert acc["show_owner_messages"] is True
+    # Reconectar sin el dato no lo pisa.
+    assert signup_ok(user, agent)["show_owner_messages"] is True
+    assert signup_ok(user, agent, show_owner_messages=False)["show_owner_messages"] is False
+
+
 def test_signup_happy_path_encrypts_secrets(api, meta, acme, caplog):
     c, agent, user = acme
     caplog.set_level(logging.DEBUG)

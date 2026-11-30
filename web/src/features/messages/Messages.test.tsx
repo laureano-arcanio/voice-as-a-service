@@ -1,0 +1,200 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ADMIN, CLIENT_USER, jsonResponse, renderWithProviders } from '@/test/render';
+import type { MessageDetail, MessageItem } from './api';
+import { MessageDetailPage } from './MessageDetailPage';
+import { MessagesPage } from './MessagesPage';
+
+const BASE: MessageItem = {
+  id: 'm-1',
+  kind: 'message',
+  direction: 'out',
+  type: 'team_notice',
+  purpose: 'aviso',
+  created_at: '2026-11-30T15:00:00Z',
+  client_id: 'c-1',
+  client_name: 'Acme',
+  wa_id: '5493515550001',
+  name: 'Ana Pérez',
+  business_number: '+5493510000001',
+  status: 'delivered',
+  error: null,
+  conversation_id: 'cv-9',
+  agent_name: null,
+  area_name: 'Ventas',
+  template_name: 'aviso_derivacion',
+};
+const CHAT: MessageItem = {
+  ...BASE,
+  id: 'cv-1',
+  kind: 'chat',
+  direction: 'in',
+  type: 'chat',
+  purpose: null,
+  name: 'Laura Gómez',
+  status: 'active',
+  area_name: null,
+  template_name: null,
+};
+const FAILED: MessageItem = {
+  ...BASE,
+  id: 'm-2',
+  type: 'template',
+  purpose: 'campana',
+  status: 'not_sent',
+  error: { reason: 'account_missing' },
+};
+
+function mockApi(routes: Record<string, () => Response>) {
+  const urls: URL[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url);
+      urls.push(url);
+      const route = routes[url.pathname];
+      return route ? route() : jsonResponse([]);
+    }),
+  );
+  return urls;
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('lista de Mensajes', () => {
+  it('mezcla chats y salientes: ícono por dirección, etiqueta y link de cada tipo', async () => {
+    mockApi({ '/api/v1/messages': () => jsonResponse({ items: [CHAT, BASE, FAILED], total: 3 }) });
+    renderWithProviders(<MessagesPage />, { me: CLIENT_USER });
+
+    expect(await screen.findByLabelText('Entrante')).toBeInTheDocument();
+    expect(screen.getAllByLabelText('Saliente')).toHaveLength(2);
+    const table = within(screen.getByRole('table'));
+    expect(table.getAllByText('+5493515550001').length).toBeGreaterThan(0);
+    expect(table.getByText('Aviso de derivación')).toBeInTheDocument();
+    expect(table.getByText('Campaña')).toBeInTheDocument();
+    expect(table.getByText('Activa')).toBeInTheDocument();
+    expect(table.getByText('Entregado')).toBeInTheDocument();
+    expect(table.getByText('No enviado')).toBeInTheDocument();
+    const links = screen.getAllByRole('link').map((a) => a.getAttribute('href'));
+    expect(links).toEqual(['/calls/cv-1?from=mensajes', '/mensajes/m-1', '/mensajes/m-2']);
+    // Cliente: sin columna Cliente ni selector de cliente.
+    expect(screen.queryByRole('columnheader', { name: 'Cliente' })).not.toBeInTheDocument();
+  });
+
+  it('admin: columna Cliente y rutas del área admin', async () => {
+    mockApi({ '/api/v1/messages': () => jsonResponse({ items: [CHAT, BASE], total: 2 }) });
+    renderWithProviders(<MessagesPage />, { me: ADMIN });
+
+    expect(await screen.findByRole('columnheader', { name: 'Cliente' })).toBeInTheDocument();
+    await screen.findAllByRole('link');
+    expect(screen.getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual([
+      '/admin/calls/cv-1?from=mensajes',
+      '/admin/mensajes/m-1',
+    ]);
+  });
+
+  it('los filtros van a la API y a la URL', async () => {
+    const urls = mockApi({ '/api/v1/messages': () => jsonResponse({ items: [BASE], total: 1 }) });
+    const { router } = renderWithProviders(<MessagesPage />, { me: CLIENT_USER, path: '/?direction=out' });
+
+    await screen.findByText('Aviso de derivación');
+    await waitFor(() =>
+      expect(
+        urls
+          .filter((u) => u.pathname === '/api/v1/messages')
+          .at(-1)
+          ?.searchParams.get('direction'),
+      ).toBe('out'),
+    );
+    await userEvent.click(screen.getByRole('textbox', { name: 'Estado' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Falló', hidden: true }));
+    await waitFor(() => expect(router.state.location.search).toContain('status=failed'));
+    expect(router.state.location.search).toContain('direction=out');
+    await waitFor(() =>
+      expect(
+        urls
+          .filter((u) => u.pathname === '/api/v1/messages')
+          .at(-1)
+          ?.searchParams.get('status'),
+      ).toBe('failed'),
+    );
+  });
+
+  it('sin mensajes lleva a Canales › WhatsApp', async () => {
+    mockApi({ '/api/v1/messages': () => jsonResponse({ items: [], total: 0 }) });
+    renderWithProviders(<MessagesPage />, { me: CLIENT_USER });
+    expect(await screen.findByText(/Canales › WhatsApp/)).toBeInTheDocument();
+  });
+});
+
+const DETAIL: MessageDetail = {
+  ...BASE,
+  detail: {
+    purpose: 'aviso',
+    template: {
+      name: 'aviso_derivacion',
+      language: 'es_AR',
+      params: [
+        { name: 'cliente', value: 'Laura' },
+        { name: 'resumen', value: 'Quiere un turno' },
+      ],
+    },
+  },
+  updated_at: null,
+  origin_kind: 'chat',
+  campaign: null,
+  reply_conversation_id: null,
+};
+
+function renderDetail(d: MessageDetail, me = CLIENT_USER) {
+  mockApi({ '/api/v1/messages/m-1': () => jsonResponse(d) });
+  return renderWithProviders(<div />, {
+    me,
+    path: '/mensajes/m-1',
+    routes: [{ path: '/mensajes/:id', element: <MessageDetailPage /> }],
+  });
+}
+
+describe('detalle de un mensaje', () => {
+  it('plantilla: valores por nombre, área, estado y link al chat de origen', async () => {
+    renderDetail(DETAIL);
+
+    expect(
+      await screen.findByText('Plantilla aviso_derivacion (es_AR)', { exact: false }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/cliente: Laura/)).toBeInTheDocument();
+    expect(screen.getByText(/resumen: Quiere un turno/)).toBeInTheDocument();
+    expect(screen.getByText('Ventas')).toBeInTheDocument();
+    expect(screen.getAllByText('Entregado').length).toBeGreaterThan(0);
+    expect(screen.getByRole('link', { name: 'Ver conversación de origen' })).toHaveAttribute(
+      'href',
+      '/calls/cv-9?from=mensajes',
+    );
+    expect(screen.getByRole('link', { name: /Mensajes/ })).toHaveAttribute('href', '/mensajes');
+  });
+
+  it('not_sent: el motivo en español y sin burbuja vacía', async () => {
+    renderDetail({
+      ...DETAIL,
+      status: 'not_sent',
+      error: { reason: 'account_missing' },
+      detail: {},
+      conversation_id: null,
+      wa_id: '',
+      name: null,
+    });
+
+    const grid = (await screen.findByText('Error')).closest('div')!.parentElement!;
+    expect(within(grid).getByText('No hay un número de WhatsApp para enviar')).toBeInTheDocument();
+    expect(screen.getAllByText('No enviado').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Todavía no hay mensajes.')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Ver conversación de origen' })).not.toBeInTheDocument();
+  });
+
+  it('rechazado por Meta: código y mensaje', async () => {
+    renderDetail({ ...DETAIL, status: 'failed', error: { code: 132000, message: 'Parámetros distintos' } });
+    expect(await screen.findByText('132000: Parámetros distintos')).toBeInTheDocument();
+  });
+});

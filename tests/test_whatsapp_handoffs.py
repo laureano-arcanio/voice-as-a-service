@@ -581,6 +581,9 @@ async def test_two_simultaneous_taps_one_accepted(h):
     assert thread_of(h).handoff_status == "accepted"
     assert [leg.result for leg in legs(h)].count("connected") == 1
     assert h.graph.texts(TO["juan"]) == ["Ya la tomó Ana."] or h.graph.texts(TO["ana"]) == ["Ya la tomó Juan."]
+    with h.sessions() as s:
+        [reply_row] = [m for m in s.scalars(select(WaMessage)) if (m.detail or {}).get("purpose") == "respuesta"]
+    assert reply_row.detail["body"].startswith("Ya la tomó") and reply_row.client_id == h.client_id
 
 
 async def test_second_tap_of_owner_gets_contact_again(h):
@@ -1118,7 +1121,8 @@ async def test_async_failed_of_ack_after_a_contact_that_went_out_changes_nothing
     assert "handoff.whatsapp_failed" not in event_types(h)
 
 
-@pytest.mark.parametrize("later", ["contact_failed", "other_number", "other_conversation"])
+@pytest.mark.parametrize("later", ["contact_failed", "contact_not_sent", "other_number",
+                                   "other_conversation"])
 async def test_async_failed_of_ack_when_the_later_send_does_not_count(h, later):
     """Lo posterior tiene que ser un envio que no fallo, a ese numero y de esta conversacion."""
     await derive(h)
@@ -1126,8 +1130,8 @@ async def test_async_failed_of_ack_when_the_later_send_does_not_count(h, later):
     ack, contact = team_texts(h)
     with h.sessions() as s:
         row = s.scalar(select(WaMessage).where(WaMessage.wamid == contact))
-        if later == "contact_failed":
-            row.status = "failed"
+        if later in ("contact_failed", "contact_not_sent"):
+            row.status = "failed" if later == "contact_failed" else "not_sent"
         elif later == "other_number":
             row.wa_id = FROM["juan"]
         else:
@@ -1311,6 +1315,25 @@ async def accepted(w) -> str:
     await accept(w)
     assert thread_of(w).handoff_status == "accepted"
     return thread_of(w).conversation_id
+
+
+async def test_each_send_to_the_team_keeps_its_purpose(sessions, monkeypatch):
+    """Rotacion, acuse, contacto y reenvio quedan con cliente, area, persona y texto."""
+    monkeypatch.setattr(settings, "post_call_wait_seconds", 0.1)
+    w = make_wa(sessions, graph=Graph(), llm=FakeLLM(), audio=FakeAudio("x"))
+    w.area_id = make_area(w, "Guardia", ["ana"])
+    configure(w, [w.area_id])
+    await accepted(w)
+    await send(w, text_payload("sigo mal", "wamid.r1"))
+    with sessions() as s:
+        rows = list(s.scalars(select(WaMessage).where(WaMessage.direction == "out")
+                              .order_by(WaMessage.created_at)))
+    rows = [r for r in rows if r.detail]
+    assert [r.detail["purpose"] for r in rows] == ["rotacion", "acuse", "contacto", "reenvio"]
+    assert {r.client_id for r in rows} == {w.client_id}
+    assert {r.detail["area_name"] for r in rows} == {"Guardia"}
+    assert rows[0].detail["template"]["name"] and rows[1].detail["body"].startswith("Recibido.")
+    assert rows[3].detail["body"].endswith("sigo mal") and rows[3].type == "team_relay"
 
 
 async def test_relay_text_and_transcribed_audio_reach_operator_without_llm(sessions, monkeypatch):

@@ -11,14 +11,14 @@ Hay dos roles, y cada uno trabaja en su área ([`ARQUITECTURA.md`](ARQUITECTURA.
   accesos y los cobros; **Usuario** atiende y usa las funciones, y no ve en el menú Plan, API keys, Modelos,
   Secretos, WhatsApp ni Números (esas URL lo llevan a Inicio). Su panel (`/`) tiene este menú (los grupos se
   despliegan con un click; arranca abierto el de la pantalla actual):
-  - Reportes y Conversaciones, sueltos. Al entrar a `/` se abre Reportes.
+  - Reportes, Conversaciones y Mensajes, sueltos. Al entrar a `/` se abre Reportes.
   - **Agentes:** Mis agentes, Herramientas, Secretos, Modelos y Voces.
   - **Canales:** WhatsApp, Llamadas del agente, Teléfono del equipo y Campañas.
   - **Tus clientes** y **Tu equipo**, sueltos, después de Canales.
   - **Developers:** API keys y Uso de la API.
   - **Cuenta:** Números (`/account`) y Plan.
 - **Admin:** administra la plataforma en `/admin/*` (al iniciar sesión va siempre ahí). Su menú:
-  Reportes, Conversaciones, Agentes (solo lectura, de todos los clientes), Uso de la API, Clientes, Números,
+  Reportes, Conversaciones, Mensajes, Agentes (solo lectura, de todos los clientes), Uso de la API, Clientes, Números,
   Tiers, Cobros, Usuarios, Legales (cada versión de las condiciones y de la privacidad, con su texto, huella y
   aceptaciones) y Sistema. Lo demás (agentes, herramientas, WhatsApp, contactos, campañas, equipo...) no está
   en su menú: para operarlo **entra como el cliente** y ve su panel tal cual (ver [Entrar como un cliente
@@ -473,13 +473,28 @@ alcanza. En la navegación, arriba de todo.
 - El panel del cliente no muestra nada técnico (latencia, herramientas, errores internos): eso es de las pestañas de
   `/admin/reports`.
 
+### Mensajes (`/mensajes` del cliente y `/admin/mensajes`)
+
+- Chats de WhatsApp y mensajes que envía la plataforma (avisos al equipo, plantillas de campañas, ecos de la app si el
+  número lo permite), en una lista por fecha, igual para el cliente y el admin (que además filtra por **Cliente**).
+  Filtros de arriba, en la URL: **Número** (línea de WhatsApp) y **Período**; en la tabla, selects **Dirección**, **Tipo** y
+  **Estado**.
+- Columnas: **Fecha**, **Cliente** (solo admin sin filtro), **Dirección** (flecha verde hacia abajo: entrante; azul hacia
+  arriba: saliente), **Tipo** (el propósito: Aviso de derivación, Campaña, etc.; Chat para las conversaciones),
+  **Contacto**, **Número**, **Línea** y **Estado** (Activa/Cerrada para chats; Enviado, Entregado, Leído, Falló o No
+  enviado; el error, en el tooltip).
+- Un chat abre la conversación de siempre (su botón vuelve a Mensajes). Un saliente abre `/mensajes/{id}`: destinatario,
+  número, línea, tipo, área, fecha, estado y error (código de Meta, o el motivo en español si no llegó a Meta), el link a
+  la conversación de origen o a la campaña, y su texto en una burbuja (plantilla con un renglón `nombre: valor` por
+  parámetro).
+
 ### Conversaciones (`/calls` del cliente y `/admin/calls`)
 
-- Todas las conversaciones (llamadas, API y WhatsApp), con filtros por agente y período (en
+- Las conversaciones de llamadas y API (los chats de WhatsApp van en Mensajes), con filtros por agente y período (en
   `/admin/calls`, también cliente), en la URL.
 - En `/admin/calls`, una tabla por solapa: **Entrantes**; **Salientes** (del agente y directas); **Pruebas de
   clientes** (del panel y al celular, de cualquier cliente); **Link web**; **Landing** (la demo de la landing, siempre
-  del cliente Atentina); **WhatsApp y otras** (WhatsApp, API y loadtest). El cliente ve todas juntas.
+  del cliente Atentina); **API y otras** (API y loadtest). El cliente ve todas juntas.
 - Se puede filtrar por campaña (también en Reportes): los intentos de una campaña de llamadas y las
   conversaciones que abrió la respuesta de un contacto.
 - Tabla paginada, filtrable además por estado y origen. Cada conversación ocupa una fila de una línea, con las
@@ -849,6 +864,9 @@ con el registro de Facebook («Conectar WhatsApp», Embedded Signup) o con **tu 
    - **Calidad** (Alta, Media, Baja) y límite de envío, según Meta. **Releer datos de Meta** los actualiza.
    - Un número que sigue en la app (**coexistencia**) muestra "el número sigue en tu app": abrí la app en el
      teléfono al menos cada 14 días; si no, Meta lo desconecta y el motivo aparece traducido.
+   - En un número con coexistencia, el switch **Mostrar en Mensajes lo que escribís desde la app de WhatsApp
+     Business** (en el alta y en Editar; apagado por defecto) muestra en Mensajes esos mensajes como "Escrito
+     desde la app"; apagado, no aparecen.
 6. **Quién responde y agente:** se cambian en la fila; el agente vale para las conversaciones nuevas.
 7. **Ruteo por contacto:** en el menú de la fila (solo en modo Agente), elegí los agentes y cargá los contactos que
    atiende cada uno (mensajes y llamadas de WhatsApp); los demás los atiende el agente por defecto.

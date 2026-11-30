@@ -276,7 +276,8 @@ def _wa_messages(flt: ReportFilter, *cols):
     """Los mensajes de WhatsApp del periodo (por su hora), del cliente y el agente del filtro."""
     q = (select(*cols).select_from(WaMessage).join(WaAccount, WaAccount.id == WaMessage.account_id)
          .outerjoin(ConversationRow, ConversationRow.id == WaMessage.conversation_id)
-         .where(WaMessage.created_at >= flt.start, WaMessage.created_at < flt.end))
+         .where(WaMessage.created_at >= flt.start, WaMessage.created_at < flt.end,
+                WaMessage.status != "not_sent"))
     if flt.client_id:
         q = q.where(WaAccount.client_id == flt.client_id)
     if flt.agent_id:

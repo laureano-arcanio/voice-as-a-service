@@ -21,6 +21,7 @@ from app.models import (
     Contact,
     ContactOptout,
     ConversationRow,
+    WaMessage,
 )
 from app.services import campaign_callbacks, campaign_calls
 from app.services import campaigns as common
@@ -381,6 +382,11 @@ async def test_sender_sends_the_followup_with_the_campaign_pace(api, both):
         assert (m.followup_status, m.followup_wamid.startswith("wamid.tpl"), m.followup_sent_at is not None) == (
             "sent", True, True)
         assert m.result == "no_answer" and m.sent_at is None       # lo de la llamada no se pisa
+    with api.sessions() as s:
+        rows = list(s.scalars(select(WaMessage).where(WaMessage.direction == "out")))
+    assert len(rows) == 3 and {r.detail["purpose"] for r in rows} == {"seguimiento"}
+    assert {r.client_id for r in rows} == {rows[0].client_id} and rows[0].client_id
+    assert {r.detail["campaign_id"] for r in rows} == {camp["id"]}
     out = user.get(f"{V1}/campaigns/{camp['id']}").json()
     assert out["followup"] == {"pending": 0, "sent": 3, "replied": 0, "failed": 0, "skipped": 0}
     clock.t += 10

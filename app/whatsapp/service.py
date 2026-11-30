@@ -916,11 +916,14 @@ class WhatsAppService:
         return await self._deliver(info, wa_id, conversation_id, "text",
                                    graph.send_text(info.phone_number_id, recipient(wa_id), body))
 
-    async def send_team(self, info: AccountInfo, wa_id: str, conversation_id: str | None, body: str, kind: str) -> bool:
-        """Texto libre al equipo, con su tipo en wa_messages (team_notice o team_relay)."""
+    async def send_team(self, info: AccountInfo, wa_id: str, conversation_id: str | None, body: str, kind: str,
+                        detail: dict | None = None) -> bool:
+        """Texto libre al equipo, con su tipo en wa_messages (team_notice o team_relay). `detail`: propósito, área y
+        persona; el texto (`body`) se guarda siempre."""
         graph = self._graph(info.token)
         return await self._deliver(info, wa_id, conversation_id, kind,
-                                   graph.send_text(info.phone_number_id, recipient(wa_id), body))
+                                   graph.send_text(info.phone_number_id, recipient(wa_id), body),
+                                   detail=None if detail is None else {**detail, "body": body})
 
     def account_info(self, s: Session, account_id: str | None, client_id: str | None) -> AccountInfo | None:
         """Lo necesario para enviar por una cuenta del cliente, o None si hoy no se puede."""
@@ -952,7 +955,7 @@ class WhatsAppService:
                 del self._inbox[key]
 
     async def _deliver(self, info: AccountInfo, wa_id: str, conversation_id: str | None, kind: str,
-                       request: Coroutine) -> bool:
+                       request: Coroutine, detail: dict | None = None) -> bool:
         """Un envío a Meta, registrado en wa_messages (sent o failed, con el error)."""
         try:
             data = await request
@@ -961,7 +964,7 @@ class WhatsAppService:
             self._auth_failed(info, e)
             with self.sessions() as s:
                 store.record_outbound(s, wamid=None, account_id=info.id, conversation_id=conversation_id,
-                                      wa_id=wa_id, type=kind, status="failed",
+                                      wa_id=wa_id, type=kind, status="failed", detail=detail,
                                       error={"code": e.code, "subcode": e.subcode, "message": e.message})
                 s.commit()
             return False
@@ -970,7 +973,8 @@ class WhatsAppService:
         with self.sessions() as s:
             # Un status failed puede llegar antes que esta respuesta: la fila ya esta y no retrocede.
             failed = store.record_outbound(s, wamid=out_wamid, account_id=info.id, conversation_id=conversation_id,
-                                           wa_id=wa_id, type=kind, status="sent").status == "failed"
+                                           wa_id=wa_id, type=kind, status="sent",
+                                           detail=detail).status == "failed"
             s.commit()
         return not failed
 

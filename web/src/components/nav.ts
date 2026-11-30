@@ -13,6 +13,7 @@ import {
   IconCpu,
   IconCreditCard,
   IconGavel,
+  IconMessageCircle,
   IconMessages,
   IconMicrophone,
   IconPhone,
@@ -59,6 +60,7 @@ export const CLIENT_NAV: NavEntry[] = [
   { to: '/inicio', label: 'Inicio', icon: IconHome },
   { to: '/reports', label: 'Reportes', icon: IconChartHistogram },
   { to: '/calls', label: 'Conversaciones', icon: IconMessages },
+  { to: '/mensajes', label: 'Mensajes', icon: IconMessageCircle },
   // Sin `feature`: están en todos los planes (docs/features/ESTUDIO.md).
   { to: '/texto-a-voz', label: 'Texto a voz', icon: IconVolume },
   { to: '/transcribir', label: 'Transcribir', icon: IconFileText },
@@ -114,6 +116,7 @@ export const CLIENT_NAV: NavEntry[] = [
 export const ADMIN_NAV: NavEntry[] = [
   { to: '/admin/reports', label: 'Reportes', icon: IconChartHistogram },
   { to: '/admin/calls', label: 'Conversaciones', icon: IconMessages },
+  { to: '/admin/mensajes', label: 'Mensajes', icon: IconMessageCircle },
   { to: '/admin/agents', label: 'Agentes', icon: IconRobot },
   { to: '/admin/inference-requests', label: 'Uso de la API', icon: IconApi },
   { to: '/admin/clients', label: 'Clientes', icon: IconBuilding },

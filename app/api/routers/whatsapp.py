@@ -52,7 +52,7 @@ from ..schemas import (
 router = APIRouter(prefix="/whatsapp", tags=["whatsapp"])
 
 # Lo que puede cambiar un usuario del cliente en su cuenta (el resto es de admin).
-CLIENT_PATCH_FIELDS = {"agent_id", "name", "attendance", "active"}
+CLIENT_PATCH_FIELDS = {"agent_id", "name", "attendance", "active", "show_owner_messages"}
 
 signup_limit = rate_limit("wa_signup", lambda: Limit(settings.wa_signup_per_hour, 3600), per="client",
                           message="Demasiados intentos de conectar WhatsApp. Probá en una hora.")
@@ -77,7 +77,7 @@ def _out(db, a: WaAccount) -> WaAccountOut:
         agent_name=agent.name if agent else None, phone_number_id=a.phone_number_id, waba_id=a.waba_id,
         business_id=a.business_id, display_phone_number=a.display_phone_number, name=a.name,
         has_token=bool(a.access_token), has_pin=bool(a.pin_enc), active=a.active, attendance=a.attendance,
-        on_biz_app=a.on_biz_app, status=a.status,
+        show_owner_messages=a.show_owner_messages, on_biz_app=a.on_biz_app, status=a.status,
         status_reason=a.status_reason, status_changed_at=a.status_changed_at, quality_rating=a.quality_rating,
         messaging_limit=a.messaging_limit, source=a.source, webhook_url=own_app.webhook_url(a),
         verify_token=own_app.verify_token_for(a) if a.webhook_key else None, has_app_secret=bool(a.app_secret),
@@ -217,7 +217,9 @@ async def signup_account(body: WaSignupIn, p: ClientAdminPrincipal, db: DB):
         raise NotFound("Falta client_id")
     a = await signup.connect(db, client_id=client_id, agent_id=body.agent_id, code=body.code,
                              waba_id=body.waba_id, phone_number_id=body.phone_number_id, event=body.event,
-                             business_id=body.business_id, pin=body.pin, attendance=body.attendance, user_id=p.id)
+                             business_id=body.business_id, pin=body.pin, attendance=body.attendance, user_id=p.id,
+                             show_owner_messages=(body.show_owner_messages
+                                                  if "show_owner_messages" in body.model_fields_set else None))
     return _out(db, a)
 
 

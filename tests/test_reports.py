@@ -506,6 +506,17 @@ def test_team_messages_count_in_the_messages_report(api, data):
     assert report(data["admin"], "messages", client_id=ac)["delivery"]["sent"] == before + 2
 
 
+def test_not_sent_messages_stay_out_of_the_reports(api, data):
+    ac = data["acme"]
+    before = report(data["admin"], "summary", client_id=ac)["kpis"]["wa_messages"]
+    with api.sessions() as s:
+        account = s.scalars(select(WaAccount).where(WaAccount.client_id == ac)).first()
+        s.add(WaMessage(account_id=account.id, client_id=ac, direction="out", wa_id="5493511111111",
+                        type="team_notice", status="not_sent", error={"reason": "no_members"}, created_at=T(7, 10)))
+        s.commit()
+    assert report(data["admin"], "summary", client_id=ac)["kpis"]["wa_messages"] == before
+
+
 def test_campaigns_report(api, data):
     beta = client_user(api, data["admin"], {"id": data["beta"]}, email="bea@beta.com")
     out = report(beta, "campaigns")

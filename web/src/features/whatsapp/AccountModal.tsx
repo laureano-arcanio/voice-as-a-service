@@ -1,4 +1,14 @@
-import { Alert, Button, Checkbox, Group, Modal, PasswordInput, Stack, TextInput } from '@mantine/core';
+import {
+  Alert,
+  Button,
+  Checkbox,
+  Group,
+  Modal,
+  PasswordInput,
+  Stack,
+  Switch,
+  TextInput,
+} from '@mantine/core';
 import { IconAlertTriangle } from '@tabler/icons-react';
 import { useForm } from '@mantine/form';
 import type { WaAccount, WaAccountPatch } from '@/api/types';
@@ -139,6 +149,7 @@ export function EditWaAccountModal({ account, onClose }: { account: WaAccount; o
       access_token: '',
       clear_token: false,
       attendance: account.attendance,
+      show_owner_messages: account.show_owner_messages ?? false,
     },
     validate: {
       agent_id: (v) => (v ? null : 'Elegí el agente'),
@@ -153,6 +164,9 @@ export function EditWaAccountModal({ account, onClose }: { account: WaAccount; o
           const body: WaAccountPatch = {
             agent_id: v.agent_id,
             attendance: v.attendance,
+            ...(account.source === 'coexistence' || account.on_biz_app
+              ? { show_owner_messages: v.show_owner_messages }
+              : {}),
             display_phone_number: v.display_phone_number.trim(),
             name: v.name.trim(),
           };
@@ -188,6 +202,13 @@ export function EditWaAccountModal({ account, onClose }: { account: WaAccount; o
               En este modo no respondas desde la app: lo que escribas desde WhatsApp Business llega como un mensaje
               del dueño a la conversación y la IA también contesta.
             </Alert>
+          )}
+          {(account.source === 'coexistence' || account.on_biz_app) && (
+            <Switch
+              label="Mostrar en Mensajes lo que escribís desde la app de WhatsApp Business"
+              description='Los mensajes que escribís desde la app aparecen como "Escrito desde la app". Apagado, no se ven en Mensajes.'
+              {...form.getInputProps('show_owner_messages', { type: 'checkbox' })}
+            />
           )}
           <ModalSelect
             label="Agente por defecto"

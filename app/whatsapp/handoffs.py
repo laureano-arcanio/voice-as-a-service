@@ -506,7 +506,8 @@ class TextHandoffs:
         except Exception:
             logger.exception("derivacion %s: no se pudo releer a una persona", thread.conversation_id)
             team_notify._record_failure(self.sessions, thread.client_id, area.id, member.id, thread.conversation_id,
-                                        {"reason": "internal"})
+                                        {"reason": "internal"}, not_sent=True, wa_id=wa_routing.digits(member.phone),
+                                        detail=team_notify.detail("rotacion", area, member))
             return None
 
     async def _send_template(self, thread: WaThread, area: HandoffArea, member: TeamMember, template_cfg: dict,
@@ -520,7 +521,8 @@ class TextHandoffs:
         # Sin await hasta el envio: lo que la plantilla lleva no le llega a quien se fue.
         self._event(thread, "handoff.dialing", area_id=area.id, member_id=member.id, person=member.name)
         ok, wamid, error = await team_notify.send(self.sessions, thread.client_id, area, member, template_cfg, values,
-                                                  thread.conversation_id, graph_factory=self.service._graph)
+                                                  thread.conversation_id, graph_factory=self.service._graph,
+                                                  purpose="rotacion")
         if ok and wamid:
             self._update_leg(leg_id, result="whatsapp_sent", wamid=wamid)
             return True, leg_id, None
@@ -685,7 +687,8 @@ class TextHandoffs:
             _, member, _ = self._leg_info(thread)
             if member is None or not member.active:
                 body = handoff.render(texts["tap_closed"], **values)
-        await self.service.send_team(info, wa_routing.digits(wa_id), None, body, "team_notice")
+        await self.service.send_team(info, wa_routing.digits(wa_id), None, body, "team_notice",
+                                     team_notify.detail("respuesta", area, member if own else None))
 
     def _mark_lost_tap(self, leg_id: str) -> None:
         with self.sessions() as s:
@@ -712,7 +715,8 @@ class TextHandoffs:
         texts, values = self._texts(thread, area, member, contact=False)
         if thread.handoff_delivery_tries == 0:
             if not await self.service.send_team(info, number, conversation_id,
-                                                handoff.render(texts["operator_ack"], **values), "team_notice"):
+                                                handoff.render(texts["operator_ack"], **values), "team_notice",
+                                                team_notify.detail("acuse", area, member)):
                 await self._delivery_failed(thread, lease, "ack_rejected")
                 return
             lease = self._renew(thread, "delivering", lease, DELIVERY_LEASE)
@@ -732,7 +736,8 @@ class TextHandoffs:
         if member is None or not member.active:
             await self._delivery_failed(thread, lease, "no_route")
             return
-        if not await self.service.send_team(info, number, conversation_id, contact, "team_notice"):
+        if not await self.service.send_team(info, number, conversation_id, contact, "team_notice",
+                                            team_notify.detail("contacto", area, member)):
             tries = thread.handoff_delivery_tries + 1
             if tries >= MAX_DELIVERY_TRIES:
                 await self._delivery_failed(thread, lease, "contact_rejected")
@@ -905,7 +910,8 @@ class TextHandoffs:
             return
         header = " · ".join(x for x in (thread.contact_name, f"+{thread.wa_id}") if x)
         body = f"*{header}*\n{relay_text}"[:settings.wa_max_reply_chars]
-        if not await self.service.send_team(info, wa_routing.digits(leg.phone), conversation_id, body, "team_relay"):
+        if not await self.service.send_team(info, wa_routing.digits(leg.phone), conversation_id, body, "team_relay",
+                                            team_notify.detail("reenvio", area, member)):
             await self._relay_failed(thread, "rejected", locked=True)
 
     async def _relay_failed(self, thread: WaThread, reason: str, *, locked: bool = False) -> None:
@@ -980,5 +986,6 @@ class TextHandoffs:
         with self.sessions() as s:
             sent = s.scalars(select(WaMessage.wa_id).where(
                 WaMessage.conversation_id == conversation_id, WaMessage.direction == "out",
-                WaMessage.type == "team_notice", WaMessage.status != "failed", WaMessage.created_at > created_at))
+                WaMessage.type == "team_notice", WaMessage.status.in_(team_notify.SENT_STATUSES),
+                WaMessage.created_at > created_at))
             return any(wa_routing.same_number(other, number) for other in sent)

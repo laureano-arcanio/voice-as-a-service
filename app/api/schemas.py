@@ -600,6 +600,8 @@ class WaAccountPatch(BaseModel):
     agent_id: str | None = None
     attendance: Literal["agent", "owner"] | None = Field(
         default=None, description="agent: responde el agente. owner: lo atiende el dueño y el agente no contesta")
+    show_owner_messages: bool | None = Field(
+        default=None, description="Mensajes muestra lo que el dueño escribe desde la app de WhatsApp Business")
     display_phone_number: str | None = Field(default=None, min_length=1, max_length=32)
     name: str | None = Field(default=None, max_length=128)
     access_token: str | None = Field(default=None, description="\"\" lo borra: vuelve al token global")
@@ -636,6 +638,7 @@ class WaAccountOut(BaseModel):
     has_pin: bool = False
     active: bool
     attendance: Literal["agent", "owner"] = "agent"
+    show_owner_messages: bool = False
     on_biz_app: bool | None = Field(
         default=None, description="Coexistencia: el número sigue en la app de WhatsApp Business del dueño")
     status: Literal["connected", "pending", "disconnected"] = Field(
@@ -699,6 +702,8 @@ class WaSignupIn(BaseModel):
                             description="PIN de dos pasos del numero; sin el, se genera uno y se guarda cifrado")
     attendance: Literal["agent", "owner"] = Field(
         default="agent", description="Quién atiende el número: agent (responde el agente) u owner (el dueño)")
+    show_owner_messages: bool = Field(
+        default=False, description="Mensajes muestra lo que el dueño escribe desde la app de WhatsApp Business (coexistencia)")
 
 
 class WaRegisterIn(BaseModel):
@@ -1428,6 +1433,46 @@ class CallSummary(BaseModel):
 class CallPage(BaseModel):
     items: list[CallSummary]
     total: int
+
+
+class MessageItem(BaseModel):
+    id: str
+    kind: Literal["chat", "message"] = Field(description="chat: conversación (id = conversation_id); message: saliente")
+    direction: Literal["in", "out"]
+    type: str = Field(description="chat, team_notice, team_relay, template, app (escrito desde la app) u otro")
+    purpose: str | None = Field(description="aviso, complemento, rotacion, acuse, contacto, respuesta, reenvio, "
+                                            "campana o seguimiento; null en chats y filas sin detalle")
+    created_at: str | None
+    client_id: str | None
+    client_name: str | None
+    wa_id: str
+    name: str | None = Field(description="Contacto o persona del equipo")
+    business_number: str | None
+    status: str = Field(description="chat: active o closed; saliente: sent, delivered, read, failed o not_sent")
+    error: dict | None = Field(description="code, subcode y message de Meta, o reason si no llegó a Meta")
+    conversation_id: str | None
+    agent_name: str | None
+    area_name: str | None
+    template_name: str | None
+
+
+class MessagePage(BaseModel):
+    items: list[MessageItem]
+    total: int
+
+
+class MessageCampaign(BaseModel):
+    id: str
+    name: str
+
+
+class MessageDetail(MessageItem):
+    detail: dict = Field(description="purpose, area, persona, template {name, language, params}, body, campaña")
+    updated_at: str | None
+    origin_kind: Literal["call", "chat"] | None = Field(
+        description="Qué es conversation_id (la llamada o el chat que originó el mensaje; solo del mismo cliente)")
+    campaign: MessageCampaign | None
+    reply_conversation_id: str | None = Field(description="Conversación que abrió la respuesta a la campaña")
 
 
 class CallBulkDeleteIn(BaseModel):

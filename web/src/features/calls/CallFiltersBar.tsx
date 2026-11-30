@@ -14,6 +14,42 @@ const RANGES = [
   { value: 'custom', label: 'Rango de fechas' },
 ];
 
+/** Período (preset o rango de fechas): lo comparten Conversaciones y Mensajes. */
+export function PeriodFilter({
+  filters,
+  update,
+}: {
+  filters: Pick<CallFiltersState, 'range' | 'from' | 'to'>;
+  update: (patch: Partial<CallFiltersState>) => void;
+}) {
+  return (
+    <>
+      <Select
+        label="Período"
+        data={RANGES}
+        value={filters.range}
+        onChange={(v) => update({ range: (v ?? '30') as RangePreset })}
+        allowDeselect={false}
+        w={170}
+      />
+      {filters.range === 'custom' && (
+        <DatePickerInput
+          type="range"
+          label="Fechas"
+          placeholder="Desde – hasta"
+          value={[filters.from, filters.to]}
+          onChange={([from, to]) => update({ from, to })}
+          valueFormat="DD/MM/YYYY"
+          maxDate={toIsoDate(new Date())}
+          allowSingleDateInRange
+          clearable
+          w={240}
+        />
+      )}
+    </>
+  );
+}
+
 export function CallFiltersBar({
   filters,
   update,
@@ -74,28 +110,7 @@ export function CallFiltersBar({
           w={220}
         />
       )}
-      <Select
-        label="Período"
-        data={RANGES}
-        value={filters.range}
-        onChange={(v) => update({ range: (v ?? '30') as RangePreset })}
-        allowDeselect={false}
-        w={170}
-      />
-      {filters.range === 'custom' && (
-        <DatePickerInput
-          type="range"
-          label="Fechas"
-          placeholder="Desde – hasta"
-          value={[filters.from, filters.to]}
-          onChange={([from, to]) => update({ from, to })}
-          valueFormat="DD/MM/YYYY"
-          maxDate={toIsoDate(new Date())}
-          allowSingleDateInRange
-          clearable
-          w={240}
-        />
-      )}
+      <PeriodFilter filters={filters} update={update} />
     </Group>
   );
 }

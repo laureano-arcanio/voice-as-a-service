@@ -1,6 +1,7 @@
 import { Card, Stack, Tabs } from '@mantine/core';
 import { PageHeader } from '@/components/PageHeader';
 import { useIsAdmin } from '@/features/auth/api';
+import { CALL_MODE } from '@/lib/labels';
 import { CallsTable, PAGE_SIZE } from './CallsTable';
 import { CallFiltersBar } from './CallFiltersBar';
 import { useCallFilters } from './useCallFilters';
@@ -14,19 +15,22 @@ const ADMIN_TABS: { value: string; label: string; modes: string[]; landing?: boo
   { value: 'pruebas', label: 'Pruebas de clientes', modes: ['prueba', 'celular'], landing: false },
   { value: 'link', label: 'Link web', modes: ['web'] },
   { value: 'landing', label: 'Landing', modes: ['prueba'], landing: true },
-  { value: 'otras', label: 'WhatsApp y otras', modes: ['whatsapp', 'api', 'loadtest'] },
+  { value: 'otras', label: 'API y otras', modes: ['api', 'loadtest'] },
 ];
 
-/** Las conversaciones (llamadas, API y WhatsApp), con los filtros en la URL. */
+/** Los chats de WhatsApp van en Mensajes: acá ni se listan ni se ofrecen como origen. */
+const MODES = Object.keys(CALL_MODE).filter((m) => m !== 'whatsapp');
+
+/** Las conversaciones (llamadas y API), con los filtros en la URL. */
 export function ConversationsPage() {
   const isAdmin = useIsAdmin();
   const { filters, update, dates, apiFilters } = useCallFilters();
   const tab = isAdmin ? (ADMIN_TABS.find((t) => t.value === filters.tab) ?? ADMIN_TABS[0]) : null;
-  const modeFilter = filters.mode ? [filters.mode] : undefined;
+  const modeFilter = filters.mode && filters.mode !== 'whatsapp' ? [filters.mode] : MODES;
   const calls = useCalls({
     ...apiFilters,
     status: filters.status ? [filters.status] : undefined,
-    mode: tab ? (tab.modes.includes(filters.mode ?? '') ? modeFilter : tab.modes) : modeFilter,
+    mode: tab ? (tab.modes.includes(filters.mode ?? '') ? [filters.mode!] : tab.modes) : modeFilter,
     landing: tab?.landing,
     answered_by: filters.answered ?? undefined,
     user_id: filters.user ?? undefined,
@@ -38,7 +42,7 @@ export function ConversationsPage() {
     <Stack gap="md">
       <PageHeader
         title="Conversaciones"
-        description={`Llamadas, chats de WhatsApp y conversaciones por API del ${formatDate(`${dates.from}T00:00:00`)} al ${formatDate(`${dates.to}T00:00:00`)}`}
+        description={`Llamadas y conversaciones por API del ${formatDate(`${dates.from}T00:00:00`)} al ${formatDate(`${dates.to}T00:00:00`)}`}
       />
       <Card>
         <CallFiltersBar filters={filters} update={update} />
@@ -61,7 +65,7 @@ export function ConversationsPage() {
         // La selección para borrar no pasa de una solapa a otra.
         key={tab?.value}
         title={tab?.label}
-        modes={tab?.modes}
+        modes={tab?.modes ?? MODES}
         items={calls.data?.items ?? []}
         total={calls.data?.total ?? 0}
         error={calls.error}

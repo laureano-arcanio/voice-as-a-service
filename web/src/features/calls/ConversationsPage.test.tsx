@@ -214,11 +214,24 @@ describe('conversaciones', () => {
       ['Pruebas de clientes', { mode: ['prueba', 'celular'], landing: 'false' }],
       ['Link web', { mode: ['web'], landing: null }],
       ['Landing', { mode: ['prueba'], landing: 'true' }],
-      ['WhatsApp y otras', { mode: ['whatsapp', 'api', 'loadtest'], landing: null }],
+      ['API y otras', { mode: ['api', 'loadtest'], landing: null }],
     ] as const) {
       await userEvent.click(screen.getByRole('tab', { name }));
       await waitFor(() => expect(lastCall()).toEqual(expected));
     }
+  });
+
+  it('no pide ni ofrece los chats de WhatsApp (van en Mensajes)', async () => {
+    const calls = mockApi(listRoutes([CALL]));
+    renderWithProviders(<ConversationsPage />, { me: CLIENT_USER });
+
+    await screen.findByRole('link', { name: /Ver conversación del/ });
+    const q = new URLSearchParams(calls.find((c) => c.path === '/api/v1/calls')?.search);
+    expect(q.getAll('mode')).not.toContain('whatsapp');
+    expect(q.getAll('mode')).toContain('entrante');
+    await userEvent.click(screen.getByRole('textbox', { name: 'Origen' }));
+    expect(screen.getByRole('option', { name: 'Directa', hidden: true })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'WhatsApp', hidden: true })).not.toBeInTheDocument();
   });
 
   it('la fila abre el detalle, salvo los controles', async () => {

@@ -267,6 +267,9 @@ texto).
   (hasta 4 s) solo se pide si una plantilla lo lleva. El envío usa la cuenta del área, que tiene que ser del cliente, estar
   activa y conectada, con plan con WhatsApp; tope de 20 s. Si falla,
   queda `handoff.whatsapp_failed` con el motivo y la derivación sigue: nada de esto lanza.
+  Cada envío (aviso, rotación, complemento, acuse, contacto, respuesta al toque y reenvío) queda en `wa_messages` con
+  cliente, área, persona y lo enviado; una falla previa a Meta queda como `not_sent` con su motivo. Se ve en Mensajes
+  ([`WHATSAPP.md`](WHATSAPP.md), "Qué guarda cada envío saliente").
   **Al guardar** (API, UI y MCP), las plantillas nuevas o cambiadas (nombre, idioma, `params` o cuenta) se comprueban
   contra la lista de Meta de la cuenta: tiene que existir, estar `APPROVED` y llevar un valor por cada `{{n}}` del cuerpo;
   si no, 422 con `errors[].path = whatsapp.<clave>`. Las ya guardadas no se vuelven a comprobar (una pausada por Meta no

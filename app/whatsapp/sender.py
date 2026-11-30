@@ -70,6 +70,16 @@ PAUSE_REASONS = {
 }
 
 
+def _detail(purpose: str, info: dict, recipient_id: str, params: list | None) -> dict:
+    """El `detail` de un envio de campaña: la plantilla con sus valores por nombre y el contacto de la campaña."""
+    names = info.get("param_names") or []
+    values = list(params or [])
+    return {"purpose": purpose, "campaign_id": info["campaign_id"], "campaign_contact_id": recipient_id,
+            "template": {"name": info["template"], "language": info["language"],
+                         "params": [{"name": names[i] if i < len(names) else None, "value": str(v)}
+                                    for i, v in enumerate(values)]}}
+
+
 class CampaignSender:
     def __init__(self, sessions: sessionmaker[Session],
                  graph_factory: Callable[[str], GraphClient] | None = None,
@@ -194,7 +204,8 @@ class CampaignSender:
                 return 0
             info = {"campaign_id": c.id, "client_id": c.client_id, "account_id": account.id,
                     "pnid": account.phone_number_id, "own_token": store.has_own_token(account),
-                    "template": c.template_name, "language": c.template_language}
+                    "template": c.template_name, "language": c.template_language,
+                    "param_names": c.template_param_names or []}
             ids = [r.id for r in batch]
         sent = 0
         for recipient_id in ids:
@@ -234,7 +245,7 @@ class CampaignSender:
             data = await self._graph(token).send_template(info["pnid"], recipient(wa_id), info["template"],
                                                           info["language"], params)
         except GraphError as e:
-            return self._failed(info, recipient_id, wa_id, e)
+            return self._failed(info, recipient_id, wa_id, e, params)
         messages = data.get("messages")
         wamid = messages[0].get("id") if isinstance(messages, list) and messages else None
         with self.sessions() as s:
@@ -242,11 +253,12 @@ class CampaignSender:
             r.status, r.result, r.wamid, r.sent_at, r.error = "done", "sent", wamid, utcnow(), None
             callbacks.enqueue(s, s.get(Campaign, info["campaign_id"]), "contact.finished", r)
             store.record_outbound(s, wamid=wamid, account_id=info["account_id"], conversation_id=None, wa_id=wa_id,
-                                  type="template", status="sent")
+                                  type="template", status="sent", client_id=info["client_id"],
+                                  detail=_detail("campana", info, recipient_id, params))
             s.commit()
         return "sent"
 
-    def _failed(self, info: dict, recipient_id: str, wa_id: str, e: GraphError) -> str:
+    def _failed(self, info: dict, recipient_id: str, wa_id: str, e: GraphError, params: list | None = None) -> str:
         error = {"code": e.code, "subcode": e.subcode, "message": e.message}
         logger.warning("wa: plantilla de campaña no enviada campaign=%s pnid=%s code=%s subcode=%s",
                        info["campaign_id"], info["pnid"], e.code, e.subcode)
@@ -270,7 +282,8 @@ class CampaignSender:
             r.status, r.error = "failed", error
             callbacks.enqueue(s, s.get(Campaign, info["campaign_id"]), "contact.finished", r)
             store.record_outbound(s, wamid=None, account_id=info["account_id"], conversation_id=None, wa_id=wa_id,
-                                  type="template", status="failed", error=error)
+                                  type="template", status="failed", error=error, client_id=info["client_id"],
+                                  detail=_detail("campana", info, recipient_id, params))
             s.commit()
         return "failed"
 
@@ -325,7 +338,8 @@ class CampaignSender:
             info = {"campaign_id": c.id, "key": key, "client_id": c.client_id, "account_id": account.id,
                     "pnid": account.phone_number_id, "own_token": store.has_own_token(account),
                     "template": f.get("template_name"), "language": f.get("template_language"),
-                    "template_params": int(f.get("template_params") or 0)}
+                    "template_params": int(f.get("template_params") or 0),
+                    "param_names": list(f.get("params") or [])}
         sent = 0
         for recipient_id in ids:
             outcome = await self._send_followup(info, token, recipient_id)
@@ -373,7 +387,7 @@ class CampaignSender:
             data = await self._graph(token).send_template(info["pnid"], recipient(wa_id), info["template"],
                                                           info["language"], params)
         except GraphError as e:
-            return self._followup_failed(info, recipient_id, wa_id, e)
+            return self._followup_failed(info, recipient_id, wa_id, e, params)
         messages = data.get("messages")
         wamid = messages[0].get("id") if isinstance(messages, list) and messages else None
         with self.sessions() as s:
@@ -381,11 +395,13 @@ class CampaignSender:
             r.followup_wamid, r.followup_sent_at = wamid, utcnow()
             self._close_followup(s, s.get(Campaign, info["campaign_id"]), r, "sent")
             store.record_outbound(s, wamid=wamid, account_id=info["account_id"], conversation_id=None, wa_id=wa_id,
-                                  type="template", status="sent")
+                                  type="template", status="sent", client_id=info["client_id"],
+                                  detail=_detail("seguimiento", info, recipient_id, params))
             s.commit()
         return "sent"
 
-    def _followup_failed(self, info: dict, recipient_id: str, wa_id: str, e: GraphError) -> str:
+    def _followup_failed(self, info: dict, recipient_id: str, wa_id: str, e: GraphError,
+                         params: list | None = None) -> str:
         error = {"code": e.code, "subcode": e.subcode, "message": e.message}
         logger.warning("wa: plantilla de seguimiento no enviada campaign=%s pnid=%s code=%s subcode=%s",
                        info["campaign_id"], info["pnid"], e.code, e.subcode)
@@ -401,7 +417,8 @@ class CampaignSender:
                 return "stop"
             self._close_followup(s, s.get(Campaign, info["campaign_id"]), r, "failed", error)
             store.record_outbound(s, wamid=None, account_id=info["account_id"], conversation_id=None, wa_id=wa_id,
-                                  type="template", status="failed", error=error)
+                                  type="template", status="failed", error=error, client_id=info["client_id"],
+                                  detail=_detail("seguimiento", info, recipient_id, params))
             s.commit()
         return "failed"
 

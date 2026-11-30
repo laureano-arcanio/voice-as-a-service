@@ -49,6 +49,8 @@ class WaAccount(IdMixin, TimestampMixin, Base):
     attendance: Mapped[str] = mapped_column(String(8), default="agent", server_default="agent")
     # Coexistencia: el numero sigue en la app de WhatsApp Business del dueno (is_on_biz_app de Meta). NULL: no se leyo.
     on_biz_app: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # Ecos del dueño (coexistencia) visibles en Mensajes.
+    show_owner_messages: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # connected: atiende. pending: falta suscribir o registrar (reintento desde la UI).
     # disconnected: Meta rechazo el token (190) o el cliente nos quito el acceso; no se usa mas.
     status: Mapped[str] = mapped_column(String(16), default="connected", server_default="connected")
@@ -119,6 +121,7 @@ class WaMessage(IdMixin, Base):
     __tablename__ = "wa_messages"
     __table_args__ = (
         Index("ix_wa_messages_account_created", "account_id", "created_at"),
+        Index("ix_wa_messages_client_created", "client_id", "created_at"),
     )
     # NULL: un envio que fallo antes de que Meta le diera un wamid.
     wamid: Mapped[str | None] = mapped_column(String(128), unique=True, nullable=True)
@@ -126,14 +129,20 @@ class WaMessage(IdMixin, Base):
         String(36), ForeignKey("wa_accounts.id", ondelete="RESTRICT"), nullable=True)
     conversation_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("conversations.id", ondelete="CASCADE"), nullable=True, index=True)
+    # Cliente del mensaje (lectura: coalesce con la cuenta). NULL en filas viejas o escritas por un worker sin recrear.
+    client_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("clients.id", ondelete="RESTRICT"), nullable=True)
     direction: Mapped[str] = mapped_column(String(3))        # in | out
     wa_id: Mapped[str] = mapped_column(String(32))
     # text, audio, image, document, sticker, video, location, template, other, team_notice, team_relay
     type: Mapped[str] = mapped_column(String(16))
     # 'app': el eco de un mensaje que el dueno mando desde la app de WhatsApp Business (coexistencia). NULL: resto.
     origin: Mapped[str | None] = mapped_column(String(8), nullable=True)
-    # in: received, answered, ignored, error. out: sent, delivered, read, failed.
+    # in: received, answered, ignored, error. out: sent, delivered, read, failed (lo rechazo Meta) o
+    # not_sent (fallo antes de llegar a Meta: sin wamid, error {reason}).
     status: Mapped[str] = mapped_column(String(16))
+    # Que se mando y por que (purpose, area, persona, plantilla con valores, body, campana); ver app/whatsapp/store.clip_detail.
+    detail: Mapped[dict | None] = mapped_column(JSONDoc, nullable=True)
     error: Mapped[dict | None] = mapped_column(JSONDoc, nullable=True)   # {code, subcode, message}
     meta_ts: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=utcnow)

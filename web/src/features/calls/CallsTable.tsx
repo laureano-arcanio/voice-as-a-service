@@ -271,8 +271,8 @@ export function CallsTable({
         <ErrorAlert error={error} />
       ) : !loading && items.length === 0 ? (
         <EmptyState>
-          Todavía no hay conversaciones con estos filtros. Llamá o escribí por WhatsApp al número del agente,
-          lanzá una llamada arriba o usá el modo prueba.
+          Todavía no hay conversaciones con estos filtros. Llamá al número del agente, lanzá una llamada arriba o usá el modo
+          prueba. Los chats de WhatsApp están en Mensajes.
         </EmptyState>
       ) : (
         // Cada conversación ocupa una fila de una línea y las acciones quedan fijas a la derecha: así están a la

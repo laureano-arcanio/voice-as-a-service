@@ -9,6 +9,7 @@ from app.config import settings
 from app.db import utcnow
 from app.models import Client, Event, HandoffArea, HandoffAreaMember, TeamMember, Tier, WaAccount, WaMessage
 from app.services import handoff as handoff_service
+from app.services import wa_routing as wa
 from app.whatsapp import crypto, team_notify
 from app.whatsapp.graph import GraphError
 
@@ -68,8 +69,15 @@ def event_list(sessions, type=None):
 
 
 def out_messages(sessions):
+    """Lo que llego a Meta (sent o failed); las fallas previas son `not_sent_messages`."""
     with sessions() as s:
-        return list(s.scalars(select(WaMessage).where(WaMessage.type == "team_notice")))
+        return list(s.scalars(select(WaMessage).where(WaMessage.type == "team_notice",
+                                                      WaMessage.status != "not_sent")))
+
+
+def not_sent_messages(sessions):
+    with sessions() as s:
+        return list(s.scalars(select(WaMessage).where(WaMessage.status == "not_sent").order_by(WaMessage.created_at)))
 
 
 def update_account(w, **changes):
@@ -90,6 +98,10 @@ async def assert_refused(w, reason, **kw):
     assert await send(w, **kw) == (False, None, {"reason": reason})
     assert w.fake.sent == []
     assert out_messages(w.sessions) == []
+    row = not_sent_messages(w.sessions)[-1]
+    assert (row.client_id, row.wamid, row.error, row.type) == (kw.get("client_id") or w.client_id, None,
+                                                               {"reason": reason}, "team_notice")
+    assert row.detail["purpose"] == "aviso" and row.detail["area_name"]
     failed = event_list(w.sessions, "handoff.whatsapp_failed")
     assert failed[-1].data["reason"] == reason
     return failed[-1]
@@ -105,6 +117,23 @@ async def test_send_ok_is_recorded(team):
     assert (msg.wamid, msg.account_id, msg.direction, msg.status) == ("wamid.t1", team.account_id, "out", "sent")
     [event] = event_list(team.sessions, "handoff.whatsapp_sent")
     assert (event.area_id, event.team_member_id, event.data["wamid"]) == (team.area.id, team.members[0].id, "wamid.t1")
+    # El detalle: cliente, area y persona por nombre, y la plantilla con sus valores por nombre de variable.
+    assert msg.client_id == team.client_id
+    assert msg.detail == {"purpose": "aviso", "area_id": team.area.id, "area_name": "Consultas",
+                          "team_member_id": team.members[0].id, "person_name": "Op0",
+                          "template": {"name": "equipo_consulta", "language": "es_AR", "params": [
+                              {"name": "area", "value": "Consultas"}, {"name": "persona", "value": "Op0"},
+                              {"name": "cliente", "value": "+5493510000000"}, {"name": "resumen", "value": "dolor"},
+                              {"name": "ficha", "value": "http://x/1"}]}}
+    assert not_sent_messages(team.sessions) == []
+
+
+async def test_purpose_and_value_clipping(team):
+    await team_notify.send(team.sessions, team.client_id, team.area, team.members[0], TEMPLATE,
+                           {"resumen": "x" * 3000}, None, graph_factory=team.factory, purpose="complemento")
+    [msg] = out_messages(team.sessions)
+    assert msg.detail["purpose"] == "complemento"
+    assert {p["name"]: len(p["value"]) for p in msg.detail["template"]["params"]}["resumen"] == 1024
 
 
 async def test_params_normalized_and_reserved_win(team):
@@ -218,6 +247,9 @@ async def test_meta_error_is_recorded_without_raising(team):
     assert error == {"reason": "meta_rejected", "code": 132015, "subcode": 7, "message": "Template paused"}
     [msg] = out_messages(team.sessions)
     assert (msg.status, msg.wamid, msg.error["code"]) == ("failed", None, 132015)
+    assert (msg.client_id, msg.detail["person_name"], msg.detail["template"]["name"]) == (
+        team.client_id, "Op0", "equipo_consulta")
+    assert not_sent_messages(team.sessions) == []
     [event] = event_list(team.sessions, "handoff.whatsapp_failed")
     assert (event.data["code"], event.data["template"]) == (132015, "equipo_consulta")
     assert "message" not in event.data
@@ -355,6 +387,8 @@ async def test_notify_without_candidates(team):
         s.commit()
     assert (await notify(team)).error == {"reason": "no_members"}
     assert event_list(team.sessions, "handoff.whatsapp_failed")[-1].area_id == team.area.id
+    [row] = not_sent_messages(team.sessions)
+    assert (row.error, row.wa_id, row.detail["area_name"]) == ({"reason": "no_members"}, "", "Consultas")
 
 
 def remove(w, member, how) -> None:
@@ -416,6 +450,7 @@ async def test_notify_rejected_and_the_rest_gone_keeps_the_rejection(team):
     notice = await notify(team)
     assert (notice.ok, notice.error["code"]) == (False, 131026)
     assert len(event_list(team.sessions, "handoff.whatsapp_failed")) == 1 and team.fake.sent == []
+    assert not_sent_messages(team.sessions) == []
 
 
 async def test_notify_does_not_send_if_it_cannot_reread(team, monkeypatch):
@@ -427,6 +462,7 @@ async def test_notify_does_not_send_if_it_cannot_reread(team, monkeypatch):
     assert team.fake.sent == []
     assert ([e.team_member_id for e in event_list(team.sessions, "handoff.whatsapp_failed")]
             == [m.id for m in team.members])
+    assert [r.wa_id for r in not_sent_messages(team.sessions)] == [wa.digits(p) for p in PHONES]
 
 
 async def test_notify_area_of_another_client(team):
@@ -434,6 +470,8 @@ async def test_notify_area_of_another_client(team):
                                            graph_factory=team.factory)
     assert notice.error == {"reason": "area_missing"}
     assert team.fake.sent == []
+    [row] = not_sent_messages(team.sessions)
+    assert row.client_id != team.client_id and row.detail == {"purpose": "aviso"}
 
 
 async def test_notify_deleted_area(team):
@@ -479,6 +517,7 @@ def test_recent_notice_counts_team_relay(team):
     {"type": "text"},
     {"type": "template"},
     {"status": "failed"},
+    {"status": "not_sent"},
     {"direction": "in"},
 ])
 def test_recent_notice_does_not_count(team, kw):

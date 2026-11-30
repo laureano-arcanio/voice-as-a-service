@@ -24,9 +24,9 @@ Modelos en `app/models/whatsapp.py`. El texto de los mensajes no está acá: va 
 
 | Tabla | Qué guarda | Migración |
 |---|---|---|
-| `wa_accounts` | Un número conectado: `client_id`, `agent_id` (agente por defecto), `phone_number_id` (único), `waba_id`, `display_phone_number`, `access_token` (cifrado; NULL = `WA_ACCESS_TOKEN`), `attendance` (`agent` u `owner`: quién atiende), `on_biz_app` (sigue en la app de WhatsApp Business), `status` (`connected`, `pending`, `disconnected`) y `status_reason`, `quality_rating`, `messaging_limit`, `source` (`manual`, `embedded_signup`, `coexistence`, `own_app`), `pin_enc`; en `own_app`, `app_secret` y `verify_token` cifrados y `webhook_key` única | 0004, 0005, 0038, 0061 |
+| `wa_accounts` | Un número conectado: `client_id`, `agent_id` (agente por defecto), `phone_number_id` (único), `waba_id`, `display_phone_number`, `access_token` (cifrado; NULL = `WA_ACCESS_TOKEN`), `attendance` (`agent` u `owner`: quién atiende), `on_biz_app` (sigue en la app de WhatsApp Business), `status` (`connected`, `pending`, `disconnected`) y `status_reason`, `quality_rating`, `messaging_limit`, `source` (`manual`, `embedded_signup`, `coexistence`, `own_app`), `pin_enc`, `show_owner_messages` (ecos del dueño visibles en Mensajes; default falso); en `own_app`, `app_secret` y `verify_token` cifrados y `webhook_key` única | 0004, 0005, 0038, 0061, 0068 |
 | `wa_threads` | Una fila por conversación de WhatsApp: `account_id`, `wa_id` (como lo manda Meta, `549…`), `contact_name`, `last_user_at`, `closed_at` (cerrada: el próximo mensaje abre otra). La derivación a una persona del equipo vive acá: `handoff_status`, `handoff_area_id`, `handoff_leg_id`, `handoff_started_at`, `handoff_closed_at`, `handoff_deadline`, `handoff_voice_note`, `handoff_delivery_tries` y `handoff_retakes` | 0004, 0007, 0048, 0049 |
-| `wa_messages` | Por `wamid` (único): dedupe y estados. `direction` (`in`/`out`), `type` (`text`, `audio`, `template`…; `team_notice` y `team_relay` para lo que se le envía al equipo), `origin` (`app` en el eco de lo que el dueño manda desde la app), `status` (entrante: `received`, `answered`, `ignored`, `error`; saliente: `sent`, `delivered`, `read`, `failed`), `error` de Meta | 0004, 0061 |
+| `wa_messages` | Por `wamid` (único): dedupe y estados. `direction` (`in`/`out`), `type` (`text`, `audio`, `template`…; `team_notice` y `team_relay` para lo que se le envía al equipo), `origin` (`app` en el eco de lo que el dueño manda desde la app), `status` (entrante: `received`, `answered`, `ignored`, `error`; saliente: `sent`, `delivered`, `read`, `failed` si lo rechazó Meta, `not_sent` si falló antes de llegar a Meta: sin `wamid`, `error` `{reason}`), `error` de Meta, `client_id` (nullable; en la lectura, `coalesce` con el de la cuenta) y `detail` (qué se mandó y por qué: `purpose`, área y persona con su nombre, plantilla con valores, `body`, campaña; valores de 1024 caracteres y `body` de 4096, `store.clip_detail`) | 0004, 0061, 0068 |
 | `wa_routes` | Ruteo por contacto: `account_id`, `agent_id` y `contacts` (lista de `wa_id`) | 0015 |
 | `wa_account_status_log` | Historial de estado, calidad y límite de cada cuenta (para Reportes) | 0036 |
 | `tiers.whatsapp` | Si el plan incluye WhatsApp (cuentas, mensajes y llamadas) | 0025 |
@@ -49,6 +49,60 @@ de una cuenta sin token propio (alta manual, WABA de Atentina) son solo de admin
 | `GET/POST /accounts/{id}/templates`, `PUT/DELETE /accounts/{id}/templates/{template_id}` | Plantillas en vivo contra Meta (sin tabla); alta, edición y borrado con tope `WA_TEMPLATES_PER_HOUR`. Borrar una que usa una campaña viva o un área de la cuenta: 409 `template_in_use` con los usos; `force=true` borra igual |
 | `PUT /accounts/{id}/routes` | Reemplaza la lista completa de reglas de ruteo |
 | `POST /threads/{conversation_id}/close` | Cierra la conversación: el próximo mensaje abre otra con la versión vigente del agente. También corta el reenvío al operador, aunque el hilo ya esté cerrado: es la salida manual de una emergencia tomada |
+
+### Qué guarda cada envío saliente
+
+Todo envío deja una fila en `wa_messages` con `client_id` y `detail`; nada de esto va a logs ni a eventos.
+
+| Camino | `type` | `detail.purpose` |
+|---|---|---|
+| Aviso de un área (`team_notify.notify_area`) | `team_notice` | `aviso` |
+| Plantilla a cada persona de la rotación (`handoffs._send_template`) | `team_notice` | `rotacion` |
+| Plantilla que acompaña la llamada (`voice/handoff.py`) | `team_notice` | `complemento` |
+| Respuesta a un toque que no tomó la derivación | `team_notice` | `respuesta` |
+| Acuse y datos de contacto al operador | `team_notice` | `acuse`, `contacto` |
+| Lo que escribe la persona, reenviado al operador | `team_relay` | `reenvio` |
+| Plantilla de campaña y de su seguimiento (`sender.py`) | `template` | `campana`, `seguimiento` |
+
+Las plantillas guardan `template` (`name`, `language`, `params` con `name` si la variable tiene nombre y su valor), más
+`area_id`/`area_name` y `team_member_id`/`person_name` (los nombres de ese momento); los textos libres, `body`; las
+campañas, `campaign_id` y `campaign_contact_id`. El `detail` va tanto en el envío aceptado como en el rechazado por Meta
+(`failed`).
+
+Una falla **antes de Meta** (comprobación previa, cuenta o plantilla sin usar, `no_members`, `area_missing`, error al
+armar o releer) crea una fila `not_sent` con `error={"reason"}` y sin `wamid`, y no suma a los `failed` del reporte ni a
+los "Envíos fallidos" del chat. Si Meta ya respondió `failed` (`meta_failed`) la fila existe y no se crea otra. Las
+decisiones "¿salió un aviso?" (`recent_notice`, `_later_notice`) cuentan solo `sent`, `delivered` y `read`; el reporte de
+WhatsApp (`_wa_messages`) excluye `not_sent`.
+
+### Mensajes (`GET /api/v1/messages`)
+
+Lista por fecha de lo que pasó por WhatsApp (`app/services/messages.py`, `app/api/routers/messages.py`). Mismo principal y
+alcance que `/calls` (un cliente ve lo suyo, el admin filtra con `client_id`; `client_id` ajeno da 403 y un
+`account_id` ajeno, lista vacía). Dos tipos de fila (`kind`):
+
+- `chat`: un `wa_threads` con su conversación (entrante). `id` es el `conversation_id`; `status` `active` o `closed`
+  (cerrado el hilo o terminada la conversación).
+- `message`: un saliente de `wa_messages` que no es parte de un chat: `origin` nulo y (`type` `team_notice` o `team_relay`, o sin
+  conversación; las plantillas de campañas y los envíos sueltos). Los avisos al equipo conservan el `conversation_id` de la llamada o
+  el chat que los originó, pero son filas propias. Las respuestas del agente dentro de un chat no son filas. El eco del
+  dueño sin conversación (`origin='app'`, `type` `app`) solo cuenta si su cuenta tiene `show_owner_messages`; se lee al
+  listar, así que apagarlo lo oculta sin borrar nada.
+
+El cliente de un saliente es `coalesce(wa_messages.client_id, wa_accounts.client_id)` (cubre filas de un worker sin
+recrear); sin cliente ni cuenta, solo el admin. Filtros: `direction` `in|out`, `type` `chat|team_notice|team_relay|template|app|other`,
+`status` `active|closed|sent|delivered|read|failed` (`failed` incluye `not_sent`; `active` y `closed` son solo de chats),
+`date_from`, `date_to`, `tz`, `limit` 1-500, `offset`; `{items, total}`. El ítem trae `name` (contacto del chat, persona del
+aviso o contacto de la agenda por teléfono), `purpose`, `area_name`, `template_name`, `business_number` y `error`.
+
+`GET /messages/{id}` (404 si no existe, no es del cliente o no es fila de Mensajes) suma `detail` (la forma de
+`wa_messages.detail`), `updated_at`, `campaign {id, name}`, `reply_conversation_id` (la conversación que abrió la respuesta a la
+campaña) y `conversation_id` con `origin_kind` (`call` o `chat`) solo si esa conversación es del mismo cliente. Borrar una
+conversación borra sus `wa_messages`: sus avisos dejan de verse.
+
+Pantalla (`web/src/features/messages/`, [`GUIA_UI.md`](../GUIA_UI.md#mensajes-mensajes-del-cliente-y-adminmensajes)): menú
+debajo de Conversaciones, `/mensajes`, `/mensajes/:id` y `/admin/...`. Conversaciones ya no pide `mode=whatsapp`; Contactos y
+Campañas siguen mostrando los chats por `GET /calls`.
 
 Webhook (`app/whatsapp/webhook.py`, fuera de `/api/v1`):
 
@@ -147,6 +201,10 @@ Business del dueño y atiende desde el teléfono.
   agrega a la conversación como assistant con `person="Dueño"` y `owner=true`. Entra al historial del LLM como un
   assistant con nombre, como lo que dijo una persona del equipo; no dispara un turno ni toca `last_user_at`. La UI
   avisa "en este modo no respondas desde la app".
+  Los ecos sin conversación se ven en Mensajes solo si el número tiene `show_owner_messages` (apagado por defecto):
+  switch "Mostrar en Mensajes lo que escribís desde la app de WhatsApp Business" en el alta por Embedded Signup
+  (`POST /signup`, campo `show_owner_messages`; al reconectar sin el campo no se pisa) y al editar un número con
+  coexistencia (`PATCH /accounts/{id}`, Admin del cliente). No aplica a `own_app` ni al alta manual.
 - **`owner`:** la IA no responde nunca. El entrante queda solo en `wa_messages` (`received`, sin texto, sin
   conversación, LLM, derivación, ruteo ni `mark_read`: sigue sin leer en el teléfono). Siguen las campañas y las
   plantillas; la baja por palabra clave se registra y se contesta una vez (`WA_OPTOUT_REPLY`, sin `mark_read`), y la

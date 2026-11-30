@@ -7,6 +7,7 @@ import {
   Modal,
   PasswordInput,
   Stack,
+  Switch,
   Text,
 } from '@mantine/core';
 import { IconAlertTriangle, IconBrandWhatsapp, IconCheck, IconInfoCircle } from '@tabler/icons-react';
@@ -73,6 +74,7 @@ function SignupDone({ account, onClose }: { account: WaAccount; onClose: () => v
 export function SignupModal({ config, onClose }: { config: WaConfig; onClose: () => void }) {
   const [agentId, setAgentId] = useState<string | null>(null);
   const [attendance, setAttendance] = useState<'agent' | 'owner'>('agent');
+  const [showOwner, setShowOwner] = useState(false);
   const [pin, setPin] = useState('');
   const [showPin, setShowPin] = useState(false);
   const [phase, setPhase] = useState<Phase>('form');
@@ -103,6 +105,7 @@ export function SignupModal({ config, onClose }: { config: WaConfig; onClose: ()
             agent_id: agentId,
             client_id: null,
             attendance,
+            show_owner_messages: showOwner,
             pin: pin || null,
           },
           {
@@ -159,6 +162,13 @@ export function SignupModal({ config, onClose }: { config: WaConfig; onClose: ()
             value={attendance}
             onChange={(v) => v && setAttendance(v as 'agent' | 'owner')}
             allowDeselect={false}
+            disabled={busy}
+          />
+          <Switch
+            label="Mostrar en Mensajes lo que escribís desde la app de WhatsApp Business"
+            description='Los mensajes que escribís desde la app aparecen como "Escrito desde la app". Apagado, no se ven en Mensajes.'
+            checked={showOwner}
+            onChange={(e) => setShowOwner(e.currentTarget.checked)}
             disabled={busy}
           />
           <ModalSelect

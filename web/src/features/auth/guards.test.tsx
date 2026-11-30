@@ -152,6 +152,7 @@ describe('navegación por área', () => {
       'Inicio',
       'Reportes',
       'Conversaciones',
+      'Mensajes',
       'Texto a voz',
       'Transcribir',
       'Agentes: Mis agentes, Herramientas, Secretos, Modelos, Voces',
@@ -167,6 +168,7 @@ describe('navegación por área', () => {
     expect(navFor('admin').map((e) => e.label)).toEqual([
       'Reportes',
       'Conversaciones',
+      'Mensajes',
       'Agentes',
       'Uso de la API',
       'Clientes',
