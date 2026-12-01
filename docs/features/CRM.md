@@ -70,7 +70,7 @@ Las demás etapas son a mano (UI o API).
    `CRM_EVENTS_DAYS` (14): entregas, rebotes y quejas, sin webhook. `POST /api/events/check` lo corre ya.
 
 `CRM_RESEND_API_KEY` es de acceso completo (lee eventos y recibidos); la de `app` sigue siendo de solo envío. Los
-links llevan UTM (`utm_source=email`, `utm_campaign` = campaña, `utm_content` = slug del lead), armados por
+links llevan UTM (`utm_source=email`, `utm_medium=email`, `utm_campaign` = campaña, `utm_content` = slug del lead), armados por
 `services/templates.py` sobre `CRM_SITE_URL`.
 
 ## Entrante
@@ -114,7 +114,7 @@ Cuenta de servicio con "Google Analytics Data API", Lector en la propiedad: `CRM
   `sessionSourceMedium`, `sessionCampaignName`, `sessionManualAdContent` → `ga_visits`. A pedido:
   `POST /api/ga/sync`. Histórico a mano: `POST /api/ga/visits`.
 - Match: `utm_content` → `leads.slug`; `utm_campaign` → `campaigns.slug` (`follow_up_<x>` → campaña `<x>`, paso
-  de seguimiento). En la ficha, visitas por día y por mail; en la lista, filtro "hizo clic y no respondió".
+  de seguimiento). El medio no entra al cruce: `email / email` (links nuevos) y `email / (not set)` (históricos) cruzan igual. En la ficha, visitas por día y por mail; en la lista, filtro "hizo clic y no respondió".
 - **Sitio web** (`GET /api/ga/site?days=`): tráfico de todo el sitio filtrado a `CRM_GA_COUNTRY` (Argentina), con
   `batchRunReports` y 10 min de caché (`refresh=true` la saltea). El filtro es necesario: en 28 días, 122 usuarios
   de Argentina de 469 (271 de EE.UU., casi todo robots).

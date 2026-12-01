@@ -35,7 +35,7 @@ def utm_campaign(campaign: Campaign | None, kind: str) -> str:
 
 
 def link(lead: Lead, campaign: Campaign | None, kind: str) -> str:
-    q = {"utm_source": "email", "utm_campaign": utm_campaign(campaign, kind), "utm_content": lead.slug}
+    q = {"utm_source": "email", "utm_medium": "email", "utm_campaign": utm_campaign(campaign, kind), "utm_content": lead.slug}
     return settings.site_url + "?" + urlencode(q)
 
 

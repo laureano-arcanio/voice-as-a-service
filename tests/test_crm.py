@@ -120,7 +120,7 @@ def test_plantilla_tutea_a_una_persona_y_arma_el_link(api):
                  headers=USER).json()
     assert p["to"] == "pablo@empresa.com.ar"
     assert p["text"].startswith("Hola, Pablo:\n\n¿Te sirve?")
-    assert "utm_campaign=canales9&utm_content=empresa-sa" in p["text"]
+    assert "utm_source=email&utm_medium=email&utm_campaign=canales9&utm_content=empresa-sa" in p["text"]
     r = api.post("/api/templates", json={"name": "mala", "subject": "x", "body": "{{cargo}}"}, headers=USER)
     assert r.status_code == 422
 
@@ -194,13 +194,17 @@ def test_ga_cruza_por_utm(api):
     r = api.post("/api/ga/visits", json=[
         {"date": "2026-10-21", "utm_campaign": "canales9", "utm_content": "empresa-sa", "active_users": 3},
         {"date": "2026-10-21", "utm_campaign": "follow_up_canales_9", "utm_content": "empresa-sa", "active_users": 1},
-        {"date": "2026-10-21", "utm_campaign": "(not set)", "utm_content": "(not set)", "active_users": 5}],
+        {"date": "2026-10-21", "utm_campaign": "(not set)", "utm_content": "(not set)", "active_users": 5},
+        # Mails nuevos: GA los trae como "email / email" (utm_medium=email); los viejos, "email / (not set)"
+        {"date": "2026-10-22", "source_medium": "email / email", "utm_campaign": "canales9",
+         "utm_content": "empresa-sa", "active_users": 2}],
         headers=USER).json()
-    assert r == {"rows": 3, "matched": 2}
-    assert api.get(f"/api/leads/{a['id']}", headers=USER).json()["ga_users"] == 4
+    assert r == {"rows": 4, "matched": 3}
+    assert api.get(f"/api/leads/{a['id']}", headers=USER).json()["ga_users"] == 6
     assert api.get("/api/leads?has_clicks=true", headers=USER).json()["total"] == 1
     v = api.get(f"/api/ga/visits?lead_id={a['id']}", headers=USER).json()
-    assert sorted(x["follow_up"] for x in v) == [False, True] and all(x["campaign_id"] for x in v)
+    assert sorted(x["follow_up"] for x in v) == [False, False, True] and all(x["campaign_id"] for x in v)
+    assert {x["source_medium"] for x in v} == {"email / (not set)", "email / email"}
 
 
 def test_descartar_borradores_en_lote(api, db, sent):
@@ -283,6 +287,7 @@ def test_ga_desglose_cruza_empresa_y_campana(api, monkeypatch):
                 # Link con "&amp;": GA no lo atribuye, sale de la URL de entrada
                 row(["20261021", "email / (not set)", "(not set)", "(not set)",
                      "/?amp;utm_campaign=tanda2&amp;utm_content=otra", "(not set)", "desktop"], [1, 0, 0]),
+                row(["20261022", "email / email", "canales9", a["slug"], "/", "Rosario", "desktop"], [1, 2, 4]),
                 row(["20261022", "chatgpt.com / ai-assistant", "(ai-assistant)", "", "/registro", "Salta", "mobile"],
                     [1, 2, 9]),
             ]}]}
@@ -303,9 +308,9 @@ def test_ga_desglose_cruza_empresa_y_campana(api, monkeypatch):
     assert q["dimensionFilter"]["andGroup"]["expressions"][1] == {
         "filter": {"fieldName": "sessionDefaultChannelGroup", "stringFilter": {"matchType": "EXACT", "value": "Email"}}}
     assert len(q["dimensions"]) == 7
-    assert r["totals"] == {"sessions": 5, "views": 6, "engagement_seconds": 54}
+    assert r["totals"] == {"sessions": 6, "views": 8, "engagement_seconds": 58}
     emp = next(c for c in r["companies"] if c["lead_id"] == a["id"])
-    assert emp["lead_name"] == a["name"] and emp["sessions"] == 3 and emp["last_day"] == "2026-10-22"
+    assert emp["lead_name"] == a["name"] and emp["sessions"] == 4 and emp["last_day"] == "2026-10-22"
     assert emp["campaigns"] == [{"name": "Canales 9", "follow_up": False}, {"name": "Canales 9", "follow_up": True}]
     assert emp["cities"] == ["Rosario", "Cordoba"]
     otra = next(c for c in r["companies"] if c["utm_content"] == "otra")

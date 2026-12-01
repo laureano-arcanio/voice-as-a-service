@@ -760,6 +760,22 @@ client.audio.speech.create(
         a: "41, todas con acento argentino: 28 femeninas y 13 masculinas. La lista completa está en esta página y la API la devuelve en GET /voices.",
       },
       {
+        q: "¿Cómo pruebo las voces gratis?",
+        a: "De dos formas: el reproductor de esta página, donde escribís una frase y la escuchás sin cuenta, y el plan Free, que se crea desde el registro, sin costo, e incluye la API y el panel con Texto a voz.",
+      },
+      {
+        q: "¿En qué formatos se descarga el audio?",
+        a: "Desde Texto a voz del panel, en wav, mp3, ogg (Opus) y flac. Por API, POST /audio/speech devuelve wav o pcm crudo (24 kHz, mono, 16 bits), también en streaming.",
+      },
+      {
+        q: "¿Cuánto cuesta?",
+        a: "El plan Free es gratis e incluye 20 minutos por mes. Los planes con telefonía cuestan desde $ 29.000 por mes (Mostrador), $ 99.000 (Sucursal) o a medida (Red); los precios están más abajo en esta página. Se descuentan los segundos de audio generado.",
+      },
+      {
+        q: "¿Puedo usar las voces por API?",
+        a: "Sí. POST /audio/speech es compatible con el SDK de OpenAI: cambiás la base_url y usás tu API key con alcance tts. La documentación está en /desarrolladores/docs/api.",
+      },
+      {
         q: "¿Puedo tener una voz propia o clonar la mía?",
         a: "Hoy el catálogo es el de las 41 voces. Si necesitás una voz distinta para tu marca, escribinos y lo vemos.",
       },
@@ -1019,9 +1035,9 @@ texto = client.audio.transcriptions.create(
     slug: "telefonia",
     title: "Telefonía",
     summary: "Números argentinos, 0800 y 0810, entrantes y salientes, con los minutos incluidos en el plan. El equipo también llama y atiende desde el panel.",
-    metaTitle: "Telefonía en Argentina: números, 0800 y SIP con IA | Atentina",
+    metaTitle: "0800 y 0810 con IA: ¿son gratis desde el celular? | Atentina",
     metaDescription:
-      "Números regionales, 0800 y 0810, llamadas entrantes y salientes con agentes de IA y minutos incluidos. Si tenés central o proveedor SIP propio, consultanos.",
+      "Telefonía con IA: 0800 y 0810 con agente. El 0800 lo paga la empresa; el 0810 es costo compartido; desde un celular depende de la compañía.",
     ogDescription: "Números, 0800 y SIP con agentes de IA. Minutos en el plan.",
     eyebrow: "Telefonía",
     headline: "Telefonía argentina incluida: números, 0800 y SIP",

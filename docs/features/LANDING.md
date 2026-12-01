@@ -223,6 +223,12 @@ voseo, sin superlativos, categoría "agentes con IA que atienden a tus clientes"
 - **Sitemap:** `@astrojs/sitemap` en `astro.config.mjs` → `sitemap-index.xml`, sin `lastmod` (con la fecha del
   build todas las páginas cambiaban en cada deploy), sin `/registro`, `/404` ni las versiones de `/terminos` y
   `/privacidad`; `public/robots.txt` apunta ahí.
+- **`/llms.txt`:** endpoint estático (`src/pages/llms.txt.ts`, formato llmstxt.org) generado en el build con `site.ts`,
+  `channels.ts` e `industries.ts`: voces, planes con precio, plataforma, canales, casos de uso, docs y contacto, con URLs
+  absolutas. Se mantiene solo; no lleva nada que no esté en esos datos.
+- **FAQ de voces:** `capabilities[voces-argentinas].faq` (prueba gratis, formatos, precio, API); sale en la página y en
+  su `FAQPage`. No responde si sirven para uso comercial: los términos solo dicen que se pueden usar los audios del
+  agente para la actividad del cliente, sin extraer ni entrenar modelos.
 - **Metas:** `robots` `index, follow, max-image-preview:large` por defecto; prop `noindex` de `Base` (usado en
   `/registro`, el 404 y `/terminos/<versión>` y `/privacidad/<versión>`, que competían con la vigente).
 - **Hosts del panel** (`app.`, `telefono.`, `llamar.` y cualquier otro que llegue al app): `web/public/robots.txt`
@@ -252,7 +258,7 @@ GA4 (`PUBLIC_GA_ID`, fijado en `render.yaml`); en local no se define y no se mid
 | `contact_click` | Clic en WhatsApp, mail o teléfono | `method`, `page` |
 | `voice_sample_play` | Suena una voz de muestra | `voice` |
 
-Los mails comerciales llevan UTM (`utm_source=email&utm_campaign=<tanda>&utm_content=<empresa>`); el CRM cruza
+Los mails comerciales llevan UTM (`utm_source=email&utm_medium=email&utm_campaign=<tanda>&utm_content=<empresa>`); el CRM cruza
 esos datos ([`CRM.md`](CRM.md)).
 
 ## Desarrollo y prueba
