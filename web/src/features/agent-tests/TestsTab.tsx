@@ -1,28 +1,27 @@
-import { Alert, Badge, Button, Card, Group, Stack, Text, Title } from '@mantine/core';
+import { Alert, Badge, Button, Card, Group, SegmentedControl, Stack, Table, Text, Title } from '@mantine/core';
 import { useQueryClient } from '@tanstack/react-query';
-import { IconCpu, IconEye, IconFlag, IconFlask } from '@tabler/icons-react';
+import { IconCpu, IconFlag, IconFlask } from '@tabler/icons-react';
 import { useState } from 'react';
+import { useSearchParams } from 'react-router';
 import type { AgentDetail } from '@/api/types';
 import { errorMessage } from '@/api/errors';
+import { EmptyState, ErrorAlert } from '@/components/QueryState';
+import { useRowAction } from '@/components/useRowLink';
 import { formatDateTime } from '@/lib/format';
 import { notifyError, notifyInfo } from '@/lib/notify';
 import {
-  caseResults,
-  isFinished,
   isRunInProgress,
   summaryText,
   testKeys,
   useCreateRun,
-  useLatestRun,
   useTestCases,
-  useTestRun,
+  useTestRuns,
   type TestCaseSummary,
 } from './api';
 import { CaseDetail } from './CaseDetail';
-import { CompareModal } from './CompareModal';
 import { ModelRunModal } from './ModelRunModal';
-import { RunResults } from './RunResults';
-import { RunStatus } from './RunStatus';
+import { RunDetail } from './RunDetail';
+import { RunsList } from './RunsList';
 
 function passColor(c: TestCaseSummary) {
   const variants = c.last_run?.variants ?? [];
@@ -33,26 +32,53 @@ function passColor(c: TestCaseSummary) {
   return passed === total ? 'green' : passed === 0 ? 'red' : 'yellow';
 }
 
-/** La pestaña Pruebas del agente: casos guardados, "Correr todos" y el detalle (docs/features/CASOS_DE_PRUEBA.md). */
+/** La pestaña Pruebas del agente: corridas (lista y detalle) y casos guardados (docs/features/CASOS_DE_PRUEBA.md). */
 export function TestsTab({ agent }: { agent: AgentDetail }) {
   const cases = useTestCases(agent.id);
+  const runs = useTestRuns(agent.id);
   const createRun = useCreateRun(agent.id);
-  const latest = useLatestRun(agent.id);
-  const run = useTestRun(agent.id, latest.data?.id ?? null);
   const qc = useQueryClient();
+  const rowAction = useRowAction();
+  const [params, setParams] = useSearchParams();
   const [openCase, setOpenCase] = useState<string | null>(null);
   const [modelsOpen, setModelsOpen] = useState(false);
-  const [compareOpen, setCompareOpen] = useState(false);
+  const view = params.get('vista') === 'casos' ? 'casos' : 'corridas';
+  const runId = params.get('run');
+
+  // La vista y la corrida abierta van en la URL: Atrás vuelve a la lista. Se conserva el resto (la pestaña).
+  const go = (change: (p: URLSearchParams) => void) =>
+    setParams((prev) => {
+      const p = new URLSearchParams(prev);
+      change(p);
+      return p;
+    });
+  const openRun = (id: string) =>
+    go((p) => {
+      p.delete('vista');
+      p.set('run', id);
+    });
+  const setView = (v: string) =>
+    go((p) => {
+      p.delete('run');
+      if (v === 'casos') p.set('vista', 'casos');
+      else p.delete('vista');
+    });
+  const detailPath = (id: string) => {
+    const p = new URLSearchParams(params);
+    p.delete('vista');
+    p.set('run', id);
+    return `?${p.toString()}`;
+  };
 
   const runAll = (repetitions: number) =>
     createRun.mutate(
       { repetitions },
       {
+        onSuccess: (run) => openRun(run.id),
         onError: (e) => {
           if (!isRunInProgress(e)) return notifyError(e, 'No se pudo correr');
-          // La corrida activa se ve abajo: se refresca la última.
           void qc.invalidateQueries({ queryKey: testKeys.runs(agent.id) });
-          notifyInfo('Ya hay una corrida en curso: seguí su avance en «Última corrida».');
+          notifyInfo('Ya hay una corrida en curso: está primera en la lista.');
         },
       },
     );
@@ -100,68 +126,73 @@ export function TestsTab({ agent }: { agent: AgentDetail }) {
         </Card>
       )}
 
-      <Stack gap="xs">
-        {list.map((c) => (
-          <Card key={c.id} withBorder>
-            <Group justify="space-between" wrap="wrap">
-              <Group gap="xs">
-                <Text fw={600}>{c.name}</Text>
-                <Badge color={passColor(c)}>{summaryText(c.last_run) || 'sin corridas'}</Badge>
-                {c.known_failure && (
-                  <Badge color="gray" leftSection={<IconFlag size={10} />}>
-                    Falla conocida
-                  </Badge>
-                )}
-              </Group>
-              <Group gap="xs">
-                <Text size="xs" c="dimmed">
-                  {c.last_run ? formatDateTime(c.last_run.created_at) : `Creado ${formatDateTime(c.created_at)}`}
-                </Text>
-                <Button size="xs" variant="default" onClick={() => setOpenCase(c.id)}>
-                  Ver
-                </Button>
-              </Group>
-            </Group>
-          </Card>
-        ))}
-      </Stack>
-
-      {run.data && (
-        <Card withBorder>
-          <Group justify="space-between" mb="xs">
-            <Text fw={600}>Última corrida</Text>
-            <Group gap="xs">
-              <Text size="xs" c="dimmed">
-                {formatDateTime(run.data.created_at)}
-              </Text>
-              {(run.data.variants?.length ?? 0) > 1 && (
-                <Button
-                  size="compact-xs"
-                  variant="default"
-                  leftSection={<IconEye size={14} />}
-                  onClick={() => setCompareOpen(true)}
-                >
-                  Ver comparación
-                </Button>
-              )}
-            </Group>
-          </Group>
-          <Stack gap="sm">
-            <RunStatus agentId={agent.id} run={run.data} />
-            {isFinished(run.data.status) && caseResults(run.data).length > 0 && (
-              <RunResults results={caseResults(run.data)} />
-            )}
-          </Stack>
-        </Card>
+      {!runId && (
+        <SegmentedControl
+          w="fit-content"
+          value={view}
+          onChange={setView}
+          data={[
+            { value: 'corridas', label: 'Corridas' },
+            { value: 'casos', label: `Casos (${list.length})` },
+          ]}
+        />
       )}
 
-      <ModelRunModal agent={agent} opened={modelsOpen} onClose={() => setModelsOpen(false)} />
-      <CompareModal
-        agentId={agent.id}
-        runId={run.data?.id ?? null}
-        opened={compareOpen}
-        onClose={() => setCompareOpen(false)}
-      />
+      {runId && <RunDetail agentId={agent.id} runId={runId} onBack={() => setView('corridas')} />}
+
+      {!runId && view === 'corridas' && (
+        <>
+          {runs.isError && <ErrorAlert error={runs.error} onRetry={() => void runs.refetch()} />}
+          {runs.data && <RunsList runs={runs.data} detailPath={detailPath} />}
+        </>
+      )}
+
+      {!runId && view === 'casos' &&
+        (list.length === 0 ? (
+          <EmptyState>Sin casos.</EmptyState>
+        ) : (
+          <Card withBorder p={0}>
+            <Table.ScrollContainer minWidth={480}>
+              <Table highlightOnHover>
+                <Table.Thead>
+                  <Table.Tr>
+                    <Table.Th>Caso</Table.Th>
+                    <Table.Th>Última corrida</Table.Th>
+                    <Table.Th>Fecha</Table.Th>
+                  </Table.Tr>
+                </Table.Thead>
+                <Table.Tbody>
+                  {list.map((c) => (
+                    <Table.Tr key={c.id} {...rowAction(() => setOpenCase(c.id))}>
+                      <Table.Td>
+                        <Group gap="xs">
+                          <Button variant="transparent" c="inherit" p={0} h="auto" fw={600} onClick={() => setOpenCase(c.id)}>
+                            {c.name}
+                          </Button>
+                          {c.known_failure && (
+                            <Badge color="gray" leftSection={<IconFlag size={10} />}>
+                              Falla conocida
+                            </Badge>
+                          )}
+                        </Group>
+                      </Table.Td>
+                      <Table.Td>
+                        <Badge color={passColor(c)}>{summaryText(c.last_run) || 'sin corridas'}</Badge>
+                      </Table.Td>
+                      <Table.Td>
+                        <Text size="xs" c="dimmed">
+                          {c.last_run ? formatDateTime(c.last_run.created_at) : `Creado ${formatDateTime(c.created_at)}`}
+                        </Text>
+                      </Table.Td>
+                    </Table.Tr>
+                  ))}
+                </Table.Tbody>
+              </Table>
+            </Table.ScrollContainer>
+          </Card>
+        ))}
+
+      <ModelRunModal agent={agent} opened={modelsOpen} onClose={() => setModelsOpen(false)} onStarted={openRun} />
 
       <CaseDetail
         agent={agent}

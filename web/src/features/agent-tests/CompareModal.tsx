@@ -9,6 +9,7 @@ import {
   type CaseResult,
   type VariantResult,
 } from './api';
+import { useRowAction } from '@/components/useRowLink';
 import { RunResults } from './RunResults';
 import { RunStatus } from './RunStatus';
 
@@ -45,6 +46,7 @@ export function CompareModal({
 }) {
   const run = useTestRun(agentId, runId);
   const [openCase, setOpenCase] = useState<string | null>(null);
+  const rowAction = useRowAction();
   const results = caseResults(run.data);
   const columns = runVariants(run.data?.variants);
   // La corrida pidió borrador (viene en `variants`) aunque no haya llegado a correrlo.
@@ -70,7 +72,7 @@ export function CompareModal({
             {isFinished(run.data.status) && columns.length > 0 && (
               <Card withBorder>
                 <Table.ScrollContainer minWidth={480}>
-                  <Table>
+                  <Table highlightOnHover>
                     <Table.Thead>
                       <Table.Tr>
                         <Table.Th>Caso</Table.Th>
@@ -84,7 +86,7 @@ export function CompareModal({
                       {results.map((item) => {
                         const published = variant(item, 'publicada');
                         return (
-                          <Table.Tr key={item.case_id}>
+                          <Table.Tr key={item.case_id} {...rowAction(() => setOpenCase(item.case_id))}>
                             <Table.Td>
                               <Text size="sm">{item.name}</Text>
                               {item.known_failure && <Badge color="gray">Falla conocida</Badge>}

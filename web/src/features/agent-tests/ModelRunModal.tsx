@@ -149,10 +149,13 @@ export function ModelRunModal({
   agent,
   opened,
   onClose,
+  onStarted,
 }: {
   agent: AgentDetail;
   opened: boolean;
   onClose: () => void;
+  /** Se lanzó la corrida: quien abre el modal puede mostrar su detalle. */
+  onStarted?: (runId: string) => void;
 }) {
   const connections = useLlmConnections(agent.client_id);
   const cases = useTestCases(agent.id);
@@ -188,12 +191,15 @@ export function ModelRunModal({
         published_fallback: !withoutFallback,
       },
       {
-        onSuccess: () => onClose(),
+        onSuccess: (created) => {
+          onClose();
+          onStarted?.(created.id);
+        },
         onError: (e) => {
           if (!isRunInProgress(e)) return notifyError(e, 'No se pudo correr');
-          // La corrida activa se ve en «Última corrida»: se refresca la última y se cierra el modal.
+          // La corrida activa va primera en la lista: se refresca y se cierra el modal.
           void qc.invalidateQueries({ queryKey: testKeys.runs(agent.id) });
-          notifyInfo('Ya hay una corrida de pruebas en curso: seguí su avance en «Última corrida».');
+          notifyInfo('Ya hay una corrida de pruebas en curso: está primera en la lista de corridas.');
           onClose();
         },
       },

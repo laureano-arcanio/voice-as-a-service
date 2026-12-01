@@ -80,7 +80,7 @@ function RepetitionRow({ rep, index }: { rep: Repetition; index: number }) {
   );
 }
 
-function VariantBlock({ variant }: { variant: VariantResult }) {
+export function VariantBlock({ variant }: { variant: VariantResult }) {
   const fallbacks = fallbackCount(variant);
   const reason = fallbackReason(variant);
   return (

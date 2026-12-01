@@ -150,7 +150,7 @@ def _run_out(run: AgentTestRun, full: bool = True) -> TestRunOut:
         variants = [{k: v for k, v in x.items() if k != "definition"} for x in variants]
     return TestRunOut(id=run.id, client_id=run.client_id, agent_id=run.agent_id, status=run.status,
                       repetitions=run.repetitions, variants=variants, cases=run.cases or [],
-                      results=run.results if full else None, done=run.done, total=run.total,
+                      results=run.results if full else None, summary=run.summary, done=run.done, total=run.total,
                       input_tokens=run.input_tokens, output_tokens=run.output_tokens, error=run.error,
                       created_at=run.created_at, started_at=run.started_at, finished_at=run.finished_at,
                       cancel_requested_at=run.cancel_requested_at)

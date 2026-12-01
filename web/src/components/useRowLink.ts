@@ -16,3 +16,15 @@ export function useRowLink() {
     },
   });
 }
+
+/** Fila de tabla que abre un modal o un detalle sin ruta: `<Table.Tr {...rowAction(() => abrir())}>`. Mismas guardas. */
+export function useRowAction() {
+  return (action: () => void) => ({
+    style: { cursor: 'pointer' },
+    onClick: (e: MouseEvent<HTMLTableRowElement>) => {
+      if ((e.target as Element).closest('a, button, input, label')) return;
+      if (window.getSelection()?.toString()) return;
+      action();
+    },
+  });
+}

@@ -1,4 +1,5 @@
 import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CLIENT_USER, jsonResponse, renderWithProviders } from '@/test/render';
 import { CompareModal } from './CompareModal';
@@ -50,6 +51,22 @@ describe('CompareModal', () => {
     expect(await screen.findByText('pasa 5/5')).toBeInTheDocument();
     expect(screen.getByText(/pasa 3\/5/)).toBeInTheDocument();
     expect(screen.getByText(/empeora/)).toBeInTheDocument();
+  });
+
+  it('la fila entera abre las respuestas del caso', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        if (new URL(req.url).pathname === '/api/v1/agents/ag-1/test-runs/r1') return jsonResponse(RUN);
+        return jsonResponse({ detail: 'no mock' }, 404);
+      }),
+    );
+    renderWithProviders(<CompareModal agentId="ag-1" runId="r1" opened onClose={() => {}} />, {
+      me: CLIENT_USER,
+    });
+    await userEvent.click(await screen.findByText('Horarios'));
+    expect(await screen.findByRole('button', { name: 'Cerrar' })).toBeInTheDocument();
   });
 
   it('avisa cuando parte de la comparación la contestó el respaldo local', async () => {

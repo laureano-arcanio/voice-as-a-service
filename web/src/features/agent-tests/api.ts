@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { api } from '@/api/client';
 import { ApiError } from '@/api/errors';
 import { unwrap } from '@/api/request';
@@ -290,13 +290,32 @@ export function useCancelRun(agentId: string) {
   });
 }
 
+/** La lista de corridas, liviana (sin respuestas). Mientras alguna corre se mira cada 2 s; al terminar, refresca los casos. */
 export function useTestRuns(agentId: string, enabled = true) {
-  return useQuery({
+  const qc = useQueryClient();
+  const query = useQuery({
     queryKey: testKeys.runs(agentId),
     queryFn: () =>
-      unwrap(api.GET('/api/v1/agents/{agent_id}/test-runs', { params: { path: { agent_id: agentId } } })),
+      unwrap(
+        api.GET('/api/v1/agents/{agent_id}/test-runs', {
+          params: { path: { agent_id: agentId }, query: { include_results: false } },
+        }),
+      ),
     enabled: !!agentId && enabled,
+    staleTime: 0,
+    refetchInterval: (q) => (q.state.data?.some((r) => isActive(r.status)) ? 2000 : false),
   });
+  const anyActive = !!query.data?.some((r) => isActive(r.status));
+  const wasActive = useRef(false);
+  // Una corrida pasó a terminada: el pasa X/N de los casos se actualiza sin recargar.
+  useEffect(() => {
+    if (wasActive.current && !anyActive) {
+      void qc.invalidateQueries({ queryKey: testKeys.cases(agentId) });
+      void qc.invalidateQueries({ queryKey: ['agent-tests', 'case', agentId] });
+    }
+    wasActive.current = anyActive;
+  }, [anyActive, agentId, qc]);
+  return query;
 }
 
 export const caseResults = (run: TestRun | undefined): CaseResult[] =>
@@ -386,3 +405,73 @@ export const worsening = (results: CaseResult[]) =>
     const draft = item.variants.find((v) => v.key === 'borrador');
     return !!draft && !!published && draft.passed < published.passed;
   });
+
+/** Una variante de una corrida, sumada sobre sus casos (sin los de falla conocida), para la lista y el encabezado. */
+export type VariantOverview = {
+  key: string;
+  /** Nombre en pantalla; si es igual a su único modelo, ese modelo se muestra una sola vez. */
+  name: string;
+  /** Sin `summary` (corrida vieja o todavía sin resultados): null. */
+  passed: number | null;
+  total: number | null;
+  fallbacks: number;
+  /** Los modelos que contestaron, de todos los casos; vacío si la corrida no los trae. */
+  models: string[];
+};
+
+/** Por variante de la corrida: nombre, `pasa X/N` sumado, respaldos y modelos (de `summary`, sin las respuestas). */
+export function runOverview(run: Pick<TestRun, 'variants' | 'cases' | 'summary'>): VariantOverview[] {
+  const known = new Set(
+    (run.cases ?? []).filter((c) => (c as { known_failure?: unknown }).known_failure).map((c) => String(c.id)),
+  );
+  const summary = (run.summary ?? []) as { case_id?: string; variants?: Record<string, unknown>[] }[];
+  return (run.variants ?? []).map((rv) => {
+    const key = String(rv.key ?? '');
+    const label = typeof rv.label === 'string' ? rv.label : null;
+    let passed = 0;
+    let total = 0;
+    let fallbacks = 0;
+    let seen = false;
+    const models = new Set<string>();
+    for (const item of summary) {
+      const v = (item.variants ?? []).find((x) => x.key === key);
+      if (!v) continue;
+      fallbacks += Number(v.fallbacks ?? 0);
+      for (const m of Object.keys((v.models as Record<string, number> | undefined) ?? {})) models.add(m);
+      if (known.has(String(item.case_id))) continue;
+      seen = true;
+      passed += Number(v.passed ?? 0);
+      total += Number(v.total ?? 0);
+    }
+    const list = [...models];
+    const base = variantLabel(key, label);
+    return {
+      key,
+      name: base,
+      passed: seen ? passed : null,
+      total: seen ? total : null,
+      fallbacks,
+      models: list.length === 1 && list[0] === base ? [] : list,
+    };
+  });
+}
+
+const STATES: Record<string, { label: string; color: string }> = {
+  queued: { label: 'En cola', color: 'gray' },
+  running: { label: 'Corriendo', color: 'blue' },
+  done: { label: 'Terminada', color: 'green' },
+  cancelled: { label: 'Cancelada', color: 'gray' },
+  failed: { label: 'Falló', color: 'red' },
+};
+
+/** El estado en castellano; con el pedido de cancelación de una que corre, «Cancelando…». */
+export function runStatusLabel(run: Pick<TestRun, 'status' | 'cancel_requested_at'>): { label: string; color: string } {
+  if (run.status === 'running' && run.cancel_requested_at) return { label: 'Cancelando…', color: 'yellow' };
+  return STATES[run.status] ?? { label: run.status, color: 'gray' };
+}
+
+
+export function passColor(passed: number | null, total: number | null) {
+  if (!total || passed === null) return 'gray';
+  return passed === total ? 'green' : passed === 0 ? 'red' : 'yellow';
+}

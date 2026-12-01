@@ -699,19 +699,18 @@ otro cliente.
 5. **Pruebas:** los casos guardados y su **pasa X/N**; **Correr todos 5×** o **10×**; el detalle con la conversación,
    los chequeos editables, el resultado grabado de la herramienta, el historial, las respuestas, **Correr este
    caso**, **Falla conocida** y **Borrar**. Los casos se crean desde una llamada o desde Probar (no hay «nuevo caso»).
-   Abajo, **Última corrida**: la más nueva del agente (también si se lanzó por API o MCP), con su estado, el progreso
-   mientras corre, **Cancelar** y, al terminar o cancelarse, las respuestas de lo que se corrió. Si ya hay una en
-   curso, un aviso lleva a esa corrida en vez de encolar otra.
+   La pestaña abre en **Corridas** (fecha, estado, casos y, por variante, el modelo y el pasa X/N); un clic en la fila
+   abre el detalle: progreso, **Cancelar**, y un plegable por caso con sus chequeos y respuestas. **Casos** lista los
+   casos; un clic en la fila abre su detalle. Si ya hay una corrida en curso, un aviso dice que está primera en la lista.
    En la barra de edición, **Correr pruebas** compara los cambios sin guardar con la publicada: la tabla dice
    publicada X/N y cambios Y/N, en rojo lo que empeora; **Ver comparación** la reabre después de cerrarla. Al guardar,
    si no se corrieron las pruebas o si algún caso empeora, avisa y deja guardar igual.
    Cada repetición dice qué modelo la contestó y, si fue el respaldo local, por qué (`BadRequestError 400`,
    `circuito abierto`…); la variante muestra **N de M las contestó el respaldo local** y la lista suma **· N respaldo**.
-   En la comparación, si hubo respaldos, un aviso naranja lo dice.
+   En el detalle, si hubo respaldos, un aviso naranja lo dice.
    **Probar con otros modelos** abre un modal con hasta 3 filas (una conexión con su modelo, o el LLM de Atentina;
    avisa de la conexión con la última prueba fallida y del modelo inexistente; repeticiones 5/10; **Publicada sin
-   respaldo**; estimado de turnos con el tope de 300). La última corrida suma **Ver comparación** cuando tiene más de
-   una variante: una columna por variante con su nombre, en rojo lo que empeora contra la publicada.
+   respaldo**; estimado de turnos con el tope de 300). En el detalle de la corrida, cada caso muestra el pasa X/N de cada variante y «empeora» en rojo contra la publicada.
 6. Arriba, **Editar** (nombre y descripción), **Archivar/Desarchivar** y **Borrar** (solo si nunca
    tuvo conversaciones ni atiende un número de WhatsApp).
 7. Para que atienda: elegilo en **Números** o en **WhatsApp**.

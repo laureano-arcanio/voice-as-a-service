@@ -156,9 +156,9 @@ CSP del dashboard solo permite fuentes de `'self'`: no se pueden cargar de Googl
 | Estado | `Badge` (`components/Badges.tsx`) | Siempre `light`, sin mayúsculas, con el color de la sección 3. Las etiquetas salen de `lib/labels.ts`. Sin `size`: el tema la deja en 12 px. |
 | En curso | `LiveBadge` (`components/Badges.tsx`) | Píldora azul con el punto `.live-dot`, que pulsa (sección 8). |
 | Contenedor | `Card` | Título con `Title order={4}`; acciones del bloque a la derecha del título. |
-| Contenedor plegable | `CollapsibleCard` | Se pliega desde el título ("Detalle técnico"). No usar `Accordion`. |
+| Contenedor plegable | `CollapsibleCard` | Se pliega desde el título ("Detalle técnico"); `extra` pone badges al lado del título. No usar `Accordion`. |
 | Pestañas | `Tabs` | Sin `variant`: el tema las hace píldoras con acento suave. |
-| Tabla | `Table` | Encabezados en `.label`; filas separadas por borde, sin rayado; hover en superficie 2; números a la derecha; la acción de la fila, en la última columna. |
+| Tabla | `Table` | Encabezados en `.label`; filas separadas por borde, sin rayado; hover en superficie 2; números a la derecha; la acción de la fila, en la última columna. Fila que abre un detalle: `useRowLink` + `RowLink`; que abre un modal: `useRowAction`. |
 | Lista de datos | Pares label y valor | Label en `xs dimmed`, valor en `sm` 600. |
 | Métrica | Tarjeta con rótulo `.label` arriba y número `.metric` abajo | El número va en color de texto; toma color de estado solo si indica un problema. El dato de apoyo (%, promedio) va al lado, en `sm dimmed`. |
 | Consumo contra un tope | `Progress` | Verde hasta 70 %, amarillo desde 70 % y rojo desde 90 % (`usageColor`). |

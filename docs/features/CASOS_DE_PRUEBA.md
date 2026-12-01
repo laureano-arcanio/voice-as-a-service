@@ -12,18 +12,22 @@ cambios sin guardar, y dice **pasa X/N**. Informa; nunca bloquea y nunca ejecuta
 - **Desde una llamada:** en el detalle, cada respuesta del agente con un mensaje del usuario justo antes tiene
   «Crear caso de prueba». No aparece en la apertura ni en lo que habló una persona del equipo.
 - **Desde Probar:** el chat de prueba del agente ofrece la misma acción.
-- **Pestaña Pruebas** del agente: lista los casos con su «pasa X/N», corre todos y abre el detalle (chequeos,
-  resultado grabado, historial, respuestas y borrar). Abajo, **Última corrida**: la más nueva del agente venga de
-  donde venga (la pestaña, el editor, la API o el MCP), con su estado en castellano, el progreso mientras corre y
-  las respuestas al terminar. Con una en curso, **Cancelar** pide confirmación y deja «Cancelando…» hasta que
-  termina; después queda **Cancelada** con lo que alcanzó a correr (no cuenta para el «pasa X/N»).
+- **Pestaña Pruebas** del agente: abre en **Corridas**, la lista de todas (fecha, estado, casos × repeticiones y, por
+  variante, el modelo que contestó y el «pasa X/N» sumado, sin los casos de falla conocida). La fila entera abre el
+  detalle (`?run=<id>` en la URL: Atrás vuelve a la lista, recargar sigue en el detalle): estado en castellano,
+  progreso mientras corre y un plegable por caso, con su «pasa X/N» por variante, «empeora», «Falla conocida» y «N
+  respaldo»; adentro, los chequeos y las respuestas. Con una en curso, **Cancelar** pide confirmación y deja
+  «Cancelando…» hasta que termina; después queda **Cancelada** con lo que alcanzó a correr (no cuenta para el
+  «pasa X/N»). La lista se actualiza sola mientras alguna corre; venga de donde venga (la pestaña, el editor, la API
+  o el MCP). La vista **Casos** (`vista=casos`) lista los casos con su «pasa X/N»; la fila abre el detalle (chequeos,
+  resultado grabado, historial, respuestas y borrar). Correr una lanza el detalle con el progreso.
 - **Quién contestó:** cada repetición muestra el modelo que la contestó —`OpenRouter · modelo`, o
   `Respaldo local (modelo) en lugar de X: motivo`—. La variante suma «N de M las contestó el respaldo local
   (motivo más frecuente)», la lista de casos «· N respaldo» y la comparación, un aviso naranja. Un «pasa 4/5» con
   4 del respaldo no se lee como del modelo configurado.
 - **Editor del agente:** «Correr pruebas» compara los cambios sin guardar contra la publicada. Al guardar avisa si
   no se corrieron o si algún caso empeora; nunca impide guardar. **Ver comparación** reabre la última corrida de
-  esos cambios (o la que se acaba de lanzar) sin volver a correr. Si ya hay una corrida en curso, el 409 lleva a
+  esos cambios (o la que se acaba de lanzar) sin volver a correr (la tabla del editor). Si ya hay una corrida en curso, el 409 lleva a
   Pruebas sin perder lo editado.
 - **Herramientas:** al guardar una revisión nueva de una herramienta usada por agentes, un aviso lleva a las
   pruebas de cada uno.
@@ -35,8 +39,7 @@ cambios sin guardar, y dice **pasa X/N**. Informa; nunca bloquea y nunca ejecuta
   conexión (con su modelo y, en OpenRouter, los proveedores) o el LLM de Atentina; avisa si la conexión tiene la
   última prueba fallida o si el modelo no existe, y muestra el estimado de turnos (tope 300). **Publicada sin
   respaldo** corre también la publicada sin el respaldo de Atentina. Por API y MCP es `models` (ver «API»).
-- **Comparación:** la última corrida suma **Ver comparación** cuando tiene más de una variante: una columna por
-  variante con su `label` («Publicada», «Cambios sin guardar», «OpenRouter · modelo», «LLM de Atentina»), en rojo lo
+- **Comparación:** el detalle de la corrida muestra las variantes juntas por caso, con su `label` («Publicada», «Cambios sin guardar», «OpenRouter · modelo», «LLM de Atentina»), en rojo lo
   que empeora contra la publicada y «· N respaldo». «Los cambios son iguales…» solo aparece si la corrida
   pidió el borrador y no llegó a correrlo.
 
@@ -56,7 +59,7 @@ Está en todos los planes, sin columna nueva en el tier: los topes son fijos (ar
 
 `agent_test_runs`: `status` (queued/running/done/failed/cancelled), `repetitions`, `variants` (publicada, los
 cambios sin guardar y/o una por modelo, con su `definition` cuando no es la publicada y su `label`), copia de nombre
-y chequeos de cada caso, `results`, `summary` (`pasa X/N`, `fallbacks` y `label` por variante, sin las respuestas),
+y chequeos de cada caso, `results`, `summary` (`pasa X/N`, `fallbacks`, `label` y `models` por variante, sin las respuestas),
 `done/total`, tokens, revisiones de herramientas, error, fechas y
 `cancel_requested_at` (el pedido de cancelación de una corrida en curso). Un índice único parcial deja una sola
 corrida queued/running por agente; `cancelled` no es activa.
@@ -75,7 +78,7 @@ cliente (la API key de un cliente y el admin en soporte cuentan).
 | `GET/PATCH/DELETE /api/v1/agents/{id}/test-cases/{case_id}` | Detalle con historial, edición y borrado. |
 | `POST /api/v1/agents/{id}/test-runs` | `{repetitions=5, definition?, case_ids?, draft_case?, models?, published_fallback?}` → 202. Sin `case_ids`, todos los casos; `draft_case` prueba un caso sin guardar; con `models`, la publicada corre además con cada modelo (ver abajo). |
 | `POST /api/v1/agents/{id}/test-runs/{run_id}/cancel` | 200. En cola la cancela en el acto (`cancelled`, sin `started_at`); en curso deja el pedido en `cancel_requested_at` y la cola no manda más turnos. Una terminada vuelve sin cambios. |
-| `GET /api/v1/agents/{id}/test-runs[/{run_id}]` | Progreso y resultados. `limit` (1–30, default 30) e `include_results` (default `true`): en `false` no trae `results` ni la definición del borrador (`variants`), para mirar el progreso liviano. |
+| `GET /api/v1/agents/{id}/test-runs[/{run_id}]` | Progreso y resultados. `limit` (1–30, default 30) e `include_results` (default `true`): en `false` no trae `results` ni la definición del borrador (`variants`), para mirar el progreso liviano; `summary` (con `models`: `{"Proveedor · modelo": repeticiones}` que contestó el modelo configurado, sin respaldo ni errores) viene siempre. |
 
 Errores: 404 conversación o caso de otro cliente/agente, 409 `test_run_in_progress` con el `run_id` de la corrida
 activa, 422 `external_agent_not_supported`, `too_many_cases`, `no_test_cases`, `invalid_checks`,

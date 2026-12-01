@@ -219,10 +219,10 @@ export function AgentTabs({ agent }: { agent: AgentDetail }) {
   const compareRun = useTestRun(agent.id, compareRunId);
   // La última corrida de este agente trae la variante de los cambios sin guardar: se puede reabrir la comparación.
   const latestHasDraft = (latest.data?.variants ?? []).some((v) => v.key === 'borrador');
-  // Volver a Pruebas muestra la última corrida aunque se haya lanzado por API o MCP (las pestañas quedan montadas).
+  // Volver a Pruebas muestra las corridas nuevas aunque se hayan lanzado por API o MCP (las pestañas quedan montadas).
   useEffect(() => {
-    if (tab === 'pruebas') void latest.refetch();
-  }, [tab, latest.refetch]);   // eslint-disable-line react-hooks/exhaustive-deps
+    if (tab === 'pruebas') void qc.invalidateQueries({ queryKey: testKeys.runs(agent.id) });
+  }, [tab, agent.id, qc]);
 
   // La definicion en edicion: la del formulario o la del JSON (null si no parsea).
   const parsedJson = mode === 'json' ? parseDefinition(jsonText) : null;
@@ -271,6 +271,9 @@ export function AgentTabs({ agent }: { agent: AgentDetail }) {
         const p = new URLSearchParams(prev);
         if (next === 'resumen') p.delete('tab');
         else p.set('tab', next);
+        // La vista y la corrida abierta de Pruebas son de esa pestaña.
+        p.delete('vista');
+        p.delete('run');
         return p;
       },
       { replace: true },

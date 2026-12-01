@@ -11316,6 +11316,10 @@ export interface components {
             results: {
                 [key: string]: unknown;
             }[] | null;
+            /** Summary */
+            summary?: {
+                [key: string]: unknown;
+            }[] | null;
             /** Done */
             done: number;
             /** Total */

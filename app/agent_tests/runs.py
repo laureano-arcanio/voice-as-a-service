@@ -16,6 +16,7 @@ from ..db import get_sessionmaker, utcnow
 from ..llm.params import PROVIDER_LABELS
 from ..models import Agent, AgentTestCase, AgentTestRun, LlmConnection
 from . import runner
+from .runner import LOCAL_LABEL
 from ..services import errors
 
 logger = logging.getLogger(__name__)
@@ -26,7 +27,6 @@ MAX_RUNS = 30
 MAX_MODELS = 3
 MAX_MODEL_TURNS = 300      # con `models`: los turnos de la corrida (casos x variantes x repeticiones)
 RESTART_ERROR = "se reinició la app"
-LOCAL_LABEL = "LLM de Atentina"
 NO_FALLBACK_LABEL = "Publicada (sin respaldo)"
 
 
@@ -214,11 +214,13 @@ def _variant_summary(v: dict) -> dict:
            "fallbacks": v.get("fallbacks", 0)}
     if v.get("label"):
         out["label"] = v["label"]
+    if v.get("models"):
+        out["models"] = v["models"]
     return out
 
 
 def summarize(results: list | None) -> list[dict]:
-    """`[{case_id, variants: [{key, passed, total, fallbacks, label?}]}]`: el `pasa X/N`, los respaldos y el
+    """`[{case_id, variants: [{key, passed, total, fallbacks, label?, models?}]}]`: el `pasa X/N`, los respaldos y el
     nombre de la variante, sin las respuestas."""
     return [{"case_id": item.get("case_id"),
              "variants": [_variant_summary(v) for v in item.get("variants") or []]}

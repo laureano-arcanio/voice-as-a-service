@@ -8,6 +8,7 @@ import {
   Modal,
   Stack,
   Switch,
+  Table,
   Text,
   Title,
 } from '@mantine/core';
@@ -18,6 +19,7 @@ import { Link } from 'react-router';
 import type { AgentDetail } from '@/api/types';
 import { confirmAction } from '@/components/confirm';
 import { JsonEditor } from '@/components/JsonEditor';
+import { useRowAction } from '@/components/useRowLink';
 import { ChatView } from '@/features/calls/ChatView';
 import { formatDateTime } from '@/lib/format';
 import { notifyError, notifyInfo, notifySuccess } from '@/lib/notify';
@@ -76,6 +78,7 @@ function CaseBody({
   const createRun = useCreateRun(agent.id);
   const qc = useQueryClient();
   const [runId, setRunId] = useState<string | null>(null);
+  const rowAction = useRowAction();
   const run = useTestRun(agent.id, runId);
   const [checks, setChecks] = useState<Check[]>(() => (data.checks ?? []) as Check[]);
   const [knownFailure, setKnownFailure] = useState(data.known_failure);
@@ -253,21 +256,29 @@ function CaseBody({
             Todavía no se corrió.
           </Text>
         )}
-        <Stack gap={4}>
-          {(data.history ?? []).map((h) => (
-            <Group key={h.run_id} justify="space-between">
-              <Text size="sm">{formatDateTime(h.created_at)}</Text>
-              <Group gap="xs">
-                <Text size="xs" c="dimmed">
-                  {summaryText(h)}
-                </Text>
-                <Button size="compact-xs" variant="subtle" onClick={() => setRunId(h.run_id)}>
-                  Ver respuestas
-                </Button>
-              </Group>
-            </Group>
-          ))}
-        </Stack>
+        {(data.history ?? []).length > 0 && (
+          <Table highlightOnHover>
+            <Table.Tbody>
+              {(data.history ?? []).map((h) => (
+                <Table.Tr key={h.run_id} {...rowAction(() => setRunId(h.run_id))}>
+                  <Table.Td>
+                    <Text size="sm">{formatDateTime(h.created_at)}</Text>
+                  </Table.Td>
+                  <Table.Td>
+                    <Text size="xs" c="dimmed">
+                      {summaryText(h)}
+                    </Text>
+                  </Table.Td>
+                  <Table.Td ta="right">
+                    <Button size="compact-xs" variant="subtle" onClick={() => setRunId(h.run_id)}>
+                      Ver respuestas
+                    </Button>
+                  </Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        )}
       </Card>
     </Stack>
   );

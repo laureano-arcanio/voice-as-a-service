@@ -3786,6 +3786,7 @@ class TestRunOut(BaseModel):
     variants: list[dict]
     cases: list[dict]
     results: list[dict] | None
+    summary: list[dict] | None = None
     done: int
     total: int
     input_tokens: int

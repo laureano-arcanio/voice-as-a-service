@@ -697,6 +697,19 @@ def test_finish_de_una_cancelada_guarda_lo_parcial_y_el_summary(api, admin):
                                 "variants": [{"key": "publicada", "passed": 1, "total": 1, "fallbacks": 0}]}]
 
 
+def got_summary(api, run_id):
+    with api.sessions() as s:
+        return s.get(AgentTestRun, run_id).summary
+
+
+def test_models_cuenta_por_modelo_y_salta_respaldo_y_errores():
+    from app.agent_tests.runner import _models
+    reps = [{"llm": {"provider": "openrouter", "model": "v/m"}}, {"llm": {"provider": "openrouter", "model": "v/m"}},
+            {"llm": {"provider": "local", "model": "q", "fallback_from": "x"}}, {"llm": {}},
+            {"llm": {"provider": "local", "model": "q"}}]
+    assert _models(reps) == {"OpenRouter · v/m": 2, "LLM de Atentina · q": 1}
+
+
 async def test_la_cola_guarda_el_summary_y_el_pasa_x_n(api, admin, monkeypatch):
     c = make_client(admin)
     agent = make_agent(admin, c)
@@ -709,7 +722,11 @@ async def test_la_cola_guarda_el_summary_y_el_pasa_x_n(api, admin, monkeypatch):
     with api.sessions() as s:
         got = s.get(AgentTestRun, run["id"])
         assert got.status == "done" and got.summary == [
-            {"case_id": case_id, "variants": [{"key": "publicada", "passed": 2, "total": 2, "fallbacks": 0}]}]
+            {"case_id": case_id, "variants": [{"key": "publicada", "passed": 2, "total": 2, "fallbacks": 0,
+                                               "models": {"LLM de Atentina": 2}}]}]
+    # La lista liviana trae el summary y no las respuestas.
+    liviana = admin.get(f"{V1}/agents/{agent['id']}/test-runs", params={"include_results": False}).json()
+    assert liviana[0]["results"] is None and liviana[0]["summary"] == got_summary(api, run["id"])
     # La lista sigue dando el mismo «pasa X/N».
     cases = admin.get(f"{V1}/agents/{agent['id']}/test-cases").json()
     assert cases[0]["last_run"]["variants"] == [{"key": "publicada", "passed": 2, "total": 2, "fallbacks": 0}]

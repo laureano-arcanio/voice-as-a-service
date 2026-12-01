@@ -17,6 +17,7 @@ import time
 from ..config import settings
 from ..conversation.engine import _use_last_reply
 from ..conversation.models import ConversationState, Message, Progress, ToolSettings, Workflow
+from ..llm.params import PROVIDER_LABELS
 from ..llm.resolver import LLMResolver
 from ..services import handoff as handoff_service
 from ..services import tools as tools_service
@@ -119,6 +120,9 @@ def _history_results(case: dict) -> list[str]:
             for message in (case.get("snapshot") or {}).get("messages") or []
             if message.get("role") == "assistant"
             for tool in message.get("tools") or []]
+
+
+LOCAL_LABEL = "LLM de Atentina"
 
 
 async def _repetition(agent: dict, case: dict, variant: dict, prepared: dict, engine, resolver: LLMResolver,
@@ -225,7 +229,7 @@ async def execute(run: dict, agent: dict, cases: dict[str, dict], engine, sessio
             fallbacks, reasons = _fallbacks(reps)
             variant_result = {"key": variant["key"], "version": variant["version"], "passed": passed,
                               "total": len(reps), "errors": errors_n, "fallbacks": fallbacks,
-                              "fallback_reasons": reasons, "repetitions": reps}
+                              "fallback_reasons": reasons, "models": _models(reps), "repetitions": reps}
             if variant.get("label"):
                 variant_result["label"] = variant["label"]
             item["variants"].append(variant_result)
@@ -259,3 +263,19 @@ def _fallbacks(reps: list[dict]) -> tuple[int, dict[str, int]]:
             reason = llm.get("fallback_reason") or "sin motivo"
             reasons[reason] = reasons.get(reason, 0) + 1
     return sum(reasons.values()), reasons
+
+
+def _models(reps: list[dict]) -> dict[str, int]:
+    """Las repeticiones que contesto cada modelo configurado, sin las del respaldo ni las con error."""
+    out: dict[str, int] = {}
+    for rep in reps:
+        llm = rep.get("llm") or {}
+        if not llm or llm.get("fallback_from"):
+            continue
+        provider, model = llm.get("provider"), llm.get("model")
+        if provider in (None, "", "local"):
+            name = f"{LOCAL_LABEL} · {model}" if model else LOCAL_LABEL
+        else:
+            name = f"{PROVIDER_LABELS.get(provider, provider)} · {model}"
+        out[name] = out.get(name, 0) + 1
+    return out

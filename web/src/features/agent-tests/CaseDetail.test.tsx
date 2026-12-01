@@ -37,6 +37,13 @@ const DETAIL = {
   last_run: null,
 };
 
+const RUN9 = {
+  id: 'r9', client_id: 'c-1', agent_id: 'ag-1', status: 'queued', repetitions: 5,
+  variants: [{ key: 'publicada', version: 3 }], cases: [], results: null, done: 0, total: 5,
+  input_tokens: 0, output_tokens: 0, error: null, created_at: '2026-11-20T10:00:00Z',
+  started_at: null, finished_at: null, cancel_requested_at: null,
+};
+
 function mockApi() {
   const calls: { method: string; path: string; body: Record<string, unknown> | null }[] = [];
   vi.stubGlobal(
@@ -48,6 +55,7 @@ function mockApi() {
       calls.push({ method: req.method, path: url.pathname, body: text ? JSON.parse(text) : null });
       if (url.pathname === '/api/v1/agents/ag-1/test-cases/tc-1' && req.method === 'GET')
         return jsonResponse(DETAIL);
+      if (url.pathname === '/api/v1/agents/ag-1/test-runs/r9') return jsonResponse({ ...RUN9 });
       if (url.pathname === '/api/v1/agents/ag-1/test-cases/tc-1' && req.method === 'PATCH')
         return jsonResponse({ ...DETAIL, ...(calls.at(-1)?.body ?? {}), updated_at: '2026-11-20T11:00:00Z' });
       if (url.pathname === '/api/v1/agents/ag-1/test-cases/tc-1' && req.method === 'DELETE')
@@ -81,5 +89,21 @@ describe('CaseDetail', () => {
       .find((b) => b.closest('[role="dialog"]')?.textContent?.includes('Se borra el caso'));
     await userEvent.click(confirm!);
     await waitFor(() => expect(calls.some((c) => c.method === 'DELETE')).toBe(true));
+  });
+
+  it('la fila del historial abre las respuestas de esa corrida', async () => {
+    const calls = mockApi();
+    const withHistory = { ...DETAIL, history: [{ run_id: 'r9', created_at: '2026-11-20T10:00:00Z', variants: [{ key: 'publicada', passed: 3, total: 5 }] }] };
+    const original = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const req = input instanceof Request ? input : new Request(input);
+      if (new URL(req.url).pathname === '/api/v1/agents/ag-1/test-cases/tc-1') return jsonResponse(withHistory);
+      return original(input);
+    });
+    renderWithProviders(<CaseDetail agent={AGENT} caseId="tc-1" opened onClose={() => {}} />, {
+      me: CLIENT_USER,
+    });
+    await userEvent.click(await screen.findByText('Publicada: pasa 3/5'));
+    await waitFor(() => expect(calls.some((c) => c.path.endsWith('/test-runs/r9'))).toBe(true));
   });
 });

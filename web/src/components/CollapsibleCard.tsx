@@ -6,12 +6,15 @@ import type { ReactNode } from 'react';
 export function CollapsibleCard({
   title,
   icon,
+  extra,
   opened,
   onToggle,
   children,
 }: {
   title: string;
   icon?: ReactNode;
+  /** Badges u otro texto al lado del título. */
+  extra?: ReactNode;
   opened: boolean;
   onToggle: () => void;
   children: ReactNode;
@@ -19,9 +22,10 @@ export function CollapsibleCard({
   return (
     <Card>
       <UnstyledButton className="card-toggle" onClick={onToggle} aria-expanded={opened}>
-        <Group gap="xs" wrap="nowrap">
+        <Group gap="xs" wrap={extra ? "wrap" : "nowrap"}>
           {icon}
           <Title order={4}>{title}</Title>
+          {extra}
         </Group>
         <IconChevronDown size={18} className="chevron" aria-hidden />
       </UnstyledButton>

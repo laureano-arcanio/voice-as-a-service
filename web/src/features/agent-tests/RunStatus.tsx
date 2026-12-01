@@ -1,21 +1,7 @@
 import { Alert, Badge, Button, Group, Progress, Stack, Text } from '@mantine/core';
 import { confirmAction } from '@/components/confirm';
 import { notifyError } from '@/lib/notify';
-import { isActive, useCancelRun, type TestRun } from './api';
-
-const STATES: Record<string, { label: string; color: string }> = {
-  queued: { label: 'En cola', color: 'gray' },
-  running: { label: 'Corriendo', color: 'blue' },
-  done: { label: 'Terminada', color: 'green' },
-  cancelled: { label: 'Cancelada', color: 'gray' },
-  failed: { label: 'Falló', color: 'red' },
-};
-
-/** El estado en castellano; con el pedido de cancelación de una que corre, «Cancelando…». */
-function runStatusLabel(run: TestRun): { label: string; color: string } {
-  if (run.status === 'running' && run.cancel_requested_at) return { label: 'Cancelando…', color: 'yellow' };
-  return STATES[run.status] ?? { label: run.status, color: 'gray' };
-}
+import { isActive, runStatusLabel, useCancelRun, type TestRun } from './api';
 
 /** Estado de una corrida: badge, progreso mientras corre y «Cancelar» con confirmación (CASOS_DE_PRUEBA.md). */
 export function RunStatus({ agentId, run }: { agentId: string; run: TestRun }) {
