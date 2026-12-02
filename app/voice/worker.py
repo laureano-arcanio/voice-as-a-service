@@ -29,6 +29,7 @@ from ..conversation.engine import ConversationEngine
 from ..conversation.models import Message, TurnAttention, Workflow
 from ..conversation.workflow import OFF_TOPIC_REASON
 from ..db import get_sessionmaker, utcnow
+from ..llm.catalog import get_catalog
 from ..llm.prompt import render_conversation
 from ..models import CallMode, CallRow, CallStatus, PhoneNumber
 from ..runtime import get_conversation_engine
@@ -477,6 +478,7 @@ def build_session(voice: str, conversation_id: str | None = None,
     turn_attention: el bloque de la definición (None o apagado: nada cambia)."""
     vad = silero.VAD.load(min_silence_duration=0.45, min_speech_duration=0.2)
     affinity = {"extra_headers": {"X-Atentina-Conversation-Id": conversation_id}} if conversation_id else {}
+    default_llm = get_catalog().default()
     # STT y TTS: los mismos clientes que las llamadas directas (app/voice/direct.py).
     return AgentSession(
         vad=vad,
@@ -491,8 +493,10 @@ def build_session(voice: str, conversation_id: str | None = None,
             "interruption": {"min_duration": 0.55},
         },
         stt=direct.stt_client(vad),
-        llm=openai.LLM(model=settings.vllm_llm_model, base_url=settings.vllm_llm_base_url, api_key=settings.vllm_api_key,
-                       **affinity),
+        # De relleno: AgentSession pide un llm, pero cada turno lo contesta el motor (llm_node). Los datos son los
+        # del modelo default del catalogo.
+        llm=openai.LLM(model=default_llm.model, base_url=default_llm.server.base_url,
+                       api_key=default_llm.server.api_key, **affinity),
         tts=direct.tts_client(voice),
         **attention_session_params(turn_attention),
     )

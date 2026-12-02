@@ -12,6 +12,7 @@ from app.conversation.models import ConversationState, Generation, LlmStage, Mes
 from app.llm import client as client_module
 from app.llm.anthropic_client import AnthropicClient
 from app.llm.client import LLMClient
+from app.llm.spec import byok_spec
 from app.llm.openrouter import OpenRouterProvider, provider_body
 from app.llm.resolver import ConnectionData, LLMResolver
 
@@ -31,32 +32,34 @@ def state():
                              messages=[Message(role="assistant", text="Hola, ¿en qué te ayudo?")])
 
 
+def openrouter(provider=None):
+    return byok_spec("openrouter", "https://openrouter.ai/api/v1", "k", "vendor/model", timeout=20, provider=provider)
+
+
 # --- LLMClient ------------------------------------------------------------------------------
 
 def test_client_with_provider_builds_extra_body():
-    client = LLMClient("https://openrouter.ai/api/v1", "k", "vendor/model", profile="openrouter",
-                       provider=PROVIDER)
+    client = LLMClient(openrouter(PROVIDER))
     assert client.provider == PROVIDER
     assert client.options["extra_body"]["provider"] == PROVIDER
 
 
 def test_client_without_provider_has_no_extra_body():
-    client = LLMClient("https://openrouter.ai/api/v1", "k", "vendor/model", profile="openrouter")
+    client = LLMClient(openrouter())
     assert client.provider is None
     assert "extra_body" not in client.options
 
 
 def test_provider_does_not_touch_sampling():
     """extra_body lleva el provider aparte: no pisa los parametros de sampling del agente."""
-    client = LLMClient("https://openrouter.ai/api/v1", "k", "vendor/model", profile="openrouter",
-                       generation=Generation(params={"temperature": 0.3}), provider=PROVIDER)
+    client = LLMClient(openrouter(PROVIDER),
+                       generation=Generation(params={"temperature": 0.3}))
     assert client.options["temperature"] == 0.3
     assert client.options["extra_body"] == {"provider": PROVIDER}
 
 
 def test_derive_preserves_provider():
-    client = LLMClient("https://openrouter.ai/api/v1", "k", "vendor/model", profile="openrouter",
-                       provider=PROVIDER)
+    client = LLMClient(openrouter(PROVIDER))
     derived = client.derive(generation=Generation(params={"temperature": 0.5}))
     assert derived.provider == PROVIDER
     assert derived.options["extra_body"]["provider"] == PROVIDER
@@ -141,8 +144,7 @@ def captured(monkeypatch):
     monkeypatch.setattr(client_module, "AsyncOpenAI",
                         lambda **kw: real(**kw, http_client=httpx.AsyncClient(
                             transport=httpx.MockTransport(handler))))
-    client = LLMClient("https://openrouter.ai/api/v1", "k", "vendor/model", profile="openrouter",
-                       provider=PROVIDER)
+    client = LLMClient(openrouter(PROVIDER))
     return client, seen, replies
 
 

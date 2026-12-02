@@ -12,6 +12,7 @@ from app.agents.templates import reference_data
 from app.config import settings
 from app.conversation.models import AgentTurn, Generation, LlmPlan, LlmStage
 from app.llm.client import LLMClient
+from app.llm.spec import byok_spec, env_spec
 from app.llm.resolver import BREAKER_FAILS, LLMResolver
 from app.services import llm_connections as svc
 
@@ -435,16 +436,16 @@ def test_connection_of_another_client_is_not_used_at_runtime(api, admin, monkeyp
 
 def test_generic_profile_sends_no_vllm_extras_and_always_guides_with_json_schema():
     schema = {"type": "object", "properties": {"a": {"type": "string"}}}
-    strict = LLMClient("https://api.openai.com/v1", "k", "gpt", profile="openai_compatible",
+    strict = LLMClient(byok_spec("openai_compatible", "https://api.openai.com/v1", "k", "gpt", timeout=20),
                        generation=Generation(params={"temperature": 0.3}))
-    assert strict.options == {"temperature": 0.3} and strict._tokens_param == "max_completion_tokens"
+    assert strict.options == {"temperature": 0.3} and strict.spec.dialect.tokens_field == "max_completion_tokens"
     extra = strict._guided("x", schema)
     assert extra["response_format"]["type"] == "json_schema"
     assert extra["response_format"]["json_schema"]["strict"] is True
-    other = LLMClient("https://x.example/v1", "k", "m", profile="openrouter")
-    assert other.options == {} and other._tokens_param == "max_tokens"
+    other = LLMClient(byok_spec("openrouter", "https://x.example/v1", "k", "m", timeout=20))
+    assert other.options == {} and other.spec.dialect.tokens_field == "max_tokens"
 
-    local = LLMClient("http://vllm-llm:8000/v1", "k", "gemma-x")
+    local = LLMClient(env_spec())
     assert "extra_body" in local.options and local.label == "local"
     assert "extra_body" not in strict.options
 

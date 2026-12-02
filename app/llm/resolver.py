@@ -1,11 +1,11 @@
 """Que LLM atiende cada turno (docs/features/LLM_CONEXIONES.md).
 
-`Workflow.llm` (LlmPlan) define etapas por turno del usuario; cada una usa el servidor propio o
-una conexion del cliente (llm_connections: proveedor externo, su key cifrada y el modelo). El
-resolver devuelve, por turno, un objeto con los cuatro metodos de LLMClient:
+`Workflow.llm` (LlmPlan) define etapas por turno del usuario; cada una usa el modelo de la plataforma (el
+default del catalogo, app/llm/catalog.py) o una conexion del cliente (llm_connections: proveedor externo, su key
+cifrada y el modelo). El resolver devuelve, por turno, un objeto con los cuatro metodos de LLMClient:
 
-- sin plan, o etapa local: el LLMClient propio, tal cual;
-- etapa externa: `TurnLLM`, que ante un error del proveedor contesta con el propio
+- sin plan, o etapa sin conexion: el LLMClient del modelo de la plataforma, tal cual;
+- etapa externa: `TurnLLM`, que ante un error del proveedor contesta con el de la plataforma
   (fallback_local) salvo que ya haya empezado a hablar (en voz, repetir la frase sonaria doble).
   Despues de BREAKER_FAILS errores del servicio seguidos de una conexion, modelo y proveedores
   fijados (breaker_key), los saltea BREAKER_SECONDS; los errores del pedido no cuentan.
@@ -18,19 +18,18 @@ from dataclasses import dataclass
 
 from sqlalchemy.orm import Session, sessionmaker
 
-from ..config import settings
 from ..conversation.models import Generation, LlmStage, Workflow
 from ..models import LlmConnection
 from ..whatsapp import crypto
 from . import params as llm_params
 from .anthropic_client import AnthropicClient
+from .catalog import ModelCatalog, get_catalog
 from .client import LLMClient
 from .openrouter import provider_body
+from .spec import byok_spec
 
 logger = logging.getLogger(__name__)
 
-OPENROUTER_URL = "https://openrouter.ai/api/v1"
-OPENROUTER_HEADERS = {"HTTP-Referer": "https://atentina.com.ar", "X-Title": "Atentina"}
 CACHE_SECONDS = 30          # una conexion revocada o editada deja de usarse en a lo sumo esto
 BREAKER_FAILS = 3
 BREAKER_SECONDS = 30
@@ -155,8 +154,9 @@ class TurnLLM:
 
 
 def platform_defaults() -> dict:
-    """Los parametros de plataforma cuando el agente no los pisa (LLM_THINKING y su tope, app/config.py)."""
-    return {"thinking": settings.llm_thinking, "thinking_budget": settings.llm_thinking_budget, "max_tokens": None}
+    """Lo que la plataforma pisa del modelo cuando el agente no lo hace: nada. El razonamiento, su tope y el
+    muestreo son los defaults de cada modelo del catalogo (ModelSpec.defaults y thinking_defaults)."""
+    return {"thinking": None, "thinking_budget": None, "max_tokens": None}
 
 
 def effective_generation(workflow: Workflow, stage: LlmStage | None) -> dict:
@@ -167,9 +167,14 @@ def effective_generation(workflow: Workflow, stage: LlmStage | None) -> dict:
 
 
 class LLMResolver:
-    def __init__(self, local, sessions: sessionmaker[Session]):
+    def __init__(self, local=None, sessions: sessionmaker[Session] | None = None,
+                 catalog: ModelCatalog | None = None):
+        """catalog: los modelos de Atentina (por defecto el del proceso); su default contesta sin conexion y es
+        el respaldo. local: solo tests, en lugar del default: un LLM falso (FakeLLM) se devuelve tal cual; un
+        LLMClient, con la generacion del agente/etapa."""
         self.local = local
         self.sessions = sessions
+        self.catalog = catalog or get_catalog()
         self.breaker = Breaker()
         self._lock = threading.Lock()
         self._connections: dict[str, tuple[float, ConnectionData | None]] = {}
@@ -199,17 +204,24 @@ class LLMResolver:
                        breaker_key(data.id, stage), data.kind, stage.model or "")
 
     def _local(self, generation: dict, defaults: dict) -> LLMClient:
-        """El cliente propio con los parametros del agente/etapa, cacheado (el LLMClient hornea sus
-        options al construirse: derive y cachear es lo unico seguro con varias conversaciones a la vez)."""
-        if not hasattr(self.local, "derive"):    # local de prueba (FakeLLM): no aplica parametros
+        """El cliente del modelo de la plataforma con los parametros del agente/etapa, cacheado (el LLMClient
+        hornea sus options al construirse: armar y cachear es lo unico seguro con varias conversaciones a la vez).
+        La cache se invalida por el stamp del catalogo."""
+        if self.local is not None and not hasattr(self.local, "derive"):    # FakeLLM: no aplica parametros
             return self.local
-        key = (tuple(sorted(generation.items())), defaults["thinking"], defaults["thinking_budget"],
-               defaults["max_tokens"], settings.llm_temperature)
+        stamp = None if self.local is not None else self.catalog.stamp
+        key = (stamp, tuple(sorted(generation.items())), defaults["thinking"], defaults["thinking_budget"],
+               defaults["max_tokens"])
         with self._lock:
             client = self._locals.get(key)
             if client is not None:
                 return client
-        client = self.local.derive(generation=Generation(params=generation), **defaults)
+        options = {"generation": Generation(params=generation), "thinking": defaults["thinking"],
+                   "thinking_budget": defaults["thinking_budget"], "max_tokens": defaults["max_tokens"]}
+        if self.local is not None:
+            client = self.local.derive(**options)
+        else:
+            client = LLMClient.of(self.catalog.default(), **options)
         with self._lock:
             if len(self._locals) >= 64:
                 self._locals.clear()
@@ -265,11 +277,9 @@ class LLMResolver:
                                              timeout=EXTERNAL_TIMEOUT, base_url=data.base_url, generation=gen,
                                              max_tokens=defaults["max_tokens"])
                 else:
-                    headers = OPENROUTER_HEADERS if data.kind == "openrouter" else None
                     # Un externo solo usa los parametros de generation (los LLM_* son del propio).
-                    client = LLMClient(data.base_url, data.api_key, stage.model or "",
-                                       profile=data.kind, default_headers=headers,
-                                       timeout=EXTERNAL_TIMEOUT, generation=gen, max_tokens=defaults["max_tokens"],
-                                       provider=provider)
+                    spec = byok_spec(data.kind, data.base_url, data.api_key, stage.model or "",
+                                     timeout=EXTERNAL_TIMEOUT, provider=provider)
+                    client = LLMClient(spec, generation=gen, max_tokens=defaults["max_tokens"])
                 self._clients[cache_key] = client
         return client

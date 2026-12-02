@@ -26,6 +26,7 @@ from .workflow import (
 
 if TYPE_CHECKING:
     from ..agents.definitions import DefinitionSource
+    from ..llm.catalog import ModelCatalog
 
 logger = logging.getLogger(__name__)
 # El modulo, con otro nombre donde el parametro `variables` lo tapa (new_conversation).
@@ -86,13 +87,14 @@ class ConversationEngine:
     definitions: de donde salen los workflows (agentes de la base o de referencia;
     app/agents). Sin pasarla, los agentes de referencia del repo (eval y tests)."""
 
-    def __init__(self, llm, store: ConversationStore, definitions: "DefinitionSource | None" = None):
+    def __init__(self, llm, store: ConversationStore, definitions: "DefinitionSource | None" = None, *,
+                 catalog: "ModelCatalog | None" = None):
         from ..agents.templates import ReferenceDefinitions
 
+        # llm: None en la plataforma (contesta el modelo default del catalogo); un LLM fijo en los tests.
         self.llm = llm
-        # Que LLM atiende cada turno segun workflow.llm (conexiones BYOK; app/llm/resolver.py).
-        # Sin plan en el agente es self.llm, igual que antes.
-        self.llms = LLMResolver(llm, store.sessions)
+        # Que LLM atiende cada turno segun workflow.llm (modelos de Atentina y conexiones BYOK; app/llm/resolver.py).
+        self.llms = LLMResolver(llm, store.sessions, catalog)
         self.store = store
         self.definitions = definitions or ReferenceDefinitions()
         # El store completa con la definicion la columna de los reportes (conversion).

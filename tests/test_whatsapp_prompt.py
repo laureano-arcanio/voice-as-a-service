@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from app.agents.templates import load_reference
 from app.conversation.models import ConversationState, Message, TurnMedia
 from app.llm.client import LLMClient
+from app.llm.spec import env_spec
 from app.llm.prompt import (
     CHANNEL,
     VOICE_NOTE_TAG,
@@ -74,7 +75,7 @@ class FakeCompletions:
 
 
 def fake_client(content: str) -> tuple[LLMClient, FakeCompletions]:
-    llm = LLMClient("http://localhost:1/v1", "x", "m")
+    llm = LLMClient(env_spec())
     completions = FakeCompletions(content)
     llm.client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
     return llm, completions

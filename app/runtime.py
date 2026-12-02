@@ -2,11 +2,10 @@
 import threading
 
 from .agents.definitions import DbDefinitions
-from .config import settings
 from .conversation.engine import ConversationEngine
 from .conversation.store import ConversationStore
 from .db import get_sessionmaker
-from .llm.client import LLMClient
+from .llm.catalog import get_catalog
 
 _engine: ConversationEngine | None = None
 _lock = threading.Lock()
@@ -20,6 +19,6 @@ def get_conversation_engine() -> ConversationEngine:
     with _lock:
         if _engine is None:
             sessions = get_sessionmaker()
-            llm = LLMClient(settings.vllm_llm_base_url, settings.vllm_api_key, settings.vllm_llm_model)
-            _engine = ConversationEngine(llm, ConversationStore(sessions), DbDefinitions(sessions))
+            _engine = ConversationEngine(None, ConversationStore(sessions), DbDefinitions(sessions),
+                                         catalog=get_catalog())
         return _engine

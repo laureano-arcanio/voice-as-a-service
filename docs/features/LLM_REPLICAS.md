@@ -14,7 +14,7 @@ respaldo de inferencia**. Capacidad de server2 solo: sin medir, por decisión de
 | `docker-compose.llm-lb.yml` | server2, en `COMPOSE_FILE` | Servicio `llm-lb` (HAProxy 3.2), réplicas en `LLM_REPLICA_2`, `STT_REPLICA_2` y `TTS_REPLICA_2`; en el host `127.0.0.1:8104` (LLM), `:8105` (STT), `:8106` (TTS) y `:8404` (estado). |
 | `deploy/llm-lb/haproxy.cfg` | server2 | Reglas del reparto, con el porqué de cada una. Las tres líneas `server replica` llevan `disabled`. |
 | `VLLM_{LLM,STT,TTS}_BASE_URL=http://llm-lb:{8000,8001,8002}/v1` | `.env` de server2 | `app` y `agent` pasan por el balanceador. |
-| `X-Atentina-Conversation-Id` | `app/llm/client.py`, `app/voice/worker.py` | Header en cada pedido al LLM propio con el id de la conversación. Es el mismo header que ya recibe "tu propio agente" ([`LLM_CONEXIONES`](LLM_CONEXIONES.md)). |
+| `X-Atentina-Conversation-Id` | `app/llm/client.py` (si el dialecto del modelo tiene `affinity`, `app/llm/spec.py`), `app/voice/worker.py` | Header en cada pedido al LLM propio con el id de la conversación. Es el mismo header que ya recibe "tu propio agente" ([`LLM_CONEXIONES`](LLM_CONEXIONES.md)). |
 | `INFERENCE_REPLICA_HOST` | `.env` de server2 | Opcional, sin definir hoy. Con ella, Prometheus sondea los tres modelos de la réplica y avisa si caen. |
 
 La misma `VLLM_API_KEY` en los dos: HAProxy no toca la autenticación. En la réplica no van el token del túnel, la clave de
@@ -69,7 +69,7 @@ opera el agente `server2`, con confirmación):
 - HAProxy pide `GET /health` a cada réplica cada 5 s; 2 fallos la sacan, 2 aciertos la vuelven a meter. Un
   modelo que arranca no recibe nada hasta estar sano (recargar los tres: 251 s).
 - Si la conexión falla antes de la respuesta, reintenta en la otra réplica. Si falla con el stream empezado,
-  el cliente (`LLMClient`, `max_retries=2`) repite el pedido: un par de segundos de silencio en la llamada.
+  el cliente (`LLMClient`, `retries=2` del dialecto propio, `app/llm/spec.py`) repite el pedido: un par de segundos de silencio en la llamada.
 - Las conversaciones que iban a la réplica caída pasan a la otra y recalculan su prefijo una vez.
 - Si cae una réplica, la otra sigue sola.
 

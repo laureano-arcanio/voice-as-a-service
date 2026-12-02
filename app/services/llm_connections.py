@@ -16,7 +16,7 @@ from ..db import utcnow
 from ..llm.anthropic_client import ANTHROPIC_URL, AnthropicClient
 from ..llm.client import LLMClient
 from ..llm.platform_tools import end_call_tool
-from ..llm.resolver import OPENROUTER_HEADERS, OPENROUTER_URL
+from ..llm.spec import OPENROUTER_URL, byok_spec
 from ..models import Agent, LlmConnection
 from ..whatsapp import crypto
 from .errors import Conflict, Invalid, NotFound
@@ -145,8 +145,7 @@ def _client(row: LlmConnection, model: str) -> LLMClient | AnthropicClient:
     key = crypto.decrypt(row.api_key_enc) or ""
     if row.kind == "anthropic":
         return AnthropicClient(key, model, timeout=TEST_TIMEOUT, base_url=row.base_url)
-    headers = OPENROUTER_HEADERS if row.kind == "openrouter" else None
-    return LLMClient(row.base_url, key, model, profile=row.kind, default_headers=headers, timeout=TEST_TIMEOUT)
+    return LLMClient(byok_spec(row.kind, row.base_url, key, model, timeout=TEST_TIMEOUT))
 
 
 def _model(row: LlmConnection, model: str | None) -> str:

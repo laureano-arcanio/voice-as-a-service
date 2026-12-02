@@ -2,22 +2,20 @@
 y los proveedores de OpenRouter que atienden un modelo (app/llm/openrouter.py)."""
 from fastapi import APIRouter
 
-from ...config import settings
+from ...llm.catalog import get_catalog
 from ...llm.openrouter import provider_catalog
 from ...llm.params import CATALOG, PROVIDER_LABELS, for_provider
+from ...llm.spec import ModelSpec
 from ..deps import UserPrincipal
 from ..schemas import LlmParamsOut, LlmParamSpec, LlmProviderSpec, OpenRouterProviderOut
 
 router = APIRouter(prefix="/llm", tags=["llm"])
 
 
-def _local_defaults() -> dict:
-    """Lo que manda el servidor propio si el agente no toca nada: la configuracion del modelo (LLM_* del .env o
-    del override del modelo). Lo que no esta definido lo decide el servidor."""
-    sampling = {"temperature": settings.llm_temperature, "top_p": settings.llm_top_p, "top_k": settings.llm_top_k,
-                "min_p": settings.llm_min_p}
-    return {**{k: v for k, v in sampling.items() if v is not None}, "enable_thinking": settings.llm_thinking,
-            "thinking_token_budget": settings.llm_thinking_budget}
+def _local_defaults(spec: ModelSpec) -> dict:
+    """Lo que manda el modelo de la plataforma si el agente no toca nada: sus defaults (app/llm/catalog.py) y el
+    tope del razonamiento. Lo que no esta definido lo decide el servidor."""
+    return {**spec.defaults, **{k: v for k, v in spec.thinking_defaults.items() if k not in spec.defaults}}
 
 
 @router.get("/params", response_model=LlmParamsOut)
@@ -31,9 +29,10 @@ def llm_params(p: UserPrincipal):
                                 for par in for_provider(kind)])
         for kind in (k for k in CATALOG["temperature"].providers)
     ]
+    spec = get_catalog().default()
     return LlmParamsOut(
-        local_model=settings.vllm_llm_model,
-        local_defaults=_local_defaults(),
+        local_model=spec.model,
+        local_defaults=_local_defaults(spec),
         providers=providers)
 
 

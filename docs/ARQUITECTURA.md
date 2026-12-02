@@ -91,7 +91,8 @@ app/
                      recordings, workflows (post-call durable)
   agents/            templates/*.json (asistente y una por rubro), reference/*.json (agentes de referencia),
                      definitions.py (DbDefinitions), templates.py (en blanco, objetivo del prompt, referencia)
-  llm/               client.py (OpenAI, tools nativos, streaming), anthropic_client.py, resolver.py (qué LLM por turno),
+  llm/               client.py (OpenAI, tools nativos, streaming), spec.py (ModelSpec y Dialect: qué acepta cada modelo),
+                     catalog.py (modelos de la plataforma), anthropic_client.py, resolver.py (qué LLM por turno),
                      prompt.py, params.py (hiperparámetros), platform_tools.py (end_call, transfer_call, repeat_last_reply), external.py (tu propio agente)
   tools/             herramientas del cliente: schema, runtime (http, code, SSRF), conversation (el turno con herramientas)
   voice/             worker.py, latency.py, speech_text.py (texto a palabras para el TTS, es-AR), handoff.py (transferencia),
@@ -369,8 +370,11 @@ Uno solo (`app/conversation/engine.py`, `ConversationEngine`), igual para voz, W
   Anthropic, bloques `tool_use`/`tool_result`). Como los ids y el recorte son los guardados, el historial es el
   mismo en cada turno (prefix cache). Si `retract_last_turn` deshace el turno, sus herramientas pasan a
   `progress.carry_tools` y van en la respuesta del siguiente.
-- **Qué LLM:** `app/llm/resolver.py` elige por turno entre la inferencia propia (default y respaldo) y una
-  conexión del cliente según `Workflow.llm`.
+- **Qué LLM:** `app/llm/resolver.py` elige por turno entre el modelo de la plataforma (default y respaldo) y una
+  conexión del cliente según `Workflow.llm`. Los modelos de la plataforma salen del catálogo (`app/llm/catalog.py`,
+  `ModelCatalog`: `default()`, `get(slug)` y `stamp`, que invalida los clientes cacheados); `EnvCatalog` tiene uno,
+  `atentina-conversational-v1`, armado del `.env` (`env_spec`). Lo leen también la API de inferencia (modelo, URL,
+  key y `chat_template_kwargs`), `GET /llm/params` (`local_model`, `local_defaults`) y el worker.
 - **Análisis (extracción):** con `analysis`, una llamada guiada aparte con esquema `{"fields": {...}, "summary"}`
   (`summary` si se pide), un system message con el `analysis.prompt` (o el default) y un user message con el nombre
   del agente, los campos, las variables visibles y la conversación completa; una vez, al terminar (`end_call`) o al

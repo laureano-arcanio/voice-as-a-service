@@ -8,6 +8,7 @@ from app.config import settings
 from app.conversation.models import Generation, LlmPlan, LlmStage, Workflow
 from app.llm.anthropic_client import AnthropicClient
 from app.llm.client import LLMClient
+from app.llm.spec import byok_spec, env_spec
 from app.llm.params import for_provider, validate_params
 from app.llm.resolver import LLMResolver, effective_generation, platform_defaults
 
@@ -66,10 +67,9 @@ def test_stage_folds_deprecated_temperature_and_allows_local_generation():
 
 # --- Defaults y merge ------------------------------------------------------------------------
 
-def test_platform_defaults_and_effective_generation(monkeypatch):
-    monkeypatch.setattr(settings, "llm_thinking", False)
-    monkeypatch.setattr(settings, "llm_thinking_budget", 77)
-    assert platform_defaults() == {"thinking": False, "thinking_budget": 77, "max_tokens": None}
+def test_platform_defaults_and_effective_generation():
+    # La plataforma no pisa nada: el razonamiento y su tope son defaults del modelo (app/llm/catalog.py).
+    assert platform_defaults() == {"thinking": None, "thinking_budget": None, "max_tokens": None}
 
     wf = workflow(generation={"params": {"temperature": 0.25, "top_p": 0.5}},
                   llm={"stages": [{"from_turn": 1},
@@ -86,7 +86,7 @@ def test_local_client_applies_generation(monkeypatch):
     monkeypatch.setattr(settings, "llm_temperature", 0.7)
     gen = Generation(params={"temperature": 0.2, "top_p": 0.5, "top_k": 5, "min_p": 0.1,
                              "enable_thinking": True, "thinking_token_budget": 300, "max_tokens": 123})
-    c = LLMClient("http://vllm-llm:8000/v1", "k", "cyankiwi/gemma-4-26B-A4B", generation=gen)
+    c = LLMClient(env_spec(), generation=gen)
     assert c.options["temperature"] == 0.2 and c.options["top_p"] == 0.5
     assert c.options["extra_body"]["top_k"] == 5 and c.options["extra_body"]["min_p"] == 0.1
     assert c.options["extra_body"]["chat_template_kwargs"] == {"enable_thinking": True}
@@ -99,14 +99,14 @@ def test_local_client_without_generation_uses_the_configured_sampling(monkeypatc
     se manda."""
     for name, value in (("llm_temperature", 1.0), ("llm_top_p", 0.95), ("llm_top_k", 64), ("llm_min_p", None)):
         monkeypatch.setattr(settings, name, value)
-    c = LLMClient("http://vllm-llm:8000/v1", "k", "cualquier/modelo", thinking=False)
+    c = LLMClient(env_spec()).derive(thinking=False)
     assert (c.options["temperature"], c.options["top_p"], c.options["extra_body"]["top_k"]) == (1.0, 0.95, 64)
     assert "min_p" not in c.options["extra_body"]
     assert c.options["extra_body"]["chat_template_kwargs"] == {"enable_thinking": False}
     assert c._limit() == {}
     for name in ("llm_temperature", "llm_top_p", "llm_top_k"):
         monkeypatch.setattr(settings, name, None)
-    bare = LLMClient("http://vllm-llm:8000/v1", "k", "m", thinking=False)
+    bare = LLMClient(env_spec()).derive(thinking=False)
     assert bare.options == {"extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
 
 
@@ -115,10 +115,10 @@ def test_local_client_without_generation_uses_the_configured_sampling(monkeypatc
 def test_generic_client_drops_unsupported_and_maps_max_tokens():
     gen = Generation(params={"temperature": 0.2, "top_p": 0.5, "top_k": 5, "enable_thinking": False,
                              "reasoning_effort": "high", "max_tokens": 100})
-    c = LLMClient("https://api.openai.com/v1", "k", "gpt", profile="openai_compatible", generation=gen)
+    c = LLMClient(byok_spec("openai_compatible", "https://api.openai.com/v1", "k", "gpt", timeout=20), generation=gen)
     assert c.options == {"temperature": 0.2, "top_p": 0.5, "reasoning_effort": "high"}   # sin top_k/enable_thinking
     assert c._limit() == {"max_completion_tokens": 100}
-    other = LLMClient("https://x.example/v1", "k", "m", profile="openrouter", generation=gen)
+    other = LLMClient(byok_spec("openrouter", "https://x.example/v1", "k", "m", timeout=20), generation=gen)
     assert other._limit() == {"max_tokens": 100}
 
 
@@ -148,7 +148,7 @@ def test_resolver_builds_and_caches_local_clients(monkeypatch):
     wf = workflow(generation={"params": {"temperature": 0.25}},
                   llm={"stages": [{"from_turn": 1},
                                   {"from_turn": 3, "generation": {"params": {"temperature": 0.9}}}]})
-    resolver = LLMResolver(LLMClient("http://vllm-llm:8000/v1", "k", "cyankiwi/gemma-4"), sessions=None)
+    resolver = LLMResolver(LLMClient(env_spec()), sessions=None)
     first = resolver.for_turn(wf, 1, None)
     assert first.options["temperature"] == 0.25
     assert resolver.for_turn(wf, 1, None) is first          # cacheado

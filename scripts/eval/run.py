@@ -22,6 +22,7 @@ import re
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 from app import config
@@ -29,6 +30,7 @@ from app.conversation.engine import ConversationEngine
 from app.conversation.store import ConversationStore
 from app.agents.templates import load_reference, reference_data
 from app.llm.client import LLMClient
+from app.llm.spec import Server, byok_dialect, env_spec
 
 from . import analyze, canal as canal_mod, checks
 from .escenarios import FALLBACK_GUION, Escenario, escenarios, grupos_disponibles
@@ -48,10 +50,11 @@ def llm_agente(args) -> tuple[LLMClient, dict]:
     base = args.llm_base_url or config.VLLM_LLM_BASE_URL
     model = args.llm_model or config.VLLM_LLM_MODEL
     key = os.getenv(args.llm_api_key_env, "") if args.llm_api_key_env else config.VLLM_API_KEY
-    client = LLMClient(base, key, model)
+    spec = replace(env_spec(), server=Server(base, key), model=model)
     if args.llm_base_url:
         # API externa: sin top_k, min_p ni chat_template_kwargs, que son de vLLM.
-        client.options = {k: v for k, v in client.options.items() if k in ("temperature", "top_p")}
+        spec = replace(spec, dialect=replace(byok_dialect("openai_compatible", base), retries=2))
+    client = LLMClient(spec)
     ficha = {"base_url": base, "model": model, "thinking": config.LLM_THINKING and not args.llm_base_url,
              "thinking_budget": config.LLM_THINKING_BUDGET, "temperature": client.options.get("temperature"),
              "externo": bool(args.llm_base_url)}

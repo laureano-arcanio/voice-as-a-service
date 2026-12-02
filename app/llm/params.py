@@ -35,6 +35,9 @@ class Param:
     choices: tuple[str, ...] = ()
     # Ayuda para la UI (que significa y donde aplica).
     hint: str = ""
+    # Donde viaja en el pedido de chat completions: "body" (parametro de la API OpenAI) o "extra_body" (extension
+    # del servidor, p. ej. vLLM). Es del protocolo, no del modelo (app/llm/spec.py elige cuales manda).
+    wire: str = "body"
 
 
 # El orden define el que ve la UI al agregar un parametro.
@@ -47,16 +50,16 @@ CATALOG: dict[str, Param] = {
               minimum=0, maximum=1,
               hint="Elige solo entre las palabras más probables que suman P."),
         Param("top_k", "Top K", "int", (VLLM,), minimum=0,
-              hint="Cuántas palabras candidatas mira en cada paso."),
+              hint="Cuántas palabras candidatas mira en cada paso.", wire="extra_body"),
         Param("min_p", "Min P", "number", (VLLM,), minimum=0, maximum=1,
-              hint="Descarta las palabras con probabilidad menor a esta."),
+              hint="Descarta las palabras con probabilidad menor a esta.", wire="extra_body"),
         Param("max_tokens", "Máximo de tokens de salida", "int",
               (VLLM, OPENAI, OPENROUTER, ANTHROPIC), minimum=1,
               hint="Tope de lo que genera cada respuesta. Anthropic usa un piso de 2048."),
         Param("enable_thinking", "Razonamiento", "bool", (VLLM,),
               hint="Piensa antes de contestar: mejor en tareas complejas, más lento. En voz viene apagado."),
         Param("thinking_token_budget", "Tope de razonamiento (tokens)", "int", (VLLM,), minimum=0,
-              hint="Al llegar a este tope corta el razonamiento y contesta."),
+              hint="Al llegar a este tope corta el razonamiento y contesta.", wire="extra_body"),
         Param("reasoning_effort", "Esfuerzo de razonamiento", "choice", (OPENAI, OPENROUTER),
               choices=("low", "medium", "high"),
               hint="Para modelos con razonamiento (gpt-5/o-series y equivalentes)."),

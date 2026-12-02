@@ -181,7 +181,7 @@ async def execute(run: dict, agent: dict, cases: dict[str, dict], engine, sessio
     repetitions = int(run.get("repetitions") or 5)
     sem = asyncio.Semaphore(max(1, settings.agent_tests_concurrency))
     # Un resolver propio: el de las llamadas en vivo no se entera de las fallas de un BYOK de las pruebas.
-    resolver = LLMResolver(engine.llm, engine.store.sessions)
+    resolver = LLMResolver(engine.llm, engine.store.sessions, engine.llms.catalog)
     results, done = [], 0
     input_tokens = output_tokens = 0
     tool_revisions: dict[str, int] = {}

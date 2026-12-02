@@ -111,11 +111,11 @@ agentes.
 
 `app/llm/resolver.py`, `LLMResolver.for_turn(workflow, turn, client_id)`:
 
-1. Sin plan o etapa local: el `LLMClient` propio con los parámetros del turno (cacheado por combinación, porque las
-   opciones se hornean al construirlo).
+1. Sin plan o etapa local: el `LLMClient` del modelo default del catálogo (`app/llm/catalog.py`) con los parámetros
+   del turno (cacheado por combinación y `stamp` del catálogo, porque las opciones se hornean al construirlo).
 2. Etapa externa: un `TurnLLM` con el cliente del proveedor y el propio de respaldo.
-   - `openai_compatible` y `openrouter` (URL fija `https://openrouter.ai/api/v1`): `LLMClient` con perfil genérico
-     (`app/llm/client.py`); sin reintentos del SDK; `max_completion_tokens` en `api.openai.com`.
+   - `openai_compatible` y `openrouter` (URL fija `https://openrouter.ai/api/v1`): `LLMClient` con el dialecto de
+     la conexión (`byok_spec`, `app/llm/spec.py`); sin reintentos del SDK; `max_completion_tokens` en `api.openai.com`.
    - `anthropic` (URL fija): `AnthropicClient` (`app/llm/anthropic_client.py`) sobre la Messages API: `system` aparte,
      la conversación empieza siempre con el usuario, herramientas como `tool_use`/`tool_result`, salida JSON por
      `output_config.format`, streaming con `messages.stream`.
@@ -143,22 +143,39 @@ La traza de cada turno (`Message.llm`) dice proveedor y modelo; la UI los muestr
 
 - `Workflow.generation` es el default del agente; `LlmStage.generation` lo pisa en su tramo (también en una etapa
   local). El `temperature` suelto de una etapa vieja se pliega ahí.
-- Catálogo en `app/llm/params.py`:
+- Catálogo en `app/llm/params.py`; `Param.wire` dice dónde viaja cada uno (es del protocolo, no del modelo):
 
-| Parámetro | Proveedores |
-|---|---|
-| `temperature`, `top_p`, `max_tokens` | todos (Anthropic: `max_tokens` con piso de 2048, porque el razonamiento adaptativo cuenta contra él) |
-| `top_k`, `min_p`, `enable_thinking`, `thinking_token_budget` | servidor propio (vLLM, por `extra_body` y `chat_template_kwargs`) |
-| `reasoning_effort` (`low`/`medium`/`high`) | `openai_compatible`, `openrouter` |
-| `effort` (`low`/`medium`/`high`) | `anthropic` (default `low`) |
+| Parámetro | Dónde viaja | Lo ofrece la UI para |
+|---|---|---|
+| `temperature`, `top_p`, `max_tokens` | body (`max_tokens` con el nombre del dialecto) | todos (Anthropic: `max_tokens` con piso de 2048, porque el razonamiento adaptativo cuenta contra él) |
+| `top_k`, `min_p`, `thinking_token_budget` | `extra_body` | servidor propio |
+| `enable_thinking` | `extra_body.chat_template_kwargs` | servidor propio |
+| `reasoning_effort` (`low`/`medium`/`high`) | body | `openai_compatible`, `openrouter` |
+| `effort` (`low`/`medium`/`high`) | `output_config` | `anthropic` (default `low`) |
 
-- Cada proveedor manda los que soporta y descarta el resto, así una misma definición sirve para cualquiera.
+- El pedido lo arma `LLMClient` (`app/llm/client.py`) con las capacidades del modelo, no con el nombre del
+  proveedor: un `ModelSpec` (`app/llm/spec.py`: servidor, id del modelo, generación por defecto sin y con
+  razonamiento) y su `Dialect`:
+
+| Capacidad | Servidor propio (`env_spec`) | `openai_compatible` / `openrouter` (`byok_spec`) |
+|---|---|---|
+| `params` (lo que no está, se descarta) | los de vLLM de la tabla | `temperature`, `top_p`, `max_tokens`, `reasoning_effort` |
+| `reasoning` | `template`: `chat_template_kwargs.enable_thinking` y, prendido, `thinking_token_budget` | `effort`: `reasoning_effort` |
+| `affinity` (header `X-Atentina-Conversation-Id`) | sí | no |
+| `retries` del SDK | 2 | 0 |
+| `provider` (enrutado en `extra_body`) | no | solo `openrouter` |
+| `tokens_field` | `max_tokens` | `max_completion_tokens` en `api.openai.com` |
+
+- Generación efectiva: la del modelo (la de razonamiento si `enable_thinking` queda prendido) → `thinking` del
+  pedido (el resumen de una derivación lo apaga) → agente → etapa. El tope de salida: etapa → el de la llamada →
+  el del modelo.
 - Anthropic: `output_config.effort` solo en los 4.6+ y 5.x; `temperature`/`top_p` solo en los anteriores a 4.7 (los
   4.7+ y 5.x los rechazan); no se manda `thinking` (algunos modelos no admiten apagarlo); un `refusal` es un error del
   turno (lo toma el respaldo).
-- Sin `generation`, el servidor propio usa `LLM_THINKING`/`LLM_THINKING_BUDGET` y `LLM_TEMPERATURE`/`LLM_TOP_P`/
-  `LLM_TOP_K`/`LLM_MIN_P` (`app/config.py`; los de Qwen, 0.7/0.8/20/0.0, en `.env`; los de Gemma, 1.0/0.95/64/0.0, en su override). Un
-  proveedor externo solo usa lo de `generation`.
+- La generación del servidor propio sale del `.env` (`env_spec`): `LLM_TEMPERATURE`/`LLM_TOP_P`/`LLM_TOP_K`/`LLM_MIN_P`
+  (`app/config.py`; los de Qwen, 0.7/0.8/20/0.0, en `.env`; los de Gemma, 1.0/0.95/64/0.0, en su override; lo no
+  definido no se manda) y `LLM_THINKING` con tope `LLM_THINKING_BUDGET`. Una conexión externa no trae generación
+  propia: solo usa lo de `generation`.
 
 ## Flujo: tu propio agente
 

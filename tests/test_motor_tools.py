@@ -13,6 +13,7 @@ from app.config import settings
 from app.conversation.engine import ConversationEngine
 from app.conversation.store import ConversationStore
 from app.llm.client import LLMClient
+from app.llm.spec import env_spec
 from scripts.tools import mock_api
 
 from .test_api import V1, admin, make_client  # noqa: F401  (admin: fixture)
@@ -64,7 +65,7 @@ class Script:
 
 
 def llm_with(script: Script) -> LLMClient:
-    llm = LLMClient("http://localhost:1/v1", "x", "m")
+    llm = LLMClient(env_spec())
     llm.client = SimpleNamespace(chat=SimpleNamespace(completions=script))
     llm.derive = lambda **kw: llm           # el resolver deriva uno por agente: que siga siendo el falso
     return llm

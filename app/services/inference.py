@@ -28,6 +28,8 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from ..config import settings
 from ..db import get_sessionmaker
+from ..llm.catalog import get_catalog
+from ..llm.spec import TEMPLATE, ModelSpec
 from . import api_content, api_requests, api_usage, tts, voices
 from .errors import Invalid, ServiceError, Upstream
 
@@ -193,7 +195,7 @@ class InferenceGateway:
 
     # ---------- LLM ----------
 
-    def _chat_request(self, body: dict, access) -> dict:
+    def _chat_request(self, body: dict, access, spec: ModelSpec) -> dict:
         messages = body.get("messages")
         if not isinstance(messages, list) or not messages or not all(isinstance(m, dict) for m in messages):
             raise Invalid("messages tiene que ser una lista con al menos un mensaje", "invalid_request")
@@ -207,8 +209,10 @@ class InferenceGateway:
         left = access.remaining.llm_output_tokens
         if left is not None:   # el pedido no puede generar mas de lo que le queda al cliente este mes
             max_tokens = max(min(max_tokens, left), 1)
-        upstream |= {"model": settings.vllm_llm_model, "max_tokens": max_tokens, "stream": bool(body.get("stream")),
-                     "chat_template_kwargs": {"enable_thinking": settings.llm_thinking}}
+        # El modelo default de la plataforma (app/llm/catalog.py); el del cliente se ignora.
+        upstream |= {"model": spec.model, "max_tokens": max_tokens, "stream": bool(body.get("stream"))}
+        if spec.dialect.reasoning == TEMPLATE:
+            upstream["chat_template_kwargs"] = {"enable_thinking": bool(spec.defaults.get("enable_thinking"))}
         if upstream["stream"]:
             upstream["stream_options"] = {"include_usage": True}   # sin esto vLLM no informa los tokens
         return upstream
@@ -223,14 +227,17 @@ class InferenceGateway:
         return await self._traced(access, trace, self._chat(access, body, trace))
 
     async def _chat(self, access, body: dict, trace: Trace):
-        upstream = self._chat_request(body, access)
+        spec = get_catalog().default()
+        upstream = self._chat_request(body, access, spec)
         self._capture(access, trace, {"request.json": _json(body)})
-        url = f"{settings.vllm_llm_base_url}/chat/completions"
+        server = spec.server
+        url = f"{server.base_url}/chat/completions"
+        headers = {"Authorization": f"Bearer {server.api_key}", **(server.headers or {})}
         http = self._http()
         try:
             if not upstream["stream"]:
                 async with http:
-                    r = await http.post(url, json=upstream, headers=self._headers())
+                    r = await http.post(url, json=upstream, headers=headers)
                 if r.status_code != 200:
                     raise _upstream_error("LLM", r.status_code, r.text)
                 data = r.json()
@@ -241,7 +248,7 @@ class InferenceGateway:
                     llm_output_tokens=int(usage.get("completion_tokens") or 0))
                 files = trace.content and {**trace.content, "response.json": r.content}
                 return JSONResponse(data, background=self._later(access, row, files))
-            response = await http.send(http.build_request("POST", url, json=upstream, headers=self._headers()),
+            response = await http.send(http.build_request("POST", url, json=upstream, headers=headers),
                                        stream=True)
         except httpx.HTTPError as e:
             await http.aclose()
@@ -477,7 +484,7 @@ class InferenceGateway:
 
     @staticmethod
     def models() -> list[dict]:
-        return [{"id": settings.vllm_llm_model, "object": "model", "owned_by": "atentina", "engine": "llm"},
+        return [{"id": get_catalog().default().model, "object": "model", "owned_by": "atentina", "engine": "llm"},
                 {"id": settings.vllm_stt_model, "object": "model", "owned_by": "atentina", "engine": "stt"},
                 {"id": settings.vllm_tts_model, "object": "model", "owned_by": "atentina", "engine": "tts"}]
 

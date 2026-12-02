@@ -19,6 +19,7 @@ from app.conversation.engine import ConversationEngine
 from app.conversation.store import ConversationStore
 from app.db import utcnow
 from app.llm.client import LLMClient
+from app.llm.spec import env_spec
 from app.models import ConversationRow
 from scripts.tools import mock_api
 
@@ -54,7 +55,7 @@ class Recorded:
 def world(api, admin, mock_api_url, monkeypatch):  # noqa: F811
     """Tier y cliente, el LLM grabado en el motor de la API y el sandbox de prueba si esta."""
     recorded = Recorded()
-    llm = LLMClient("http://llm.invalid/v1", "x", "m")
+    llm = LLMClient(env_spec())
     llm.client = SimpleNamespace(chat=SimpleNamespace(completions=recorded))
     llm.derive = lambda **kw: llm
     engine = ConversationEngine(llm, ConversationStore(api.sessions), DbDefinitions(api.sessions))

@@ -71,11 +71,13 @@ def llm_config(name: str, model: str | None) -> dict:
 
 def make_llm(cfg: dict):
     """El LLM del agente con su configuracion (la del .env para el local; la del proveedor para OpenRouter)."""
+    from dataclasses import replace
+
     from app.llm.client import LLMClient
+    from app.llm.spec import Server, byok_spec, env_spec
     if cfg["profile"] == "vllm":
-        return LLMClient(cfg["base_url"], cfg["api_key"], cfg["model"])
-    return LLMClient(cfg["base_url"], cfg["api_key"], cfg["model"], profile="openrouter", timeout=60,
-                     label=f"openrouter:{cfg['model']}")
+        return LLMClient(replace(env_spec(), server=Server(cfg["base_url"], cfg["api_key"]), model=cfg["model"]))
+    return LLMClient(byok_spec("openrouter", cfg["base_url"], cfg["api_key"], cfg["model"], timeout=60))
 
 
 # ---------- API falsa ----------

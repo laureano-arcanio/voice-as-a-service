@@ -1,10 +1,10 @@
 import json
 from collections.abc import Callable
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from openai import AsyncOpenAI, BadRequestError
 
-from app.config import settings
 from app.conversation.models import (
     AgentTurn,
     ConversationState,
@@ -13,6 +13,7 @@ from app.conversation.models import (
     Workflow,
 )
 
+from . import params as llm_params
 from . import platform_tools
 from .prompt import (
     analysis_system_prompt,
@@ -20,6 +21,7 @@ from .prompt import (
     build_turn_messages,
     tool_history,
 )
+from .spec import NONE, TEMPLATE, ModelSpec
 
 if TYPE_CHECKING:
     from app.tools.conversation import TurnTools
@@ -60,6 +62,9 @@ def parse_extraction(content: str, **extra) -> Extraction:
     return Extraction(fields=fields, summary=(summary or "").strip() or None, raw=content, **extra)
 
 
+# Van aparte del muestreo: el tope de salida (_limit) y el switch del razonamiento (segun el dialecto).
+_NOT_SAMPLING = {"max_tokens", "enable_thinking"}
+
 # Servidores (base_url) que rechazaron stream_options: se les pide sin usage (los tokens quedan en 0).
 _NO_STREAM_USAGE: set[str] = set()
 
@@ -71,84 +76,75 @@ def usage_of(usage) -> tuple[int, int]:
     return int(getattr(usage, "prompt_tokens", 0) or 0), int(getattr(usage, "completion_tokens", 0) or 0)
 
 
-def local_sampling() -> dict:
-    """El muestreo del LLM propio: el de la configuracion del modelo (LLM_TEMPERATURE, LLM_TOP_P, LLM_TOP_K,
-    LLM_MIN_P en el .env o el override del modelo). Lo que no esta definido no se manda: rige el del servidor
-    (vLLM toma el generation_config del modelo)."""
-    out = {k: v for k, v in (("temperature", settings.llm_temperature), ("top_p", settings.llm_top_p),
-                             ("top_k", settings.llm_top_k), ("min_p", settings.llm_min_p)) if v is not None}
-    return out
-
-
 class LLMClient:
-    """Cliente de chat completions (API OpenAI). profile "vllm": el servidor propio, con el muestreo y el
-    razonamiento de la configuracion. Otro profile: un proveedor externo (conexion BYOK, app/llm/resolver.py),
-    solo con lo que pide la generacion del agente. La salida JSON es siempre guiada (json_schema): un proveedor
-    que no la soporta no sirve (se rechaza al probar la conexion)."""
+    """Cliente de chat completions (API OpenAI) de un modelo (`ModelSpec`, app/llm/spec.py): arma cada pedido con
+    lo que acepta su dialecto. La generacion del agente/etapa pisa la del modelo. La salida JSON es siempre
+    guiada (json_schema): un servidor que no la soporta no sirve (se rechaza al probar la conexion)."""
 
-    def __init__(self, base_url: str, api_key: str, model: str, thinking: bool = settings.llm_thinking,
-                 thinking_budget: int = settings.llm_thinking_budget, *, profile: str = "vllm",
-                 default_headers: dict | None = None, timeout: float = 30, label: str | None = None,
-                 generation: Generation | None = None, max_tokens: int | None = None,
-                 provider: dict | None = None):
-        self._base_url, self._api_key = base_url, api_key
-        self._default_headers, self._timeout = default_headers, timeout
-        self.client = AsyncOpenAI(base_url=base_url, api_key=api_key, timeout=timeout,
-                                  default_headers=default_headers, max_retries=0 if profile != "vllm" else 2)
-        self.model = model
-        self.profile = profile
-        self.provider = provider
-        self.label = label or ("local" if profile == "vllm" else f"{profile}:{model}")
-        self.thinking = thinking
-        self.thinking_budget = thinking_budget
+    def __init__(self, spec: ModelSpec, *, generation: Generation | None = None, max_tokens: int | None = None):
+        self.spec = spec
+        self._base_url = spec.server.base_url
+        self.client = AsyncOpenAI(base_url=spec.server.base_url, api_key=spec.server.api_key,
+                                  timeout=spec.server.timeout, default_headers=spec.server.headers,
+                                  max_retries=spec.dialect.retries)
+        self.model = spec.model
+        self.provider = spec.provider if spec.dialect.provider else None
+        self.label = spec.label or spec.model
         self.max_tokens = max_tokens
-        # Parametros del agente/etapa (app/llm/params.py); pisan a los de la plataforma.
+        # Parametros del agente/etapa (app/llm/params.py); pisan a los del modelo.
         self.generation = generation.params if generation else {}
         self.options = self._options()
-        # OpenAI pide max_completion_tokens (los modelos con razonamiento rechazan max_tokens).
-        self._tokens_param = "max_completion_tokens" if "api.openai.com" in base_url else "max_tokens"
 
     def _options(self, thinking: bool | None = None, budget: int | None = None) -> dict:
-        """Los parametros del pedido: la generacion del agente/etapa pisa los de la plataforma. En el perfil vllm,
-        top_k, min_p y el razonamiento van en extra_body (chat_template_kwargs.enable_thinking)."""
-        gen = self.generation
-        if self.profile != "vllm":
-            opts = {k: gen[k] for k in ("temperature", "top_p", "reasoning_effort") if k in gen}
-            # Enrutado a proveedores de OpenRouter (app/llm/openrouter.py): viaja en extra_body, que el SDK
-            # fusiona al body, sin pisar los parametros de sampling.
-            if self.provider is not None:
-                opts["extra_body"] = {"provider": self.provider}
-            return opts
-        sampling = {**local_sampling(), **{k: gen[k] for k in ("temperature", "top_p", "top_k", "min_p") if k in gen}}
-        extra = {k: sampling.pop(k) for k in ("top_k", "min_p") if k in sampling}
-        thinking = bool(gen.get("enable_thinking", self.thinking if thinking is None else thinking))
-        extra["chat_template_kwargs"] = {"enable_thinking": thinking}
-        if thinking:
-            extra["thinking_token_budget"] = gen.get("thinking_token_budget",
-                                                     self.thinking_budget if budget is None else budget)
-        return {**sampling, "extra_body": extra}
+        """Los parametros del pedido: generacion del modelo (la de razonamiento si enable_thinking queda prendido)
+        -> thinking/budget del pedido -> generacion del agente/etapa. Solo los que acepta el dialecto, cada uno
+        donde viaja (Param.wire)."""
+        dialect, spec = self.spec.dialect, self.spec
+        request = {k: v for k, v in (("enable_thinking", thinking), ("thinking_token_budget", budget))
+                   if v is not None}
+        on = dialect.reasoning != NONE and bool(
+            llm_params.merge(spec.defaults, request, self.generation).get("enable_thinking"))
+        merged = llm_params.merge(spec.thinking_defaults if on else spec.defaults, request, self.generation)
+        body, extra = {}, {}
+        for name, value in merged.items():
+            param = llm_params.CATALOG.get(name)
+            if param is None or name not in dialect.params or name in _NOT_SAMPLING:
+                continue
+            (extra if param.wire == "extra_body" else body)[name] = value
+        if dialect.reasoning == TEMPLATE:
+            extra["chat_template_kwargs"] = {"enable_thinking": on}
+            if not on:
+                extra.pop("thinking_token_budget", None)
+        if self.provider is not None:
+            # Viaja en extra_body, que el SDK fusiona al body, sin pisar los parametros de muestreo.
+            extra["provider"] = self.provider
+        return {**body, "extra_body": extra} if extra else body
 
     def _limit(self, max_tokens: int | None = None) -> dict:
-        """Tope de tokens de salida: la generacion pisa el de la llamada y el de la plataforma."""
+        """Tope de tokens de salida: la generacion pisa el de la llamada, el del cliente y el del modelo."""
         cap = self.generation.get("max_tokens", self.max_tokens if max_tokens is None else max_tokens)
-        return {} if cap is None else {self._tokens_param: cap}
+        if cap is None:
+            cap = self.spec.defaults.get("max_tokens")
+        return {} if cap is None else {self.spec.dialect.tokens_field: cap}
 
-    def derive(self, *, generation=None, thinking: bool | None = None,
-               thinking_budget: int | None = None, max_tokens: int | None = None) -> "LLMClient":
-        """Otro cliente sobre la misma conexion, con los parametros del agente/etapa (app/llm/resolver.py)."""
-        return LLMClient(
-            self._base_url, self._api_key, self.model,
-            thinking=self.thinking if thinking is None else thinking,
-            thinking_budget=self.thinking_budget if thinking_budget is None else thinking_budget,
-            profile=self.profile, default_headers=self._default_headers,
-            timeout=self._timeout, label=self.label, generation=generation, max_tokens=max_tokens,
-            provider=self.provider)
+    @classmethod
+    def of(cls, spec: ModelSpec, *, generation=None, thinking: bool | None = None,
+           thinking_budget: int | None = None, max_tokens: int | None = None) -> "LLMClient":
+        """El cliente de un modelo con los parametros del agente/etapa (app/llm/resolver.py). thinking y
+        thinking_budget pisan los defaults del modelo."""
+        if thinking is not None:
+            spec = replace(spec, defaults={**spec.defaults, "enable_thinking": thinking})
+        if thinking_budget is not None:
+            spec = replace(spec, thinking_defaults={**spec.thinking_defaults, "thinking_token_budget": thinking_budget})
+        return cls(spec, generation=generation, max_tokens=max_tokens)
+
+    def derive(self, **kwargs) -> "LLMClient":
+        """Otro cliente sobre el mismo modelo (`of`)."""
+        return LLMClient.of(self.spec, **kwargs)
 
     def _affinity(self, state: ConversationState) -> dict:
-        """Header con el id de la conversacion para el balanceador del servidor propio (deploy/llm-lb/haproxy.cfg):
-        todos los turnos de una conversacion van a la misma replica, que tiene el historial en su prefix cache.
-        Un proveedor externo no lo necesita."""
-        if self.profile != "vllm":
+        """Header con el id de la conversacion, si el dialecto lo pide (balanceador del servidor propio)."""
+        if not self.spec.dialect.affinity:
             return {}
         return {"extra_headers": {"X-Atentina-Conversation-Id": state.conversation_id}}
 
