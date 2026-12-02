@@ -89,6 +89,10 @@ export const routes: RouteObject[] = [
         ...page(async () => (await import('@/features/api-requests/ApiRequestsPage')).ApiRequestsPage),
       },
       {
+        path: 'llm',
+        ...page(async () => (await import('@/features/admin-llm/AdminLlmPage')).AdminLlmPage),
+      },
+      {
         path: 'clients',
         ...page(async () => (await import('@/features/clients/ClientsPage')).ClientsPage),
       },

@@ -44,6 +44,9 @@ interface Props {
   label: string;
   /** Por que un parametro cambiado no aplica (p. ej. "No lo usa Anthropic: se descarta."). */
   notApplies: string;
+  /** Editando los valores que se guardan (los defaults de un modelo en Administración > Modelos), no los
+   * cambios sobre un default: sin la insignia "Cambiado" ni "Volver todo al default". */
+  values?: boolean;
 }
 
 const isValue = (v: unknown): v is ParamValue =>
@@ -131,7 +134,8 @@ function ValueInput({
 }
 
 /** Parametros de generacion: muestra todos los del proveedor con su valor por defecto y deja cambiarlos
- * (despues de confirmar). Solo los cambiados van a la definicion; volver al default los saca. */
+ * (despues de confirmar). Solo los cambiados van a la definicion; volver al default los saca. Con `values`
+ * edita los valores en si (los defaults de un modelo). */
 export function GenerationEditor({
   rows,
   specs,
@@ -142,6 +146,7 @@ export function GenerationEditor({
   onChange,
   label,
   notApplies,
+  values = false,
 }: Props) {
   const [open, setOpen] = useState(rows.length > 0);
   const byName = new Map(rows.map((r) => [r.name, r]));
@@ -177,7 +182,7 @@ export function GenerationEditor({
         >
           {label}
         </Button>
-        {rows.length > 0 && (
+        {rows.length > 0 && !values && (
           <Badge variant="light" color="orange" size="sm">
             {rows.length === 1 ? '1 cambiado' : `${rows.length} cambiados`}
           </Badge>
@@ -188,11 +193,13 @@ export function GenerationEditor({
         <Stack gap="sm" className="def-item" style={{ padding: 'var(--mantine-spacing-sm)' }}>
           <Group justify="space-between" gap="sm" wrap="wrap">
             <Text size="xs" c="dimmed" style={{ flex: '1 1 260px' }}>
-              {unlocked
-                ? 'Lo que no cambies usa el valor por defecto. Volver al default saca el cambio.'
-                : 'Estos son los valores por defecto, los recomendados para este modelo.'}
+              {values
+                ? 'Vacío: lo decide el modelo o el servidor.'
+                : unlocked
+                  ? 'Lo que no cambies usa el valor por defecto. Volver al default saca el cambio.'
+                  : 'Estos son los valores por defecto, los recomendados para este modelo.'}
             </Text>
-            {!unlocked && (
+            {!unlocked && !values && (
               <Button variant="default" size="xs" leftSection={<IconLock size={14} />} onClick={onUnlock}>
                 Cambiar valores
               </Button>
@@ -208,7 +215,7 @@ export function GenerationEditor({
                 <Stack gap={0} style={{ flex: '1 1 220px' }}>
                   <Group gap={6}>
                     <Text size="sm">{spec.label}</Text>
-                    {row ? (
+                    {row && !values ? (
                       <Badge variant="light" color="orange" size="xs">
                         Cambiado
                       </Badge>
@@ -219,7 +226,7 @@ export function GenerationEditor({
                       {spec.hint}
                     </Text>
                   )}
-                  {row && (
+                  {row && !values && (
                     <Text size="xs" c="dimmed">
                       Por defecto: {fallback !== undefined ? show(fallback) : AUTO.toLowerCase()}
                     </Text>
@@ -234,11 +241,11 @@ export function GenerationEditor({
                     onChange={(v) => set(spec, v)}
                   />
                 </Group>
-                <Tooltip label="Volver al valor por defecto" withArrow>
+                <Tooltip label={values ? 'Quitar el valor' : 'Volver al valor por defecto'} withArrow>
                   <ActionIcon
                     variant="subtle"
                     color="gray"
-                    aria-label={`Volver al default: ${spec.label}`}
+                    aria-label={`${values ? 'Quitar el valor' : 'Volver al default'}: ${spec.label}`}
                     onClick={() => remove(spec.name)}
                     style={{ visibility: row ? 'visible' : 'hidden' }}
                   >
@@ -272,7 +279,7 @@ export function GenerationEditor({
             </Group>
           ))}
 
-          {unlocked && rows.length > 0 && (
+          {unlocked && !values && rows.length > 0 && (
             <Button variant="subtle" color="gray" size="xs" w="fit-content" onClick={() => onChange([])}>
               Volver todo al default
             </Button>

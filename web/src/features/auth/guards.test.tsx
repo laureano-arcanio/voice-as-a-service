@@ -171,6 +171,7 @@ describe('navegación por área', () => {
       'Mensajes',
       'Agentes',
       'Uso de la API',
+      'Modelos',
       'Clientes',
       'Números',
       'Tiers',

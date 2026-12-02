@@ -41,8 +41,8 @@ por pantalla. Cambia qué se muestra y cómo se dice:
 
 - La columna "Cliente" y los filtros por cliente solo existen en `/admin`. Las pantallas del cliente no tienen
   selector de cliente ni columnas o acciones "solo admin": lo que es técnico va plegado ("Detalle técnico") o en `/admin`.
-- Cada área tiene su menú en `components/nav.ts`: `ADMIN_NAV` (Reportes, Conversaciones, Agentes de solo
-  lectura, Uso de la API, Clientes, Números, Tiers, Cobros, Usuarios y Sistema) y `CLIENT_NAV`. Lo demás del admin se hace
+- Cada área tiene su menú en `components/nav.ts`: `ADMIN_NAV` (Reportes, Conversaciones, Mensajes, Agentes de solo
+  lectura, Uso de la API, Modelos, Clientes, Números, Tiers, Cobros, Usuarios, Legales y Sistema) y `CLIENT_NAV`. Lo demás del admin se hace
   **entrando como el cliente** (ficha del cliente, o "Abrir como el cliente" en Agentes y Conversaciones): ve el panel
   del cliente tal cual, con la marca "soporte" y el botón "Volver a administración". Por eso no se escribe una
   pantalla de admin para lo que ya existe en el panel del cliente.

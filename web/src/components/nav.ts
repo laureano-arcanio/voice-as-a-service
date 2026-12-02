@@ -119,6 +119,7 @@ export const ADMIN_NAV: NavEntry[] = [
   { to: '/admin/mensajes', label: 'Mensajes', icon: IconMessageCircle },
   { to: '/admin/agents', label: 'Agentes', icon: IconRobot },
   { to: '/admin/inference-requests', label: 'Uso de la API', icon: IconApi },
+  { to: '/admin/llm', label: 'Modelos', icon: IconCpu },
   { to: '/admin/clients', label: 'Clientes', icon: IconBuilding },
   { to: '/admin/numbers', label: 'Números', icon: IconPhone },
   { to: '/admin/tiers', label: 'Tiers', icon: IconStack2 },

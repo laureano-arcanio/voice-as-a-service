@@ -783,6 +783,33 @@ igual / Revisar**; nunca impide guardar. Para conexiones `openai_compatible` y `
 de la conexión: no hay catálogo público que consultar sin pegarle a su endpoint en cada tecla
 ([`LLM_CONEXIONES.md`](features/LLM_CONEXIONES.md)).
 
+### Modelos de inferencia (admin, `/admin/llm`)
+
+El catálogo de la plataforma: los servidores de inferencia y sus modelos, que el cliente elige por slug en un agente
+([`LLM_CONEXIONES.md`](features/LLM_CONEXIONES.md), "Modelos de Atentina"). Solo admin: un cliente y un admin en
+"ver como cliente" no entran (redirige y la API da 403). Las claves se guardan cifradas y solo se ven `…last4`.
+
+- **Servidores de inferencia > Nuevo servidor:** tipo (OpenAI compatible u OpenRouter), nombre, URL base (solo
+  compatible: un host interno o una URL https pública) y API key (opcional en compatible —sin ella usa la clave
+  interna—; obligatoria en OpenRouter), afinidad y reintentos. **Restringido** marca los OpenRouter o públicos: sus
+  modelos solo los usan los clientes habilitados. **Editar** cambia el nombre, la URL, rota la key (dejala vacía
+  para conservar la actual), la afinidad y si está habilitado. **Probar** lee la API del servidor y muestra los
+  modelos que sirve (no guarda nada). En un restringido, **Clientes** abre **Clientes habilitados**.
+- **Modelos > Nuevo modelo:** slug inmutable (lo guarda la definición del agente), nombre, servidor, el id del
+  modelo (de la lista que sirve el servidor o escrito), cómo acepta el razonamiento (plantilla, esfuerzo o
+  ninguno), los parámetros aceptados, sus valores por defecto (y los de cuando el razonamiento está prendido, si
+  es por plantilla), los proveedores de OpenRouter (solo en un servidor OpenRouter) y si es el predeterminado y
+  está habilitado. **Editar** cambia todo menos el slug. **Probar** corre la salida JSON guiada de las BYOK y
+  guarda el resultado (`json_schema · N ms`).
+- **Un solo predeterminado**, en un servidor OpenAI compatible no restringido: contesta cuando el agente no elige
+  modelo y es el respaldo de todos. No se desmarca ni se deshabilita sin marcar otro, y no se puede mover a un
+  servidor restringido. *Agentes* cuenta los que usan ese slug en una etapa o en `analysis.llm`: el cambio les
+  rige en el turno siguiente al refresco del catálogo (hasta 30 s).
+- **Clientes habilitados:** el buscador elige un cliente, con **Key propia** opcional (sin ella usa la global del
+  servidor). **Rotar key** la reemplaza (otra vez `…last4`), **Quitar** le saca el servidor: sus agentes con esos
+  modelos pasan al predeterminado. El límite de gasto se pone en la key, en OpenRouter: la plataforma no mide ni
+  corta el gasto, y el cliente no ve ni sabe de su key.
+
 ### Herramientas (`/tools`)
 
 Lo que el agente puede hacer durante una conversación ([`HERRAMIENTAS.md`](features/HERRAMIENTAS.md)): consultar un turno,
