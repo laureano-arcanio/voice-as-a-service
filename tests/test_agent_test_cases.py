@@ -174,17 +174,22 @@ def test_chequeos_invalidos_al_crear(api, admin):
     assert r.json()["errors"][0]["path"] == "checks.0.type"
 
 
-def test_tope_de_casos(api, admin):
+def test_sin_tope_de_casos(api, admin):
     c, agent, cid = setup(api, admin)
     with api.sessions() as s:
-        for i in range(30):
+        for i in range(120):
             s.add(AgentTestCase(client_id=c["id"], agent_id=agent["id"], name=f"Caso {i}", channel="voice",
                                 snapshot={"messages": [], "user_message": "x", "progress": {}},
                                 tool_results=[], checks=[]))
         s.commit()
     r = admin.post(f"{V1}/agents/{agent['id']}/test-cases",
                    json={"conversation_id": cid, "message_index": 1, "name": "Extra"})
-    assert r.status_code == 422 and r.json()["code"] == "too_many_cases"
+    assert r.status_code == 201, r.text
+    assert len(admin.get(f"{V1}/agents/{agent['id']}/test-cases").json()) == 121
+    # Una corrida sin `case_ids` los incluye a todos.
+    run = admin.post(f"{V1}/agents/{agent['id']}/test-runs", json={"repetitions": 1})
+    assert run.status_code == 202, run.text
+    assert run.json()["total"] == len(run.json()["cases"]) == 121
 
 
 def test_caso_y_agente_de_otro_cliente_dan_404(api, admin):

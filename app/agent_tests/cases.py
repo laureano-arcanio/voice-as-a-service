@@ -6,7 +6,7 @@ app/agent_tests/runner.py contra la version guardada o contra la definicion sin 
 """
 import json
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, load_only
 
 from ..conversation.models import Message
@@ -16,7 +16,6 @@ from ..models import AgentTestCase, AgentTestRun, ConversationRow
 from ..services import errors
 from .checks import validate as validate_checks
 
-MAX_CASES = 30
 MAX_MESSAGES = 200
 MAX_SNAPSHOT_BYTES = 256 * 1024
 MAX_TOOL_RESULTS = 20
@@ -172,16 +171,9 @@ def _check_size(snapshot: dict, tool_results: list[dict]) -> None:
         raise errors.Invalid(f"El caso pasa de {MAX_SNAPSHOT_BYTES // 1024} KB", "case_too_large")
 
 
-def count_for_agent(s: Session, agent_id: str) -> int:
-    return s.scalar(select(func.count()).select_from(AgentTestCase)
-                    .where(AgentTestCase.agent_id == agent_id)) or 0
-
-
 def create(s: Session, agent, row: ConversationRow, index: int, data: dict, user_id: str | None) -> AgentTestCase:
     """Crea el caso desde la conversacion. data: name, checks, known_failure y, opcionales, messages, user_message
     y tool_results que pisan lo generado."""
-    if count_for_agent(s, agent.id) >= MAX_CASES:
-        raise errors.Invalid(f"El agente ya tiene {MAX_CASES} casos de prueba", "too_many_cases")
     previewed = preview(row, index)
     snapshot = _body_snapshot(data, previewed)
     tool_results = (_normalize_tool_results(data.get("tool_results"))

@@ -81,7 +81,7 @@ cliente (la API key de un cliente y el admin en soporte cuentan).
 | `GET /api/v1/agents/{id}/test-runs[/{run_id}]` | Progreso y resultados. `limit` (1–30, default 30) e `include_results` (default `true`): en `false` no trae `results` ni la definición del borrador (`variants`), para mirar el progreso liviano; `summary` (con `models`: `{"Proveedor · modelo": repeticiones}` que contestó el modelo configurado, sin respaldo ni errores) viene siempre. |
 
 Errores: 404 conversación o caso de otro cliente/agente, 409 `test_run_in_progress` con el `run_id` de la corrida
-activa, 422 `external_agent_not_supported`, `too_many_cases`, `no_test_cases`, `invalid_checks`,
+activa, 422 `external_agent_not_supported`, `no_test_cases`, `invalid_checks`,
 `invalid_definition`, `models_with_definition`, `invalid_models`, `duplicate_models` o `too_many_turns`, 429 por el
 tope de corridas. Un agente `external` no tiene casos: su prompt y sus herramientas son de su endpoint.
 
@@ -156,7 +156,7 @@ corta igual; si la app se reinicia, una `running` con pedido queda `cancelled`.
 Una cancelada no entra en el `pasa X/N` de la lista ni en el historial del caso: esas consultas solo miran las
 `done`.
 
-**Topes:** 30 casos por agente, 10 repeticiones por corrida, 30 corridas por hora por cliente, 300 turnos por
+**Topes:** 10 repeticiones por corrida, 30 corridas por hora por cliente, 300 turnos por
 corrida cuando va con `models`, 200 mensajes y 256 KB por caso, 20 resultados de herramienta de hasta 50.000
 caracteres. Se guardan las últimas 30 corridas por agente.
 
