@@ -112,37 +112,65 @@ cambian.
 - `inference_models` (0069): `slug` inmutable, `label`, `description`, `server_id`, `model` (el id en el servidor),
   `provider` (solo OpenRouter), `reasoning` (`template` | `effort` | `none`), `params` (los parámetros que acepta),
   `defaults` y `thinking_defaults`, `is_default` (índice único parcial: uno solo), `enabled` y la última prueba.
+- `inference_server_clients` (0070): un cliente habilitado en un servidor restringido, PK `server_id` + `client_id`,
+  `api_key_enc` (NULL = la key global del servidor), `last4`, `created_by`.
 - Un servidor es **restringido** si es `openrouter` o si su host no está en `INFERENCE_INTERNAL_HOSTS` (más el host
   de `VLLM_LLM_BASE_URL`). El default tiene que estar en un servidor `openai_compatible` no restringido; no se puede
   deshabilitar ni des-marcar sin marcar otro.
 
 ### Catálogo
 
-- `DbCatalog` carga las dos tablas en un hilo al arrancar y las refresca cada 30 s, fuera del turno: el turno lee lo
+- `DbCatalog` carga las tres tablas en un hilo al arrancar y las refresca cada 30 s, fuera del turno: el turno lee lo
   último cargado, en memoria. Si el refresco falla (base caída), sigue lo anterior; mientras no cargó, o si no hay
   default, responde el `EnvCatalog` del `.env`.
 - Cada fila se traduce a `ModelSpec` (`app/llm/spec.py`): `Server` con la key (cifrada o interna) y los headers de
   OpenRouter; `Dialect` con `params`, `reasoning`, `affinity`, `retries`, `provider` y `tokens_field`
   (`max_completion_tokens` en `api.openai.com`); los defaults del modelo. La generación del agente y la etapa se
   suman como en las BYOK.
-- `entries()` da los metadatos de cada modelo (slug, label, description, enabled, is_default, server_id) y
-  `available(slug, client_id)` dice si el cliente lo puede usar. En esta etapa `available` solo mira que exista y
-  esté habilitado; la disponibilidad por cliente y las keys por cliente llegan con la fase siguiente.
+- `entries()` da los metadatos de cada modelo (slug, label, description, enabled, is_default, server_id);
+  `access(slug, client_id)` dice si el cliente lo puede usar y con qué key, y `available(slug, client_id)` es su
+  `allowed`. Los modelos de un servidor restringido, solo para los clientes con fila; los de un servidor propio,
+  para todos. El admin de la plataforma (`client_id=None`) no se restringe.
+- Las keys por cliente se descifran en el mismo refresco, en el hilo: el turno lee la key de memoria, como el resto
+  del catálogo. Una fila sin `WA_TOKEN_KEY` o con una key que no descifra **no sirve**: sus agentes pasan al default
+  con el motivo en la traza, sin caer a la key global del servidor (ver "Disponibilidad y keys por cliente").
 - El seed (`app/cli.py`, corre en `make migrate`) crea, si no hay modelos, el servidor `vLLM propio`
   (`http://vllm-llm:8000/v1`, clave interna, afinidad, 2 reintentos) y `atentina-conversational-v1` (el modelo de
   `env_spec()`, `template`, sus defaults) como default. Es idempotente.
 
+### Disponibilidad y keys por cliente
+
+Los modelos de un servidor **restringido** (OpenRouter o un host público, como una GPU alquilada) son solo de los
+clientes habilitados: el admin agrega una fila en `inference_server_clients` desde Administración > Modelos. La fila
+usa la key global del servidor; con `api_key`, la propia del cliente (cifrada con `WA_TOKEN_KEY`, solo se ve `last4`).
+Rotar la key es otro `PUT`; quitarla es otro `PUT` sin `api_key`. En un servidor no restringido las filas no tienen
+efecto: sus modelos son de todos y se usa la key del servidor.
+
+- `GET /llm/models` (y el guardado del agente) listan solo lo disponible para el cliente del principal; en runtime,
+  un modelo no disponible o con la key ilegible lo contesta el default con `fallback_reason` en la traza.
+- El cliente no ve, edita ni sabe que existe su key: `GET /llm/models` no la menciona y las rutas son del admin
+  (`AdminPrincipal`: un cliente y un admin en "ver como cliente" reciben 403). Tampoco sale el texto cifrado.
+- El límite de gasto se pone en la key del proveedor (OpenRouter), no en la plataforma: al llegar, el pedido falla y
+  el turno lo contesta el default si la etapa tiene `fallback_local`. El circuito es por
+  `atentina:<slug>|<cliente o global>`: la key de un cliente que llega a su límite no corta el modelo a los demás, y
+  los que comparten la global comparten el circuito.
+- Deshabilitar a un cliente deja sus agentes con el default en el turno siguiente al refresco (≤ 30 s).
+- El default no puede quedar en un servidor restringido, ni al marcarlo ni al editar la URL del servidor.
+
 ### API del admin
 
 `app/api/routers/admin_llm.py`, prefijo `/api/v1/admin`. Todo pide sesión de admin: un cliente, una API key o un admin
-en "ver como cliente" reciben 403. La key no se devuelve nunca: solo `last4` y `has_key`.
+en "ver como cliente" reciben 403. La key no se devuelve nunca: solo `last4` y `has_key` (o `has_own_key` por cliente).
 
 | Ruta | Qué hace |
 |---|---|
-| `GET /llm-servers` | servidores, con `last4` y `has_key` |
+| `GET /llm-servers` | servidores, con `last4`, `has_key` y `restricted` |
 | `POST /llm-servers` | alta: `name`, `kind`, `base_url` (solo compatible), `api_key` opcional, `affinity`, `retries`, `timeout` |
 | `PATCH /llm-servers/{id}` | nombre, URL, rotar o quitar la key, afinidad, reintentos, timeout, `enabled` |
 | `POST /llm-servers/{id}/test` | lee los modelos que sirve (`GET /models`) y devuelve `{ok, detail, models}`; no guarda |
+| `GET /llm-servers/{id}/clients` | clientes habilitados: `client_id`, `name`, `last4`, `has_own_key` |
+| `PUT /llm-servers/{id}/clients/{client_id}` | habilita al cliente: `api_key` opcional (sin ella, la global del servidor; rotar es otro PUT) |
+| `DELETE /llm-servers/{id}/clients/{client_id}` | le quita el cliente al servidor |
 | `GET /llm-models` | modelos, con `used_by` (agentes vigentes que usan el slug) |
 | `POST /llm-models` | alta: `slug`, `label`, `server_id`, `model`, `provider`, `reasoning`, `params`, `defaults`, `thinking_defaults`, `is_default`, `enabled` |
 | `PATCH /llm-models/{id}` | edita; el `slug` no cambia |
@@ -189,10 +217,12 @@ agentes.
    (`app/llm/catalog.py`) con los parámetros del turno (cacheado por combinación y `stamp` del catálogo, porque las
    opciones se hornean al construirlo).
 2. Etapa con `model` y sin `connection`: el `LLMClient` de ese modelo de Atentina (`LLMClient.of` de su `ModelSpec`),
-   cacheado por slug, `stamp` y generación. La traza es `{provider: "atentina", model: <slug>}`. Un slug
-   inexistente, deshabilitado o no disponible para el cliente lo contesta el default **siempre** (lo rompió
-   Atentina, no el cliente), con `provider: "local"`, `fallback_from` y `fallback_reason` en la traza. El circuito
-   es por `atentina:<slug>|<cliente>`: la key de un cliente que llega a su límite no corta el modelo a los demás.
+   cacheado por slug, `stamp`, generación y key. Con una fila en `inference_server_clients`, se le habla con la key
+   del cliente si tiene; si no, con la global del servidor. La traza es `{provider: "atentina", model: <slug>}`. Un
+   slug inexistente, deshabilitado, no disponible para el cliente o con la key ilegible lo contesta el default
+   **siempre** (lo rompió Atentina, no el cliente), con `provider: "local"`, `fallback_from` y `fallback_reason` en la
+   traza. El circuito es por `atentina:<slug>|<cliente o global>` (la key usada): la de un cliente que llega a su
+   límite no corta el modelo a los demás.
 3. Etapa externa: un `TurnLLM` con el cliente del proveedor y el propio de respaldo.
    - `openai_compatible` y `openrouter` (URL fija `https://openrouter.ai/api/v1`): `LLMClient` con el dialecto de
      la conexión (`byok_spec`, `app/llm/spec.py`); sin reintentos del SDK; `max_completion_tokens` en `api.openai.com`.
@@ -364,12 +394,14 @@ con OpenAI, pasando `end_call`/`transfer_call` tal cual. La documentación públ
 ## Desplegar y probar
 
 - Requiere `WA_TOKEN_KEY` en `.env`. Cambios de código: `make calls-active && make up-agent` (`app` con `web/dist` y
-  `agent`). La migración 0069 crea el catálogo y el seed deja el servidor y el default del `.env` solo si está vacío.
+  `agent`). Las migraciones 0069 y 0070 crean el catálogo y las habilitaciones por cliente; el seed deja el
+  servidor y el default del `.env` solo si está vacío.
 - `make test`: `tests/test_llm_byok.py`, `test_llm_anthropic.py` (SDK simulado), `test_llm_generation.py`,
   `test_external_agent.py` (endpoint simulado con `httpx.MockTransport`), `test_platform_tools.py`,
   `test_llm_openrouter_provider.py` y `test_llm_provider_routing.py` (el provider de una etapa, del modelo al
   pedido), `test_openrouter_providers.py` (el catálogo de la UI, con `httpx.MockTransport`),
-  `test_llm_catalog.py` / `test_inference_catalog.py` (catálogo, seed, SSRF, keys, default único) y
+  `test_llm_catalog.py` / `test_inference_catalog.py` (catálogo, seed, SSRF, keys, default único, clientes
+  habilitados y su key) y
   `test_llm_warnings.py` (los avisos al validar y guardar); `test_llm_atentina_models.py` (el agente por slug,
   `analysis.llm`, `GET /llm/models` y el default en runtime). Los dorados (`test_llm_dialect.py` + `golden_llm.py`)
   no se editan: fijan el pedido exacto de cada modelo.
@@ -378,9 +410,8 @@ con OpenAI, pasando `end_call`/`transfer_call` tal cual. La documentación públ
 
 ## Pendientes
 
-- La disponibilidad por cliente y las keys de Atentina por cliente de los servidores externos
-  (`inference_server_clients`) llegan con la tarea siguiente de la fase B; hoy `available` solo mira que el modelo
-  exista y esté habilitado. La pantalla Administración > Modelos y el selector del editor, también.
+- La pantalla Administración > Modelos (servidores, modelos y clientes habilitados con su key) y el selector del
+  editor llegan con las tareas siguientes de la fase B.
 - Probar Anthropic con una key real: primer token en voz y un `make eval-llm`.
 - Una llamada real con tu propio agente (con `examples/agente-externo/` expuesto por https) y medir la latencia
   agregada frente al LLM de Atentina con el mismo modelo detrás. El ejemplo con el LLM propio detrás, sin probar.

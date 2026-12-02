@@ -3,9 +3,10 @@ de Atentina"): servidores y modelos, sus reglas de seguridad y sus pruebas.
 
 Un servidor es `openai_compatible` (el propio, en la red interna) u `openrouter`. Su URL tiene que apuntar a
 un host de `INFERENCE_INTERNAL_HOSTS` (o al de `VLLM_LLM_BASE_URL`) o pasar la regla publica de las BYOK
-(`check_base_url`: https y host publico). Un servidor es **restringido** si es OpenRouter o su host no es
-interno: no puede tener el modelo default. La key del servidor se cifra con `WA_TOKEN_KEY`; NULL usa la
-clave interna del .env. Nunca se devuelve: solo `last4`.
+(`check_base_url`: https y host publico). Un servidor es **restringido** (`app/llm/catalog.py`): no puede tener
+el modelo default, y sus modelos solo los usan los clientes con fila en `inference_server_clients`, con la key
+global del servidor o una propia. La key del servidor se cifra con `WA_TOKEN_KEY`; NULL usa la clave interna
+del .env. Nunca se devuelve: solo `last4`.
 """
 import asyncio
 import re
@@ -20,11 +21,11 @@ from sqlalchemy.orm import Session
 from ..db import utcnow
 from ..llm import checks
 from ..llm import params as llm_params
-from ..llm.catalog import server_spec
+from ..llm.catalog import internal_hosts, restricted, server_spec
 from ..llm.client import LLMClient
 from ..llm.openrouter import OpenRouterProvider, provider_body
 from ..llm.spec import NONE, OPENROUTER_URL
-from ..models import Agent, InferenceModel, InferenceServer
+from ..models import Agent, Client, InferenceModel, InferenceServer, InferenceServerClient
 from ..whatsapp import crypto
 from .errors import Conflict, Invalid, NotFound
 from .llm_connections import check_base_url
@@ -32,24 +33,6 @@ from .llm_connections import check_base_url
 KINDS = ("openai_compatible", "openrouter")
 REASONING = ("template", "effort", "none")
 SLUG = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
-
-
-def internal_hosts() -> set[str]:
-    """Los hosts internos permitidos: INFERENCE_INTERNAL_HOSTS y el de VLLM_LLM_BASE_URL."""
-    from ..config import settings
-
-    hosts = {h.strip().lower() for h in settings.inference_internal_hosts.split(",") if h.strip()}
-    host = urlparse(settings.vllm_llm_base_url).hostname
-    if host:
-        hosts.add(host.lower())
-    return hosts
-
-
-def restricted(server: InferenceServer) -> bool:
-    """Un servidor externo (OpenRouter o un host publico): sus modelos son solo para clientes habilitados."""
-    if server.kind == "openrouter":
-        return True
-    return (urlparse(server.base_url).hostname or "").lower() not in internal_hosts()
 
 
 def _check_kind(kind: str) -> str:
@@ -222,6 +205,47 @@ def test_server(row: InferenceServer) -> tuple[bool, str, list[str]]:
     except (openai.OpenAIError, anthropic.AnthropicError) as e:
         return False, f"No se pudo leer la lista de modelos: {type(e).__name__}", []
     return True, f"{len(models)} modelos", models
+
+
+# ---------- clientes habilitados (servidores restringidos) ----------
+
+
+def _client(s: Session, client_id: str) -> Client:
+    row = s.get(Client, client_id)
+    if row is None:
+        raise NotFound("Cliente inexistente", "client_not_found")
+    return row
+
+
+def server_clients(s: Session, server_id: str) -> list[tuple[InferenceServerClient, str]]:
+    """Los clientes habilitados en el servidor, con su nombre (para las respuestas del admin)."""
+    return list(s.execute(select(InferenceServerClient, Client.name)
+                          .join(Client, Client.id == InferenceServerClient.client_id)
+                          .where(InferenceServerClient.server_id == server_id)
+                          .order_by(Client.name)).all())
+
+
+def put_server_client(s: Session, server_id: str, client_id: str, api_key: str | None,
+                      user_id: str | None) -> tuple[InferenceServerClient, str]:
+    """Habilita al cliente en el servidor con su key propia o, sin key, con la global del servidor. Rotar la key
+    es otro PUT."""
+    server(s, server_id)
+    name = _client(s, client_id).name
+    row = s.get(InferenceServerClient, (server_id, client_id))
+    if row is None:
+        row = InferenceServerClient(server_id=server_id, client_id=client_id, created_by=user_id)
+        s.add(row)
+    row.api_key_enc, row.last4 = _key(api_key)
+    s.flush()
+    return row, name
+
+
+def delete_server_client(s: Session, server_id: str, client_id: str) -> None:
+    row = s.get(InferenceServerClient, (server_id, client_id))
+    if row is None:
+        raise NotFound("El cliente no esta habilitado en ese servidor", "inference_server_client_not_found")
+    s.delete(row)
+    s.flush()
 
 
 # ---------- modelos ----------

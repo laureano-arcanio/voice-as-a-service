@@ -15,7 +15,7 @@ from .campaigns import (
 from .contact import ContactRequest
 from .conversations import ConversationRow
 from .handoff import Event, HandoffArea, HandoffAreaMember, HandoffLeg, PhoneNumberMember, TeamMember
-from .inference import InferenceModel, InferenceServer
+from .inference import InferenceModel, InferenceServer, InferenceServerClient
 from .legal import ConsumerRequest, LegalAcceptance
 from .llm import LlmConnection
 from .oauth import McpToolUsage, OAuthClient, OAuthCode, OAuthGrant, OAuthToken
@@ -79,6 +79,7 @@ __all__ = [
     "HandoffLeg",
     "InferenceModel",
     "InferenceServer",
+    "InferenceServerClient",
     "LegalAcceptance",
     "LlmConnection",
     "OAuthClient",

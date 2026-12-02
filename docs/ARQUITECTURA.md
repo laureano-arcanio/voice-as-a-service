@@ -74,7 +74,7 @@ app/
     call_links.py    link público para llamar
     tools.py         herramientas, secretos y credenciales del cliente
     llm_connections.py  conexiones de LLM del cliente (BYOK)
-    inference_catalog.py  catalogo de inferencia de Atentina: servidores, modelos y sus reglas (admin)
+    inference_catalog.py  catalogo de inferencia de Atentina: servidores, modelos, clientes habilitados y sus reglas (admin)
     reports.py, report_stats.py      lista y detalle de conversaciones; reportes agregados en SQL
     inference.py, api_usage.py, api_requests.py   gateway de la API de inferencia, cupos y log por pedido
     oauth.py, mcp_usage.py           OAuth 2.1 del MCP; uso por herramienta
@@ -112,7 +112,7 @@ crm/                 FastAPI propio: routes (leads, outreach, reminders), servic
 apps/                apps aparte, cada una con su imagen, su base y su compose: registros/ (fichas; no importa app/ ni crm/)
 tools-runner/        server.ts (POST /run) y runner.js (un proceso Deno por ejecución); egress/ (Smokescreen)
 landing/             sitio público Astro ([`features/LANDING.md`](features/LANDING.md))
-migrations/          Alembic, 0001 a 0069
+migrations/          Alembic, 0001 a 0070
 tests/               pytest, solo con LLM falso
 scripts/             ops, capacidad, loadtest, evals, dev_backend.sh
 ```
@@ -210,6 +210,7 @@ incluido.
 | `llm_connections` | Conexión de LLM del cliente: `kind` (`openai_compatible`, `openrouter`, `anthropic`), `base_url`, `api_key_enc`, `default_model`, `json_mode`, última prueba. | [`LLM_CONEXIONES.md`](features/LLM_CONEXIONES.md) |
 | `inference_servers` | Servidor del catálogo de Atentina: `kind` (`openai_compatible`, `openrouter`), `base_url`, `api_key_enc` (NULL = clave interna), `last4`, afinidad, reintentos, timeout, `enabled`. | ídem, "Modelos de Atentina" |
 | `inference_models` | Modelo del catálogo: `slug` inmutable, `server_id`, `model`, `provider` (solo OpenRouter), `reasoning`, `params`, `defaults`, `thinking_defaults`, `is_default` único, `enabled`, última prueba. | ídem |
+| `inference_server_clients` | Cliente habilitado en un servidor restringido (PK `server_id` + `client_id`): `api_key_enc` (NULL = la key global del servidor, cifrada como las demás), `last4`, `created_by`. Sin fila, el cliente no usa los modelos de ese servidor. | ídem |
 
 ### WhatsApp
 
@@ -793,7 +794,7 @@ configura el admin en la ficha del cliente, pestaña "Marca blanca" (`app/servic
 | `whatsapp.py` | `/whatsapp`: `config`, `accounts` (alta, `own-app`, `routes`, `register`, `refresh`, `deactivate`, `templates`), `signup`, `threads/{id}/close` (también corta el reenvío al operador) | [`WHATSAPP.md`](features/WHATSAPP.md) |
 | `tools.py` | `/tools/schema`, `/tools/code-template`, `/clients/{id}/tools*` (prueba, versiones), `/clients/{id}/secrets`, `/clients/{id}/credentials`, `/agents/{id}/secrets` | [`HERRAMIENTAS.md`](features/HERRAMIENTAS.md) |
 | `llm_connections.py` | `/clients/{id}/llm-connections` (prueba, modelos) | [`LLM_CONEXIONES.md`](features/LLM_CONEXIONES.md) |
-| `admin_llm.py` | `/admin/llm-servers`, `/admin/llm-models` (alta, edición, prueba, `used_by`) | ídem, "Modelos de Atentina" |
+| `admin_llm.py` | `/admin/llm-servers` (y `/clients`: clientes habilitados y su key), `/admin/llm-models` (alta, edición, prueba, `used_by`) | ídem, "Modelos de Atentina" |
 | `reports.py` | `/reports/summary|calls|outcomes|messages|transfers|campaigns|technical|platform` | [`REPORTES.md`](features/REPORTES.md) |
 | `inference.py`, `api_requests.py` | `/inference/chat/completions`, `/audio/transcriptions`, `/audio/speech`, `/models`, `/voices`, `/usage`; `/api-requests` (más `{id}/content` y `{id}/audio/{input|output}`) | [`API_INFERENCIA.md`](API_INFERENCIA.md) |
 | `mcp_usage.py` (y `app/api/oauth.py`) | `/mcp/usage`; `/oauth/authorize`, `/oauth/grants` | [`MCP.md`](features/MCP.md) |

@@ -1093,6 +1093,10 @@ class InferenceServerOut(ORM):
     base_url: str
     last4: str
     has_key: bool = Field(description="False: usa la clave interna del .env")
+    restricted: bool = Field(
+        default=False,
+        description="OpenRouter o un host fuera de INFERENCE_INTERNAL_HOSTS: sus modelos son solo para los "
+                    "clientes habilitados")
     affinity: bool
     retries: int
     timeout: float
@@ -1106,6 +1110,22 @@ class InferenceServerTestOut(BaseModel):
     ok: bool
     detail: str
     models: list[str] = []
+
+
+class InferenceServerClientIn(BaseModel):
+    """Un cliente habilitado en un servidor restringido. La key del cliente no se devuelve nunca: solo `last4`."""
+    api_key: str | None = Field(
+        default=None, max_length=512,
+        description="Opcional: sin ella usa la key global del servidor. Rotarla es otro PUT")
+
+
+class InferenceServerClientOut(BaseModel):
+    client_id: str
+    name: str
+    last4: str = Field(description="Los ultimos 4 de su key propia; vacio si usa la global del servidor")
+    has_own_key: bool = Field(description="False: usa la key global del servidor")
+    created_at: UTCDateTime
+    updated_at: UTCDateTime
 
 
 class InferenceCatalogModelIn(BaseModel):

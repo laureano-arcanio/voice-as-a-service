@@ -3013,6 +3013,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/llm-servers/{server_id}/clients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Server Clients
+         * @description Los clientes habilitados, con su nombre y solo `last4` de su key.
+         */
+        get: operations["list_server_clients_api_v1_admin_llm_servers__server_id__clients_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/llm-servers/{server_id}/clients/{client_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Server Client
+         * @description Habilita al cliente, con su key (`api_key`) o con la global del servidor. Rotar la key es otro PUT.
+         */
+        put: operations["put_server_client_api_v1_admin_llm_servers__server_id__clients__client_id__put"];
+        post?: never;
+        /**
+         * Delete Server Client
+         * @description Le quita el cliente al servidor: sus agentes con esos modelos pasan al default en el turno siguiente.
+         */
+        delete: operations["delete_server_client_api_v1_admin_llm_servers__server_id__clients__client_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/llm-models": {
         parameters: {
             query?: never;
@@ -7979,6 +8023,44 @@ export interface components {
             tts: number;
         };
         /**
+         * InferenceServerClientIn
+         * @description Un cliente habilitado en un servidor restringido. La key del cliente no se devuelve nunca: solo `last4`.
+         */
+        InferenceServerClientIn: {
+            /**
+             * Api Key
+             * @description Opcional: sin ella usa la key global del servidor. Rotarla es otro PUT
+             */
+            api_key?: string | null;
+        };
+        /** InferenceServerClientOut */
+        InferenceServerClientOut: {
+            /** Client Id */
+            client_id: string;
+            /** Name */
+            name: string;
+            /**
+             * Last4
+             * @description Los ultimos 4 de su key propia; vacio si usa la global del servidor
+             */
+            last4: string;
+            /**
+             * Has Own Key
+             * @description False: usa la key global del servidor
+             */
+            has_own_key: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
          * InferenceServerIn
          * @description Un servidor de inferencia del catalogo (admin). `api_key` no se devuelve nunca: solo sus ultimos 4.
          */
@@ -8038,6 +8120,12 @@ export interface components {
              * @description False: usa la clave interna del .env
              */
             has_key: boolean;
+            /**
+             * Restricted
+             * @description OpenRouter o un host fuera de INFERENCE_INTERNAL_HOSTS: sus modelos son solo para los clientes habilitados
+             * @default false
+             */
+            restricted?: boolean;
             /** Affinity */
             affinity: boolean;
             /** Retries */
@@ -19554,6 +19642,103 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["InferenceServerTestOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_server_clients_api_v1_admin_llm_servers__server_id__clients_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InferenceServerClientOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_server_client_api_v1_admin_llm_servers__server_id__clients__client_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                server_id: string;
+                client_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InferenceServerClientIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InferenceServerClientOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_server_client_api_v1_admin_llm_servers__server_id__clients__client_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                server_id: string;
+                client_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

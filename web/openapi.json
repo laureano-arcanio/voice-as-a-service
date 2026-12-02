@@ -10116,6 +10116,173 @@
     }
    }
   },
+  "/api/v1/admin/llm-servers/{server_id}/clients": {
+   "get": {
+    "tags": [
+     "admin-llm"
+    ],
+    "summary": "List Server Clients",
+    "description": "Los clientes habilitados, con su nombre y solo `last4` de su key.",
+    "operationId": "list_server_clients_api_v1_admin_llm_servers__server_id__clients_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "server_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Server Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/InferenceServerClientOut"
+         },
+         "title": "Response List Server Clients Api V1 Admin Llm Servers  Server Id  Clients Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/llm-servers/{server_id}/clients/{client_id}": {
+   "put": {
+    "tags": [
+     "admin-llm"
+    ],
+    "summary": "Put Server Client",
+    "description": "Habilita al cliente, con su key (`api_key`) o con la global del servidor. Rotar la key es otro PUT.",
+    "operationId": "put_server_client_api_v1_admin_llm_servers__server_id__clients__client_id__put",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "server_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Server Id"
+      }
+     },
+     {
+      "name": "client_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Client Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/InferenceServerClientIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InferenceServerClientOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "admin-llm"
+    ],
+    "summary": "Delete Server Client",
+    "description": "Le quita el cliente al servidor: sus agentes con esos modelos pasan al default en el turno siguiente.",
+    "operationId": "delete_server_client_api_v1_admin_llm_servers__server_id__clients__client_id__delete",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "server_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Server Id"
+      }
+     },
+     {
+      "name": "client_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Client Id"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/admin/llm-models": {
    "get": {
     "tags": [
@@ -25572,6 +25739,68 @@
     ],
     "title": "InferenceRequestsOut"
    },
+   "InferenceServerClientIn": {
+    "properties": {
+     "api_key": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 512
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Api Key",
+      "description": "Opcional: sin ella usa la key global del servidor. Rotarla es otro PUT"
+     }
+    },
+    "type": "object",
+    "title": "InferenceServerClientIn",
+    "description": "Un cliente habilitado en un servidor restringido. La key del cliente no se devuelve nunca: solo `last4`."
+   },
+   "InferenceServerClientOut": {
+    "properties": {
+     "client_id": {
+      "type": "string",
+      "title": "Client Id"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "last4": {
+      "type": "string",
+      "title": "Last4",
+      "description": "Los ultimos 4 de su key propia; vacio si usa la global del servidor"
+     },
+     "has_own_key": {
+      "type": "boolean",
+      "title": "Has Own Key",
+      "description": "False: usa la key global del servidor"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Updated At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "client_id",
+     "name",
+     "last4",
+     "has_own_key",
+     "created_at",
+     "updated_at"
+    ],
+    "title": "InferenceServerClientOut"
+   },
    "InferenceServerIn": {
     "properties": {
      "name": {
@@ -25674,6 +25903,12 @@
       "type": "boolean",
       "title": "Has Key",
       "description": "False: usa la clave interna del .env"
+     },
+     "restricted": {
+      "type": "boolean",
+      "title": "Restricted",
+      "description": "OpenRouter o un host fuera de INFERENCE_INTERNAL_HOSTS: sus modelos son solo para los clientes habilitados",
+      "default": false
      },
      "affinity": {
       "type": "boolean",

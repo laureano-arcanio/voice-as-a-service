@@ -3,9 +3,10 @@
 `inference_servers` es un servidor compatible con la API de OpenAI (`openai_compatible`) o OpenRouter;
 `inference_models`, un modelo servido por el, con su dialecto y su generacion por defecto. Uno es el
 default de la plataforma (`is_default`, indice unico parcial) y el respaldo de todos los agentes.
+`inference_server_clients`: los clientes habilitados en un servidor restringido, con su key propia opcional.
 
-La key del servidor se guarda cifrada (Fernet con `WA_TOKEN_KEY`); NULL es la clave interna del .env
-(`VLLM_API_KEY`). Nunca sale entera: solo `last4`.
+Las keys se guardan cifradas (Fernet con `WA_TOKEN_KEY`). En un servidor, NULL es la clave interna del .env
+(`VLLM_API_KEY`); en una fila de cliente, NULL es la key global del servidor. Nunca salen enteras: solo `last4`.
 """
 import datetime
 
@@ -79,3 +80,25 @@ class InferenceModel(IdMixin, TimestampMixin, Base):
     last_test_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
     last_test_ok: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     last_test_detail: Mapped[str] = mapped_column(String(255), default="")
+
+
+class InferenceServerClient(TimestampMixin, Base):
+    """Un cliente habilitado en un servidor restringido. Sin fila, el cliente no usa los modelos de ese servidor;
+    con fila, usa la key global del servidor o la suya (`api_key_enc`, cifrada)."""
+
+    __tablename__ = "inference_server_clients"
+
+    server_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("inference_servers.id", ondelete="CASCADE"), primary_key=True)
+    client_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("clients.id", ondelete="CASCADE"), primary_key=True)
+    # NULL: la key global del servidor.
+    api_key_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last4: Mapped[str] = mapped_column(String(8), default="")
+    created_by: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+
+    @property
+    def has_own_key(self) -> bool:
+        """Si el cliente usa su propia key; sin ella, la global del servidor."""
+        return self.api_key_enc is not None

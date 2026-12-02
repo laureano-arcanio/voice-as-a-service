@@ -1,15 +1,19 @@
 """Catalogo de inferencia de Atentina, solo para el admin (docs/features/LLM_CONEXIONES.md, "Modelos de
-Atentina"): servidores y modelos, sus pruebas y los defaults de generacion. En "ver como cliente" el
-principal es del cliente y da 403 (`AdminPrincipal`). Las keys nunca se devuelven: solo `last4`.
+Atentina"): servidores y modelos, sus pruebas, los defaults de generacion y los clientes habilitados en un
+servidor restringido con su key propia. En "ver como cliente" el principal es del cliente y da 403
+(`AdminPrincipal`). Las keys nunca se devuelven: solo `last4`.
 """
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 
+from ...llm.catalog import restricted
 from ...services import inference_catalog as svc
 from ..deps import DB, AdminPrincipal
 from ..schemas import (
     InferenceCatalogModelIn,
     InferenceCatalogModelOut,
     InferenceCatalogModelPatch,
+    InferenceServerClientIn,
+    InferenceServerClientOut,
     InferenceServerIn,
     InferenceServerOut,
     InferenceServerPatch,
@@ -20,7 +24,14 @@ router = APIRouter(prefix="/admin", tags=["admin-llm"])
 
 
 def _server_out(row) -> InferenceServerOut:
-    return InferenceServerOut.model_validate(row)
+    return InferenceServerOut.model_validate(row).model_copy(update={"restricted": restricted(row)})
+
+
+def _server_client_out(pair) -> InferenceServerClientOut:
+    row, name = pair
+    return InferenceServerClientOut(client_id=row.client_id, name=name, last4=row.last4 or "",
+                                    has_own_key=row.has_own_key, created_at=row.created_at,
+                                    updated_at=row.updated_at)
 
 
 def _model_out(row, used: dict[str, int]) -> InferenceCatalogModelOut:
@@ -56,6 +67,33 @@ def test_server(server_id: str, _: AdminPrincipal, db: DB):
     """Lee los modelos que sirve el servidor (no guarda nada)."""
     ok, detail, models = svc.test_server(svc.server(db, server_id))
     return InferenceServerTestOut(ok=ok, detail=detail, models=models)
+
+
+# ---------- clientes habilitados en un servidor restringido ----------
+
+
+@router.get("/llm-servers/{server_id}/clients", response_model=list[InferenceServerClientOut])
+def list_server_clients(server_id: str, _: AdminPrincipal, db: DB):
+    """Los clientes habilitados, con su nombre y solo `last4` de su key."""
+    svc.server(db, server_id)
+    return [_server_client_out(pair) for pair in svc.server_clients(db, server_id)]
+
+
+@router.put("/llm-servers/{server_id}/clients/{client_id}", response_model=InferenceServerClientOut)
+def put_server_client(server_id: str, client_id: str, body: InferenceServerClientIn, p: AdminPrincipal,
+                      db: DB):
+    """Habilita al cliente, con su key (`api_key`) o con la global del servidor. Rotar la key es otro PUT."""
+    pair = svc.put_server_client(db, server_id, client_id, body.api_key, p.id if p.kind == "user" else None)
+    db.commit()
+    return _server_client_out(pair)
+
+
+@router.delete("/llm-servers/{server_id}/clients/{client_id}", status_code=204)
+def delete_server_client(server_id: str, client_id: str, _: AdminPrincipal, db: DB):
+    """Le quita el cliente al servidor: sus agentes con esos modelos pasan al default en el turno siguiente."""
+    svc.delete_server_client(db, server_id, client_id)
+    db.commit()
+    return Response(status_code=204)
 
 
 # ---------- modelos ----------

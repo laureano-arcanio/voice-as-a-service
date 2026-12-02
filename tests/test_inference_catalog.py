@@ -1,5 +1,10 @@
 """Catalogo de inferencia de Atentina (docs/features/LLM_CONEXIONES.md, "Modelos de Atentina"): tabla,
-seed, catalogo de la base, API del admin y sus reglas (SSRF, keys, default unico)."""
+seed, catalogo de la base, API del admin y sus reglas (SSRF, keys, default unico), clientes habilitados en
+un servidor restringido y su key propia."""
+import asyncio
+import json
+
+import httpx
 import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy import select
@@ -7,11 +12,16 @@ from sqlalchemy import select
 from app.agents.templates import reference_data
 from app.cli import seed_inference
 from app.config import settings
+from app.conversation.engine import ConversationEngine
+from app.conversation.models import AgentTurn, Workflow
 from app.llm import checks
+from app.llm import client as client_module
 from app.llm.catalog import DEFAULT_SLUG, DbCatalog, EnvCatalog, set_catalog
+from app.llm.resolver import BREAKER_FAILS, LLMResolver
 from app.llm.spec import env_spec
-from app.models import Agent, InferenceModel, InferenceServer
+from app.models import Agent, InferenceModel, InferenceServer, InferenceServerClient
 
+from .helpers import FakeLLM
 from .test_api import V1, admin, client_user, make_client  # noqa: F401
 
 
@@ -231,15 +241,16 @@ def test_catalog_serves_the_last_load_when_the_db_fails(sessions):
     assert catalog.stamp == before and catalog.default().model == env_spec().model
 
 
-def test_available_does_not_restrict_yet(sessions):
-    """En esta fase `available` solo mira que exista y este habilitado; los servidores externos llegan
-    con la disponibilidad por cliente."""
+def test_el_modelo_de_un_servidor_interno_no_se_restringe(sessions):
+    """Sin filas de clientes: el modelo del servidor interno lo ve cualquiera; el cliente de la plataforma
+    (`client_id=None`) no se restringe."""
     with sessions() as s:
         seed_inference(s)
         s.commit()
     catalog = DbCatalog(sessions, start=False)
     catalog.refresh()
     assert catalog.available(DEFAULT_SLUG, "cualquier-cliente") is True
+    assert catalog.available(DEFAULT_SLUG, None) is True
     assert catalog.available("no-existe", "cualquier-cliente") is False
     assert EnvCatalog().available(DEFAULT_SLUG) is True
 
@@ -285,3 +296,253 @@ def test_used_by_counts_stages_and_analysis(api, admin):
         s.commit()
     used = {row["slug"]: row["used_by"] for row in admin.get(f"{V1}/admin/llm-models").json()}
     assert used == {"conversacion": 1, "extraccion": 1}
+
+
+# --- clientes habilitados y keys por cliente (servidores restringidos) -------------------------
+
+def seed_default(api):
+    """El seed deja el servidor interno y el modelo default: el DbCatalog queda cargado."""
+    with api.sessions() as s:
+        seed_inference(s)
+        s.commit()
+
+
+def catalog_of(api) -> DbCatalog:
+    catalog = DbCatalog(api.sessions, start=False)
+    assert catalog.refresh() is True
+    set_catalog(catalog)
+    return catalog
+
+
+def definition(stage_model: str) -> dict:
+    return {**reference_data("sales_discovery"),
+            "llm": {"stages": [{"from_turn": 1, "model": stage_model}], "fallback_local": True}}
+
+
+def restricted_server(admin, *, api_key="sk-global-1111", slug="externo") -> tuple[dict, dict]:
+    """Un servidor restringido (host publico de prueba) con su key global y un modelo."""
+    server = new_server(admin, name="Externo", base_url="https://8.8.8.8/v1", api_key=api_key)
+    assert server["restricted"] is True
+    return server, new_model(admin, server, slug=slug)
+
+
+def enable(admin, server, client, **body) -> dict:
+    r = admin.put(f"{V1}/admin/llm-servers/{server['id']}/clients/{client['id']}", json=body)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def agents_of(admin, client, stage_model: str):
+    return admin.post(f"{V1}/agents", json={"client_id": client["id"], "name": "Modelos",
+                                            "definition": definition(stage_model)})
+
+
+@pytest.fixture
+def authorizations(monkeypatch) -> list[str]:
+    """El SDK simulado: cada pedido del LLMClient deja su `Authorization` en la lista."""
+    real = client_module.AsyncOpenAI
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("authorization", ""))
+        return httpx.Response(200, json={
+            "id": "chatcmpl-1", "object": "chat.completion", "created": 0, "model": "m",
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": json.dumps({"ok": True})},
+                         "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}})
+
+    monkeypatch.setattr(client_module, "AsyncOpenAI", lambda **kw: real(
+        **kw, http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler))))
+    return seen
+
+
+def test_cliente_sin_fila_no_lo_ve_ni_lo_guarda_y_en_runtime_va_al_default(api, admin):  # noqa: F811
+    seed_default(api)
+    server, _ = restricted_server(admin)
+    acme, otro = make_client(admin, "acme"), make_client(admin, "otro")
+    enable(admin, server, acme)
+    catalog = catalog_of(api)
+
+    user_acme = client_user(api, admin, acme, email="acme@example.com")
+    user_otro = client_user(api, admin, otro, email="otro@example.com")
+    assert "externo" in [m["slug"] for m in user_acme.get(f"{V1}/llm/models").json()]
+    assert "externo" not in [m["slug"] for m in user_otro.get(f"{V1}/llm/models").json()]
+    assert catalog.available("externo", acme["id"]) and not catalog.available("externo", otro["id"])
+
+    # El guardado del otro cliente da 422 en el tramo.
+    r = agents_of(admin, otro, "externo")
+    assert r.status_code == 422 and r.json()["errors"][0]["path"] == "llm.stages.0.model", r.text
+
+    # Un agente que ya tenia el modelo guardado (se habilito, se guardo y se le quito el cliente) contesta el
+    # default en el turno siguiente, con el motivo en la traza.
+    enable(admin, server, otro)
+    catalog.refresh()
+    agent = agents_of(admin, otro, "externo").json()
+    assert admin.delete(f"{V1}/admin/llm-servers/{server['id']}/clients/{otro['id']}").status_code == 204
+    catalog.refresh()
+    assert catalog.available("externo", otro["id"]) is False
+
+    local = FakeLLM(AgentTurn(assistant_message="del default"))
+    engine = ConversationEngine(local, api.engine.store, api.engine.definitions, catalog=catalog)
+    state, _ = engine.start_conversation(agent["id"], client_id=otro["id"])
+    state, _turn = asyncio.run(engine.process_turn(state.conversation_id, "Hola"))
+    trace = state.messages[-1].llm[0]
+    assert trace["provider"] == "local" and trace["fallback_from"] == "atentina:externo"
+    assert trace["fallback_reason"] == "modelo no disponible para el cliente"
+
+
+def test_con_fila_sin_key_usa_la_global_y_con_su_key_la_suya(api, admin, authorizations):  # noqa: F811
+    seed_default(api)
+    server, _ = restricted_server(admin, api_key="sk-global-1111")
+    acme, otro = make_client(admin, "acme"), make_client(admin, "otro")
+    global_row = enable(admin, server, acme)
+    assert global_row["has_own_key"] is False and global_row["last4"] == ""
+    own_row = enable(admin, server, otro, api_key="sk-cliente-2222")
+    assert own_row["has_own_key"] is True and own_row["last4"] == "2222"
+    catalog = catalog_of(api)
+
+    workflow = Workflow.model_validate(definition("externo"))
+    for client, expected in ((acme, "Bearer sk-global-1111"), (otro, "Bearer sk-cliente-2222")):
+        turn = LLMResolver(catalog=catalog).for_turn(workflow, 1, client["id"])
+        asyncio.run(turn.primary.structured([{"role": "user", "content": "x"}],
+                                            {"type": "object", "properties": {}}, "paso"))
+        assert authorizations[-1] == expected
+
+
+def test_circuito_abierto_de_una_key_no_corta_a_otro_cliente(api, admin):  # noqa: F811
+    seed_default(api)
+    server, _ = restricted_server(admin)
+    acme, otro = make_client(admin, "acme"), make_client(admin, "otro")
+    enable(admin, server, acme, api_key="sk-acme-1111")
+    enable(admin, server, otro, api_key="sk-otro-2222")
+    catalog = catalog_of(api)
+
+    class Local:
+        """El respaldo: contesta siempre, sin red."""
+        def derive(self, **kwargs):
+            class _Local:
+                async def converse(self, *args, **kw):
+                    return AgentTurn(assistant_message="local")
+            return _Local()
+
+    class Failing:
+        async def converse(self, *args, **kwargs):
+            raise RuntimeError("sin conexion con el proveedor")
+
+    resolver = LLMResolver(local=Local(), catalog=catalog)
+    workflow = Workflow.model_validate(definition("externo"))
+    turn_acme = resolver.for_turn(workflow, 1, acme["id"])
+    assert turn_acme.key != resolver.for_turn(workflow, 1, otro["id"]).key
+
+    turn_acme.primary = Failing()
+    for _ in range(BREAKER_FAILS):
+        asyncio.run(turn_acme.converse(None, None, "hola"))
+    assert resolver.breaker.is_open(turn_acme.key) is True
+
+    # La otra key sigue entera: mismo modelo, otro cliente.
+    turn_otro = resolver.for_turn(workflow, 1, otro["id"])
+    assert resolver.breaker.is_open(turn_otro.key) is False and turn_otro.fell_back is False
+    turn_acme2 = resolver.for_turn(workflow, 1, acme["id"])
+    asyncio.run(turn_acme2.converse(None, None, "hola"))
+    assert turn_acme2.fell_back is True and turn_acme2.reason == "circuito abierto"
+
+
+def test_respuestas_sin_la_key_ni_el_texto_cifrado(api, admin):  # noqa: F811
+    seed_default(api)
+    server, _ = restricted_server(admin, api_key="sk-global-1111")
+    acme = make_client(admin, "acme")
+    out = enable(admin, server, acme, api_key="sk-cliente-secreta-4321")
+    with api.sessions() as s:
+        enc = s.get(InferenceServerClient, (server["id"], acme["id"])).api_key_enc
+    assert enc.startswith("fernet:") and "secreta" not in enc
+    catalog_of(api)
+    user = client_user(api, admin, acme, email="acme@example.com")
+
+    texts = [str(out), admin.get(f"{V1}/admin/llm-servers").text,
+             admin.get(f"{V1}/admin/llm-servers/{server['id']}/clients").text,
+             admin.get(f"{V1}/admin/llm-models").text, user.get(f"{V1}/llm/models").text,
+             user.get(f"{V1}/llm/params").text]
+    for text in texts:
+        assert "sk-cliente-secreta-4321" not in text and "sk-global-1111" not in text
+        assert enc not in text and "fernet:" not in text
+    assert out["last4"] == "4321"
+    # El cliente habilitado ve el modelo, nunca de donde sale ni con que key.
+    assert "externo" in user.get(f"{V1}/llm/models").text
+
+
+def test_403_para_el_cliente_y_para_el_admin_en_soporte(api, admin):  # noqa: F811
+    server, _ = restricted_server(admin)
+    acme = make_client(admin, "acme")
+    user = client_user(api, admin, acme, email="acme@example.com")
+    url = f"{V1}/admin/llm-servers/{server['id']}/clients/{acme['id']}"
+    assert user.get(f"{V1}/admin/llm-servers/{server['id']}/clients").status_code == 403
+    assert user.delete(url).status_code == 403
+    assert user.put(url, json={}).status_code == 403
+
+    support = {"X-Atentina-Client": acme["id"]}
+    assert admin.get(f"{V1}/admin/llm-servers/{server['id']}/clients", headers=support).status_code == 403
+    assert admin.put(url, json={}, headers=support).status_code == 403
+    assert admin.delete(url, headers=support).status_code == 403
+
+
+def test_put_rota_y_quita_al_cliente(admin):  # noqa: F811
+    server, _ = restricted_server(admin)
+    acme = make_client(admin, "acme")
+    base = f"{V1}/admin/llm-servers/{server['id']}/clients"
+    assert admin.get(base).json() == []
+
+    first = enable(admin, server, acme)
+    assert {k: first[k] for k in ("client_id", "name", "last4", "has_own_key")} == {
+        "client_id": acme["id"], "name": acme["name"], "last4": "", "has_own_key": False}
+    rotated = enable(admin, server, acme, api_key="sk-nueva-9876")
+    assert rotated["last4"] == "9876" and rotated["has_own_key"] is True
+    again = enable(admin, server, acme, api_key="sk-otra-5555")
+    assert again["last4"] == "5555"
+    listed = admin.get(base).json()
+    assert len(listed) == 1 and listed[0]["last4"] == "5555" and "client_id" in listed[0]
+
+    assert admin.delete(f"{base}/{acme['id']}").status_code == 204
+    assert admin.get(base).json() == []
+    assert admin.delete(f"{base}/{acme['id']}").status_code == 404
+
+    unknown = "00000000-0000-0000-0000-000000000000"
+    r = admin.put(f"{base}/{unknown}", json={})
+    assert r.status_code == 404 and r.json()["code"] == "client_not_found"
+    r = admin.put(f"{V1}/admin/llm-servers/no-existe/clients/{acme['id']}", json={})
+    assert r.status_code == 404 and r.json()["code"] == "inference_server_not_found"
+
+
+def test_servidor_interno_sin_filas_para_todos(api, admin):  # noqa: F811
+    seed_default(api)
+    server = new_server(admin)
+    assert server["restricted"] is False
+    new_model(admin, server, slug="propio")
+    catalog = catalog_of(api)
+    assert catalog.available("propio", "cualquier-cliente") and catalog.available("propio", None)
+    for slug, email in (("unacliente", "uno@example.com"), ("otracliente", "dos@example.com")):
+        user = client_user(api, admin, make_client(admin, slug), email=email)
+        assert "propio" in [m["slug"] for m in user.get(f"{V1}/llm/models").json()]
+
+
+def test_fila_con_key_ilegible_no_sirve_ni_cae_a_la_global(api, admin, monkeypatch):  # noqa: F811
+    seed_default(api)
+    # El servidor sin key propia (usa la interna): solo la fila del cliente queda ilegible.
+    server, _ = restricted_server(admin, api_key=None)
+    acme = make_client(admin, "acme")
+    enable(admin, server, acme, api_key="sk-acme-1111")
+    catalog = catalog_of(api)
+    assert catalog.access("externo", acme["id"]).key == "sk-acme-1111"
+
+    # Con otra WA_TOKEN_KEY la fila no se descifra: no sirve, y no se usa la global del servidor.
+    monkeypatch.setattr(settings, "wa_token_key", Fernet.generate_key().decode())
+    catalog.refresh()
+    access = catalog.access("externo", acme["id"])
+    assert catalog.get("externo") is not None          # el modelo sigue en el catalogo
+    assert access.allowed is False and "descifrar" in access.reason
+    turn = LLMResolver(catalog=catalog).for_turn(Workflow.model_validate(definition("externo")), 1, acme["id"])
+    assert turn.primary is None and turn.fell_back is True and "descifrar" in turn.reason
+
+    # Sin WA_TOKEN_KEY, igual.
+    monkeypatch.setattr(settings, "wa_token_key", "")
+    catalog.refresh()
+    assert catalog.available("externo", acme["id"]) is False

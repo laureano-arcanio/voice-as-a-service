@@ -7,9 +7,10 @@ etapa del turno o, con `Analysis.llm`, su propio modelo (`for_analysis`). El res
 objeto con los cuatro metodos de LLMClient:
 
 - sin connection ni model, o etapa sin nada: el LLMClient del modelo de la plataforma, tal cual;
-- un modelo de Atentina por slug: su LLMClient (cacheado por slug, stamp y generacion), con la traza
-  `provider: "atentina", model: <slug>`. Inexistente, deshabilitado o no disponible para el cliente, lo
-  contesta el default siempre (lo rompio Atentina, no el cliente), con el motivo en la traza;
+- un modelo de Atentina por slug: su LLMClient (cacheado por slug, stamp, generacion y key), con la key del
+  cliente si tiene una propia en ese servidor (`catalog.access`) y la traza
+  `provider: "atentina", model: <slug>`. Inexistente, deshabilitado, no disponible para el cliente o con la key
+  ilegible, lo contesta el default siempre (lo rompio Atentina, no el cliente), con el motivo en la traza;
 - etapa externa: `TurnLLM`, que ante un error del proveedor contesta con el de la plataforma
   (fallback_local) salvo que ya haya empezado a hablar (en voz, repetir la frase sonaria doble).
   Despues de BREAKER_FAILS errores del servicio seguidos de una conexion, modelo y proveedores
@@ -19,7 +20,7 @@ import asyncio
 import logging
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -63,10 +64,12 @@ def breaker_key(connection_id: str, stage: LlmTarget) -> str:
     return f"{connection_id}|{stage.model or ''}|{tags}"
 
 
-def atentina_key(slug: str, client_id: str | None) -> str:
+def atentina_key(slug: str, client_id: str | None, own_key: bool = False) -> str:
     """La llave del circuito de un modelo de Atentina: la key que llega a su limite no corta el modelo a los
-    demas clientes (con keys por cliente, T5 suma cual se uso)."""
-    return f"{ATENTINA}:{slug}|{client_id or 'global'}"
+    demas clientes. Con key propia es la del cliente; con la global del servidor, `global` (es la misma key para
+    todos los que la usan)."""
+    who = f"client:{client_id}" if own_key else "global"
+    return f"{ATENTINA}:{slug}|{who}"
 
 
 def counts_for_breaker(e: Exception) -> bool:
@@ -241,22 +244,28 @@ class LLMResolver:
         spec = self.catalog.get(slug)
         if spec is None:
             reason = "modelo inexistente o deshabilitado"
-        elif not self.catalog.available(slug, client_id):
-            reason = "modelo no disponible para el cliente"
         else:
-            primary = (self.local if self.local is not None and not hasattr(self.local, "derive")
-                       else self._model_client(slug, spec, generation, defaults))
-            return TurnLLM(primary, self._local(generation, defaults), fallback, self.breaker,
-                           atentina_key(slug, client_id), ATENTINA, slug)
+            access = self.catalog.access(slug, client_id)
+            if not access.allowed:
+                reason = access.reason or "modelo no disponible para el cliente"
+            else:
+                own_key = access.key is not None
+                if own_key:     # el cliente tiene su key en ese servidor
+                    spec = replace(spec, server=replace(spec.server, api_key=access.key))
+                primary = (self.local if self.local is not None and not hasattr(self.local, "derive")
+                           else self._model_client(slug, spec, generation, defaults,
+                                                   atentina_key(slug, client_id, own_key)))
+                return TurnLLM(primary, self._local(generation, defaults), fallback, self.breaker,
+                               atentina_key(slug, client_id, own_key), ATENTINA, slug)
         logger.error("modelo de Atentina %s no disponible: %s", slug, reason)
         return TurnLLM(None, self._local(generation, defaults), True, self.breaker,
-                       atentina_key(slug, client_id), ATENTINA, slug, reason=reason)
+                       atentina_key(slug, client_id, False), ATENTINA, slug, reason=reason)
 
-    def _model_client(self, slug: str, spec, generation: dict, defaults: dict) -> LLMClient:
-        """El LLMClient de un modelo del catalogo con los parametros del tramo (cacheado por slug, stamp y
-        generacion: las opciones se hornean al construirlo)."""
+    def _model_client(self, slug: str, spec, generation: dict, defaults: dict, circuit: str) -> LLMClient:
+        """El LLMClient de un modelo del catalogo con los parametros del tramo y la key que le toca al cliente
+        (cacheado por slug, stamp, generacion y llave del circuito: las opciones se hornean al construirlo)."""
         key = (slug, self.catalog.stamp, tuple(sorted(generation.items())), defaults["thinking"],
-               defaults["thinking_budget"], defaults["max_tokens"])
+               defaults["thinking_budget"], defaults["max_tokens"], circuit)
         with self._lock:
             client = self._models.get(key)
             if client is None:

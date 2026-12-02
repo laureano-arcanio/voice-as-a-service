@@ -2,25 +2,33 @@
 
 `ModelCatalog` es la interfaz que leen el resolver del turno, la API de inferencia, el editor del agente y el
 worker: `default()` (el modelo de la plataforma: contesta sin plan y es el respaldo de los externos),
-`get(slug)`, `entries()` (los metadatos que lista el editor), `available()` (si un cliente lo puede usar) y
-`stamp`, que cambia cuando cambia algun modelo (invalida los clientes cacheados).
+`get(slug)`, `entries()` (los metadatos que lista el editor), `available(slug, client_id)` (si un cliente lo
+puede usar) y `stamp`, que cambia cuando cambia algun modelo (invalida los clientes cacheados).
 
-`DbCatalog` los lee de `inference_servers` e `inference_models` (docs/features/LLM_CONEXIONES.md, "Modelos de
-Atentina"): carga en un hilo al arrancar y refresca cada 30 s, fuera del turno, sirviendo lo ultimo cargado.
-Mientras no cargo (o si la base falla al arrancar), responde el `EnvCatalog`; sin default en la base, tambien.
-`EnvCatalog` tiene un solo modelo, el del .env (`env_spec`); lo usan los tests y el respaldo.
+Un servidor es **restringido** (`restricted`) si es OpenRouter o su host no esta en `INFERENCE_INTERNAL_HOSTS`:
+sus modelos son solo para los clientes con fila en `inference_server_clients`. `access(slug, client_id)` dice
+si el cliente puede usar el modelo y con que key (la de su fila o la global del servidor); `available` es su
+`allowed`.
+
+`DbCatalog` los lee de `inference_servers`, `inference_models` e `inference_server_clients`
+(docs/features/LLM_CONEXIONES.md, "Modelos de Atentina"): carga en un hilo al arrancar y refresca cada 30 s,
+fuera del turno, sirviendo lo ultimo cargado. Tambien descifra ahi las keys por cliente: una fila sin
+`WA_TOKEN_KEY` o con una key ilegible no sirve (no cae a la global). Mientras no cargo (o si la base falla al
+arrancar), responde el `EnvCatalog`; sin default en la base, tambien. `EnvCatalog` tiene un solo modelo, el del
+.env (`env_spec`); lo usan los tests y el respaldo.
 """
 import logging
 import threading
 from abc import ABC, abstractmethod
 from collections.abc import Hashable
 from dataclasses import dataclass
+from urllib.parse import urlparse
 
 from sqlalchemy import select
 
 from ..config import settings
 from ..db import get_sessionmaker
-from ..models import InferenceModel, InferenceServer
+from ..models import InferenceModel, InferenceServer, InferenceServerClient
 from ..whatsapp import crypto
 from . import params as llm_params
 from .spec import NONE, OPENROUTER_HEADERS, Dialect, ModelSpec, Server, env_spec
@@ -29,6 +37,31 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_SLUG = "atentina-conversational-v1"
 OPENROUTER = llm_params.OPENROUTER
+
+
+def internal_hosts() -> set[str]:
+    """Los hosts internos permitidos: INFERENCE_INTERNAL_HOSTS y el de VLLM_LLM_BASE_URL."""
+    hosts = {h.strip().lower() for h in settings.inference_internal_hosts.split(",") if h.strip()}
+    host = urlparse(settings.vllm_llm_base_url).hostname
+    if host:
+        hosts.add(host.lower())
+    return hosts
+
+
+def restricted(server: InferenceServer) -> bool:
+    """Un servidor externo (OpenRouter o un host publico): sus modelos son solo para clientes habilitados."""
+    if server.kind == OPENROUTER:
+        return True
+    return (urlparse(server.base_url).hostname or "").lower() not in internal_hosts()
+
+
+@dataclass(frozen=True)
+class Access:
+    """Si el cliente puede usar el modelo y con que key. `key=None` es la key global del servidor; `reason`, por
+    que no (si `allowed` es False)."""
+    allowed: bool
+    key: str | None = None
+    reason: str = ""
 
 
 @dataclass(frozen=True)
@@ -61,9 +94,14 @@ class ModelCatalog(ABC):
         return {}
 
     def available(self, slug: str, client_id: str | None = None) -> bool:
-        """Si el cliente puede usar el modelo. En esta fase, existe y esta habilitado; las reglas de los
-        servidores externos y de las keys por cliente llegan con la fase de disponibilidad."""
+        """Si el cliente puede usar el modelo: existe y esta habilitado (las reglas de los servidores externos y
+        las keys por cliente son de `DbCatalog.access`)."""
         return self.get(slug) is not None
+
+    def access(self, slug: str, client_id: str | None = None) -> Access:
+        """La habilitacion del cliente y la key con la que se le habla al modelo. Por defecto, la de `available`
+        y la key global del servidor."""
+        return Access(self.available(slug, client_id))
 
 
 class EnvCatalog(ModelCatalog):
@@ -128,6 +166,20 @@ def server_spec(server: InferenceServer, model: InferenceModel) -> ModelSpec:
     )
 
 
+def client_access(row: InferenceServerClient) -> Access:
+    """La fila de un cliente en un servidor: habilitado con su key, con la global (sin key) o no sirve (key
+    ilegible). Se descifra en el refresco, fuera del turno."""
+    if row.api_key_enc is None:
+        return Access(True)
+    try:
+        key = crypto.decrypt(row.api_key_enc)
+    except crypto.TokenKeyMissing:
+        return Access(False, reason="la key del cliente no se puede descifrar (WA_TOKEN_KEY)")
+    if not key:
+        return Access(False, reason="la key del cliente no se puede descifrar (WA_TOKEN_KEY)")
+    return Access(True, key=key)
+
+
 class DbCatalog(ModelCatalog):
     """El catalogo de la base. Un hilo lo refresca cada `refresh_seconds`; las lecturas del turno nunca van a
     la base. Si el refresco falla, sigue sirviendo lo ultimo cargado."""
@@ -139,6 +191,8 @@ class DbCatalog(ModelCatalog):
         self._env = EnvCatalog()
         self._specs: dict[str, ModelSpec] = {}
         self._entries: dict[str, CatalogEntry] = {}
+        # Por slug, los clientes habilitados: solo en los modelos de un servidor restringido.
+        self._access: dict[str, dict[str, Access]] = {}
         self._default_slug: str | None = None
         self._loaded = False
         self._version = 0
@@ -166,18 +220,20 @@ class DbCatalog(ModelCatalog):
                 return
 
     def refresh(self) -> bool:
-        """Trae servidores y modelos. Devuelve si cambio algo. Sin base, conserva lo ultimo cargado."""
+        """Trae servidores, modelos y clientes habilitados. Devuelve si cambio algo. Sin base, conserva lo ultimo
+        cargado."""
         try:
-            specs, entries, default_slug = self._load()
+            specs, entries, access, default_slug = self._load()
         except Exception as e:                      # noqa: BLE001  base caida o esquema sin migrar: sigue lo ultimo
             logger.warning("catalogo de inferencia: no se pudo refrescar (%s); sigue lo ultimo cargado",
                            type(e).__name__)
             return False
         with self._lock:
             changed = (not self._loaded or specs != self._specs or entries != self._entries
-                       or default_slug != self._default_slug)
+                       or access != self._access or default_slug != self._default_slug)
             if changed:
-                self._specs, self._entries, self._default_slug = specs, entries, default_slug
+                self._specs, self._entries, self._access = specs, entries, access
+                self._default_slug = default_slug
                 self._loaded = True
                 self._version += 1
         if default_slug is None and entries and not self._warned_no_default:
@@ -187,12 +243,23 @@ class DbCatalog(ModelCatalog):
             self._warned_no_default = False
         return changed
 
-    def _load(self) -> tuple[dict[str, ModelSpec], dict[str, CatalogEntry], str | None]:
+    def _load(self) -> tuple[dict[str, ModelSpec], dict[str, CatalogEntry], dict[str, dict[str, Access]],
+                             str | None]:
         specs: dict[str, ModelSpec] = {}
         entries: dict[str, CatalogEntry] = {}
+        access: dict[str, dict[str, Access]] = {}
         default_slug: str | None = None
         with self._sessions() as s:
             servers = {row.id: row for row in s.scalars(select(InferenceServer))}
+            by_server: dict[str, dict[str, Access]] = {}
+            for client_row in s.scalars(select(InferenceServerClient)):
+                if client_row.server_id not in servers:
+                    continue
+                granted = client_access(client_row)
+                by_server.setdefault(client_row.server_id, {})[client_row.client_id] = granted
+                if not granted.allowed:
+                    logger.warning("catalogo de inferencia: el cliente %s no puede usar el servidor %s: %s",
+                                   client_row.client_id, client_row.server_id, granted.reason)
             for model in s.scalars(select(InferenceModel)):
                 server = servers.get(model.server_id)
                 if server is None:
@@ -209,9 +276,11 @@ class DbCatalog(ModelCatalog):
                     logger.warning("catalogo de inferencia: la key del servidor %s no se descifra; sus modelos "
                                    "quedan fuera hasta corregirla", server.id)
                     continue
+                if restricted(server):
+                    access[model.slug] = by_server.get(server.id, {})
                 if model.is_default:
                     default_slug = model.slug
-        return specs, entries, default_slug
+        return specs, entries, access, default_slug
 
     def default(self) -> ModelSpec:
         with self._lock:
@@ -239,6 +308,22 @@ class DbCatalog(ModelCatalog):
             if not self._loaded or self._default_slug is None:
                 return self._env.entries()
             return dict(self._entries)
+
+    def available(self, slug: str, client_id: str | None = None) -> bool:
+        return self.access(slug, client_id).allowed
+
+    def access(self, slug: str, client_id: str | None = None) -> Access:
+        """Un modelo de un servidor restringido, solo para los clientes con fila; con `client_id=None` (el admin
+        de la plataforma) no se restringe. En los demas servidores, para todos."""
+        with self._lock:
+            if not self._loaded or self._default_slug is None:
+                return self._env.access(slug, client_id)
+            if slug not in self._specs:
+                return Access(False, reason="modelo inexistente o deshabilitado")
+            rows = self._access.get(slug)
+            if rows is None or client_id is None:
+                return Access(True)
+            return rows.get(client_id) or Access(False, reason="modelo no disponible para el cliente")
 
 
 _catalog: ModelCatalog | None = None
