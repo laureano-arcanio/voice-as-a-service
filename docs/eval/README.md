@@ -99,6 +99,8 @@ make eval-llm-report RUN=scripts/eval/runs/<A> ARGS="--comparar scripts/eval/run
 
 ## Registro
 
+**Modelos candidatos:** el registro de modelos open source probados (set de evaluación, hardware, puntajes por fecha, flags para servirlos y los que no corren) está en [`MODELOS.md`](MODELOS.md).
+
 Todavía no hay ningún `EVAL-NNN`: ningún modelo está validado con el eval. El primero (EVAL-001) es la línea base
 con Qwen3.5-9B (LLM vigente).
 
