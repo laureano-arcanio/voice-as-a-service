@@ -383,17 +383,13 @@ def test_pedidos_de_modelos_invalidos(api, admin):
     four = [{"connection_id": conn["id"], "model": f"vendor/m{i}"} for i in range(4)]
     assert admin.post(url, json=models_body(case_id, four)).status_code == 422
 
-    # Tope de turnos con modelos: 10 casos x 3 variantes x 10 repeticiones = 300 (entra); 11 casos, 330 (no).
-    for _ in range(9):
+    # Los turnos no tienen tope: 11 casos x 3 variantes x 10 repeticiones.
+    for _ in range(10):
         make_case(api, c, agent)
     dos = [{"connection_id": conn["id"], "model": "vendor/a"}, {"connection_id": conn["id"], "model": "vendor/b"}]
     r = admin.post(url, json={"repetitions": 10, "models": dos})
     assert r.status_code == 202, r.text
-    assert r.json()["total"] == 300      # 10 casos * 3 variantes * 10 repeticiones
-    assert admin.post(f"{url}/{r.json()['id']}/cancel").status_code == 200
-    make_case(api, c, agent)
-    r = admin.post(url, json={"repetitions": 10, "models": dos})
-    assert r.status_code == 422 and r.json()["code"] == "too_many_turns"
+    assert r.json()["total"] == 330
 
 
 # ---------- cola ----------

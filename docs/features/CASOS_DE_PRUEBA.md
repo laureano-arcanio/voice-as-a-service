@@ -37,8 +37,8 @@ cambios sin guardar, y dice **pasa X/N**. Informa; nunca bloquea y nunca ejecuta
 - **Con otros modelos:** en la pestaña Pruebas, **Probar con otros modelos** corre la versión publicada con hasta
   3 modelos del cliente o con el LLM de Atentina, al lado de la publicada y sin guardar nada. Cada fila elige la
   conexión (con su modelo y, en OpenRouter, los proveedores) o el LLM de Atentina; avisa si la conexión tiene la
-  última prueba fallida o si el modelo no existe, y muestra el estimado de turnos (tope 300). **Publicada sin
-  respaldo** corre también la publicada sin el respaldo de Atentina. Por API y MCP es `models` (ver «API»).
+  última prueba fallida o si el modelo no existe, deja elegir 1, 3, 5 (default) o 10 repeticiones y muestra el
+  estimado de turnos. **Publicada sin respaldo** corre también la publicada sin el respaldo de Atentina. Por API y MCP es `models` (ver «API»).
 - **Comparación:** el detalle de la corrida muestra las variantes juntas por caso, con su `label` («Publicada», «Cambios sin guardar», «OpenRouter · modelo», «LLM de Atentina»), en rojo lo
   que empeora contra la publicada y «· N respaldo». «Los cambios son iguales…» solo aparece si la corrida
   pidió el borrador y no llegó a correrlo.
@@ -82,7 +82,7 @@ cliente (la API key de un cliente y el admin en soporte cuentan).
 
 Errores: 404 conversación o caso de otro cliente/agente, 409 `test_run_in_progress` con el `run_id` de la corrida
 activa, 422 `external_agent_not_supported`, `no_test_cases`, `invalid_checks`,
-`invalid_definition`, `models_with_definition`, `invalid_models`, `duplicate_models` o `too_many_turns`, 429 por el
+`invalid_definition`, `models_with_definition`, `invalid_models` o `duplicate_models`, 429 por el
 tope de corridas. Un agente `external` no tiene casos: su prompt y sus herramientas son de su endpoint.
 
 **Con otros modelos:** `models` (hasta 3) es `[{connection_id, model, providers}]`: `connection_id: null` es el LLM
@@ -91,9 +91,7 @@ variante que corre la versión publicada con una sola etapa para todos los turno
 (`fallback_local: false`) y con el `generation` del agente; `label` dice «OpenRouter · modelo» o «LLM de Atentina».
 `published_fallback: false` corre la publicada también sin respaldo (label «Publicada (sin respaldo)»). No se combina
 con `definition` (422 `models_with_definition`) y los repetidos dan 422 `duplicate_models`; una conexión de otro
-cliente o dada de baja, 404 «Conexión inexistente». Con `models`, la corrida no pasa de 300 turnos (casos ×
-variantes × repeticiones; 422 `too_many_turns`): la cola es de a una corrida y, al ritmo medido (95 turnos en
-15 min), son ~45 minutos. Una conexión con la última prueba fallida no bloquea: la corrida falla y se ve el error.
+cliente o dada de baja, 404 «Conexión inexistente». Una conexión con la última prueba fallida no bloquea: la corrida falla y se ve el error.
 
 ## Chequeos
 
@@ -142,7 +140,9 @@ Por caso, variante y repetición, en memoria y sin `process_turn`. Cada variante
 - Después aplica `_use_last_reply` (la repetición sin texto repite la última respuesta) y corre los chequeos.
 
 La cola corre en la app (`agent_tests_loop`), una corrida a la vez, con hasta `AGENT_TESTS_CONCURRENCY` turnos al LLM
-en paralelo (default 2) y 90 s por turno. Al arrancar, las corridas `running` sin pedido de cancelación pasan a
+en paralelo (default 2) y 90 s por turno. Los turnos de una corrida (casos × variantes × repeticiones) no tienen
+tope; medido en producción con La Estrella, 300 turnos tardaron entre 4 min 38 s (2-dic-2026) y 7 min 36 s
+(1-dic-2026). Al arrancar, las corridas `running` sin pedido de cancelación pasan a
 `failed` («se reinició la app»): no se repiten tokens. No descuenta minutos ni suma tokens a la conversación de
 origen.
 
@@ -156,9 +156,8 @@ corta igual; si la app se reinicia, una `running` con pedido queda `cancelled`.
 Una cancelada no entra en el `pasa X/N` de la lista ni en el historial del caso: esas consultas solo miran las
 `done`.
 
-**Topes:** 10 repeticiones por corrida, 30 corridas por hora por cliente, 300 turnos por
-corrida cuando va con `models`, 200 mensajes y 256 KB por caso, 20 resultados de herramienta de hasta 50.000
-caracteres. Se guardan las últimas 30 corridas por agente.
+**Topes:** 10 repeticiones por corrida, 30 corridas por hora por cliente, 200 mensajes y 256 KB por caso, 20
+resultados de herramienta de hasta 50.000 caracteres. Se guardan las últimas 30 corridas por agente.
 
 ## Afuera
 

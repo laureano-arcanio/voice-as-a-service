@@ -95,7 +95,7 @@ describe('ModelRunModal', () => {
     // Las opciones de los dos Select están en el DOM: la última es la de la fila nueva.
     const options = await screen.findAllByRole('option', { name: /Mi OpenRouter/, hidden: true });
     await userEvent.click(options[options.length - 1]);
-    expect(await screen.findByText(/15 turnos de 300/)).toBeInTheDocument();
+    expect(await screen.findByText(/15 turnos \(1 casos × 3 variantes × 5 repeticiones\)/)).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: 'Correr' }));
     await waitFor(() => expect(bodies).toHaveLength(1));
@@ -106,14 +106,17 @@ describe('ModelRunModal', () => {
     });
   });
 
-  it('con más de 300 turnos deshabilita «Correr»', async () => {
+  it('ofrece 1×, 3×, 5× y 10×, y con cientos de turnos deja correr', async () => {
     const bodies: unknown[] = [];
-    mockApi(11, bodies);
+    mockApi(31, bodies);
     renderWithProviders(<ModelRunModal agent={AGENT} opened onClose={() => {}} />, { me: CLIENT_USER });
-    await userEvent.click(screen.getByRole('button', { name: 'Agregar modelo' }));
+    expect(await screen.findByText(/310 turnos \(31 casos × 2 variantes × 5 repeticiones\)/)).toBeInTheDocument();
+    for (const name of ['1×', '3×', '5×', '10×']) expect(screen.getByRole('radio', { name })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('radio', { name: '1×' }));
+    expect(screen.getByText(/62 turnos \(31 casos × 2 variantes × 1 repetición\)/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('radio', { name: '10×' }));
-    expect(await screen.findByText(/330 turnos de 300/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Correr' })).toBeDisabled();
-    expect(bodies).toHaveLength(0);
+    await userEvent.click(screen.getByRole('button', { name: 'Correr' }));
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ repetitions: 10 });
   });
 });

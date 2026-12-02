@@ -543,7 +543,7 @@
    "name": "run_agent_tests",
    "toolset": "agents",
    "title": "Correr las pruebas de un agente",
-   "description": "Encola una corrida de los casos del agente (o de los ids que pases): repite cada caso y dice pasa X/N. No llama ni manda nada y no ejecuta herramientas; informa, no bloquea. Con `definition` prueba los cambios sin guardar contra la versión publicada. Con `models` (hasta 3: `{connection_id, model, providers}`, `connection_id: null` es el LLM de Atentina) corre la versión publicada con cada modelo, sin respaldo local, al lado de la publicada; `published_fallback: false` corre la publicada sin respaldo. Con `models`, hasta 300 turnos. Si ya hay una en curso, el error trae `run_id` (o cancelala con cancel_agent_test_run).",
+   "description": "Encola una corrida de los casos del agente (o de los ids que pases): repite cada caso y dice pasa X/N. No llama ni manda nada y no ejecuta herramientas; informa, no bloquea. Con `definition` prueba los cambios sin guardar contra la versión publicada. Con `models` (hasta 3: `{connection_id, model, providers}`, `connection_id: null` es el LLM de Atentina) corre la versión publicada con cada modelo, sin respaldo local, al lado de la publicada; `published_fallback: false` corre la publicada sin respaldo. Si ya hay una en curso, el error trae `run_id` (o cancelala con cancel_agent_test_run).",
    "kind": "lectura",
    "features": [],
    "oauth": false,

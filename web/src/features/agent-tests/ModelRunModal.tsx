@@ -24,8 +24,7 @@ import { isRunInProgress, testKeys, useCreateRun, useTestCases } from './api';
 
 const LOCAL = 'local';
 const MAX_MODELS = 3;
-const MAX_TURNS = 300;
-const REPETITIONS = ['5', '10'];
+const REPETITIONS = ['1', '3', '5', '10'];
 
 type Row = { connection_id: string | null; model: string; providers: string[] };
 
@@ -169,8 +168,7 @@ export function ModelRunModal({
   const variants = 1 + rows.length;
   const total = caseCount * variants * repetitions;
   const missingModel = rows.some((r) => r.connection_id && !r.model.trim());
-  const over = total > MAX_TURNS;
-  const canRun = !createRun.isPending && !missingModel && !over && caseCount > 0;
+  const canRun = !createRun.isPending && !missingModel && caseCount > 0;
 
   const update = (index: number, patch: Partial<Row>) =>
     setRows((prev) => prev.map((row, n) => (n === index ? { ...row, ...patch } : row)));
@@ -234,8 +232,9 @@ export function ModelRunModal({
           >
             Agregar modelo
           </Button>
-          <Text size="xs" c={over ? 'red.7' : 'dimmed'}>
-            {total} turnos de {MAX_TURNS} ({caseCount} casos × {variants} variantes × {repetitions} repeticiones)
+          <Text size="xs" c="dimmed">
+            {total} turnos ({caseCount} casos × {variants} variantes × {repetitions}{' '}
+            {repetitions === 1 ? 'repetición' : 'repeticiones'})
           </Text>
         </Group>
         <Group gap="xl" wrap="wrap">
@@ -259,11 +258,6 @@ export function ModelRunModal({
         {missingModel && (
           <Text size="xs" c="red.7">
             Elegí el modelo de cada conexión.
-          </Text>
-        )}
-        {over && (
-          <Text size="xs" c="red.7">
-            Con otros modelos son hasta {MAX_TURNS} turnos por corrida: bajá las repeticiones o los modelos.
           </Text>
         )}
         {connections.isError && <Alert color="red">{errorMessage(connections.error)}</Alert>}

@@ -709,8 +709,8 @@ otro cliente.
    `circuito abierto`…); la variante muestra **N de M las contestó el respaldo local** y la lista suma **· N respaldo**.
    En el detalle, si hubo respaldos, un aviso naranja lo dice.
    **Probar con otros modelos** abre un modal con hasta 3 filas (una conexión con su modelo, o el LLM de Atentina;
-   avisa de la conexión con la última prueba fallida y del modelo inexistente; repeticiones 5/10; **Publicada sin
-   respaldo**; estimado de turnos con el tope de 300). En el detalle de la corrida, cada caso muestra el pasa X/N de cada variante y «empeora» en rojo contra la publicada.
+   avisa de la conexión con la última prueba fallida y del modelo inexistente; repeticiones 1×, 3×, 5× (por defecto)
+   o 10×; **Publicada sin respaldo**; estimado de turnos). En el detalle de la corrida, cada caso muestra el pasa X/N de cada variante y «empeora» en rojo contra la publicada.
 6. Arriba, **Editar** (nombre y descripción), **Archivar/Desarchivar** y **Borrar** (solo si nunca
    tuvo conversaciones ni atiende un número de WhatsApp).
 7. Para que atienda: elegilo en **Números** o en **WhatsApp**.

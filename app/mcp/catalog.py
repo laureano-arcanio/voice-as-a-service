@@ -490,7 +490,7 @@ _WRITE: tuple[Tool, ...] = (
          "prueba los cambios sin guardar contra la versión publicada. Con `models` (hasta 3: `{connection_id, "
          "model, providers}`, `connection_id: null` es el LLM de Atentina) corre la versión publicada con cada "
          "modelo, sin respaldo local, al lado de la publicada; `published_fallback: false` corre la publicada sin "
-         "respaldo. Con `models`, hasta 300 turnos. Si ya hay una en curso, el error trae "
+         "respaldo. Si ya hay una en curso, el error trae "
          "`run_id` (o cancelala con cancel_agent_test_run).", method="POST",
          path="/agents/{agent_id}/test-runs", params=_AGENT, required=("agent_id",), body="TestRunCreateIn",
          read_only=True, admin_only=True),

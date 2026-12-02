@@ -25,7 +25,6 @@ QUEUED, RUNNING, DONE, FAILED, CANCELLED = "queued", "running", "done", "failed"
 ACTIVE = (QUEUED, RUNNING)
 MAX_RUNS = 30
 MAX_MODELS = 3
-MAX_MODEL_TURNS = 300      # con `models`: los turnos de la corrida (casos x variantes x repeticiones)
 RESTART_ERROR = "se reinició la app"
 NO_FALLBACK_LABEL = "Publicada (sin respaldo)"
 
@@ -125,10 +124,6 @@ def create(s: Session, agent: Agent, repetitions: int, definition: dict | None, 
                        "definition": {**agent.definition,
                                       "llm": {**agent.definition["llm"], "fallback_local": False}}}
     total = len(cases) * len(variants) * repetitions
-    if models is not None and total > MAX_MODEL_TURNS:
-        raise errors.Invalid(
-            f"Con otros modelos, hasta {MAX_MODEL_TURNS} turnos por corrida: bajá las repeticiones o los modelos",
-            "too_many_turns")
     active = s.scalar(select(AgentTestRun).where(AgentTestRun.agent_id == agent.id,
                                                  AgentTestRun.status.in_(ACTIVE)))
     if active is not None:
