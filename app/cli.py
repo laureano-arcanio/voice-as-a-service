@@ -29,10 +29,14 @@ from sqlalchemy.orm import Session
 from .agents.templates import load_reference, reference_data, reference_ids
 from .config import settings
 from .db import get_sessionmaker, utcnow
+from .llm.catalog import DEFAULT_SLUG
+from .llm.spec import env_spec
 from .models import (
     Agent,
     ApiKey,
     Client,
+    InferenceModel,
+    InferenceServer,
     PhoneNumber,
     Role,
     Tier,
@@ -88,9 +92,29 @@ def _ensure_agents(s: Session, client: Client, agents: dict[str, str]) -> None:
     s.flush()
 
 
+def seed_inference(s: Session) -> None:
+    """Catalogo de inferencia: si no hay modelos, el servidor y el modelo del .env como default
+    (docs/features/LLM_CONEXIONES.md, "Modelos de Atentina"). Idempotente."""
+    if s.scalar(select(InferenceModel.id).limit(1)) is not None:
+        return
+    spec = env_spec()
+    server = InferenceServer(name="vLLM propio", kind="openai_compatible", base_url=spec.server.base_url,
+                             api_key_enc=None, last4="", affinity=spec.dialect.affinity,
+                             retries=spec.dialect.retries, timeout=spec.server.timeout, enabled=True)
+    s.add(server)
+    s.flush()
+    s.add(InferenceModel(
+        slug=DEFAULT_SLUG, label=spec.label, description="El modelo del .env (VLLM_LLM_MODEL)",
+        server_id=server.id, model=spec.model, provider=spec.provider, reasoning=spec.dialect.reasoning,
+        params=sorted(spec.dialect.params), defaults=spec.defaults,
+        thinking_defaults=spec.thinking_defaults, is_default=True, enabled=True))
+    _log("catalogo de inferencia: modelo default del .env creado")
+
+
 def seed(s: Session) -> None:
     client = _client(s, INTERNAL_CLIENT)
     _ensure_agents(s, client, {rid: rid for rid in SEED_AGENTS})
+    seed_inference(s)
 
     did = os.getenv("ANURA_DID", "").strip()
     if did:

@@ -2,9 +2,10 @@
 
 El cliente conecta su proveedor de LLM con su key (BYOK) y cada agente elige qué LLM contesta desde qué turno, con
 el servidor propio de respaldo; o conecta su propio agente (un endpoint compatible con OpenAI) y Atentina pone la voz,
-la telefonía y los minutos. También: los hiperparámetros de generación por agente. Estado: conexiones en producción
-desde el 15-oct-2026; "Tu propio agente", desde el 26-oct-2026. Plan: las conexiones BYOK, en todos los planes;
-"Tu propio agente", con `tiers.external_agent` (clave `external_agent` de `TIER_HAS`; hoy Sucursal e Interno).
+la telefonía y los minutos. También: los hiperparámetros de generación por agente y el catálogo de modelos de Atentina
+que administra el admin. Estado: conexiones en producción desde el 15-oct-2026; "Tu propio agente", desde el
+26-oct-2026; el catálogo de modelos, con tabla, seed y API del admin (fase B). Plan: las conexiones BYOK, en todos los
+planes; "Tu propio agente", con `tiers.external_agent` (clave `external_agent` de `TIER_HAS`; hoy Sucursal e Interno).
 
 ## Modelo de datos
 
@@ -67,7 +68,7 @@ desde el 15-oct-2026; "Tu propio agente", desde el 26-oct-2026. Plan: las conexi
 | `DELETE /{id}` | baja (`revoked_at`); los agentes que la usan caen al propio si tienen `fallback_local`, si no el turno falla |
 
 - `GET /api/v1/llm/params` (`app/api/routers/llm_params.py`): catálogo de parámetros por proveedor y los defaults del
-  servidor propio, para el editor.
+  modelo default del catálogo, para el editor.
 - `GET /api/v1/llm/openrouter-providers?model=<autor/nombre>` (mismo router): los proveedores de OpenRouter que
   atienden un modelo —`[{tag, provider_name, quantization, supports_json_schema, supports_tools}]`, deduplicados por
   `tag`— para el selector de `provider.only` del editor. Requiere sesión del panel (no API key); llama a la API
@@ -81,6 +82,63 @@ desde el 15-oct-2026; "Tu propio agente", desde el 26-oct-2026. Plan: las conexi
   `llm` entran por `create_agent`/`update_agent`.
 - La API de inferencia (`/api/v1/inference`, [`../API_INFERENCIA.md`](../API_INFERENCIA.md)) es solo del servidor
   propio. STT y TTS son siempre propios.
+
+## Modelos de Atentina
+
+El admin da de alta los servidores de inferencia y sus modelos; uno es el default de la plataforma (contesta sin plan
+y es el respaldo de todos). El catálogo vive en la base y lo leen el motor, la API de inferencia, el editor y el
+worker a través de `get_catalog()` (`app/llm/catalog.py`). Las conexiones BYOK del cliente no cambian.
+
+### Modelo de datos
+
+- `inference_servers` (migración 0069): `name`, `kind` (`openai_compatible` | `openrouter`), `base_url`,
+  `api_key_enc` (Fernet con `WA_TOKEN_KEY`; NULL = clave interna `VLLM_API_KEY`), `last4`, `affinity`, `retries`,
+  `timeout`, `enabled`.
+- `inference_models` (0069): `slug` inmutable, `label`, `description`, `server_id`, `model` (el id en el servidor),
+  `provider` (solo OpenRouter), `reasoning` (`template` | `effort` | `none`), `params` (los parámetros que acepta),
+  `defaults` y `thinking_defaults`, `is_default` (índice único parcial: uno solo), `enabled` y la última prueba.
+- Un servidor es **restringido** si es `openrouter` o si su host no está en `INFERENCE_INTERNAL_HOSTS` (más el host
+  de `VLLM_LLM_BASE_URL`). El default tiene que estar en un servidor `openai_compatible` no restringido; no se puede
+  deshabilitar ni des-marcar sin marcar otro.
+
+### Catálogo
+
+- `DbCatalog` carga las dos tablas en un hilo al arrancar y las refresca cada 30 s, fuera del turno: el turno lee lo
+  último cargado, en memoria. Si el refresco falla (base caída), sigue lo anterior; mientras no cargó, o si no hay
+  default, responde el `EnvCatalog` del `.env`.
+- Cada fila se traduce a `ModelSpec` (`app/llm/spec.py`): `Server` con la key (cifrada o interna) y los headers de
+  OpenRouter; `Dialect` con `params`, `reasoning`, `affinity`, `retries`, `provider` y `tokens_field`
+  (`max_completion_tokens` en `api.openai.com`); los defaults del modelo. La generación del agente y la etapa se
+  suman como en las BYOK.
+- `entries()` da los metadatos de cada modelo (slug, label, description, enabled, is_default, server_id) y
+  `available(slug, client_id)` dice si el cliente lo puede usar. En esta etapa `available` solo mira que exista y
+  esté habilitado; la disponibilidad por cliente y las keys por cliente llegan con la fase siguiente.
+- El seed (`app/cli.py`, corre en `make migrate`) crea, si no hay modelos, el servidor `vLLM propio`
+  (`http://vllm-llm:8000/v1`, clave interna, afinidad, 2 reintentos) y `atentina-conversational-v1` (el modelo de
+  `env_spec()`, `template`, sus defaults) como default. Es idempotente.
+
+### API del admin
+
+`app/api/routers/admin_llm.py`, prefijo `/api/v1/admin`. Todo pide sesión de admin: un cliente, una API key o un admin
+en "ver como cliente" reciben 403. La key no se devuelve nunca: solo `last4` y `has_key`.
+
+| Ruta | Qué hace |
+|---|---|
+| `GET /llm-servers` | servidores, con `last4` y `has_key` |
+| `POST /llm-servers` | alta: `name`, `kind`, `base_url` (solo compatible), `api_key` opcional, `affinity`, `retries`, `timeout` |
+| `PATCH /llm-servers/{id}` | nombre, URL, rotar o quitar la key, afinidad, reintentos, timeout, `enabled` |
+| `POST /llm-servers/{id}/test` | lee los modelos que sirve (`GET /models`) y devuelve `{ok, detail, models}`; no guarda |
+| `GET /llm-models` | modelos, con `used_by` (agentes vigentes que usan el slug) |
+| `POST /llm-models` | alta: `slug`, `label`, `server_id`, `model`, `provider`, `reasoning`, `params`, `defaults`, `thinking_defaults`, `is_default`, `enabled` |
+| `PATCH /llm-models/{id}` | edita; el `slug` no cambia |
+| `POST /llm-models/{id}/test` | la prueba de salida JSON guiada de las BYOK (`json_schema`) con este modelo; guarda el resultado |
+
+- Reglas: `base_url` con host en `INFERENCE_INTERNAL_HOSTS` (o el de `VLLM_LLM_BASE_URL`) o `check_base_url`
+  (https y host público); `params` solo los del protocolo del servidor; `defaults` y `thinking_defaults` con
+  `params.validate_params` y dentro de `params`; `provider` solo en OpenRouter; un solo default (marcar otro
+  des-marca el anterior).
+- `POST /llm-models/{id}/test` es la misma prueba que `POST /llm-connections/{id}/test` (`mode: llm`): tope 2048 y
+  `json_schema` obligatorio; un modelo que no lo soporta no sirve para extraer.
 
 ## Avisos al validar y guardar
 
@@ -172,10 +230,10 @@ La traza de cada turno (`Message.llm`) dice proveedor y modelo; la UI los muestr
 - Anthropic: `output_config.effort` solo en los 4.6+ y 5.x; `temperature`/`top_p` solo en los anteriores a 4.7 (los
   4.7+ y 5.x los rechazan); no se manda `thinking` (algunos modelos no admiten apagarlo); un `refusal` es un error del
   turno (lo toma el respaldo).
-- La generación del servidor propio sale del `.env` (`env_spec`): `LLM_TEMPERATURE`/`LLM_TOP_P`/`LLM_TOP_K`/`LLM_MIN_P`
-  (`app/config.py`; los de Qwen, 0.7/0.8/20/0.0, en `.env`; los de Gemma, 1.0/0.95/64/0.0, en su override; lo no
-  definido no se manda) y `LLM_THINKING` con tope `LLM_THINKING_BUDGET`. Una conexión externa no trae generación
-  propia: solo usa lo de `generation`.
+- La generación por defecto del modelo en uso sale de sus `defaults` y `thinking_defaults` en Administración >
+  Modelos. El seed los arma con `LLM_TEMPERATURE`/`LLM_TOP_P`/`LLM_TOP_K`/`LLM_MIN_P`/`LLM_THINKING` con tope
+  `LLM_THINKING_BUDGET` del `.env` (`env_spec`), que también es el respaldo sin base; lo no definido no se manda. Una
+  conexión externa no trae generación propia: solo usa lo de `generation`.
 
 ## Flujo: tu propio agente
 
@@ -278,17 +336,20 @@ con OpenAI, pasando `end_call`/`transfer_call` tal cual. La documentación públ
 ## Desplegar y probar
 
 - Requiere `WA_TOKEN_KEY` en `.env`. Cambios de código: `make calls-active && make up-agent` (`app` con `web/dist` y
-  `agent`).
+  `agent`). La migración 0069 crea el catálogo y el seed deja el servidor y el default del `.env` solo si está vacío.
 - `make test`: `tests/test_llm_byok.py`, `test_llm_anthropic.py` (SDK simulado), `test_llm_generation.py`,
   `test_external_agent.py` (endpoint simulado con `httpx.MockTransport`), `test_platform_tools.py`,
   `test_llm_openrouter_provider.py` y `test_llm_provider_routing.py` (el provider de una etapa, del modelo al
-  pedido), `test_openrouter_providers.py` (el catálogo de la UI, con `httpx.MockTransport`) y
+  pedido), `test_openrouter_providers.py` (el catálogo de la UI, con `httpx.MockTransport`),
+  `test_llm_catalog.py` / `test_inference_catalog.py` (catálogo, seed, SSRF, keys, default único) y
   `test_llm_warnings.py` (los avisos al validar y guardar).
 - `make web-check`: `LlmConnectionsSection.test.tsx`, `LlmSection.test.tsx`, `ExternalSection.test.tsx`, `draft.test.ts`.
 - `make eval-llm` (ver [`../eval/README.md`](../eval/README.md)) para comparar modelos.
 
 ## Pendientes
 
+- El contrato del agente por slug (`model` sin `connection`), `analysis.llm` y la disponibilidad y las keys por
+  cliente de los servidores externos llegan con las tareas siguientes de la fase B.
 - Probar Anthropic con una key real: primer token en voz y un `make eval-llm`.
 - Una llamada real con tu propio agente (con `examples/agente-externo/` expuesto por https) y medir la latencia
   agregada frente al LLM de Atentina con el mismo modelo detrás. El ejemplo con el LLM propio detrás, sin probar.

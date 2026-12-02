@@ -25,6 +25,7 @@ from .api.http import (
     SecurityHeadersMiddleware,
 )
 from .api.routers import (
+    admin_llm,
     agent_tests,
     agents,
     api_keys,
@@ -85,6 +86,10 @@ API_PREFIX = "/api/v1"
 
 @contextlib.asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Catalogo de inferencia (DbCatalog): arranca el hilo que lo carga y lo refresca cada 30 s, fuera del
+    # event loop (app/llm/catalog.py). Mientras no cargo, responde el del .env.
+    from .llm.catalog import get_catalog
+    get_catalog()
     # Fin de los chats de WhatsApp vencidos, como el corte de una llamada (app/whatsapp/service.py).
     sweep = asyncio.create_task(sweep_loop())
     # Campañas salientes: envio de WhatsApp (app/whatsapp/sender.py) y llamadas (app/campaigns/dialer.py).
@@ -145,8 +150,9 @@ def create_app() -> FastAPI:
     api = APIRouter(prefix=API_PREFIX)
     for module in (auth, tiers, clients, phone_numbers, agents, agent_tests, users, api_keys, calls, messages, conversations, voices, studio,
                    whatsapp, wa_campaigns, campaigns, contacts, inference, demo, billing, llm_connections,
-                   llm_params, call_links, blocked_numbers, api_requests, handoff, plan, mcp_usage, consumer_requests,
-                   legal_versions, tools, branding, reports, direct_calls, system, onboarding, variables):
+                   llm_params, admin_llm, call_links, blocked_numbers, api_requests, handoff, plan, mcp_usage,
+                   consumer_requests, legal_versions, tools, branding, reports, direct_calls, system, onboarding,
+                   variables):
         api.include_router(module.router)
     api.include_router(oauth_routes.api_router)
     app.include_router(api)

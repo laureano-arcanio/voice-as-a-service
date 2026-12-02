@@ -68,7 +68,8 @@ Server nuevo (host desde cero, restaurar base y checkpoint, router, corte):
 [`docs/MIGRACION_SERVER.md`](docs/MIGRACION_SERVER.md). Ahí el `.env` sale del backup, no de `make setup`.
 
 `make up` y `make up-agent` corren antes `make migrate`: migraciones y un seed idempotente (tier Interno sin
-límites, cliente `atentina` con sus agentes, `ANURA_DID` atendido por `WORKFLOW_ID` y el admin `ADMIN_EMAIL`).
+límites, cliente `atentina` con sus agentes, `ANURA_DID` atendido por `WORKFLOW_ID`, el admin `ADMIN_EMAIL` y, si el
+catálogo de inferencia está vacío, el servidor y el modelo del `.env` como default).
 Otro admin: `make create-admin EMAIL=...`; API key de un cliente: `make api-key CLIENT=<slug> NAME=<nombre>`.
 
 | Target | Servicios |
@@ -95,7 +96,8 @@ Tests: `make test` (LLM falso, sin servicios reales; en paralelo con pytest-xdis
 2. `LIVEKIT_URL` / `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` del LiveKit propio
    ([`docs/TELEFONIA_ANURA.md`](docs/TELEFONIA_ANURA.md)). `LIVEKIT_SIP_TRUNK_ID` vacío: el agente busca el trunk
    saliente por nombre.
-3. `VLLM_API_KEY` (clave real siempre) y `PUBLIC_HOST`.
+3. `VLLM_API_KEY` (clave real siempre) y `PUBLIC_HOST`; `INFERENCE_INTERNAL_HOSTS` (opcional) es la lista de hosts
+   internos que puede tener un servidor del catálogo de inferencia.
 4. Telefonía (`ANURA_*`, `LIVEKIT_SIP_*`), demo, WhatsApp (`WA_*`; la derivación al equipo suma `WA_HANDOFF_*`,
    `WA_TEAM_*`, `WORKFLOW_TICK_SECONDS`, `POST_CALL_WAIT_SECONDS` y `AGENT_TESTS_CONCURRENCY`, opcionales), Registros (`REGISTROS_*` y
    `BACKUP_EXTRA_DBS`, opcionales), túnel, correo (Resend), Mercado Pago, backup y monitoreo: tabla completa (de dónde sale cada una y cuál no se puede regenerar, como `WA_TOKEN_KEY`) en

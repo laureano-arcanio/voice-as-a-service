@@ -2936,6 +2936,116 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/llm-servers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Servers */
+        get: operations["list_servers_api_v1_admin_llm_servers_get"];
+        put?: never;
+        /** Create Server */
+        post: operations["create_server_api_v1_admin_llm_servers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/llm-servers/{server_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Server */
+        patch: operations["update_server_api_v1_admin_llm_servers__server_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/admin/llm-servers/{server_id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Server
+         * @description Lee los modelos que sirve el servidor (no guarda nada).
+         */
+        post: operations["test_server_api_v1_admin_llm_servers__server_id__test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/llm-models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Models */
+        get: operations["list_models_api_v1_admin_llm_models_get"];
+        put?: never;
+        /** Create Model */
+        post: operations["create_model_api_v1_admin_llm_models_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/llm-models/{model_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Model */
+        patch: operations["update_model_api_v1_admin_llm_models__model_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/admin/llm-models/{model_id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Model
+         * @description La prueba de salida JSON guiada de las BYOK, con este modelo; guarda el resultado.
+         */
+        post: operations["test_model_api_v1_admin_llm_models__model_id__test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{agent_id}/call-link": {
         parameters: {
             query?: never;
@@ -7642,6 +7752,152 @@ export interface components {
             /** Template Id */
             template_id: string;
         };
+        /** InferenceCatalogModelIn */
+        InferenceCatalogModelIn: {
+            /**
+             * Slug
+             * @description Inmutable: lo guarda la definicion del agente
+             */
+            slug: string;
+            /** Label */
+            label: string;
+            /**
+             * Description
+             * @default
+             */
+            description?: string;
+            /** Server Id */
+            server_id: string;
+            /**
+             * Model
+             * @description El id del modelo en el servidor
+             */
+            model: string;
+            /** @description Enrutado a proveedores de OpenRouter (solo en un servidor openrouter) */
+            provider?: components["schemas"]["OpenRouterProvider"] | null;
+            /**
+             * Reasoning
+             * @default none
+             * @enum {string}
+             */
+            reasoning?: "template" | "effort" | "none";
+            /**
+             * Params
+             * @description Los parametros que acepta el servidor
+             */
+            params?: string[];
+            /** Defaults */
+            defaults?: {
+                [key: string]: unknown;
+            };
+            /** Thinking Defaults */
+            thinking_defaults?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Is Default
+             * @default false
+             */
+            is_default?: boolean;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled?: boolean;
+        };
+        /** InferenceCatalogModelOut */
+        InferenceCatalogModelOut: {
+            /** Id */
+            id: string;
+            /** Slug */
+            slug: string;
+            /** Label */
+            label: string;
+            /** Description */
+            description: string;
+            /** Server Id */
+            server_id: string;
+            /** Model */
+            model: string;
+            /** Provider */
+            provider: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Reasoning
+             * @enum {string}
+             */
+            reasoning: "template" | "effort" | "none";
+            /** Params */
+            params: string[];
+            /** Defaults */
+            defaults: {
+                [key: string]: unknown;
+            };
+            /** Thinking Defaults */
+            thinking_defaults: {
+                [key: string]: unknown;
+            };
+            /** Is Default */
+            is_default: boolean;
+            /** Enabled */
+            enabled: boolean;
+            /** Last Test At */
+            last_test_at: string | null;
+            /** Last Test Ok */
+            last_test_ok: boolean | null;
+            /** Last Test Detail */
+            last_test_detail: string;
+            /**
+             * Used By
+             * @description Agentes vigentes que la usan
+             * @default 0
+             */
+            used_by?: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** InferenceCatalogModelPatch */
+        InferenceCatalogModelPatch: {
+            /**
+             * Slug
+             * @description Inmutable: no se puede cambiar
+             */
+            slug?: string | null;
+            /** Label */
+            label?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Server Id */
+            server_id?: string | null;
+            /** Model */
+            model?: string | null;
+            provider?: components["schemas"]["OpenRouterProvider"] | null;
+            /** Reasoning */
+            reasoning?: ("template" | "effort" | "none") | null;
+            /** Params */
+            params?: string[] | null;
+            /** Defaults */
+            defaults?: {
+                [key: string]: unknown;
+            } | null;
+            /** Thinking Defaults */
+            thinking_defaults?: {
+                [key: string]: unknown;
+            } | null;
+            /** Is Default */
+            is_default?: boolean | null;
+            /** Enabled */
+            enabled?: boolean | null;
+        };
         /** InferenceKeyUsageOut */
         InferenceKeyUsageOut: {
             /** Key Id */
@@ -7699,6 +7955,120 @@ export interface components {
             stt: number;
             /** Tts */
             tts: number;
+        };
+        /**
+         * InferenceServerIn
+         * @description Un servidor de inferencia del catalogo (admin). `api_key` no se devuelve nunca: solo sus ultimos 4.
+         */
+        InferenceServerIn: {
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "openai_compatible" | "openrouter";
+            /**
+             * Base Url
+             * @description Solo openai_compatible: un host de INFERENCE_INTERNAL_HOSTS o una URL https publica
+             */
+            base_url?: string | null;
+            /**
+             * Api Key
+             * @description Opcional: sin ella se usa la clave interna (VLLM_API_KEY). Obligatoria en openrouter
+             */
+            api_key?: string | null;
+            /**
+             * Affinity
+             * @description Header X-Atentina-Conversation-Id (balanceador propio)
+             * @default false
+             */
+            affinity?: boolean;
+            /**
+             * Retries
+             * @description Reintentos del SDK
+             * @default 0
+             */
+            retries?: number;
+            /**
+             * Timeout
+             * @default 30
+             */
+            timeout?: number;
+        };
+        /** InferenceServerOut */
+        InferenceServerOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "openai_compatible" | "openrouter";
+            /** Base Url */
+            base_url: string;
+            /** Last4 */
+            last4: string;
+            /**
+             * Has Key
+             * @description False: usa la clave interna del .env
+             */
+            has_key: boolean;
+            /** Affinity */
+            affinity: boolean;
+            /** Retries */
+            retries: number;
+            /** Timeout */
+            timeout: number;
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** InferenceServerPatch */
+        InferenceServerPatch: {
+            /** Name */
+            name?: string | null;
+            /** Base Url */
+            base_url?: string | null;
+            /**
+             * Api Key
+             * @description Para rotarla o quitarla (null/'' vuelve a la clave interna)
+             */
+            api_key?: string | null;
+            /** Affinity */
+            affinity?: boolean | null;
+            /** Retries */
+            retries?: number | null;
+            /** Timeout */
+            timeout?: number | null;
+            /** Enabled */
+            enabled?: boolean | null;
+        };
+        /**
+         * InferenceServerTestOut
+         * @description La prueba de un servidor: lee los modelos que sirve.
+         */
+        InferenceServerTestOut: {
+            /** Ok */
+            ok: boolean;
+            /** Detail */
+            detail: string;
+            /**
+             * Models
+             * @default []
+             */
+            models?: string[];
         };
         /**
          * InferenceStudioUsageOut
@@ -8585,6 +8955,26 @@ export interface components {
              */
             verify_available: boolean;
             trial: components["schemas"]["TrialCallsOut"];
+        };
+        /**
+         * OpenRouterProvider
+         * @description Proveedores de OpenRouter que atienden una etapa del agente. Solo vale en una etapa con
+         *     conexion kind=openrouter (services/agents._check_llm lo exige al guardar); con otro proveedor,
+         *     el campo no existe y el pedido no lo lleva.
+         */
+        OpenRouterProvider: {
+            /** Only */
+            only?: string[];
+            /**
+             * Allow Fallbacks
+             * @default true
+             */
+            allow_fallbacks?: boolean;
+            /**
+             * Require Parameters
+             * @default true
+             */
+            require_parameters?: boolean;
         };
         /**
          * OpenRouterProviderOut
@@ -18960,6 +19350,244 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OpenRouterProviderOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_servers_api_v1_admin_llm_servers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InferenceServerOut"][];
+                };
+            };
+        };
+    };
+    create_server_api_v1_admin_llm_servers_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InferenceServerIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InferenceServerOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_server_api_v1_admin_llm_servers__server_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InferenceServerPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InferenceServerOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_server_api_v1_admin_llm_servers__server_id__test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InferenceServerTestOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_models_api_v1_admin_llm_models_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InferenceCatalogModelOut"][];
+                };
+            };
+        };
+    };
+    create_model_api_v1_admin_llm_models_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InferenceCatalogModelIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InferenceCatalogModelOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_model_api_v1_admin_llm_models__model_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InferenceCatalogModelPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InferenceCatalogModelOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_model_api_v1_admin_llm_models__model_id__test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InferenceCatalogModelOut"];
                 };
             };
             /** @description Validation Error */

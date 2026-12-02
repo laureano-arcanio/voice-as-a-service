@@ -198,8 +198,10 @@ Detalle y resto en [`docs/INFRA.md`](docs/INFRA.md).
 
 - **Pedido al TTS sin `voice` o con `voice="default"` mata el engine de `vllm-tts`** (todo da 500 hasta reiniciarlo).
   Mandar siempre una voz del checkpoint (`multi41`, catálogo en `tts/finetune/voces.tsv`).
-- **El nombre del modelo** en `VLLM_LLM_MODEL` tiene que coincidir entre `vllm-llm` y `app`/`agent`: al cambiarlo,
-  recrear los tres. El parser de herramientas de `vllm-llm` tiene que ser el del modelo, o todo agente da 400.
+- **El nombre del modelo** en `VLLM_LLM_MODEL` es el `--served-model-name` de `vllm-llm` y el del seed del catálogo
+  de inferencia (solo si la tabla está vacía); con el catálogo cargado, el id se edita en Administración > Modelos y
+  tiene que coincidir con el servido. El parser de herramientas de `vllm-llm` tiene que ser el del modelo, o todo
+  agente da 400.
 - **TTS no comparte GPU con el LLM ni con otra réplica.** `--gpu-memory-utilization` es fracción de la memoria total;
   los que comparten GPU no arrancan a la vez (`depends_on` los encadena).
 - **Redis de LiveKit no persiste**: tras reiniciar el host, `make livekit-sip` (lo hacen `make up`, el arranque y el cron cada 5 min).

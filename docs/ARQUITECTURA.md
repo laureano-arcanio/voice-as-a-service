@@ -74,6 +74,7 @@ app/
     call_links.py    link público para llamar
     tools.py         herramientas, secretos y credenciales del cliente
     llm_connections.py  conexiones de LLM del cliente (BYOK)
+    inference_catalog.py  catalogo de inferencia de Atentina: servidores, modelos y sus reglas (admin)
     reports.py, report_stats.py      lista y detalle de conversaciones; reportes agregados en SQL
     inference.py, api_usage.py, api_requests.py   gateway de la API de inferencia, cupos y log por pedido
     oauth.py, mcp_usage.py           OAuth 2.1 del MCP; uso por herramienta
@@ -85,14 +86,15 @@ app/
     tts.py, voices.py, demo.py, contact.py  prueba de voz, catálogo, demo y formulario de la landing
     errors.py        NotFound, Forbidden, Conflict, Invalid, QuotaExceeded, Upstream
   models/            ORM SQLAlchemy 2: tenancy, agents, conversations, calls, campaigns, handoff, whatsapp, tools,
-                     llm, oauth, billing, legal, call_links, contact
+                     llm, inference, oauth, billing, legal, call_links, contact
   conversation/      el motor: engine, models (Workflow = definición), workflow (validación y resultado), store,
                      variables ({{x}} de la conversación), legacy (conversión de definiciones viejas), opening_audio,
                      recordings, workflows (post-call durable)
   agents/            templates/*.json (asistente y una por rubro), reference/*.json (agentes de referencia),
                      definitions.py (DbDefinitions), templates.py (en blanco, objetivo del prompt, referencia)
   llm/               client.py (OpenAI, tools nativos, streaming), spec.py (ModelSpec y Dialect: qué acepta cada modelo),
-                     catalog.py (modelos de la plataforma), anthropic_client.py, resolver.py (qué LLM por turno),
+                     catalog.py (modelos de la plataforma: DbCatalog de la base y EnvCatalog del .env),
+                     checks.py (prueba json_schema y listado de modelos), anthropic_client.py, resolver.py (qué LLM por turno),
                      prompt.py, params.py (hiperparámetros), platform_tools.py (end_call, transfer_call, repeat_last_reply), external.py (tu propio agente)
   tools/             herramientas del cliente: schema, runtime (http, code, SSRF), conversation (el turno con herramientas)
   voice/             worker.py, latency.py, speech_text.py (texto a palabras para el TTS, es-AR), handoff.py (transferencia),
@@ -110,7 +112,7 @@ crm/                 FastAPI propio: routes (leads, outreach, reminders), servic
 apps/                apps aparte, cada una con su imagen, su base y su compose: registros/ (fichas; no importa app/ ni crm/)
 tools-runner/        server.ts (POST /run) y runner.js (un proceso Deno por ejecución); egress/ (Smokescreen)
 landing/             sitio público Astro ([`features/LANDING.md`](features/LANDING.md))
-migrations/          Alembic, 0001 a 0062
+migrations/          Alembic, 0001 a 0069
 tests/               pytest, solo con LLM falso
 scripts/             ops, capacidad, loadtest, evals, dev_backend.sh
 ```
@@ -206,6 +208,8 @@ incluido.
 | `tools`, `tool_versions`, `tool_runs` | Herramienta del cliente (`slug`, `type` `http`/`code`, `definition`, `revision`, última prueba), cada revisión (las dos con `definition_legacy`) y cada ejecución (`ok`, `status_code`, `ms`). | [`HERRAMIENTAS.md`](features/HERRAMIENTAS.md) |
 | `client_secrets`, `agent_secrets`, `credentials` | Secretos del cliente con valor propio opcional por agente (cifrados, `last4`) y credenciales de autenticación de una API. | ídem |
 | `llm_connections` | Conexión de LLM del cliente: `kind` (`openai_compatible`, `openrouter`, `anthropic`), `base_url`, `api_key_enc`, `default_model`, `json_mode`, última prueba. | [`LLM_CONEXIONES.md`](features/LLM_CONEXIONES.md) |
+| `inference_servers` | Servidor del catálogo de Atentina: `kind` (`openai_compatible`, `openrouter`), `base_url`, `api_key_enc` (NULL = clave interna), `last4`, afinidad, reintentos, timeout, `enabled`. | ídem, "Modelos de Atentina" |
+| `inference_models` | Modelo del catálogo: `slug` inmutable, `server_id`, `model`, `provider` (solo OpenRouter), `reasoning`, `params`, `defaults`, `thinking_defaults`, `is_default` único, `enabled`, última prueba. | ídem |
 
 ### WhatsApp
 
@@ -290,9 +294,10 @@ La definición es un JSON (`app/conversation/models.py`, clase `Workflow`; JSON 
   por la API queda en la forma actual.
 - **`generation`** (opcional) y **`llm`** (LLM por etapa, desde el turno N): hiperparámetros del catálogo
   `app/llm/params.py` (temperatura, `top_p`/`top_k`/`min_p`, razonamiento y su tope, `max_tokens`, esfuerzo), con
-  override por etapa; cada proveedor manda los que soporta. Sin `generation` rigen `LLM_THINKING`,
-  `LLM_THINKING_BUDGET`, `LLM_TEMPERATURE`, `LLM_TOP_P`, `LLM_TOP_K`, `LLM_MIN_P` de la configuración. El editor usa
-  `GET /api/v1/llm/params` ([`features/LLM_CONEXIONES.md`](features/LLM_CONEXIONES.md)).
+  override por etapa; cada proveedor manda los que soporta. Sin `generation` rigen los `defaults` del modelo del
+  catálogo (el seed los toma de `LLM_THINKING`, `LLM_THINKING_BUDGET`, `LLM_TEMPERATURE`, `LLM_TOP_P`, `LLM_TOP_K` y
+  `LLM_MIN_P`; el respaldo sin base, de la configuración). El editor usa `GET /api/v1/llm/params`
+  ([`features/LLM_CONEXIONES.md`](features/LLM_CONEXIONES.md)).
 - **`tools`** y **`tool_settings`:** herramientas del cliente por slug (`[{"tool": "<slug>"}]`) y, opcional,
   `max_calls_per_turn` (default 3, hasta 10) con `limit_message` ([`features/HERRAMIENTAS.md`](features/HERRAMIENTAS.md)).
 - **`external`** ("Tu propio agente", con `tiers.external_agent`): cada turno lo contesta el endpoint del cliente
@@ -784,6 +789,7 @@ configura el admin en la ficha del cliente, pestaña "Marca blanca" (`app/servic
 | `whatsapp.py` | `/whatsapp`: `config`, `accounts` (alta, `own-app`, `routes`, `register`, `refresh`, `deactivate`, `templates`), `signup`, `threads/{id}/close` (también corta el reenvío al operador) | [`WHATSAPP.md`](features/WHATSAPP.md) |
 | `tools.py` | `/tools/schema`, `/tools/code-template`, `/clients/{id}/tools*` (prueba, versiones), `/clients/{id}/secrets`, `/clients/{id}/credentials`, `/agents/{id}/secrets` | [`HERRAMIENTAS.md`](features/HERRAMIENTAS.md) |
 | `llm_connections.py` | `/clients/{id}/llm-connections` (prueba, modelos) | [`LLM_CONEXIONES.md`](features/LLM_CONEXIONES.md) |
+| `admin_llm.py` | `/admin/llm-servers`, `/admin/llm-models` (alta, edición, prueba, `used_by`) | ídem, "Modelos de Atentina" |
 | `reports.py` | `/reports/summary|calls|outcomes|messages|transfers|campaigns|technical|platform` | [`REPORTES.md`](features/REPORTES.md) |
 | `inference.py`, `api_requests.py` | `/inference/chat/completions`, `/audio/transcriptions`, `/audio/speech`, `/models`, `/voices`, `/usage`; `/api-requests` (más `{id}/content` y `{id}/audio/{input|output}`) | [`API_INFERENCIA.md`](API_INFERENCIA.md) |
 | `mcp_usage.py` (y `app/api/oauth.py`) | `/mcp/usage`; `/oauth/authorize`, `/oauth/grants` | [`MCP.md`](features/MCP.md) |

@@ -14,6 +14,7 @@ from pydantic import (
 )
 
 from ..config import settings
+from ..llm.openrouter import OpenRouterProvider
 
 # La base guarda UTC sin zona; la API la explicita (2026-09-29T13:57:52+00:00) para
 # que el navegador no la tome como hora local.
@@ -1050,6 +1051,114 @@ class LlmConnectionOut(ORM):
     last_test_ok: bool | None
     last_test_detail: str
     used_by: int = Field(default=0, description="Agentes vigentes que la usan")
+
+
+# ---------- catalogo de inferencia de Atentina (docs/features/LLM_CONEXIONES.md, "Modelos de Atentina") ----------
+
+InferenceServerKind = Literal["openai_compatible", "openrouter"]
+InferenceReasoning = Literal["template", "effort", "none"]
+INFERENCE_SLUG = r"^[a-z0-9][a-z0-9._-]{0,63}$"
+
+
+class InferenceServerIn(BaseModel):
+    """Un servidor de inferencia del catalogo (admin). `api_key` no se devuelve nunca: solo sus ultimos 4."""
+    name: str = Field(min_length=1, max_length=64)
+    kind: InferenceServerKind
+    base_url: str | None = Field(
+        default=None, max_length=255,
+        description="Solo openai_compatible: un host de INFERENCE_INTERNAL_HOSTS o una URL https publica")
+    api_key: str | None = Field(
+        default=None, max_length=512,
+        description="Opcional: sin ella se usa la clave interna (VLLM_API_KEY). Obligatoria en openrouter")
+    affinity: bool = Field(default=False, description="Header X-Atentina-Conversation-Id (balanceador propio)")
+    retries: int = Field(default=0, ge=0, le=5, description="Reintentos del SDK")
+    timeout: float = Field(default=30, gt=0, le=120)
+
+
+class InferenceServerPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=64)
+    base_url: str | None = Field(default=None, max_length=255)
+    api_key: str | None = Field(default=None, max_length=512,
+                                description="Para rotarla o quitarla (null/'' vuelve a la clave interna)")
+    affinity: bool | None = None
+    retries: int | None = Field(default=None, ge=0, le=5)
+    timeout: float | None = Field(default=None, gt=0, le=120)
+    enabled: bool | None = None
+
+
+class InferenceServerOut(ORM):
+    id: str
+    name: str
+    kind: InferenceServerKind
+    base_url: str
+    last4: str
+    has_key: bool = Field(description="False: usa la clave interna del .env")
+    affinity: bool
+    retries: int
+    timeout: float
+    enabled: bool
+    created_at: UTCDateTime
+    updated_at: UTCDateTime
+
+
+class InferenceServerTestOut(BaseModel):
+    """La prueba de un servidor: lee los modelos que sirve."""
+    ok: bool
+    detail: str
+    models: list[str] = []
+
+
+class InferenceCatalogModelIn(BaseModel):
+    slug: str = Field(pattern=INFERENCE_SLUG, description="Inmutable: lo guarda la definicion del agente")
+    label: str = Field(min_length=1, max_length=100)
+    description: str = Field(default="", max_length=2000)
+    server_id: str
+    model: str = Field(min_length=1, max_length=128, description="El id del modelo en el servidor")
+    provider: OpenRouterProvider | None = Field(
+        default=None, description="Enrutado a proveedores de OpenRouter (solo en un servidor openrouter)")
+    reasoning: InferenceReasoning = "none"
+    params: list[str] = Field(default_factory=list, description="Los parametros que acepta el servidor")
+    defaults: dict[str, Any] = Field(default_factory=dict)
+    thinking_defaults: dict[str, Any] = Field(default_factory=dict)
+    is_default: bool = False
+    enabled: bool = True
+
+
+class InferenceCatalogModelPatch(BaseModel):
+    slug: str | None = Field(default=None, description="Inmutable: no se puede cambiar")
+    label: str | None = Field(default=None, min_length=1, max_length=100)
+    description: str | None = Field(default=None, max_length=2000)
+    server_id: str | None = None
+    model: str | None = Field(default=None, min_length=1, max_length=128)
+    provider: OpenRouterProvider | None = None
+    reasoning: InferenceReasoning | None = None
+    params: list[str] | None = None
+    defaults: dict[str, Any] | None = None
+    thinking_defaults: dict[str, Any] | None = None
+    is_default: bool | None = None
+    enabled: bool | None = None
+
+
+class InferenceCatalogModelOut(ORM):
+    id: str
+    slug: str
+    label: str
+    description: str
+    server_id: str
+    model: str
+    provider: dict[str, Any] | None
+    reasoning: InferenceReasoning
+    params: list[str]
+    defaults: dict[str, Any]
+    thinking_defaults: dict[str, Any]
+    is_default: bool
+    enabled: bool
+    last_test_at: UTCDateTime | None
+    last_test_ok: bool | None
+    last_test_detail: str
+    used_by: int = Field(default=0, description="Agentes vigentes que la usan")
+    created_at: UTCDateTime
+    updated_at: UTCDateTime
 
 
 # ---------- herramientas del cliente y secretos de los agentes (docs/features/HERRAMIENTAS.md) ----------

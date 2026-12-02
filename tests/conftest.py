@@ -94,6 +94,17 @@ def _sin_red_de_openrouter(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _catalogo_de_tests():
+    """El catalogo de modelos del proceso en tests: EnvCatalog, sin base ni hilo de refresco. Un test que
+    necesite el de la base lo fija con `set_catalog(DbCatalog(sessions, start=False))`."""
+    from app.llm.catalog import EnvCatalog, set_catalog
+
+    set_catalog(EnvCatalog())
+    yield
+    set_catalog(None)
+
+
+@pytest.fixture(autouse=True)
 def _sin_red_de_meta(monkeypatch):
     """Al guardar un area, las plantillas de WhatsApp se comprueban contra Meta (signup.templates_or_none): en tests,
     siempre 'no se pudo' (se guarda sin comprobar). Los tests de la validacion lo pisan con FakeMeta."""

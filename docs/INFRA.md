@@ -137,22 +137,25 @@ termina con `make livekit-sip`. Por partes: `make up-agent`, `make up-app`, `mak
 - Los comentarios del compose explican el porqué medido de cada flag: mantenerlos al día.
 
 **LLM (`vllm-llm`)**
-- `VLLM_LLM_MODEL` tiene que coincidir entre `vllm-llm` y `app`/`agent` (el override lo fija en los tres):
-  al cambiarlo, recrear los tres.
+- `VLLM_LLM_MODEL` es el `--served-model-name` de `vllm-llm` (los overrides lo fijan en los tres servicios) y el
+  modelo que siembra el catálogo cuando la tabla está vacía. Con el catálogo cargado, el id del modelo se edita en
+  Administración > Modelos y tiene que coincidir con el servido; cambiarlo en el `.env` ya no cambia el default.
 - `--enable-auto-tool-choice --tool-call-parser=qwen3_coder`: sin el parser del modelo, todo agente da 400
   (`end_call` va siempre). Qwen3.5 escribe las llamadas en el XML de `qwen3_coder` (`<tool_call><function=…>`).
 - `--max-cudagraph-capture-size` igual a las secuencias evita que la VRAM crezca con el tráfico.
   `--limit-mm-per-prompt` en 0: el modelo trae encoders de imagen y video que no se usan.
-- Muestreo del modelo en `LLM_TEMPERATURE`/`TOP_P`/`TOP_K`/`MIN_P`, no en el código: el de Qwen sin pensamiento
-  (0.7 / 0.8 / 20 / 0.0) en `.env`; el generation_config del w4a16 no trae muestreo, así que sin esas variables rige
-  el de vLLM (1.0 / 1.0).
+- El muestreo del modelo en uso sale de sus `defaults` en Administración > Modelos, no del código.
+  `LLM_TEMPERATURE`/`TOP_P`/`TOP_K`/`MIN_P` es el del seed (catálogo vacío) y el respaldo sin base; el
+  generation_config del w4a16 no trae muestreo, así que sin esas variables rige el de vLLM (1.0 / 1.0).
 - `vllm/vllm-openai:latest` no está fijada: un pull trae otra versión que la medida (digest probado en
   [`MIGRACION_SERVER.md`](MIGRACION_SERVER.md), 5.1).
-- Pasar a Gemma 4 26B: sumar `docker-compose.gemma4-26b.yml` a `COMPOSE_FILE` después de `docker-compose.yml`, poner
-  `VLLM_LLM_MODEL=cyankiwi/gemma-4-26B-A4B-it-qat-AWQ-INT4`, con los pesos en `~/Models` ([`MIGRACION_SERVER.md`](MIGRACION_SERVER.md),
-  4.4), y recrear `vllm-llm`, `app` y `agent`. El override trae su parser (`--tool-call-parser=gemma4`; con `qwen3_coder`
-  todo agente da 400) y su muestreo (1.0 / 0.95 / 64 / 0.0), que pisa el del `.env`. Volver: sacarlo y restaurar
-  `VLLM_LLM_MODEL=RedHatAI/Qwen3.5-9B-quantized.w4a16`.
+- **Probar otro modelo:** sumar su override de `vllm-llm` (id servido, parser y flags medidos con capacidad) y, en
+  Administración > Modelos, un servidor con su URL (host de `INFERENCE_INTERNAL_HOSTS` o el de `VLLM_LLM_BASE_URL`) y
+  un modelo con su id, `reasoning`, `params` y `defaults`; Probar y, si reemplaza al vigente, marcarlo default. Para
+  Gemma 4 26B: `docker-compose.gemma4-26b.yml` en `COMPOSE_FILE`, pesos en `~/Models`
+  ([`MIGRACION_SERVER.md`](MIGRACION_SERVER.md), 4.4), `VLLM_LLM_MODEL=cyankiwi/gemma-4-26B-A4B-it-qat-AWQ-INT4`
+  (el seed y el `--served-model-name`) y su parser `gemma4` (con `qwen3_coder` todo agente da 400). Volver: el
+  servidor/modelo default anterior y `VLLM_LLM_MODEL=RedHatAI/Qwen3.5-9B-quantized.w4a16`.
 
 **STT (`stt-parakeet`, `stt/server.py`)**
 - Batching dinámico hasta `STT_MAX_BATCH` (8): un pedido solo tarda ~60 ms; con 16 clientes en paralelo

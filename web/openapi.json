@@ -9906,6 +9906,364 @@
     }
    }
   },
+  "/api/v1/admin/llm-servers": {
+   "get": {
+    "tags": [
+     "admin-llm"
+    ],
+    "summary": "List Servers",
+    "operationId": "list_servers_api_v1_admin_llm_servers_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/InferenceServerOut"
+         },
+         "type": "array",
+         "title": "Response List Servers Api V1 Admin Llm Servers Get"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ]
+   },
+   "post": {
+    "tags": [
+     "admin-llm"
+    ],
+    "summary": "Create Server",
+    "operationId": "create_server_api_v1_admin_llm_servers_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/InferenceServerIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InferenceServerOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ]
+   }
+  },
+  "/api/v1/admin/llm-servers/{server_id}": {
+   "patch": {
+    "tags": [
+     "admin-llm"
+    ],
+    "summary": "Update Server",
+    "operationId": "update_server_api_v1_admin_llm_servers__server_id__patch",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "server_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Server Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/InferenceServerPatch"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InferenceServerOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/llm-servers/{server_id}/test": {
+   "post": {
+    "tags": [
+     "admin-llm"
+    ],
+    "summary": "Test Server",
+    "description": "Lee los modelos que sirve el servidor (no guarda nada).",
+    "operationId": "test_server_api_v1_admin_llm_servers__server_id__test_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "server_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Server Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InferenceServerTestOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/llm-models": {
+   "get": {
+    "tags": [
+     "admin-llm"
+    ],
+    "summary": "List Models",
+    "operationId": "list_models_api_v1_admin_llm_models_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/InferenceCatalogModelOut"
+         },
+         "type": "array",
+         "title": "Response List Models Api V1 Admin Llm Models Get"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ]
+   },
+   "post": {
+    "tags": [
+     "admin-llm"
+    ],
+    "summary": "Create Model",
+    "operationId": "create_model_api_v1_admin_llm_models_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/InferenceCatalogModelIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InferenceCatalogModelOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ]
+   }
+  },
+  "/api/v1/admin/llm-models/{model_id}": {
+   "patch": {
+    "tags": [
+     "admin-llm"
+    ],
+    "summary": "Update Model",
+    "operationId": "update_model_api_v1_admin_llm_models__model_id__patch",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "model_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Model Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/InferenceCatalogModelPatch"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InferenceCatalogModelOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/llm-models/{model_id}/test": {
+   "post": {
+    "tags": [
+     "admin-llm"
+    ],
+    "summary": "Test Model",
+    "description": "La prueba de salida JSON guiada de las BYOK, con este modelo; guarda el resultado.",
+    "operationId": "test_model_api_v1_admin_llm_models__model_id__test_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "model_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Model Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InferenceCatalogModelOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/agents/{agent_id}/call-link": {
    "get": {
     "tags": [
@@ -24664,6 +25022,388 @@
     ],
     "title": "IndustryOut"
    },
+   "InferenceCatalogModelIn": {
+    "properties": {
+     "slug": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+      "title": "Slug",
+      "description": "Inmutable: lo guarda la definicion del agente"
+     },
+     "label": {
+      "type": "string",
+      "maxLength": 100,
+      "minLength": 1,
+      "title": "Label"
+     },
+     "description": {
+      "type": "string",
+      "maxLength": 2000,
+      "title": "Description",
+      "default": ""
+     },
+     "server_id": {
+      "type": "string",
+      "title": "Server Id"
+     },
+     "model": {
+      "type": "string",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Model",
+      "description": "El id del modelo en el servidor"
+     },
+     "provider": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/OpenRouterProvider"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Enrutado a proveedores de OpenRouter (solo en un servidor openrouter)"
+     },
+     "reasoning": {
+      "type": "string",
+      "enum": [
+       "template",
+       "effort",
+       "none"
+      ],
+      "title": "Reasoning",
+      "default": "none"
+     },
+     "params": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Params",
+      "description": "Los parametros que acepta el servidor"
+     },
+     "defaults": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Defaults"
+     },
+     "thinking_defaults": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Thinking Defaults"
+     },
+     "is_default": {
+      "type": "boolean",
+      "title": "Is Default",
+      "default": false
+     },
+     "enabled": {
+      "type": "boolean",
+      "title": "Enabled",
+      "default": true
+     }
+    },
+    "type": "object",
+    "required": [
+     "slug",
+     "label",
+     "server_id",
+     "model"
+    ],
+    "title": "InferenceCatalogModelIn"
+   },
+   "InferenceCatalogModelOut": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "slug": {
+      "type": "string",
+      "title": "Slug"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "description": {
+      "type": "string",
+      "title": "Description"
+     },
+     "server_id": {
+      "type": "string",
+      "title": "Server Id"
+     },
+     "model": {
+      "type": "string",
+      "title": "Model"
+     },
+     "provider": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Provider"
+     },
+     "reasoning": {
+      "type": "string",
+      "enum": [
+       "template",
+       "effort",
+       "none"
+      ],
+      "title": "Reasoning"
+     },
+     "params": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Params"
+     },
+     "defaults": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Defaults"
+     },
+     "thinking_defaults": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Thinking Defaults"
+     },
+     "is_default": {
+      "type": "boolean",
+      "title": "Is Default"
+     },
+     "enabled": {
+      "type": "boolean",
+      "title": "Enabled"
+     },
+     "last_test_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Test At"
+     },
+     "last_test_ok": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Test Ok"
+     },
+     "last_test_detail": {
+      "type": "string",
+      "title": "Last Test Detail"
+     },
+     "used_by": {
+      "type": "integer",
+      "title": "Used By",
+      "description": "Agentes vigentes que la usan",
+      "default": 0
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Updated At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "slug",
+     "label",
+     "description",
+     "server_id",
+     "model",
+     "provider",
+     "reasoning",
+     "params",
+     "defaults",
+     "thinking_defaults",
+     "is_default",
+     "enabled",
+     "last_test_at",
+     "last_test_ok",
+     "last_test_detail",
+     "created_at",
+     "updated_at"
+    ],
+    "title": "InferenceCatalogModelOut"
+   },
+   "InferenceCatalogModelPatch": {
+    "properties": {
+     "slug": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Slug",
+      "description": "Inmutable: no se puede cambiar"
+     },
+     "label": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 100,
+        "minLength": 1
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Label"
+     },
+     "description": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 2000
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Description"
+     },
+     "server_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Server Id"
+     },
+     "model": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 128,
+        "minLength": 1
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Model"
+     },
+     "provider": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/OpenRouterProvider"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "reasoning": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "template",
+         "effort",
+         "none"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reasoning"
+     },
+     "params": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Params"
+     },
+     "defaults": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Defaults"
+     },
+     "thinking_defaults": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Thinking Defaults"
+     },
+     "is_default": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Is Default"
+     },
+     "enabled": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Enabled"
+     }
+    },
+    "type": "object",
+    "title": "InferenceCatalogModelPatch"
+   },
    "InferenceKeyUsageOut": {
     "properties": {
      "key_id": {
@@ -24800,6 +25540,272 @@
      "tts"
     ],
     "title": "InferenceRequestsOut"
+   },
+   "InferenceServerIn": {
+    "properties": {
+     "name": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Name"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "openai_compatible",
+       "openrouter"
+      ],
+      "title": "Kind"
+     },
+     "base_url": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 255
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Base Url",
+      "description": "Solo openai_compatible: un host de INFERENCE_INTERNAL_HOSTS o una URL https publica"
+     },
+     "api_key": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 512
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Api Key",
+      "description": "Opcional: sin ella se usa la clave interna (VLLM_API_KEY). Obligatoria en openrouter"
+     },
+     "affinity": {
+      "type": "boolean",
+      "title": "Affinity",
+      "description": "Header X-Atentina-Conversation-Id (balanceador propio)",
+      "default": false
+     },
+     "retries": {
+      "type": "integer",
+      "maximum": 5.0,
+      "minimum": 0.0,
+      "title": "Retries",
+      "description": "Reintentos del SDK",
+      "default": 0
+     },
+     "timeout": {
+      "type": "number",
+      "maximum": 120.0,
+      "exclusiveMinimum": 0.0,
+      "title": "Timeout",
+      "default": 30
+     }
+    },
+    "type": "object",
+    "required": [
+     "name",
+     "kind"
+    ],
+    "title": "InferenceServerIn",
+    "description": "Un servidor de inferencia del catalogo (admin). `api_key` no se devuelve nunca: solo sus ultimos 4."
+   },
+   "InferenceServerOut": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "openai_compatible",
+       "openrouter"
+      ],
+      "title": "Kind"
+     },
+     "base_url": {
+      "type": "string",
+      "title": "Base Url"
+     },
+     "last4": {
+      "type": "string",
+      "title": "Last4"
+     },
+     "has_key": {
+      "type": "boolean",
+      "title": "Has Key",
+      "description": "False: usa la clave interna del .env"
+     },
+     "affinity": {
+      "type": "boolean",
+      "title": "Affinity"
+     },
+     "retries": {
+      "type": "integer",
+      "title": "Retries"
+     },
+     "timeout": {
+      "type": "number",
+      "title": "Timeout"
+     },
+     "enabled": {
+      "type": "boolean",
+      "title": "Enabled"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Updated At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "name",
+     "kind",
+     "base_url",
+     "last4",
+     "has_key",
+     "affinity",
+     "retries",
+     "timeout",
+     "enabled",
+     "created_at",
+     "updated_at"
+    ],
+    "title": "InferenceServerOut"
+   },
+   "InferenceServerPatch": {
+    "properties": {
+     "name": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 64,
+        "minLength": 1
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     },
+     "base_url": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 255
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Base Url"
+     },
+     "api_key": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 512
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Api Key",
+      "description": "Para rotarla o quitarla (null/'' vuelve a la clave interna)"
+     },
+     "affinity": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Affinity"
+     },
+     "retries": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 5.0,
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Retries"
+     },
+     "timeout": {
+      "anyOf": [
+       {
+        "type": "number",
+        "maximum": 120.0,
+        "exclusiveMinimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Timeout"
+     },
+     "enabled": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Enabled"
+     }
+    },
+    "type": "object",
+    "title": "InferenceServerPatch"
+   },
+   "InferenceServerTestOut": {
+    "properties": {
+     "ok": {
+      "type": "boolean",
+      "title": "Ok"
+     },
+     "detail": {
+      "type": "string",
+      "title": "Detail"
+     },
+     "models": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Models",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "ok",
+     "detail"
+    ],
+    "title": "InferenceServerTestOut",
+    "description": "La prueba de un servidor: lee los modelos que sirve."
    },
    "InferenceStudioUsageOut": {
     "properties": {
@@ -27104,6 +28110,31 @@
      "trial"
     ],
     "title": "OnboardingOut"
+   },
+   "OpenRouterProvider": {
+    "properties": {
+     "only": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 10,
+      "title": "Only"
+     },
+     "allow_fallbacks": {
+      "type": "boolean",
+      "title": "Allow Fallbacks",
+      "default": true
+     },
+     "require_parameters": {
+      "type": "boolean",
+      "title": "Require Parameters",
+      "default": true
+     }
+    },
+    "type": "object",
+    "title": "OpenRouterProvider",
+    "description": "Proveedores de OpenRouter que atienden una etapa del agente. Solo vale en una etapa con\nconexion kind=openrouter (services/agents._check_llm lo exige al guardar); con otro proveedor,\nel campo no existe y el pedido no lo lleva."
    },
    "OpenRouterProviderOut": {
     "properties": {

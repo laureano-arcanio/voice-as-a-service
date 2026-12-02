@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from app.agents.templates import reference_data
 from app.config import settings
 from app.conversation.models import AgentTurn, Generation, LlmPlan, LlmStage
+from app.llm import checks
 from app.llm.client import LLMClient
 from app.llm.spec import byok_spec, env_spec
 from app.llm.resolver import BREAKER_FAILS, LLMResolver
@@ -167,18 +168,18 @@ def test_test_endpoint_stores_result_and_json_mode(api, admin, monkeypatch):
     acme = make_client(admin, "acme")
     conn = new_connection(admin, acme)
 
-    async def probe(row, model):
-        assert model == "vendor/model"
-        return True, "json_schema · 312 ms", "json_schema"
-    monkeypatch.setattr(svc, "_probe", probe)
+    async def probe(client):
+        assert client.model == "vendor/model"
+        return True, "json_schema · 312 ms"
+    monkeypatch.setattr(checks, "probe", probe)
     r = admin.post(f"{V1}/clients/{acme['id']}/llm-connections/{conn['id']}/test", json={})
     assert r.status_code == 200
     out = r.json()
     assert out["last_test_ok"] is True and out["json_mode"] == "json_schema" and "312" in out["last_test_detail"]
 
-    async def failing(row, model):
-        return False, "clave inválida o sin permiso", row.json_mode
-    monkeypatch.setattr(svc, "_probe", failing)
+    async def failing(client):
+        return False, "clave inválida o sin permiso"
+    monkeypatch.setattr(checks, "probe", failing)
     out = admin.post(f"{V1}/clients/{acme['id']}/llm-connections/{conn['id']}/test", json={"model": "x"}).json()
     assert out["last_test_ok"] is False and out["json_mode"] == "json_schema"      # no pisa el modo anterior
 
