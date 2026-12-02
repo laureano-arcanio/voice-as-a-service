@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from ..agents.templates import blank_definition, fill_template, template_data
 from ..conversation.models import Workflow
 from ..db import utcnow
+from ..llm.catalog import get_catalog
 from ..models import (
     Agent,
     AgentVersion,
@@ -59,18 +60,29 @@ def _check_tools(s: Session, client_id: str, normalized: dict, agent_id: str | N
 
 
 def _check_llm(s: Session, client_id: str, normalized: dict) -> None:
-    """workflow.llm: cada conexion es del cliente del agente y esta vigente (la de otro cliente no
-    sirve); con provider, ademas OpenRouter (los demas proveedores no tienen ese enrutado)."""
+    """workflow.llm y analysis.llm: cada conexion es del cliente del agente y esta vigente (la de otro cliente
+    no sirve), y con provider la conexion es OpenRouter. Un `model` sin conexion es un slug del catalogo de
+    Atentina: tiene que existir, estar habilitado y estar disponible para el cliente (app/llm/catalog.py)."""
+    catalog = get_catalog()
+    targets = [(f"llm.stages.{i}", stage) for i, stage in enumerate((normalized.get("llm") or {}).get("stages") or [])]
+    if analysis_llm := (normalized.get("analysis") or {}).get("llm"):
+        targets.append(("analysis.llm", analysis_llm))
     errors = []
-    for i, stage in enumerate((normalized.get("llm") or {}).get("stages") or []):
+    for path, stage in targets:
         if not (connection_id := stage.get("connection")):
+            if not (model := (stage.get("model") or "").strip()):
+                continue
+            if not catalog.available(model, client_id):
+                errors.append({"path": f"{path}.model",
+                               "message": "El modelo no existe, esta deshabilitado o no esta disponible "
+                                          "para el cliente"})
             continue
         row = s.get(LlmConnection, connection_id)
         if row is None or row.client_id != client_id or row.revoked_at is not None:
-            errors.append({"path": f"llm.stages.{i}.connection",
+            errors.append({"path": f"{path}.connection",
                            "message": "La conexion no existe, esta dada de baja o es de otro cliente"})
         elif stage.get("provider") and row.kind != "openrouter":
-            errors.append({"path": f"llm.stages.{i}.provider",
+            errors.append({"path": f"{path}.provider",
                            "message": "El enrutado de proveedores es solo para conexiones OpenRouter"})
     if errors:
         raise Invalid("La definicion del agente no es valida", "invalid_definition", errors)

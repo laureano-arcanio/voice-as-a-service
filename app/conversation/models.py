@@ -52,6 +52,52 @@ class AnalysisField(BaseModel):
     options: list[str] | None = None  # valores posibles de un campo choice
 
 
+class Generation(BaseModel):
+    """Parametros de generacion que se le mandan al LLM (app/llm/params.py): temperatura, top_p,
+    razonamiento, tope de tokens... Cada proveedor manda los que soporta y descarta el resto.
+    Vacio = los defaults de la plataforma (por motor y por familia del modelo)."""
+    params: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("params")
+    @classmethod
+    def _validate(cls, value: dict) -> dict:
+        try:
+            return llm_params.validate_params(value)
+        except ValueError as e:
+            raise ValueError(str(e)) from None
+
+
+class LlmTarget(BaseModel):
+    """Quien contesta en un tramo (una etapa del plan o la extraccion, `Analysis.llm`). Sin `connection` ni
+    `model`: el modelo default de Atentina. Sin `connection` y con `model`: ese modelo de Atentina, por slug
+    (GET /api/v1/llm/models). Con `connection`: la conexion del cliente y, obligatorio, `model` en su proveedor.
+    `generation` pisa los defaults del modelo en ese tramo."""
+    connection: str | None = None
+    model: str | None = None
+    generation: Generation | None = None
+    # Enrutado a proveedores de OpenRouter (app/llm/openrouter.py); solo vale con una conexion kind=openrouter
+    # (services/agents._check_llm lo exige al guardar).
+    provider: OpenRouterProvider | None = None
+
+    @field_validator("model", "connection")
+    @classmethod
+    def _blank(cls, v: str | None) -> str | None:
+        return (v or "").strip() or None
+
+    @model_validator(mode="after")
+    def _consistent(self) -> "LlmTarget":
+        if self.connection and not self.model:
+            raise ValueError("model: una conexion externa necesita el modelo")
+        # Sin tags no hay enrutado: no se guarda un provider vacio. Se fija con la conexion del cliente.
+        if self.provider is not None and not self.provider.only:
+            self.provider = None
+        if self.provider is not None and not self.connection:
+            raise ValueError("provider: el enrutado de proveedores solo vale con una conexion externa")
+        if self.generation is not None and not self.generation.params:
+            self.generation = None
+        return self
+
+
 class Analysis(BaseModel):
     """Lo que se saca de la conversacion al terminar, en una llamada guiada: datos y resumen."""
     summary: bool = True
@@ -60,6 +106,9 @@ class Analysis(BaseModel):
     instructions: str = Field(default="", max_length=4000)
     # Prompt completo del analisis (system message del extractor); vacio = el default de la plataforma.
     prompt: str = Field(default="", max_length=20_000)
+    # Modelo de la extraccion (LlmTarget): None = la etapa del turno que la lanza, como siempre. Con el, ese
+    # modelo o conexion y su `generation` (no la generacion del agente, pensada para conversar).
+    llm: LlmTarget | None = None
     # Lista y no mapa: jsonb no conserva el orden de las claves, y el orden es el del analisis y la UI.
     fields: list[AnalysisField] = Field(default_factory=list)
 
@@ -89,46 +138,15 @@ class ToolSettings(BaseModel):
     limit_message: str = Field(default="Disculpá, no pude completar eso.", min_length=1, max_length=300)
 
 
-class Generation(BaseModel):
-    """Parametros de generacion que se le mandan al LLM (app/llm/params.py): temperatura, top_p,
-    razonamiento, tope de tokens... Cada proveedor manda los que soporta y descarta el resto.
-    Vacio = los defaults de la plataforma (por motor y por familia del modelo)."""
-    params: dict[str, Any] = Field(default_factory=dict)
-
-    @field_validator("params")
-    @classmethod
-    def _validate(cls, value: dict) -> dict:
-        try:
-            return llm_params.validate_params(value)
-        except ValueError as e:
-            raise ValueError(str(e)) from None
-
-
-class LlmStage(BaseModel):
-    """Desde el turno `from_turn` del usuario (1 = su primer mensaje) responde este LLM.
-    connection: id de una conexion del cliente (llm_connections); None = el servidor propio.
-    generation: pisa el default del agente (Workflow.generation) en este tramo.
-    provider: enrutado a proveedores de OpenRouter (app/llm/openrouter.py); solo vale con una
-    conexion kind=openrouter (services/agents._check_llm lo exige al guardar)."""
+class LlmStage(LlmTarget):
+    """Desde el turno `from_turn` del usuario (1 = su primer mensaje) responde este LLM (LlmTarget).
+    generation: pisa el default del agente (Workflow.generation) en este tramo."""
     from_turn: int = Field(ge=1)
-    connection: str | None = None
-    model: str | None = None
-    generation: Generation | None = None
     # Deprecado (se pliega en generation.temperature); se acepta para no romper definiciones viejas.
     temperature: float | None = Field(default=None, ge=0, le=2)
-    provider: OpenRouterProvider | None = None
 
     @model_validator(mode="after")
-    def _consistent(self) -> "LlmStage":
-        if self.connection and not (self.model or "").strip():
-            raise ValueError("model: una conexion externa necesita el modelo")
-        if not self.connection and (self.model or "").strip():
-            raise ValueError("connection: model solo vale con una conexion externa")
-        # Sin tags no hay enrutado: no se guarda un provider vacio.
-        if self.provider is not None and not self.provider.only:
-            self.provider = None
-        if self.provider is not None and not self.connection:
-            raise ValueError("provider: el enrutado de proveedores solo vale con una conexion externa")
+    def _stage(self) -> "LlmStage":
         if self.temperature is not None:
             self.generation = Generation(params={**(self.generation.params if self.generation else {}),
                                                  "temperature": self.temperature})
@@ -264,7 +282,8 @@ class Workflow(BaseModel):
     # la siguiente arranque en limpio, sin el historial previo (ventana de contexto temporal).
     # None: el default global del servidor (WA_SESSION_HOURS, 1440 min = 24 hs).
     wa_session_minutes: int | None = Field(default=None, gt=0, le=60 * 24 * 90)
-    # LLM por etapa de la conversacion (conexiones BYOK del cliente). None: el servidor propio.
+    # LLM por etapa de la conversacion (modelos de Atentina por slug o conexiones BYOK del cliente). None: el
+    # servidor propio en todos los turnos.
     llm: LlmPlan | None = None
     # Parametros de generacion por defecto del agente (todo el flujo); las etapas de llm los pisan.
     generation: Generation | None = None

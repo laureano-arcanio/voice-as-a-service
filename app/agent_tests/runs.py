@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from ..config import settings
 from ..conversation.models import Workflow
 from ..db import get_sessionmaker, utcnow
+from ..llm.catalog import get_catalog
 from ..llm.params import PROVIDER_LABELS
 from ..models import Agent, AgentTestCase, AgentTestRun, LlmConnection
 from . import runner
@@ -50,8 +51,9 @@ def _invalid_models(message: str, error: ValidationError | None = None) -> error
 
 def _model_variant(s: Session, agent: Agent, index: int, spec: dict) -> dict:
     """Una variante de "correr la publicada con otro modelo": una sola etapa para todos los turnos y sin respaldo
-    local. La conexion es del agente y esta vigente (404, sin distinguir la de otro cliente); `connection_id` null
-    es el LLM de Atentina. Los proveedores solo valen en una conexion OpenRouter."""
+    local. La conexion es del agente y esta vigente (404, sin distinguir la de otro cliente); con
+    `connection_id` null y `model`, ese modelo de Atentina por slug; con todo null, el default. Los proveedores
+    solo valen en una conexion OpenRouter."""
     connection_id = spec.get("connection_id")
     model = (spec.get("model") or "").strip()
     providers = [str(p) for p in spec.get("providers") or []]
@@ -67,8 +69,16 @@ def _model_variant(s: Session, agent: Agent, index: int, spec: dict) -> dict:
         if providers:
             stage["provider"] = {"only": providers}
         label = f"{PROVIDER_LABELS.get(row.kind, row.kind)} · {model}"
-    elif model or providers:
-        raise _invalid_models("El LLM de Atentina no lleva modelo ni proveedores")
+    elif providers:
+        raise _invalid_models("Los proveedores de OpenRouter solo valen en una conexión OpenRouter")
+    elif model:
+        catalog = get_catalog()
+        entry = catalog.entries().get(model)
+        if entry is None or not catalog.available(model, agent.client_id):
+            raise _invalid_models("El modelo de Atentina no existe, está deshabilitado o no está disponible "
+                                  "para el cliente")
+        stage["model"] = model
+        label = f"{LOCAL_LABEL} · {entry.label}"
     definition = {**agent.definition, "llm": {"stages": [stage], "fallback_local": False}}
     try:
         Workflow.model_validate(definition)

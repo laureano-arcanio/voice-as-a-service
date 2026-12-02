@@ -446,8 +446,10 @@ _WRITE: tuple[Tool, ...] = (
 
     # ---------- agents ----------
     Tool("create_agent", "agents", "Crear un agente",
-         "Crea un agente: con `definition` (ver get_agent_schema y list_agent_templates) o en blanco. Conviene "
-         "validar antes la definición con validate_agent_definition.", method="POST", path="/agents",
+         "Crea un agente: con `definition` (ver get_agent_schema y list_agent_templates) o en blanco. El LLM de "
+         "cada etapa (`definition.llm.stages[]`) y de la extracción (`analysis.llm`) es un modelo de Atentina por "
+         "slug (list_llm_models) o una conexión del cliente (list_llm_connections). Conviene validar antes la "
+         "definición con validate_agent_definition.", method="POST", path="/agents",
          body="AgentCreate"),
     Tool("update_agent", "agents", "Renombrar o archivar un agente",
          "Cambia el nombre o la descripción de un agente, o lo archiva (`archived`). No toca la definición.",
@@ -488,10 +490,10 @@ _WRITE: tuple[Tool, ...] = (
          "Encola una corrida de los casos del agente (o de los ids que pases): repite cada caso y dice "
          "pasa X/N. No llama ni manda nada y no ejecuta herramientas; informa, no bloquea. Con `definition` "
          "prueba los cambios sin guardar contra la versión publicada. Con `models` (hasta 3: `{connection_id, "
-         "model, providers}`, `connection_id: null` es el LLM de Atentina) corre la versión publicada con cada "
-         "modelo, sin respaldo local, al lado de la publicada; `published_fallback: false` corre la publicada sin "
-         "respaldo. Si ya hay una en curso, el error trae "
-         "`run_id` (o cancelala con cancel_agent_test_run).", method="POST",
+         "model, providers}`; `connection_id: null` y `model`: ese modelo de Atentina por slug, list_llm_models; "
+         "con todo null, el default) corre la versión publicada con cada modelo, sin respaldo local, al lado de la "
+         "publicada; `published_fallback: false` corre la publicada sin respaldo. Si ya hay una en curso, el error "
+         "trae `run_id` (o cancelala con cancel_agent_test_run).", method="POST",
          path="/agents/{agent_id}/test-runs", params=_AGENT, required=("agent_id",), body="TestRunCreateIn",
          read_only=True, admin_only=True),
     Tool("cancel_agent_test_run", "agents", "Cancelar una corrida de pruebas",
@@ -502,8 +504,12 @@ _WRITE: tuple[Tool, ...] = (
          required=("agent_id", "run_id"), admin_only=True, destructive=True),
     Tool("list_llm_params", "agents", "Parámetros del LLM",
          "Los parámetros de generación (temperatura, razonamiento, max_tokens...) que acepta cada proveedor, con "
-         "los defaults del modelo propio, para `generation` en la definición del agente.", path="/llm/params",
-         session=True),
+         "los defaults del modelo propio y los modelos de Atentina del cliente, para `generation` en la definición "
+         "del agente.", path="/llm/params", session=True),
+    Tool("list_llm_models", "agents", "Modelos de Atentina",
+         "Los modelos de Atentina que puede usar el cliente, por slug: label, si es el default, los parámetros de "
+         "generación que acepta y sus defaults. El slug va en `model` de una etapa sin `connection` y en "
+         "`analysis.llm.model` de la definición.", path="/llm/models", session=True),
     Tool("list_llm_connections", "agents", "Conexiones de LLM y endpoints",
          "Las conexiones del cliente (sin la clave): su proveedor de LLM, para `llm` en la definición (BYOK), o el "
          "endpoint de su propio agente, para `external.connection` (Tu propio agente).",

@@ -19,11 +19,20 @@ def _warning(path: str, code: str, message: str) -> dict:
     return {"path": path, "code": code, "message": message}
 
 
+def _targets(definition: dict) -> list[tuple[str, dict]]:
+    """Los tramos con LLM de la definicion y su ruta: cada etapa del plan y la extraccion (`analysis.llm`)."""
+    stages = [(f"llm.stages.{i}", stage)
+              for i, stage in enumerate((definition.get("llm") or {}).get("stages") or [])]
+    if analysis_llm := (definition.get("analysis") or {}).get("llm"):
+        stages.append(("analysis.llm", analysis_llm))
+    return stages
+
+
 def llm_warnings(s: Session, definition: dict, allowed: Callable[[str], bool]) -> list[dict]:
-    """Los avisos de `definition["llm"]`: `{path, code, message}` por etapa.
+    """Los avisos de `definition["llm"]` (cada etapa) y de `definition["analysis"]["llm"]`: `{path, code, message}`.
 
     - `connection_test_failed` (todos los kinds): la conexion tiene la ultima prueba fallida, con su detalle.
-    - Solo `kind == "openrouter"`, con el modelo de la etapa: `model_missing`, `free_model` (tope por minuto de
+    - Solo `kind == "openrouter"`, con el modelo del tramo: `model_missing`, `free_model` (tope por minuto de
       OpenRouter y datos compartidos), `model_not_found`, `model_no_endpoints` o `invalid_model`. Sin catalogo
       (`unknown`), no hay aviso.
 
@@ -35,7 +44,7 @@ def llm_warnings(s: Session, definition: dict, allowed: Callable[[str], bool]) -
     """
     warnings: list[dict] = []
     statuses: dict[str, str] = {}
-    for i, stage in enumerate((definition.get("llm") or {}).get("stages") or []):
+    for path, stage in _targets(definition):
         connection_id = stage.get("connection")
         if not connection_id:
             continue
@@ -44,17 +53,17 @@ def llm_warnings(s: Session, definition: dict, allowed: Callable[[str], bool]) -
             continue
         if row.last_test_ok is False:
             detail = f": {row.last_test_detail}" if row.last_test_detail else ""
-            warnings.append(_warning(f"llm.stages.{i}.connection", "connection_test_failed",
+            warnings.append(_warning(f"{path}.connection", "connection_test_failed",
                                      f"La última prueba de la conexión falló{detail}"))
         if row.kind != "openrouter":
             continue
         model = (stage.get("model") or "").strip()
-        path = f"llm.stages.{i}.model"
+        model_path = f"{path}.model"
         if not model:
-            warnings.append(_warning(path, "model_missing", "Falta el modelo de la conexión"))
+            warnings.append(_warning(model_path, "model_missing", "Falta el modelo de la conexión"))
             continue
         if model.lower().endswith(FREE_SUFFIX):
-            warnings.append(_warning(path, "free_model",
+            warnings.append(_warning(model_path, "free_model",
                                      "El modelo :free tiene un tope de pedidos por minuto en OpenRouter (429 con "
                                      "dos turnos a la vez) y suele exigir compartir los datos"))
         key = model.lower()
@@ -62,9 +71,9 @@ def llm_warnings(s: Session, definition: dict, allowed: Callable[[str], bool]) -
             statuses[key] = asyncio.run(model_status(model))
         status = statuses[key]
         if status == "not_found":
-            warnings.append(_warning(path, "model_not_found", "El modelo no existe en OpenRouter"))
+            warnings.append(_warning(model_path, "model_not_found", "El modelo no existe en OpenRouter"))
         elif status == "no_endpoints":
-            warnings.append(_warning(path, "model_no_endpoints", "OpenRouter no lista proveedores para el modelo"))
+            warnings.append(_warning(model_path, "model_no_endpoints", "OpenRouter no lista proveedores para el modelo"))
         elif status == "invalid":
-            warnings.append(_warning(path, "invalid_model", "Nombre de modelo inválido: autor/nombre, en minúsculas"))
+            warnings.append(_warning(model_path, "invalid_model", "Nombre de modelo inválido: autor/nombre, en minúsculas"))
     return warnings

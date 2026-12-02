@@ -702,8 +702,9 @@ def test_models_cuenta_por_modelo_y_salta_respaldo_y_errores():
     from app.agent_tests.runner import _models
     reps = [{"llm": {"provider": "openrouter", "model": "v/m"}}, {"llm": {"provider": "openrouter", "model": "v/m"}},
             {"llm": {"provider": "local", "model": "q", "fallback_from": "x"}}, {"llm": {}},
-            {"llm": {"provider": "local", "model": "q"}}]
-    assert _models(reps) == {"OpenRouter · v/m": 2, "LLM de Atentina · q": 1}
+            {"llm": {"provider": "local", "model": "q"}},
+            {"llm": {"provider": "atentina", "model": "mi-modelo"}}]
+    assert _models(reps) == {"OpenRouter · v/m": 2, "LLM de Atentina · q": 1, "LLM de Atentina · mi-modelo": 1}
 
 
 async def test_la_cola_guarda_el_summary_y_el_pasa_x_n(api, admin, monkeypatch):

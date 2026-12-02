@@ -9827,13 +9827,44 @@
     }
    }
   },
+  "/api/v1/llm/models": {
+   "get": {
+    "tags": [
+     "llm"
+    ],
+    "summary": "Llm Models",
+    "description": "Los modelos de Atentina que puede usar el cliente: `model` sin `connection` en una etapa y\n`analysis.llm.model` de la definicion. Solo lectura.",
+    "operationId": "llm_models_api_v1_llm_models_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/LlmModelOut"
+         },
+         "type": "array",
+         "title": "Response Llm Models Api V1 Llm Models Get"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ]
+   }
+  },
   "/api/v1/llm/params": {
    "get": {
     "tags": [
      "llm"
     ],
     "summary": "Llm Params",
-    "description": "El catalogo, por proveedor, con los defaults del LLM local. Solo lectura.",
+    "description": "El catalogo, por proveedor, con los defaults del LLM local y los modelos de Atentina del cliente. Solo\nlectura.",
     "operationId": "llm_params_api_v1_llm_params_get",
     "responses": {
      "200": {
@@ -26750,6 +26781,59 @@
     "type": "object",
     "title": "LlmConnectionTestIn"
    },
+   "LlmModelOut": {
+    "properties": {
+     "slug": {
+      "type": "string",
+      "title": "Slug",
+      "description": "Lo que va en `model` (sin `connection`) y en `analysis.llm.model`"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "description": {
+      "type": "string",
+      "title": "Description"
+     },
+     "is_default": {
+      "type": "boolean",
+      "title": "Is Default",
+      "description": "El modelo de la plataforma: contesta sin `llm` y es el respaldo"
+     },
+     "params": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Params",
+      "description": "Los parámetros de generación que acepta el modelo (app/llm/params.py)"
+     },
+     "defaults": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Defaults",
+      "description": "Su generación por defecto; vacío = la decide el servidor"
+     },
+     "thinking_defaults": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Thinking Defaults",
+      "description": "Su generación por defecto con el razonamiento prendido"
+     }
+    },
+    "type": "object",
+    "required": [
+     "slug",
+     "label",
+     "description",
+     "is_default",
+     "params",
+     "defaults"
+    ],
+    "title": "LlmModelOut",
+    "description": "Un modelo de Atentina que puede usar el cliente (GET /llm/models y `models` de GET /llm/params):\n`llm.stages[].model` y `analysis.llm.model` de la definición. Sin servidor, key ni id del proveedor."
+   },
    "LlmParamSpec": {
     "properties": {
      "name": {
@@ -26832,6 +26916,13 @@
       },
       "type": "array",
       "title": "Providers"
+     },
+     "models": {
+      "items": {
+       "$ref": "#/components/schemas/LlmModelOut"
+      },
+      "type": "array",
+      "title": "Models"
      }
     },
     "type": "object",
@@ -26841,7 +26932,7 @@
      "providers"
     ],
     "title": "LlmParamsOut",
-    "description": "Catalogo de parametros para el editor del agente: el de cada proveedor y los del LLM local (su\nconfiguracion; lo que no aparece lo decide el servidor)."
+    "description": "Catálogo de parámetros para el editor del agente: el de cada proveedor, los del LLM local (su\nconfiguración; lo que no aparece lo decide el servidor) y los modelos de Atentina que puede usar el cliente."
    },
    "LlmProviderSpec": {
     "properties": {
@@ -35569,7 +35660,7 @@
        }
       ],
       "title": "Connection Id",
-      "description": "Conexión del cliente (GET /clients/{id}/llm-connections); null: el LLM de Atentina"
+      "description": "Conexión del cliente (GET /clients/{id}/llm-connections); null: un modelo de Atentina o el default de la plataforma"
      },
      "model": {
       "anyOf": [
@@ -35582,7 +35673,7 @@
        }
       ],
       "title": "Model",
-      "description": "Modelo del proveedor; obligatorio con una conexión y vacío con el LLM de Atentina"
+      "description": "Modelo del proveedor con una conexión; sin conexión, el slug de un modelo de Atentina (GET /llm/models); vacío: el default de la plataforma"
      },
      "providers": {
       "items": {

@@ -89,6 +89,21 @@ def test_sin_modelo_avisa(api, admin):
                     "message": "Falta el modelo de la conexión"}]
 
 
+def test_la_extraccion_tambien_avisa_por_su_conexion(api, admin, monkeypatch):
+    """`analysis.llm.connection` con la ultima prueba fallida da el mismo aviso que una etapa."""
+    acme = make_client(admin, "acme")
+    conn = new_connection(admin, acme)
+    failed_test(api, conn)
+    status(monkeypatch, "ok")
+    data = {**reference_data("sales_discovery"),
+            "analysis": {**reference_data("sales_discovery")["analysis"],
+                         "llm": {"connection": conn["id"], "model": "vendor/model"}}}
+    with api.sessions() as s:
+        out = service.llm_warnings(s, data, lambda client_id: True)
+    assert out == [{"path": "analysis.llm.connection", "code": "connection_test_failed",
+                    "message": "La última prueba de la conexión falló: clave inválida o sin permiso"}]
+
+
 def test_una_conexion_de_otro_cliente_no_da_aviso_ni_detalle(api, admin):
     """Aislamiento en validate: el principal solo ve las conexiones de su cliente."""
     acme, other = make_client(admin, "acme"), make_client(admin, "otro")

@@ -82,7 +82,10 @@ def data(api, admin, monkeypatch):
         c1 = conv(s, ac, a, T(2, 10), duration=120, conversion="complete", goal=True, outcome="demo",
                   phone="+5493510000001", ended_reason="customer_hangup", line=line.id,
                   latency={"turns": [{"total": 1.0, "stt": 0.1}, {"total": 2.0, "stt": 0.3}]},
-                  messages=turn("local", 100) + [{"role": "user", "text": "chau"}],
+                  messages=turn("local", 100) + [{"role": "user", "text": "chau"},
+                                                 {"role": "assistant", "text": "dale", "llm": [
+                                                     {"kind": "turno", "ms": 120, "provider": "atentina",
+                                                      "model": "qa-segundo"}]}],
                   fields={"contact_name": "Ana", "company_name": "X"},
                   llm_input_tokens=100, llm_output_tokens=20)
         c2 = conv(s, ac, a, T(2, 11, 30), duration=10, conversion="partial", phone="+5493510000001",
@@ -550,7 +553,10 @@ def test_technical_is_admin_only(api, data):
     assert (day["p50"], day["p95"], day["stt_p50"]) == (1.5, 1.95, 0.2)
     providers = {p["provider"]: p for p in out["by_provider"]}
     assert providers["local"] == {"provider": "local", "model": "local-m", "turns": 1, "avg_ms": 100, "errors": 0}
-    assert (providers["openrouter"]["avg_ms"], providers["openrouter"]["errors"]) == (300, 1)
+    assert providers["openrouter"] == {"provider": "openrouter", "model": "openrouter-m", "turns": 1,
+                                       "avg_ms": 300, "errors": 1}
+    assert providers["atentina"] == {"provider": "atentina", "model": "qa-segundo", "turns": 1, "avg_ms": 120,
+                                     "errors": 0}
     assert out["turns_avg"] == 0.6      # 3 mensajes del cliente en 5 conversaciones
     [tool] = out["tools"]
     assert {k: tool[k] for k in ("slug", "runs", "errors", "error_pct", "p50_ms", "p95_ms", "last_error")} == {

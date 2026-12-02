@@ -293,11 +293,14 @@ La definición es un JSON (`app/conversation/models.py`, clase `Workflow`; JSON 
   y los datos a `analysis` (los `outcomes` viejos no se convierten; su texto queda en el prompt). Lo que se guarda
   por la API queda en la forma actual.
 - **`generation`** (opcional) y **`llm`** (LLM por etapa, desde el turno N): hiperparámetros del catálogo
-  `app/llm/params.py` (temperatura, `top_p`/`top_k`/`min_p`, razonamiento y su tope, `max_tokens`, esfuerzo), con
-  override por etapa; cada proveedor manda los que soporta. Sin `generation` rigen los `defaults` del modelo del
-  catálogo (el seed los toma de `LLM_THINKING`, `LLM_THINKING_BUDGET`, `LLM_TEMPERATURE`, `LLM_TOP_P`, `LLM_TOP_K` y
-  `LLM_MIN_P`; el respaldo sin base, de la configuración). El editor usa `GET /api/v1/llm/params`
-  ([`features/LLM_CONEXIONES.md`](features/LLM_CONEXIONES.md)).
+  `app/llm/params.py` (temperatura, `top_p`/`top_k`/`min_p`, penalizaciones, razonamiento y su tope, `max_tokens`,
+  esfuerzo), con override por etapa; cada proveedor manda los que soporta. Sin `generation` rigen los `defaults` del
+  modelo del catálogo (el seed los toma de `LLM_THINKING`, `LLM_THINKING_BUDGET`, `LLM_TEMPERATURE`, `LLM_TOP_P`,
+  `LLM_TOP_K` y `LLM_MIN_P`; el respaldo sin base, de la configuración). En `llm`, una etapa sin `connection` ni
+  `model` usa el default de la plataforma; con `model` y sin `connection`, ese modelo de Atentina por slug
+  (`GET /api/v1/llm/models`); con `connection`, la conexión BYOK del cliente. `analysis.llm` (mismo formato) elige el
+  modelo de la extracción, con su propia `generation`; sin él, la etapa del turno. El editor usa
+  `GET /api/v1/llm/params` ([`features/LLM_CONEXIONES.md`](features/LLM_CONEXIONES.md)).
 - **`tools`** y **`tool_settings`:** herramientas del cliente por slug (`[{"tool": "<slug>"}]`) y, opcional,
   `max_calls_per_turn` (default 3, hasta 10) con `limit_message` ([`features/HERRAMIENTAS.md`](features/HERRAMIENTAS.md)).
 - **`external`** ("Tu propio agente", con `tiers.external_agent`): cada turno lo contesta el endpoint del cliente
@@ -383,7 +386,8 @@ Uno solo (`app/conversation/engine.py`, `ConversationEngine`), igual para voz, W
 - **Análisis (extracción):** con `analysis`, una llamada guiada aparte con esquema `{"fields": {...}, "summary"}`
   (`summary` si se pide), un system message con el `analysis.prompt` (o el default) y un user message con el nombre
   del agente, los campos, las variables visibles y la conversación completa; una vez, al terminar (`end_call`) o al
-  cortar (`ConversationEngine.finish`). En voz la corre `app`, fuera del proceso de la llamada
+  cortar (`ConversationEngine.finish`). El modelo sale de `analysis.llm` o, sin él, de la etapa del turno
+  (`LLMResolver.for_analysis`). En voz la corre `app`, fuera del proceso de la llamada
   (`app/conversation/analysis.py`): el worker la arma al conectar (`analysis_status` en `armed`, con vencimiento) y
   `finalize` la deja en `pending`; el loop de la app (cada `ANALYSIS_TICK_SECONDS`, 2 s) reclama la fila y corre
   `ConversationEngine.run_final_analysis` con un tope de 120 s, 3 intentos y reintentos solo de transporte (timeout,

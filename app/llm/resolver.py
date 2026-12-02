@@ -1,10 +1,15 @@
-"""Que LLM atiende cada turno (docs/features/LLM_CONEXIONES.md).
+"""Que LLM atiende cada turno y la extraccion (docs/features/LLM_CONEXIONES.md).
 
 `Workflow.llm` (LlmPlan) define etapas por turno del usuario; cada una usa el modelo de la plataforma (el
-default del catalogo, app/llm/catalog.py) o una conexion del cliente (llm_connections: proveedor externo, su key
-cifrada y el modelo). El resolver devuelve, por turno, un objeto con los cuatro metodos de LLMClient:
+default del catalogo, app/llm/catalog.py), un modelo de Atentina por slug (GET /api/v1/llm/models) o una
+conexion del cliente (llm_connections: proveedor externo, su key cifrada y el modelo). La extraccion usa la
+etapa del turno o, con `Analysis.llm`, su propio modelo (`for_analysis`). El resolver devuelve, por tramo, un
+objeto con los cuatro metodos de LLMClient:
 
-- sin plan, o etapa sin conexion: el LLMClient del modelo de la plataforma, tal cual;
+- sin connection ni model, o etapa sin nada: el LLMClient del modelo de la plataforma, tal cual;
+- un modelo de Atentina por slug: su LLMClient (cacheado por slug, stamp y generacion), con la traza
+  `provider: "atentina", model: <slug>`. Inexistente, deshabilitado o no disponible para el cliente, lo
+  contesta el default siempre (lo rompio Atentina, no el cliente), con el motivo en la traza;
 - etapa externa: `TurnLLM`, que ante un error del proveedor contesta con el de la plataforma
   (fallback_local) salvo que ya haya empezado a hablar (en voz, repetir la frase sonaria doble).
   Despues de BREAKER_FAILS errores del servicio seguidos de una conexion, modelo y proveedores
@@ -18,7 +23,7 @@ from dataclasses import dataclass
 
 from sqlalchemy.orm import Session, sessionmaker
 
-from ..conversation.models import Generation, LlmStage, Workflow
+from ..conversation.models import Generation, LlmStage, LlmTarget, Workflow
 from ..models import LlmConnection
 from ..whatsapp import crypto
 from . import params as llm_params
@@ -34,6 +39,7 @@ CACHE_SECONDS = 30          # una conexion revocada o editada deja de usarse en 
 BREAKER_FAILS = 3
 BREAKER_SECONDS = 30
 EXTERNAL_TIMEOUT = 20       # un turno de voz no espera mas a un proveedor
+ATENTINA = "atentina"       # provider de la traza cuando contesta un modelo del catalogo por slug
 
 
 class LlmUnavailable(Exception):
@@ -51,10 +57,16 @@ class ConnectionData:
     stamp: float            # updated_at: invalida el cliente cacheado al editar la conexion
 
 
-def breaker_key(connection_id: str, stage: LlmStage) -> str:
+def breaker_key(connection_id: str, stage: LlmTarget) -> str:
     """La llave del circuito: quien atiende (conexion, modelo y proveedores fijados en la etapa)."""
     tags = ",".join(sorted(stage.provider.only)) if stage.provider else ""
     return f"{connection_id}|{stage.model or ''}|{tags}"
+
+
+def atentina_key(slug: str, client_id: str | None) -> str:
+    """La llave del circuito de un modelo de Atentina: la key que llega a su limite no corta el modelo a los
+    demas clientes (con keys por cliente, T5 suma cual se uso)."""
+    return f"{ATENTINA}:{slug}|{client_id or 'global'}"
 
 
 def counts_for_breaker(e: Exception) -> bool:
@@ -180,28 +192,81 @@ class LLMResolver:
         self._connections: dict[str, tuple[float, ConnectionData | None]] = {}
         self._clients: dict[tuple, LLMClient | AnthropicClient] = {}
         self._locals: dict[tuple, LLMClient] = {}
+        self._models: dict[tuple, LLMClient] = {}
 
     def for_turn(self, workflow: Workflow, turn: int, client_id: str | None):
         """El LLM del turno `turn` (1 = el primer mensaje del usuario) del agente."""
-        defaults = platform_defaults()
         plan = workflow.llm
         if plan is None:
-            return self._local(effective_generation(workflow, None), defaults)
+            return self._local(effective_generation(workflow, None), platform_defaults())
         stage = plan.stage_for(turn)
-        generation = effective_generation(workflow, stage)
-        if stage.connection is None:
-            return self._local(generation, defaults)
+        return self._resolve(stage, effective_generation(workflow, stage), client_id, plan.fallback_local)
+
+    def for_analysis(self, workflow: Workflow, turn: int, client_id: str | None):
+        """El LLM de la extraccion: `Analysis.llm` si esta (su modelo y su generacion, no la del agente) o, sin
+        el, la etapa del turno que la lanza, como siempre."""
+        target = workflow.analysis.llm if workflow.analysis is not None else None
+        if target is None:
+            return self.for_turn(workflow, turn, client_id)
+        generation = target.generation.params if target.generation else {}
+        return self._resolve(target, generation, client_id, True)
+
+    def _resolve(self, target: LlmTarget, generation: dict, client_id: str | None, fallback: bool):
+        """El cliente de un tramo (etapa o extraccion): modelo de Atentina o conexion del cliente."""
+        defaults = platform_defaults()
+        if target.connection is not None:
+            return self._external(target, generation, defaults, client_id, fallback)
+        if target.model is not None:
+            return self._atentina(target.model, generation, defaults, client_id, fallback)
+        return self._local(generation, defaults)
+
+    def _external(self, stage: LlmTarget, generation: dict, defaults: dict, client_id: str | None,
+                  fallback: bool):
+        """La conexion del cliente del tramo, con el modelo de su proveedor."""
         data = self._connection(stage.connection)
         # El agente solo usa conexiones de su cliente: una definicion con el id de otro no sirve.
         if data is None or data.client_id != client_id:
-            return self._unavailable(plan.fallback_local, stage, generation, defaults,
+            return self._unavailable(fallback, stage, generation, defaults,
                                      "conexion inexistente, revocada o de otro cliente")
         try:
             primary = self._client(data, stage, generation, defaults)
         except crypto.TokenKeyMissing as e:
-            return self._unavailable(plan.fallback_local, stage, generation, defaults, e.message)
-        return TurnLLM(primary, self._local(generation, defaults), plan.fallback_local, self.breaker,
+            return self._unavailable(fallback, stage, generation, defaults, e.message)
+        return TurnLLM(primary, self._local(generation, defaults), fallback, self.breaker,
                        breaker_key(data.id, stage), data.kind, stage.model or "")
+
+    def _atentina(self, slug: str, generation: dict, defaults: dict, client_id: str | None, fallback: bool):
+        """Un modelo del catalogo por slug. Si no existe, esta deshabilitado o no esta disponible para el
+        cliente, contesta el default siempre: lo rompio Atentina, no el cliente."""
+        spec = self.catalog.get(slug)
+        if spec is None:
+            reason = "modelo inexistente o deshabilitado"
+        elif not self.catalog.available(slug, client_id):
+            reason = "modelo no disponible para el cliente"
+        else:
+            primary = (self.local if self.local is not None and not hasattr(self.local, "derive")
+                       else self._model_client(slug, spec, generation, defaults))
+            return TurnLLM(primary, self._local(generation, defaults), fallback, self.breaker,
+                           atentina_key(slug, client_id), ATENTINA, slug)
+        logger.error("modelo de Atentina %s no disponible: %s", slug, reason)
+        return TurnLLM(None, self._local(generation, defaults), True, self.breaker,
+                       atentina_key(slug, client_id), ATENTINA, slug, reason=reason)
+
+    def _model_client(self, slug: str, spec, generation: dict, defaults: dict) -> LLMClient:
+        """El LLMClient de un modelo del catalogo con los parametros del tramo (cacheado por slug, stamp y
+        generacion: las opciones se hornean al construirlo)."""
+        key = (slug, self.catalog.stamp, tuple(sorted(generation.items())), defaults["thinking"],
+               defaults["thinking_budget"], defaults["max_tokens"])
+        with self._lock:
+            client = self._models.get(key)
+            if client is None:
+                if len(self._models) >= 64:
+                    self._models.clear()
+                client = LLMClient.of(spec, generation=Generation(params=generation),
+                                      thinking=defaults["thinking"], thinking_budget=defaults["thinking_budget"],
+                                      max_tokens=defaults["max_tokens"])
+                self._models[key] = client
+        return client
 
     def _local(self, generation: dict, defaults: dict) -> LLMClient:
         """El cliente del modelo de la plataforma con los parametros del agente/etapa, cacheado (el LLMClient
@@ -228,7 +293,7 @@ class LLMResolver:
             self._locals[key] = client
         return client
 
-    def _unavailable(self, fallback: bool, stage: LlmStage, generation: dict, defaults: dict, reason: str):
+    def _unavailable(self, fallback: bool, stage: LlmTarget, generation: dict, defaults: dict, reason: str):
         logger.error("conexion %s no disponible: %s", stage.connection, reason)
         if not fallback:
             raise LlmUnavailable(reason)
@@ -255,7 +320,7 @@ class LLMResolver:
             self._connections[connection_id] = (now, data)
         return data
 
-    def _client(self, data: ConnectionData, stage: LlmStage, generation: dict,
+    def _client(self, data: ConnectionData, stage: LlmTarget, generation: dict,
                 defaults: dict) -> LLMClient | AnthropicClient:
         if not data.api_key:
             raise crypto.TokenKeyMissing("No se puede descifrar la API key de la conexion (WA_TOKEN_KEY)")

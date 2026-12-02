@@ -28,12 +28,15 @@ def workflow(*, generation=None, llm=None) -> Workflow:
 def test_catalog_by_provider():
     vllm = {p.name for p in for_provider("vllm")}
     openai = {p.name for p in for_provider("openai_compatible")}
+    openrouter = {p.name for p in for_provider("openrouter")}
     anthropic = {p.name for p in for_provider("anthropic")}
-    assert {"temperature", "top_p", "top_k", "min_p", "max_tokens", "enable_thinking",
-            "thinking_token_budget"} <= vllm
-    assert {"temperature", "top_p", "max_tokens", "reasoning_effort"} == openai
+    assert {"temperature", "top_p", "presence_penalty", "repetition_penalty", "top_k", "min_p", "max_tokens",
+            "enable_thinking", "thinking_token_budget"} == vllm
+    assert {"temperature", "top_p", "presence_penalty", "max_tokens", "reasoning_effort"} == openai
+    assert {"temperature", "top_p", "presence_penalty", "repetition_penalty", "max_tokens",
+            "reasoning_effort"} == openrouter
     assert {"temperature", "top_p", "max_tokens", "effort"} == anthropic
-    assert "top_k" not in openai and "effort" not in vllm
+    assert "top_k" not in openai and "effort" not in vllm and "repetition_penalty" not in openai
 
 
 def test_validation_of_params():
@@ -60,9 +63,14 @@ def test_stage_folds_deprecated_temperature_and_allows_local_generation():
     # Una etapa local (sin conexion) puede pisar la generacion del agente.
     local = LlmStage(from_turn=3, generation={"params": {"temperature": 0.1}})
     assert local.connection is None and local.generation.params == {"temperature": 0.1}
-    # model sigue necesitando conexion.
+    # model sin conexion es un modelo de Atentina por slug; con conexion, el modelo del proveedor.
+    assert LlmStage(from_turn=1, model=" mi-modelo ").model == "mi-modelo"
+    assert LlmStage(from_turn=1, connection="c", model="m").connection == "c"
+    # Una conexion sin modelo y el provider sin conexion siguen siendo error.
+    with pytest.raises(ValidationError, match="necesita el modelo"):
+        LlmStage(from_turn=1, connection="c")
     with pytest.raises(ValidationError, match="solo vale"):
-        LlmStage(from_turn=1, model="m")
+        LlmStage(from_turn=1, model="mi-modelo", provider={"only": ["baseten"]})
 
 
 # --- Defaults y merge ------------------------------------------------------------------------

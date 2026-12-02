@@ -32,7 +32,7 @@ de `services/features.TIER_HAS` que corresponda. Catálogo generado: [`MCP_HERRA
 | `GET/DELETE /api/v1/oauth/grants[/{id}]` | "Agentes conectados" (exige sesión del panel) |
 | `GET /api/v1/mcp/usage` | uso por herramienta (el cliente, el suyo; el admin, uno o todos) |
 
-**Catálogo** (`app/mcp/catalog.py`): 160 herramientas (87 de lectura, 33 destructivas).
+**Catálogo** (`app/mcp/catalog.py`): 161 herramientas (88 de lectura, 33 destructivas).
 
 | Grupo | Herramientas | Por defecto |
 |---|---|---|
@@ -41,8 +41,9 @@ de `services/features.TIER_HAS` que corresponda. Catálogo generado: [`MCP_HERRA
 | `inference` | 3 (`transcribe_audio`, `synthesize_speech`, `get_inference_usage`) | no |
 | `admin` | 29 (`admin_*`, `get_report_technical`, `get_report_platform`) | solo token "Toda la plataforma" |
 
-Sin parámetro: 157 herramientas (~18k tokens de contexto); `core`: 70. Resources: `atentina://agents/schema`
-(JSON Schema de la definición: `prompt`, `first_message`, `variables` y `analysis` con listas de `name`) y tres guías
+Sin parámetro: 158 herramientas (~18k tokens de contexto); `core`: 71. Resources: `atentina://agents/schema`
+(JSON Schema de la definición: `prompt`, `first_message`, `variables`, `llm` por etapa —modelo de Atentina por slug
+o conexión— y `analysis` con listas de `name` y su `llm`) y tres guías
 (`agentes`, `campanas`, `derivaciones`); prompts: `crear_agente`, `revisar_llamadas`, `lanzar_campana`
 (`app/mcp/guides.py`).
 
@@ -81,7 +82,7 @@ Sin parámetro: 157 herramientas (~18k tokens de contexto); `core`: 70. Resource
   agentes del usuario.
 - Consentimiento: muestra la app (identificada o registro sin verificar), a dónde vuelve y qué va a poder hacer. Un
   admin elige un cliente (el token actúa con rol de cliente) o **"Toda la plataforma"**: `oauth_grants.client_id`
-  null, ve `admin` y todas las de cliente (155 por defecto); estas piden `client_id` en cada llamada y van con
+  null, ve `admin` y todas las de cliente (156 por defecto); estas piden `client_id` en cada llamada y van con
   `x-atentina-mcp-client` (solo vale con el secreto interno). Vale mientras el usuario siga siendo admin.
 - UI: tarjeta "Agentes de IA (MCP)" en Desarrolladores (`web/src/features/oauth/McpAccess.tsx`): URL, comando de
   Claude Code, "Agentes conectados" con "Desconectar" y "Uso por herramienta".

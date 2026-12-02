@@ -2894,6 +2894,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/llm/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Llm Models
+         * @description Los modelos de Atentina que puede usar el cliente: `model` sin `connection` en una etapa y
+         *     `analysis.llm.model` de la definicion. Solo lectura.
+         */
+        get: operations["llm_models_api_v1_llm_models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/llm/params": {
         parameters: {
             query?: never;
@@ -2903,7 +2924,8 @@ export interface paths {
         };
         /**
          * Llm Params
-         * @description El catalogo, por proveedor, con los defaults del LLM local. Solo lectura.
+         * @description El catalogo, por proveedor, con los defaults del LLM local y los modelos de Atentina del cliente. Solo
+         *     lectura.
          */
         get: operations["llm_params_api_v1_llm_params_get"];
         put?: never;
@@ -8460,6 +8482,46 @@ export interface components {
             mode?: "llm" | "external";
         };
         /**
+         * LlmModelOut
+         * @description Un modelo de Atentina que puede usar el cliente (GET /llm/models y `models` de GET /llm/params):
+         *     `llm.stages[].model` y `analysis.llm.model` de la definición. Sin servidor, key ni id del proveedor.
+         */
+        LlmModelOut: {
+            /**
+             * Slug
+             * @description Lo que va en `model` (sin `connection`) y en `analysis.llm.model`
+             */
+            slug: string;
+            /** Label */
+            label: string;
+            /** Description */
+            description: string;
+            /**
+             * Is Default
+             * @description El modelo de la plataforma: contesta sin `llm` y es el respaldo
+             */
+            is_default: boolean;
+            /**
+             * Params
+             * @description Los parámetros de generación que acepta el modelo (app/llm/params.py)
+             */
+            params: string[];
+            /**
+             * Defaults
+             * @description Su generación por defecto; vacío = la decide el servidor
+             */
+            defaults: {
+                [key: string]: unknown;
+            };
+            /**
+             * Thinking Defaults
+             * @description Su generación por defecto con el razonamiento prendido
+             */
+            thinking_defaults?: {
+                [key: string]: unknown;
+            };
+        };
+        /**
          * LlmParamSpec
          * @description Un parametro de generacion que ofrece un proveedor (app/llm/params.py).
          */
@@ -8490,8 +8552,8 @@ export interface components {
         };
         /**
          * LlmParamsOut
-         * @description Catalogo de parametros para el editor del agente: el de cada proveedor y los del LLM local (su
-         *     configuracion; lo que no aparece lo decide el servidor).
+         * @description Catálogo de parámetros para el editor del agente: el de cada proveedor, los del LLM local (su
+         *     configuración; lo que no aparece lo decide el servidor) y los modelos de Atentina que puede usar el cliente.
          */
         LlmParamsOut: {
             /** Local Model */
@@ -8502,6 +8564,8 @@ export interface components {
             };
             /** Providers */
             providers: components["schemas"]["LlmProviderSpec"][];
+            /** Models */
+            models?: components["schemas"]["LlmModelOut"][];
         };
         /** LlmProviderSpec */
         LlmProviderSpec: {
@@ -11665,12 +11729,12 @@ export interface components {
         TestRunModelIn: {
             /**
              * Connection Id
-             * @description Conexión del cliente (GET /clients/{id}/llm-connections); null: el LLM de Atentina
+             * @description Conexión del cliente (GET /clients/{id}/llm-connections); null: un modelo de Atentina o el default de la plataforma
              */
             connection_id?: string | null;
             /**
              * Model
-             * @description Modelo del proveedor; obligatorio con una conexión y vacío con el LLM de Atentina
+             * @description Modelo del proveedor con una conexión; sin conexión, el slug de un modelo de Atentina (GET /llm/models); vacío: el default de la plataforma
              */
             model?: string | null;
             /**
@@ -19308,6 +19372,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    llm_models_api_v1_llm_models_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmModelOut"][];
                 };
             };
         };

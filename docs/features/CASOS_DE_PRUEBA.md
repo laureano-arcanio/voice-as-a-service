@@ -35,9 +35,9 @@ cambios sin guardar, y dice **pasa X/N**. Informa; nunca bloquea y nunca ejecuta
   nada; con `models` corre la publicada con otros modelos), `get_agent_test_run` y `cancel_agent_test_run`, en el
   grupo `agents` y solo Admin del cliente ([`MCP.md`](MCP.md)).
 - **Con otros modelos:** en la pestaña Pruebas, **Probar con otros modelos** corre la versión publicada con hasta
-  3 modelos del cliente o con el LLM de Atentina, al lado de la publicada y sin guardar nada. Cada fila elige la
-  conexión (con su modelo y, en OpenRouter, los proveedores) o el LLM de Atentina; avisa si la conexión tiene la
-  última prueba fallida o si el modelo no existe, deja elegir 1, 3, 5 (default) o 10 repeticiones y muestra el
+  3 modelos del cliente o modelos de Atentina, al lado de la publicada y sin guardar nada. Cada fila elige la
+  conexión (con su modelo y, en OpenRouter, los proveedores) o un modelo de Atentina; avisa si la conexión tiene
+  la última prueba fallida o si el modelo no existe, deja elegir 1, 3, 5 (default) o 10 repeticiones y muestra el
   estimado de turnos. **Publicada sin respaldo** corre también la publicada sin el respaldo de Atentina. Por API y MCP es `models` (ver «API»).
 - **Comparación:** el detalle de la corrida muestra las variantes juntas por caso, con su `label` («Publicada», «Cambios sin guardar», «OpenRouter · modelo», «LLM de Atentina»), en rojo lo
   que empeora contra la publicada y «· N respaldo». «Los cambios son iguales…» solo aparece si la corrida
@@ -85,10 +85,12 @@ activa, 422 `external_agent_not_supported`, `no_test_cases`, `invalid_checks`,
 `invalid_definition`, `models_with_definition`, `invalid_models` o `duplicate_models`, 429 por el
 tope de corridas. Un agente `external` no tiene casos: su prompt y sus herramientas son de su endpoint.
 
-**Con otros modelos:** `models` (hasta 3) es `[{connection_id, model, providers}]`: `connection_id: null` es el LLM
-de Atentina (sin `model`); `providers` es `provider.only` y solo vale con una conexión OpenRouter. Cada uno arma una
+**Con otros modelos:** `models` (hasta 3) es `[{connection_id, model, providers}]`: con `connection_id: null` y
+`model`, ese modelo de Atentina por slug (422 `invalid_models` si no existe o no está disponible); sin `model`, el
+default de la plataforma; `providers` es `provider.only` y solo vale con una conexión OpenRouter. Cada uno arma una
 variante que corre la versión publicada con una sola etapa para todos los turnos, sin respaldo local
-(`fallback_local: false`) y con el `generation` del agente; `label` dice «OpenRouter · modelo» o «LLM de Atentina».
+(`fallback_local: false`) y con el `generation` del agente; `label` dice «OpenRouter · modelo» o «LLM de Atentina ·
+label del modelo».
 `published_fallback: false` corre la publicada también sin respaldo (label «Publicada (sin respaldo)»). No se combina
 con `definition` (422 `models_with_definition`) y los repetidos dan 422 `duplicate_models`; una conexión de otro
 cliente o dada de baja, 404 «Conexión inexistente». Una conexión con la última prueba fallida no bloquea: la corrida falla y se ve el error.

@@ -2,9 +2,9 @@
 
 El cliente conecta su proveedor de LLM con su key (BYOK) y cada agente elige qué LLM contesta desde qué turno, con
 el servidor propio de respaldo; o conecta su propio agente (un endpoint compatible con OpenAI) y Atentina pone la voz,
-la telefonía y los minutos. También: los hiperparámetros de generación por agente y el catálogo de modelos de Atentina
-que administra el admin. Estado: conexiones en producción desde el 15-oct-2026; "Tu propio agente", desde el
-26-oct-2026; el catálogo de modelos, con tabla, seed y API del admin (fase B). Plan: las conexiones BYOK, en todos los
+la telefonía y los minutos. También: los hiperparámetros de generación por agente, el catálogo de modelos de Atentina
+que administra el admin y su uso en el agente (por etapa y en la extracción). Estado: conexiones en producción desde
+el 15-oct-2026; "Tu propio agente", desde el 26-oct-2026; el catálogo de modelos y el agente por slug (fase B). Plan: las conexiones BYOK, en todos los
 planes; "Tu propio agente", con `tiers.external_agent` (clave `external_agent` de `TIER_HAS`; hoy Sucursal e Interno).
 
 ## Modelo de datos
@@ -19,6 +19,7 @@ planes; "Tu propio agente", con `tiers.external_agent` (clave `external_agent` d
 "llm": {
   "stages": [
     {"from_turn": 1},
+    {"from_turn": 2, "model": "atentina-conversational-v1"},
     {"from_turn": 4, "connection": "<id>", "model": "gpt-4.1-mini", "generation": {"params": {"temperature": 0.3}}},
     {"from_turn": 8, "connection": "<id openrouter>", "model": "deepseek/deepseek-v4.1-flash-1017",
      "provider": {"only": ["nebius/fp4"], "allow_fallbacks": false, "require_parameters": true}}
@@ -33,12 +34,16 @@ planes; "Tu propio agente", con `tiers.external_agent` (clave `external_agent` d
 }
 ```
 
-- `llm` (`LlmPlan`): hasta 3 etapas; la primera empieza en el turno 1 y `from_turn` crece. Una etapa sin
-  `connection` es el servidor propio; con `connection`, `model` es obligatorio. Sin `llm`, el propio en todos los
-  turnos.
+- `llm` (`LlmPlan`): hasta 3 etapas; la primera empieza en el turno 1 y `from_turn` crece. Sin `connection` ni
+  `model` es el modelo default de la plataforma; sin `connection` y con `model`, un modelo de Atentina por slug
+  (catálogo, "Modelos de Atentina"); con `connection`, una conexión del cliente y `model` obligatorio. Sin `llm`, el
+  propio en todos los turnos. Cada tramo es un `LlmTarget` (`app/conversation/models.py`).
 - **Turno** = el N-ésimo mensaje del usuario (la apertura no cuenta), derivado de `state.messages`: sobrevive a
   reinicios y es igual en voz, WhatsApp y campañas. En WhatsApp cuenta por conversación.
 - Cambiar etapas o modelo es una versión nueva del agente; las conversaciones en curso siguen con la suya.
+- `analysis.llm` (`LlmTarget`, opcional): el modelo de la extracción. Sin él usa la etapa del turno que la lanza;
+  con él, ese modelo de Atentina (`model` por slug) o esa conexión, con sus defaults y su `generation` (no la del
+  agente, pensada para conversar).
 - `provider` (`OpenRouterProvider`, `app/llm/openrouter.py`), **exclusivo de una etapa con conexión
   OpenRouter**: fija qué proveedores atienden esa etapa. No está en `llm_connections`: el enrutado es de la
   etapa, no de la conexión (al guardar, 422 si la conexión no es `openrouter`; `provider` sin `connection`
@@ -67,19 +72,27 @@ planes; "Tu propio agente", con `tiers.external_agent` (clave `external_agent` d
 | `GET /{id}/models` | modelos del proveedor |
 | `DELETE /{id}` | baja (`revoked_at`); los agentes que la usan caen al propio si tienen `fallback_local`, si no el turno falla |
 
-- `GET /api/v1/llm/params` (`app/api/routers/llm_params.py`): catálogo de parámetros por proveedor y los defaults del
-  modelo default del catálogo, para el editor.
+- `GET /api/v1/llm/params` (`app/api/routers/llm_params.py`): catálogo de parámetros por proveedor, los defaults del
+  modelo default del catálogo y `models` (los de Atentina que puede usar el cliente), para el editor.
+- `GET /api/v1/llm/models` (mismo router): los modelos de Atentina que puede usar el cliente, el default primero:
+  `{slug, label, description, is_default, params, defaults, thinking_defaults}`. El `slug` va en `model` de una etapa
+  sin `connection` y en `analysis.llm.model`. Nunca el servidor, la key ni el id del modelo en el proveedor. Requiere
+  sesión del panel (no API key).
 - `GET /api/v1/llm/openrouter-providers?model=<autor/nombre>` (mismo router): los proveedores de OpenRouter que
   atienden un modelo —`[{tag, provider_name, quantization, supports_json_schema, supports_tools}]`, deduplicados por
   `tag`— para el selector de `provider.only` del editor. Requiere sesión del panel (no API key); llama a la API
   pública de OpenRouter sin la clave del cliente, con caché de 5 min por modelo y validación del slug antes de armar
   la URL. Modelo inválido, de red caído o inexistente → 422 (`Invalid`); la UI deja escribir el tag a mano.
-- Al guardar un agente (`app/services/agents.py`): cada `llm.stages.N.connection` es del cliente y está vigente;
-  `external.connection` además es `openai_compatible`, y el plan incluye la función (429
+- Al guardar un agente (`app/services/agents.py`): cada `llm.stages.N.connection` y `analysis.llm.connection` es del
+  cliente y está vigente; cada `model` sin `connection` (etapa o `analysis.llm.model`) es un slug que existe, está
+  habilitado y está disponible para el cliente (`get_catalog().available`, 422 en `llm.stages.N.model` o
+  `analysis.llm.model`). `external.connection` además es `openai_compatible`, y el plan incluye la función (429
   `external_agent_not_in_plan`). Los parámetros de `generation` se validan contra el catálogo.
 - MCP (`app/mcp/catalog.py`): `list_llm_connections`, `create_llm_connection`, `update_llm_connection`,
-  `delete_llm_connection`, `test_llm_connection` (con `mode: external`), `list_llm_connection_models`; `external` y
-  `llm` entran por `create_agent`/`update_agent`.
+  `delete_llm_connection`, `test_llm_connection` (con `mode: external`), `list_llm_connection_models`,
+  `list_llm_params` y `list_llm_models` (solo OAuth); `external`, `llm` y `analysis.llm` entran por
+  `create_agent`/`update_agent`. Las Pruebas del agente aceptan `{connection_id: null, model: <slug>}` como variante
+  (etiqueta `LLM de Atentina · <label del catálogo>`).
 - La API de inferencia (`/api/v1/inference`, [`../API_INFERENCIA.md`](../API_INFERENCIA.md)) es solo del servidor
   propio. STT y TTS son siempre propios.
 
@@ -87,7 +100,9 @@ planes; "Tu propio agente", con `tiers.external_agent` (clave `external_agent` d
 
 El admin da de alta los servidores de inferencia y sus modelos; uno es el default de la plataforma (contesta sin plan
 y es el respaldo de todos). El catálogo vive en la base y lo leen el motor, la API de inferencia, el editor y el
-worker a través de `get_catalog()` (`app/llm/catalog.py`). Las conexiones BYOK del cliente no cambian.
+worker a través de `get_catalog()` (`app/llm/catalog.py`). El cliente elige un modelo del catálogo en una etapa
+(`model` sin `connection`) y en `analysis.llm`; los ve en `GET /llm/models`. Las conexiones BYOK del cliente no
+cambian.
 
 ### Modelo de datos
 
@@ -144,7 +159,8 @@ en "ver como cliente" reciben 403. La key no se devuelve nunca: solo `last4` y `
 
 `app/services/llm_warnings.py`. `POST /agents/validate` (`ValidationOut.warnings`) y `POST /agents` /
 `PUT /agents/{id}/definition` (`AgentDetail.warnings`) devuelven `[{path, code, message}]`; no bloquean nada.
-`GET /agents/{id}` no los calcula. `path` es la etapa: `llm.stages.N.connection` o `llm.stages.N.model`.
+`GET /agents/{id}` no los calcula. `path` es el tramo: `llm.stages.N.connection`, `llm.stages.N.model`,
+`analysis.llm.connection` o `analysis.llm.model`.
 
 | Código | Cuándo |
 |---|---|
@@ -165,13 +181,19 @@ detalle. Descartado bloquear el guardado: OpenRouter puede no responder, el cat�
 que sí enruta y el circuito es por conexión + modelo, así que un modelo mal puesto ya no tumba a los demás
 agentes.
 
-## Flujo: LLM por etapa (BYOK)
+## Flujo: LLM por etapa (modelos de Atentina y BYOK)
 
-`app/llm/resolver.py`, `LLMResolver.for_turn(workflow, turn, client_id)`:
+`app/llm/resolver.py`, `LLMResolver.for_turn(workflow, turn, client_id)` y `for_analysis(workflow, turn, client_id)`:
 
-1. Sin plan o etapa local: el `LLMClient` del modelo default del catálogo (`app/llm/catalog.py`) con los parámetros
-   del turno (cacheado por combinación y `stamp` del catálogo, porque las opciones se hornean al construirlo).
-2. Etapa externa: un `TurnLLM` con el cliente del proveedor y el propio de respaldo.
+1. Sin plan o etapa sin `connection` ni `model`: el `LLMClient` del modelo default del catálogo
+   (`app/llm/catalog.py`) con los parámetros del turno (cacheado por combinación y `stamp` del catálogo, porque las
+   opciones se hornean al construirlo).
+2. Etapa con `model` y sin `connection`: el `LLMClient` de ese modelo de Atentina (`LLMClient.of` de su `ModelSpec`),
+   cacheado por slug, `stamp` y generación. La traza es `{provider: "atentina", model: <slug>}`. Un slug
+   inexistente, deshabilitado o no disponible para el cliente lo contesta el default **siempre** (lo rompió
+   Atentina, no el cliente), con `provider: "local"`, `fallback_from` y `fallback_reason` en la traza. El circuito
+   es por `atentina:<slug>|<cliente>`: la key de un cliente que llega a su límite no corta el modelo a los demás.
+3. Etapa externa: un `TurnLLM` con el cliente del proveedor y el propio de respaldo.
    - `openai_compatible` y `openrouter` (URL fija `https://openrouter.ai/api/v1`): `LLMClient` con el dialecto de
      la conexión (`byok_spec`, `app/llm/spec.py`); sin reintentos del SDK; `max_completion_tokens` en `api.openai.com`.
    - `anthropic` (URL fija): `AnthropicClient` (`app/llm/anthropic_client.py`) sobre la Messages API: `system` aparte,
@@ -181,21 +203,25 @@ agentes.
      `structured`): el resolver lo pasa a `LLMClient`, que lo manda por `extra_body` (el SDK lo fusiona al body). Las
      demás conexiones no lo mandan: el resolver solo lo pasa si `kind == "openrouter"`, y la cache del cliente incluye
      el `provider` para que dos etapas con distinto enrutado no compartan cliente.
-3. El texto va al TTS a medida que llega; las herramientas (de plataforma y del cliente) van por function calling
-   nativo (ver [HERRAMIENTAS.md](HERRAMIENTAS.md)). La extracción de datos usa la etapa del turno que la lanza.
-4. **Respaldo** (`fallback_local`): si el proveedor falla, ese turno lo contesta el propio y la traza lo marca
+4. El texto va al TTS a medida que llega; las herramientas (de plataforma y del cliente) van por function calling
+   nativo (ver [HERRAMIENTAS.md](HERRAMIENTAS.md)). La extracción de datos usa `analysis.llm` si está (su modelo y su
+   `generation`, sin la del agente) o, sin él, la etapa del turno que la lanza (`for_analysis`).
+5. **Respaldo** (`fallback_local`): si el proveedor falla, ese turno lo contesta el propio y la traza lo marca
    (`provider: local`, `fallback_from`, `fallback_reason`). El motivo lleva el código HTTP cuando lo hay
    («BadRequestError 400»); sin código, el tipo del error. No hay respaldo si ya empezó a hablar (sonaría doble) ni
    si ya ejecutó una herramienta del cliente (la repetiría): el error sube.
-5. **Circuito:** la llave (`breaker_key`) es conexión + modelo + `provider.only` ordenados: 3 errores del servicio
+6. **Circuito:** la llave (`breaker_key`) es conexión + modelo + `provider.only` ordenados: 3 errores del servicio
    seguidos en esa llave (turnos y extracciones) la saltean 30 s. Cuentan los errores del servicio: sin código HTTP
    (timeout, conexión, `refusal` de Anthropic) o 401, 403, 408, 429 y ≥ 500. No cuentan los del pedido —400, 404,
    409, 413, 422—: son de un agente (modelo inválido, parámetros, herramientas, contexto largo) y son rápidos, así que
    saltearlos no ahorra latencia. Timeout de 20 s por pedido externo.
-6. Una conexión revocada, de otro cliente o con la key ilegible no se usa (con respaldo contesta el propio; sin él,
-   `LlmUnavailable`). Los cambios llegan a `app` y `agent` en ≤ 30 s (caché de conexiones).
+7. Una conexión revocada, de otro cliente o con la key ilegible no se usa (con respaldo contesta el propio; sin él,
+   `LlmUnavailable`). Los cambios llegan a `app` y `agent` en ≤ 30 s (caché de conexiones y refresco del catálogo).
 
-La traza de cada turno (`Message.llm`) dice proveedor y modelo; la UI los muestra en el detalle de la conversación.
+La traza de cada turno y de cada extracción (`Message.llm`) dice proveedor y modelo: `atentina` con el slug para un
+modelo de Atentina, `local` con `fallback_from` para el respaldo, y el kind de la conexión (`openrouter`,
+`openai_compatible`, `anthropic`) para una BYOK. La UI los muestra en el detalle de la conversación y el reporte
+técnico (`by_provider`).
 
 ## Hiperparámetros por agente
 
@@ -206,6 +232,8 @@ La traza de cada turno (`Message.llm`) dice proveedor y modelo; la UI los muestr
 | Parámetro | Dónde viaja | Lo ofrece la UI para |
 |---|---|---|
 | `temperature`, `top_p`, `max_tokens` | body (`max_tokens` con el nombre del dialecto) | todos (Anthropic: `max_tokens` con piso de 2048, porque el razonamiento adaptativo cuenta contra él) |
+| `presence_penalty` | body | servidor propio, `openai_compatible`, `openrouter` |
+| `repetition_penalty` | `extra_body` | servidor propio, `openrouter` |
 | `top_k`, `min_p`, `thinking_token_budget` | `extra_body` | servidor propio |
 | `enable_thinking` | `extra_body.chat_template_kwargs` | servidor propio |
 | `reasoning_effort` (`low`/`medium`/`high`) | body | `openai_compatible`, `openrouter` |
@@ -217,7 +245,7 @@ La traza de cada turno (`Message.llm`) dice proveedor y modelo; la UI los muestr
 
 | Capacidad | Servidor propio (`env_spec`) | `openai_compatible` / `openrouter` (`byok_spec`) |
 |---|---|---|
-| `params` (lo que no está, se descarta) | los de vLLM de la tabla | `temperature`, `top_p`, `max_tokens`, `reasoning_effort` |
+| `params` (lo que no está, se descarta) | los de vLLM de la tabla | `temperature`, `top_p`, `presence_penalty`, `max_tokens`, `reasoning_effort` (OpenRouter suma `repetition_penalty`) |
 | `reasoning` | `template`: `chat_template_kwargs.enable_thinking` y, prendido, `thinking_token_budget` | `effort`: `reasoning_effort` |
 | `affinity` (header `X-Atentina-Conversation-Id`) | sí | no |
 | `retries` del SDK | 2 | 0 |
@@ -342,14 +370,17 @@ con OpenAI, pasando `end_call`/`transfer_call` tal cual. La documentación públ
   `test_llm_openrouter_provider.py` y `test_llm_provider_routing.py` (el provider de una etapa, del modelo al
   pedido), `test_openrouter_providers.py` (el catálogo de la UI, con `httpx.MockTransport`),
   `test_llm_catalog.py` / `test_inference_catalog.py` (catálogo, seed, SSRF, keys, default único) y
-  `test_llm_warnings.py` (los avisos al validar y guardar).
+  `test_llm_warnings.py` (los avisos al validar y guardar); `test_llm_atentina_models.py` (el agente por slug,
+  `analysis.llm`, `GET /llm/models` y el default en runtime). Los dorados (`test_llm_dialect.py` + `golden_llm.py`)
+  no se editan: fijan el pedido exacto de cada modelo.
 - `make web-check`: `LlmConnectionsSection.test.tsx`, `LlmSection.test.tsx`, `ExternalSection.test.tsx`, `draft.test.ts`.
 - `make eval-llm` (ver [`../eval/README.md`](../eval/README.md)) para comparar modelos.
 
 ## Pendientes
 
-- El contrato del agente por slug (`model` sin `connection`), `analysis.llm` y la disponibilidad y las keys por
-  cliente de los servidores externos llegan con las tareas siguientes de la fase B.
+- La disponibilidad por cliente y las keys de Atentina por cliente de los servidores externos
+  (`inference_server_clients`) llegan con la tarea siguiente de la fase B; hoy `available` solo mira que el modelo
+  exista y esté habilitado. La pantalla Administración > Modelos y el selector del editor, también.
 - Probar Anthropic con una key real: primer token en voz y un `make eval-llm`.
 - Una llamada real con tu propio agente (con `examples/agente-externo/` expuesto por https) y medir la latencia
   agregada frente al LLM de Atentina con el mismo modelo detrás. El ejemplo con el LLM propio detrás, sin probar.

@@ -107,8 +107,8 @@ def test_plan_validation():
         LlmPlan(stages=[LlmStage(from_turn=1), LlmStage(from_turn=1, connection="c", model="m")])
     with pytest.raises(ValidationError, match="necesita el modelo"):
         LlmStage(from_turn=1, connection="c1")
-    with pytest.raises(ValidationError, match="solo vale"):
-        LlmStage(from_turn=1, model="m")
+    # Sin conexion, model es un modelo de Atentina por slug (se valida contra el catalogo al guardar).
+    assert LlmStage(from_turn=1, model="m").model == "m"
     with pytest.raises(ValidationError):
         LlmPlan(stages=[LlmStage(from_turn=n) for n in (1, 2, 3, 4)])
 

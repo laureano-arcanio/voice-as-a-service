@@ -1345,12 +1345,26 @@ class LlmProviderSpec(BaseModel):
     params: list[LlmParamSpec]
 
 
+class LlmModelOut(BaseModel):
+    """Un modelo de Atentina que puede usar el cliente (GET /llm/models y `models` de GET /llm/params):
+    `llm.stages[].model` y `analysis.llm.model` de la definición. Sin servidor, key ni id del proveedor."""
+    slug: str = Field(description="Lo que va en `model` (sin `connection`) y en `analysis.llm.model`")
+    label: str
+    description: str
+    is_default: bool = Field(description="El modelo de la plataforma: contesta sin `llm` y es el respaldo")
+    params: list[str] = Field(description="Los parámetros de generación que acepta el modelo (app/llm/params.py)")
+    defaults: dict[str, Any] = Field(description="Su generación por defecto; vacío = la decide el servidor")
+    thinking_defaults: dict[str, Any] = Field(
+        default_factory=dict, description="Su generación por defecto con el razonamiento prendido")
+
+
 class LlmParamsOut(BaseModel):
-    """Catalogo de parametros para el editor del agente: el de cada proveedor y los del LLM local (su
-    configuracion; lo que no aparece lo decide el servidor)."""
+    """Catálogo de parámetros para el editor del agente: el de cada proveedor, los del LLM local (su
+    configuración; lo que no aparece lo decide el servidor) y los modelos de Atentina que puede usar el cliente."""
     local_model: str
     local_defaults: dict[str, Any]
     providers: list[LlmProviderSpec]
+    models: list[LlmModelOut] = Field(default_factory=list)
 
 
 class OpenRouterProviderOut(BaseModel):
@@ -3861,11 +3875,12 @@ class TestCaseDetailOut(TestCaseOut):
 class TestRunModelIn(BaseModel):
     """Un modelo para correr la versión publicada (POST /agents/{id}/test-runs, `models`)."""
     connection_id: str | None = Field(
-        default=None, description="Conexión del cliente (GET /clients/{id}/llm-connections); null: el LLM de "
-                                  "Atentina")
+        default=None, description="Conexión del cliente (GET /clients/{id}/llm-connections); null: un modelo de "
+                                  "Atentina o el default de la plataforma")
     model: str | None = Field(
         default=None, max_length=200,
-        description="Modelo del proveedor; obligatorio con una conexión y vacío con el LLM de Atentina")
+        description="Modelo del proveedor con una conexión; sin conexión, el slug de un modelo de Atentina "
+                    "(GET /llm/models); vacío: el default de la plataforma")
     providers: list[str] = Field(
         default_factory=list, max_length=10,
         description="provider.only de OpenRouter para esta variante (solo conexiones OpenRouter)")

@@ -441,8 +441,8 @@ class ConversationEngine:
             state = state.model_copy(update={
                 "fields": {name: None for name in workflow.analysis_fields},
                 "progress": state.progress.model_copy(update={"summary": None})})
-        # La etapa del ultimo turno del usuario.
-        llm = self.llms.for_turn(workflow, sum(m.role == "user" for m in state.messages), state.client_id)
+        # La etapa del ultimo turno del usuario o, con analysis.llm, el modelo de la extraccion.
+        llm = self.llms.for_analysis(workflow, sum(m.role == "user" for m in state.messages), state.client_id)
         result: Extraction = await llm.extract(workflow, state)
         ms = round((time.perf_counter() - started) * 1000)
         # Sin await desde aca hasta guardar: nada se intercala.
