@@ -1,6 +1,9 @@
 import { BarChart, LineChart } from '@mantine/charts';
 import { SimpleGrid, Stack, Text } from '@mantine/core';
+import type { LlmModel } from '@/api/types';
 import { EmptyState, QueryState } from '@/components/QueryState';
+import { useAtentinaModels } from '@/features/llm/api';
+import { modelLabel } from '@/features/llm/labels';
 import { CLIENT_TOOL_TYPE } from '@/lib/labels';
 import { formatDateTime, formatDayLabel, formatMs, formatNumber } from '@/lib/format';
 import { useReport } from './api';
@@ -25,9 +28,26 @@ const LATENCY_COLS: Column<Latency>[] = [
   { label: 'TTS p50', value: 'tts_p50', num: true, render: (r) => ms(r.tts_p50) },
 ];
 
-const PROVIDER_COLS: Column<Provider>[] = [
-  { label: 'Proveedor', value: 'provider' },
-  { label: 'Modelo', value: 'model', render: (r) => <span className="mono">{r.model ?? '–'}</span> },
+const PROVIDER_COLS = (models: Pick<LlmModel, 'slug' | 'label'>[]): Column<Provider>[] => [
+  {
+    label: 'Proveedor',
+    value: 'provider',
+    render: (r) => (r.provider === 'atentina' ? 'Atentina' : r.provider),
+  },
+  {
+    label: 'Modelo',
+    value: 'model',
+    render: (r) =>
+      r.model ? (
+        r.provider === 'atentina' ? (
+          modelLabel(r.model, models)
+        ) : (
+          <span className="mono">{r.model}</span>
+        )
+      ) : (
+        '–'
+      ),
+  },
   { label: 'Turnos', value: 'turns', num: true },
   { label: 'Promedio', value: 'avg_ms', num: true, render: (r) => ms(r.avg_ms) },
   { label: 'Errores', value: 'errors', num: true },
@@ -63,6 +83,9 @@ const ERROR_COLS: Column<ErrorRow>[] = [
 /** Lo tecnico de un cliente (o de todos): solo el admin. */
 export function TechnicalTab({ query }: { query: ReportQuery }) {
   const report = useReport('technical', query);
+  // El catálogo de Atentina, solo si el reporte trae turnos de sus modelos: pone el label en la columna Modelo.
+  const models =
+    useAtentinaModels(report.data?.by_provider.some((p) => p.provider === 'atentina') ?? false).data ?? [];
   return (
     <QueryState query={report}>
       {(r) => {
@@ -110,7 +133,7 @@ export function TechnicalTab({ query }: { query: ReportQuery }) {
             <TableCard
               title="LLM por proveedor"
               rows={r.by_provider}
-              columns={PROVIDER_COLS}
+              columns={PROVIDER_COLS(models)}
               rowKey={(x) => `${x.provider}-${x.model}`}
             />
             <TableCard

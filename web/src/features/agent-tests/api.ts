@@ -4,6 +4,7 @@ import { api } from '@/api/client';
 import { ApiError } from '@/api/errors';
 import { unwrap } from '@/api/request';
 import type { components } from '@/api/schema';
+import { modelLabel } from '@/features/llm/labels';
 
 export type TestCaseDetail = components['schemas']['TestCaseDetailOut'];
 export type TestCaseSummary = components['schemas']['TestCaseSummaryOut'];
@@ -366,14 +367,23 @@ export const fallbackReason = (variant?: FallbackInput | null): string | null =>
   return reps.length ? reps.reduce((best, cur) => (cur[1] > best[1] ? cur : best))[0] : null;
 };
 
-/** "openrouter · modelo", "Respaldo local (modelo) en lugar de X: motivo" o el modelo propio. */
-export const llmLabel = (llm?: TurnLLM | null): string => {
+/** "Atentina · modelo", "openrouter · modelo", "Respaldo local (modelo) en lugar de X: motivo" o el modelo propio.
+ * `models` traduce el slug de un modelo de Atentina a su label (GET /llm/models). */
+export const llmLabel = (
+  llm?: TurnLLM | null,
+  models: { slug: string; label: string }[] = [],
+): string => {
   if (!llm) return '';
+  const target = (name: string) =>
+    name.startsWith('atentina:')
+      ? `Atentina · ${modelLabel(name.slice('atentina:'.length), models)}`
+      : name;
   if (llm.fallback_from) {
     const local = llm.model ? ` (${llm.model})` : '';
     const reason = llm.fallback_reason ? `: ${llm.fallback_reason}` : '';
-    return `Respaldo local${local} en lugar de ${llm.fallback_from}${reason}`;
+    return `Respaldo local${local} en lugar de ${target(llm.fallback_from)}${reason}`;
   }
+  if (llm.provider === 'atentina') return `Atentina · ${modelLabel(llm.model, models)}`;
   return llm.provider && llm.model ? `${llm.provider} · ${llm.model}` : (llm.model ?? '');
 };
 

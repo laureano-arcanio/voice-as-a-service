@@ -348,6 +348,16 @@ con OpenAI, pasando `end_call`/`transfer_call` tal cual. La documentación públ
   `PlanGate` `external_agent`): el switch agrega o quita `external`; se elige la conexión `openai_compatible`, modelo,
   prompt opcional, mensaje de error, espera, errores seguidos y qué hacer después. Con `external` se ocultan Modelo de
   lenguaje, Prompt y las variables y los datos del análisis.
+- **Modelos de Atentina en una etapa** (`GET /llm/models`): el selector "Contesta" lista los modelos disponibles para
+  el cliente, el default primero y con "(predeterminado)", y después las conexiones BYOK. Con un modelo de Atentina no
+  hay campo de modelo ni `connection`: se guarda su `slug` en `model`. Sus `params` y `defaults` arman "Parámetros de
+  esta etapa" (`web/src/features/llm/models.ts`); con una conexión, los del `kind`. Un slug guardado que el cliente ya
+  no tiene se muestra como "Modelo no disponible" y avisa que en el turno contesta el default. Elegir un modelo de
+  Atentina limpia el modelo del proveedor y los tags de OpenRouter.
+- **Modelo de la extracción** (`AnalysisLlmEditor.tsx`, en Análisis al terminar): "El de la conversación" (sin
+  `analysis.llm`, el de la etapa del turno) o un modelo de Atentina (slug sin `connection`) o una conexión, con sus
+  defaults y "Parámetros de la extracción" (no la generación del agente). Elegirlo ya manda el análisis a la
+  definición aunque no haya datos ni prompt.
 - **Proveedores de OpenRouter por etapa** (solo en la sección "Modelo de lenguaje", nunca en el modal de conexión):
   con una etapa `kind=openrouter`, el selector "Proveedores de OpenRouter" (`TagsInput`, hasta 10 tags) autocompleta
   del catálogo del modelo de esa etapa (`GET /llm/openrouter-providers`) y admite texto libre si el catálogo falla o
@@ -355,10 +365,14 @@ con OpenAI, pasando `end_call`/`transfer_call` tal cual. La documentación públ
   (`allow_fallbacks`) y "Solo proveedores que soportan todo lo que pedimos" (`require_parameters`), deshabilitados sin
   tags. Un tag del catálogo sin `structured_outputs` o sin `tools` se marca en rojo; uno que no aparece (texto libre o
   modelo cambiado), con un aviso suave — al cambiar el modelo los tags se mantienen. Cambiar la conexión a una no
-  OpenRouter o a local limpia los tags.
+  OpenRouter o a un modelo de Atentina limpia los tags.
 - **Avisos del modelo** (`LlmWarnings.tsx`): al validar, un `Alert` amarillo con los `warnings` de la API (solo si la
   validación no está vencida); al guardar, `confirmAction` «Guardar igual» / «Revisar» antes de la confirmación de las
   pruebas. Cada aviso lleva a su campo (`llm.stages.N.model` → Modelo › etapa N › modelo).
+- **Pruebas y trazas:** en «Probar con otros modelos» (`ModelRunModal.tsx`) cada variante es una conexión o un modelo
+  de Atentina (el default va sin `model`). La traza del turno y la de la extracción dicen `provider: "atentina"` y el
+  `slug` en `model`; las corridas (`RunResults.tsx`) y el reporte técnico (`TechnicalTab.tsx`) lo muestran como
+  "Atentina" y el label del catálogo.
 - La API devuelve `AgentOut.own_agent` para saber si un agente usa su propio agente.
 
 ## Reglas y trampas

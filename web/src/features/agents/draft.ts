@@ -131,6 +131,16 @@ export interface VariableDraft {
   description: string;
 }
 
+/** Modelo de la extraccion (`Analysis.llm`): null = el de la conversacion (no va a la definicion). */
+export interface AnalysisLlmDraft {
+  /** Id de una conexion del cliente; null = un modelo de Atentina (o el default si `model` esta vacio). */
+  connection: string | null;
+  /** Slug de un modelo de Atentina sin conexion; '' = el default de la plataforma. */
+  model: string;
+  /** Pisa los defaults del modelo solo en la extraccion (no la generacion del agente). */
+  generation: ParamDraft[];
+}
+
 /** Lo que se saca de la conversacion al terminar (Analysis). Sin datos ni prompt, no va a
  * la definicion: un agente sin analisis no extrae nada. */
 export interface AnalysisDraft {
@@ -140,6 +150,8 @@ export interface AnalysisDraft {
   /** `analysis.instructions` de la definicion (deprecado): se conserva tal cual mientras el prompt
    * este vacio y se puede traer al prompt desde el editor. */
   legacyInstructions: string;
+  /** Modelo de la extraccion; null = el de la conversacion (la etapa del turno que la lanza). */
+  llm: AnalysisLlmDraft | null;
   fields: FieldDraft[];
 }
 
@@ -394,8 +406,9 @@ export interface LlmStageDraft {
   key: string;
   /** Desde que turno del usuario (1 = su primer mensaje) responde este LLM. */
   fromTurn: number;
-  /** Id de la conexion; null = el servidor propio. */
+  /** Id de la conexion; null = un modelo de Atentina (o el default si `model` esta vacio). */
   connection: string | null;
+  /** Modelo del proveedor con conexion; sin conexion, el slug de un modelo de Atentina; '' = el default. */
   model: string;
   /** Parametros de generacion de esta etapa (pisan los del agente). */
   generation: ParamDraft[];
@@ -442,12 +455,16 @@ function fromParams(rows: ParamDraft[]): Record<string, unknown> {
   return { params };
 }
 
-/** Sin etapas externas ni parametros por etapa, y con el respaldo, no hay plan que guardar.
+/** Sin etapas externas ni de otro modelo, ni parametros por etapa, y con el respaldo, no hay plan que guardar.
  * Los tags de provider cuentan: si se descartaran aca, el guardado perderia lo escrito sin aviso. */
 function isLocalOnly(llm: LlmDraft): boolean {
   return (
     llm.stages.every(
-      (st) => st.connection === null && st.generation.length === 0 && st.provider.only.length === 0,
+      (st) =>
+        st.connection === null &&
+        !st.model.trim() &&
+        st.generation.length === 0 &&
+        st.provider.only.length === 0,
     ) && llm.fallbackLocal
   );
 }
@@ -491,11 +508,39 @@ function fromLlmDraft(llm: LlmDraft): Record<string, unknown> {
   return {
     stages: llm.stages.map((st) => ({
       from_turn: st.fromTurn,
-      ...(st.connection ? { connection: st.connection, model: st.model.trim() } : {}),
+      // Sin conexion, `model` es el slug de un modelo de Atentina; vacio, el default de la plataforma.
+      ...(st.connection
+        ? { connection: st.connection, model: st.model.trim() }
+        : st.model.trim()
+          ? { model: st.model.trim() }
+          : {}),
       ...(st.generation.length ? { generation: fromParams(st.generation) } : {}),
       ...(st.provider.only.length ? { provider: providerBody(st.provider) } : {}),
     })),
     fallback_local: llm.fallbackLocal,
+  };
+}
+
+/** `Analysis.llm` de la definicion -> borrador; null = el de la conversacion (no hay bloque). Un objeto vacio es el
+ * default de Atentina elegido a proposito y se conserva. */
+function toAnalysisLlmDraft(raw: unknown): AnalysisLlmDraft | null {
+  if (raw == null || typeof raw !== 'object') return null;
+  const a = obj(raw);
+  return {
+    connection: str(a.connection) || null,
+    model: str(a.model),
+    generation: toParams(a.generation),
+  };
+}
+
+function fromAnalysisLlmDraft(a: AnalysisLlmDraft): Record<string, unknown> {
+  return {
+    ...(a.connection
+      ? { connection: a.connection, model: a.model.trim() }
+      : a.model.trim()
+        ? { model: a.model.trim() }
+        : {}),
+    ...(a.generation.length ? { generation: fromParams(a.generation) } : {}),
   };
 }
 
@@ -571,6 +616,7 @@ export function toDraft(d: Definition): Draft {
       summary: analysis.summary !== false,
       prompt: str(analysis.prompt),
       legacyInstructions: str(analysis.instructions),
+      llm: toAnalysisLlmDraft(analysis.llm),
       fields: toFields(analysis.fields),
     },
     // Las entradas viejas de apps ({app, tools}) no tienen tool: se descartan, como en el servidor.
@@ -591,9 +637,10 @@ export function toDraft(d: Definition): Draft {
   };
 }
 
-/** Sin datos ni prompt (ni instrucciones viejas) no hay analisis: el agente no extrae nada al terminar. */
+/** Sin datos ni prompt (ni instrucciones viejas) no hay analisis: el agente no extrae nada al terminar. El
+ * modelo de la extraccion cuenta: elegirlo es pedir el analisis. */
 export function hasAnalysis(a: AnalysisDraft): boolean {
-  return a.fields.length > 0 || a.prompt.trim() !== '' || a.legacyInstructions.trim() !== '';
+  return a.llm !== null || a.fields.length > 0 || a.prompt.trim() !== '' || a.legacyInstructions.trim() !== '';
 }
 
 /** Los datos del analisis como van a la definicion, en el orden de las filas. */
@@ -654,6 +701,7 @@ export function fromDraft(draft: Draft): Definition {
             ...(draft.analysis.prompt.trim()
               ? { prompt: draft.analysis.prompt }
               : { instructions: draft.analysis.legacyInstructions }),
+            ...(draft.analysis.llm ? { llm: fromAnalysisLlmDraft(draft.analysis.llm) } : {}),
             fields: fromFields(draft.analysis.fields),
           },
         }
@@ -938,6 +986,7 @@ export function pathLabel(draft: Draft, path: string): string {
     else if (prev === 'fields' && /^\d+$/.test(p))
       out.push(draft.analysis.fields[Number(p)]?.name || `dato ${Number(p) + 1}`);
     else if (prev === 'rules' && /^\d+$/.test(p)) out.push(`regla ${Number(p) + 1}`);
+    else if (prev === 'analysis' && p === 'llm') out.push('Modelo de la extracción');
     else if (prev === 'stages' && /^\d+$/.test(p)) out.push(`etapa ${Number(p) + 1}`);
     else if (prev === 'areas' && /^\d+$/.test(p)) out.push(`área ${Number(p) + 1}`);
     else if (prev === 'tools' && /^\d+$/.test(p))

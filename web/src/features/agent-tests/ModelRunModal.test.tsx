@@ -56,6 +56,25 @@ const cases = (n: number) =>
     last_run: null,
   }));
 
+const MODELS = [
+  {
+    slug: 'atentina-conversational-v1',
+    label: 'Qwen 3.5 9B',
+    description: '',
+    is_default: true,
+    params: [],
+    defaults: {},
+  },
+  {
+    slug: 'glm-5.3-flash',
+    label: 'GLM 5.3 Flash',
+    description: '',
+    is_default: false,
+    params: [],
+    defaults: {},
+  },
+];
+
 function mockApi(caseCount: number, bodies: unknown[]) {
   vi.stubGlobal(
     'fetch',
@@ -64,6 +83,7 @@ function mockApi(caseCount: number, bodies: unknown[]) {
       const path = new URL(req.url).pathname;
       if (path === '/api/v1/clients/c-1/llm-connections') return jsonResponse([CONN]);
       if (path === '/api/v1/clients/c-1/llm-connections/k-1/models') return jsonResponse(['vendor/model']);
+      if (path === '/api/v1/llm/models') return jsonResponse(MODELS);
       if (path === '/api/v1/llm/openrouter-providers') return jsonResponse([]);
       if (path === '/api/v1/agents/ag-1/test-cases') return jsonResponse(cases(caseCount));
       if (path === '/api/v1/agents/ag-1/test-runs' && req.method === 'POST') {
@@ -102,6 +122,24 @@ describe('ModelRunModal', () => {
     expect(bodies[0]).toEqual({
       repetitions: 5,
       models: [{ connection_id: null }, { connection_id: 'k-1', model: 'vendor/model' }],
+      published_fallback: true,
+    });
+  });
+
+  it('una variante con un modelo de Atentina manda su slug sin `connection_id`', async () => {
+    const bodies: unknown[] = [];
+    mockApi(1, bodies);
+    renderWithProviders(<ModelRunModal agent={AGENT} opened onClose={() => {}} />, { me: CLIENT_USER });
+    await userEvent.click(screen.getByRole('button', { name: 'Agregar modelo' }));
+    const row2 = screen.getByTestId('model-row-1');
+    await userEvent.click(fieldInput(row2, 'Contesta'));
+    const glms = await screen.findAllByRole('option', { name: 'GLM 5.3 Flash', hidden: true });
+    await userEvent.click(glms[glms.length - 1]!);
+    await userEvent.click(screen.getByRole('button', { name: 'Correr' }));
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toEqual({
+      repetitions: 5,
+      models: [{ connection_id: null }, { connection_id: null, model: 'glm-5.3-flash' }],
       published_fallback: true,
     });
   });

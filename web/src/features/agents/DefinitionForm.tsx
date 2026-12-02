@@ -48,6 +48,7 @@ import {
 import { ExternalSection } from './ExternalSection';
 import { HandoffEditor } from './HandoffSection';
 import { LlmSection } from './LlmSection';
+import { AnalysisLlmEditor } from './AnalysisLlmEditor';
 import { WorkflowsEditor } from './WorkflowsSection';
 import { SecretsSection } from './SecretsSection';
 import { neededSecrets } from './grants';
@@ -764,6 +765,7 @@ export function DefinitionForm({
                   {summaryError}
                 </Text>
               )}
+              <AnalysisLlmEditor draft={draft} update={update} clientId={clientId} errors={errors} />
               <Stack gap="xs">
                 <Group justify="space-between" wrap="nowrap">
                   <Text size="sm" fw={600}>

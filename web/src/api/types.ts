@@ -57,6 +57,7 @@ export type LlmConnection = S['LlmConnectionOut'];
 export type LlmConnectionIn = S['LlmConnectionIn'];
 export type LlmConnectionPatch = S['LlmConnectionPatch'];
 export type LlmConnectionKind = LlmConnectionIn['kind'];
+export type LlmModel = S['LlmModelOut'];
 export type LlmParamSpec = S['LlmParamSpec'];
 export type LlmProviderSpec = S['LlmProviderSpec'];
 export type LlmParams = S['LlmParamsOut'];

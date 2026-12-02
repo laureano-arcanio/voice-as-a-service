@@ -16,13 +16,14 @@ import { IconPlus, IconTrash } from '@tabler/icons-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { ApiError, errorMessage } from '@/api/errors';
-import type { AgentDetail, LlmConnection } from '@/api/types';
-import { useLlmConnections, useLlmModels, useOpenRouterProviders } from '@/features/llm/api';
+import type { AgentDetail, LlmConnection, LlmModel } from '@/api/types';
+import { useAtentinaModels, useLlmConnections, useLlmModels, useOpenRouterProviders } from '@/features/llm/api';
 import { connectionLabel, LOCAL_LABEL } from '@/features/llm/labels';
 import { notifyError, notifyInfo } from '@/lib/notify';
 import { isRunInProgress, testKeys, useCreateRun, useTestCases } from './api';
 
 const LOCAL = 'local';
+const ATENTINA_PREFIX = 'atentina:';
 const MAX_MODELS = 3;
 const REPETITIONS = ['1', '3', '5', '10'];
 
@@ -30,12 +31,13 @@ type Row = { connection_id: string | null; model: string; providers: string[] };
 
 const blankRow = (): Row => ({ connection_id: null, model: '', providers: [] });
 
-/** Una fila del modal: la conexión (o el LLM de Atentina), su modelo y, en OpenRouter, los proveedores. */
+/** Una fila del modal: la conexión, un modelo de Atentina o el default, su modelo y, en OpenRouter, los proveedores. */
 function RowEditor({
   index,
   row,
   clientId,
   connections,
+  models,
   onChange,
   onRemove,
 }: {
@@ -43,27 +45,38 @@ function RowEditor({
   row: Row;
   clientId: string;
   connections: LlmConnection[];
+  models: LlmModel[];
   onChange: (patch: Partial<Row>) => void;
   onRemove: (() => void) | null;
 }) {
   const list = connections;
   const known = list.find((c) => c.id === row.connection_id);
   const kind = known?.kind;
-  const models = useLlmModels(clientId, known ? known.id : null);
+  const providerModels = useLlmModels(clientId, known ? known.id : null);
   // El catálogo público de proveedores: solo en una conexión OpenRouter con modelo.
   const catalog = useOpenRouterProviders(kind === 'openrouter' ? row.model.trim() : '');
   const notFound = catalog.error instanceof ApiError && catalog.error.code === 'model_not_found';
   const options = [
-    { value: LOCAL, label: LOCAL_LABEL },
+    ...(models.length
+      ? models.map((m) => ({
+          value: m.is_default ? LOCAL : `${ATENTINA_PREFIX}${m.slug}`,
+          label: m.is_default ? `${m.label} (predeterminado)` : m.label,
+        }))
+      : [{ value: LOCAL, label: LOCAL_LABEL }]),
     ...list.map((c) => ({ value: c.id, label: connectionLabel(c) })),
   ];
+  const value = row.connection_id ?? (row.model ? `${ATENTINA_PREFIX}${row.model}` : LOCAL);
 
-  const pick = (value: string | null) => {
-    if (!value || value === LOCAL) return onChange({ connection_id: null, model: '', providers: [] });
-    const connection = list.find((c) => c.id === value);
+  const pick = (picked: string | null) => {
+    if (!picked) return;
+    if (picked === LOCAL) return onChange({ connection_id: null, model: '', providers: [] });
+    if (picked.startsWith(ATENTINA_PREFIX))
+      return onChange({ connection_id: null, model: picked.slice(ATENTINA_PREFIX.length), providers: [] });
+    const connection = list.find((c) => c.id === picked);
     onChange({
-      connection_id: value,
-      model: row.model || connection?.default_model || '',
+      connection_id: picked,
+      // Un slug de Atentina no sirve como modelo del proveedor: se propone el default de la conexión.
+      model: known?.id === picked ? row.model : (connection?.default_model ?? ''),
       // El enrutado por proveedores es solo de OpenRouter: al cambiar de conexión no se arrastra.
       ...(connection?.kind !== 'openrouter' ? { providers: [] } : {}),
     });
@@ -93,7 +106,7 @@ function RowEditor({
           <Select
             label="Contesta"
             data={options}
-            value={row.connection_id ?? LOCAL}
+            value={value}
             onChange={pick}
             allowDeselect={false}
             style={{ flex: '1 1 220px' }}
@@ -102,7 +115,7 @@ function RowEditor({
             <Autocomplete
               label="Modelo del proveedor"
               placeholder={known.default_model || 'nombre del modelo'}
-              data={models.data ?? []}
+              data={providerModels.data ?? []}
               value={row.model}
               onChange={(model) => onChange({ model })}
               limit={50}
@@ -110,7 +123,7 @@ function RowEditor({
             />
           )}
         </Group>
-        {known && models.isError && (
+        {known && providerModels.isError && (
           <Text size="xs" c="dimmed">
             No se pudo leer la lista de modelos del proveedor: escribí el nombre a mano.
           </Text>
@@ -157,6 +170,8 @@ export function ModelRunModal({
   onStarted?: (runId: string) => void;
 }) {
   const connections = useLlmConnections(agent.client_id);
+  const atentina = useAtentinaModels();
+  const models = atentina.data ?? [];
   const cases = useTestCases(agent.id);
   const createRun = useCreateRun(agent.id);
   const qc = useQueryClient();
@@ -184,7 +199,10 @@ export function ModelRunModal({
                 model: r.model.trim(),
                 ...(r.providers.length ? { providers: r.providers } : {}),
               }
-            : { connection_id: null },
+            : r.model.trim()
+              ? // Sin conexión y con model: un modelo de Atentina por slug (el default no lleva model).
+                { connection_id: null, model: r.model.trim() }
+              : { connection_id: null },
         ),
         published_fallback: !withoutFallback,
       },
@@ -218,6 +236,7 @@ export function ModelRunModal({
             row={row}
             clientId={agent.client_id}
             connections={connections.data ?? []}
+            models={models}
             onChange={(patch) => update(index, patch)}
             onRemove={rows.length > 1 ? () => setRows((prev) => prev.filter((_, n) => n !== index)) : null}
           />

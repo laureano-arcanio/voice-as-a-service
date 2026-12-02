@@ -7,9 +7,22 @@ export const llmKeys = {
   list: (clientId: string) => ['llm-connections', clientId] as const,
   models: (clientId: string, connectionId: string) =>
     ['llm-connections', clientId, connectionId, 'models'] as const,
+  atentinaModels: ['llm-atentina-models'] as const,
   params: ['llm-params'] as const,
   openrouterProviders: (model: string) => ['llm-openrouter-providers', model] as const,
 };
+
+/** Los modelos de Atentina que puede usar el cliente (GET /llm/models), el default primero: `model` de una
+ * etapa sin conexión y de `analysis.llm`. */
+export function useAtentinaModels(enabled = true) {
+  return useQuery({
+    queryKey: llmKeys.atentinaModels,
+    queryFn: () => unwrap(api.GET('/api/v1/llm/models', {})),
+    staleTime: 10 * 60_000,
+    retry: false,
+    enabled,
+  });
+}
 
 /** Catalogo de parametros de generacion por proveedor y defaults del LLM local (app/llm/params.py). */
 export function useLlmParams() {

@@ -1,5 +1,7 @@
 import { Badge, Card, Divider, Group, Paper, Stack, Text } from '@mantine/core';
 import { IconArrowRight, IconCheck, IconX } from '@tabler/icons-react';
+import type { LlmModel } from '@/api/types';
+import { useAtentinaModels } from '@/features/llm/api';
 import type { CaseResult, Repetition, VariantResult } from './api';
 import { fallbackCount, fallbackReason, llmLabel, variantLabel } from './api';
 
@@ -23,8 +25,16 @@ function passColor(passed: number, total: number) {
   return 'yellow';
 }
 
-function RepetitionRow({ rep, index }: { rep: Repetition; index: number }) {
-  const llm = llmLabel(rep.llm);
+function RepetitionRow({
+  rep,
+  index,
+  models,
+}: {
+  rep: Repetition;
+  index: number;
+  models: Pick<LlmModel, 'slug' | 'label'>[];
+}) {
+  const llm = llmLabel(rep.llm, models);
   return (
     <Paper withBorder p="sm" data-testid="repetition">
       <Group gap="xs" mb={4}>
@@ -83,6 +93,11 @@ function RepetitionRow({ rep, index }: { rep: Repetition; index: number }) {
 export function VariantBlock({ variant }: { variant: VariantResult }) {
   const fallbacks = fallbackCount(variant);
   const reason = fallbackReason(variant);
+  // El catálogo solo se pide si alguna repetición la contestó (o la iba a contestar) un modelo de Atentina.
+  const named = variant.repetitions.some(
+    (r) => r.llm?.provider === 'atentina' || (r.llm?.fallback_from ?? '').startsWith('atentina:'),
+  );
+  const models = useAtentinaModels(named).data ?? [];
   return (
     <Stack gap="xs">
       <Group gap="xs">
@@ -98,7 +113,7 @@ export function VariantBlock({ variant }: { variant: VariantResult }) {
         )}
       </Group>
       {variant.repetitions.map((rep, i) => (
-        <RepetitionRow key={i} rep={rep} index={i} />
+        <RepetitionRow key={i} rep={rep} index={i} models={models} />
       ))}
     </Stack>
   );

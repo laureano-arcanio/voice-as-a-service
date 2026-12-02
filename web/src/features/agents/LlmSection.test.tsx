@@ -3,7 +3,6 @@ import userEvent from '@testing-library/user-event';
 import { useEffect, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LlmConnection } from '@/api/types';
-import { LOCAL_LABEL } from '@/features/llm/labels';
 import { ADMIN, jsonResponse, renderWithProviders } from '@/test/render';
 import { type Draft, fromDraft, toDraft } from './draft';
 import { LlmSection } from './LlmSection';
@@ -76,9 +75,32 @@ function Harness({ initial }: { initial: Draft }) {
   return <LlmSection draft={draft} update={(fn) => setDraft(fn)} clientId="c-1" />;
 }
 
+/** Los modelos de Atentina (GET /llm/models): el default primero, con sus parámetros y defaults. */
+const MODELS = [
+  {
+    slug: 'atentina-conversational-v1',
+    label: 'Qwen 3.5 9B',
+    description: 'El modelo de la plataforma',
+    is_default: true,
+    params: ['temperature', 'top_k', 'enable_thinking'],
+    defaults: { temperature: 1, enable_thinking: false, top_k: 64 },
+    thinking_defaults: {},
+  },
+  {
+    slug: 'glm-5.3-flash',
+    label: 'GLM 5.3 Flash',
+    description: 'Un modelo de Atentina',
+    is_default: false,
+    params: ['temperature', 'top_p', 'max_tokens', 'reasoning_effort'],
+    defaults: { temperature: 0.6, top_p: 0.9, max_tokens: 512 },
+    thinking_defaults: {},
+  },
+];
+
 const PARAMS = {
   local_model: 'cyankiwi/gemma-4-26B',
   local_defaults: { temperature: 1, enable_thinking: false, top_k: 64 },
+  models: MODELS,
   providers: [
     {
       kind: 'vllm',
@@ -104,17 +126,34 @@ const PARAMS = {
         { name: 'effort', label: 'Esfuerzo', type: 'choice', choices: ['low', 'medium', 'high'], hint: '' },
       ],
     },
+    {
+      kind: 'openrouter',
+      label: 'OpenRouter',
+      params: [
+        { name: 'temperature', label: 'Temperatura', type: 'number', minimum: 0, maximum: 2, choices: [], hint: '' },
+        { name: 'top_p', label: 'Top P (núcleo)', type: 'number', minimum: 0, maximum: 1, choices: [], hint: '' },
+        { name: 'max_tokens', label: 'Máximo de tokens de salida', type: 'int', minimum: 1, choices: [], hint: '' },
+        {
+          name: 'reasoning_effort',
+          label: 'Esfuerzo de razonamiento',
+          type: 'choice',
+          choices: ['low', 'medium', 'high'],
+          hint: '',
+        },
+      ],
+    },
   ],
 };
 
-function mockApi(connections: LlmConnection[]) {
+function mockApi(connections: LlmConnection[], models = MODELS) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
       const req = input instanceof Request ? input : new Request(input);
       const url = new URL(req.url);
       const path = url.pathname;
-      if (path.endsWith('/llm/params')) return jsonResponse(PARAMS);
+      if (path.endsWith('/llm/params')) return jsonResponse({ ...PARAMS, models });
+      if (path === '/api/v1/llm/models') return jsonResponse(models);
       if (path.endsWith('/models')) return jsonResponse(['claude-haiku-5-5', 'claude-sonnet-5-5']);
       if (path.endsWith('/llm-connections')) return jsonResponse(connections);
       // El catálogo de proveedores: lleno para el modelo de OR_CONN, vacío para cualquier otro.
@@ -146,20 +185,28 @@ describe('LlmSection', () => {
     expect(fromDraft(latest.current)).not.toHaveProperty('llm');
   });
 
-  it('sin claves cargadas: las etapas no se habilitan y se pide cargar una', async () => {
-    mockApi([]);
+  it('sin claves y con un solo modelo: las etapas no se habilitan y se pide cargar una', async () => {
+    mockApi([], [MODELS[0]!]);
     renderWithProviders(<Harness initial={toDraft(DEF)} />, { me: ADMIN });
     expect(await screen.findByRole('link', { name: 'Cargar una clave' })).toHaveAttribute(
       'href',
       '/models',
     );
-    expect(screen.getByRole('radio', { name: 'Mis proveedores, por etapas' })).toBeDisabled();
+    expect(screen.getByRole('radio', { name: 'Un modelo por etapa' })).toBeDisabled();
+  });
+
+  it('con dos modelos de Atentina se habilitan las etapas sin claves', async () => {
+    mockApi([]);
+    renderWithProviders(<Harness initial={toDraft(DEF)} />, { me: ADMIN });
+    const stages = await screen.findByRole('radio', { name: 'Un modelo por etapa' });
+    await waitFor(() => expect(stages).toBeEnabled());
+    expect(screen.getByRole('link', { name: 'Cargar una clave' })).toBeInTheDocument();
   });
 
   it('con una clave: pasar a etapas propone la conexión y su modelo, avisa y guarda', async () => {
     mockApi([CONN]);
     renderWithProviders(<Harness initial={toDraft(DEF)} />, { me: ADMIN });
-    const byok = await screen.findByRole('radio', { name: 'Mis proveedores, por etapas' });
+    const byok = await screen.findByRole('radio', { name: 'Un modelo por etapa' });
     await waitFor(() => expect(byok).toBeEnabled());
     await userEvent.click(byok);
     expect(await screen.findByDisplayValue('claude-haiku-5-5')).toBeInTheDocument();
@@ -362,12 +409,71 @@ describe('LlmSection', () => {
     );
     let out = fromDraft(latest.current) as { llm?: { stages: Record<string, unknown>[] } };
     expect(out.llm!.stages[0]).not.toHaveProperty('provider');
-    // Volver al modelo de Atentina: sin tags, la etapa local hace que el plan ni viaje (isLocalOnly).
+    // Volver al modelo default de Atentina: sin tags, la etapa local hace que el plan ni viaje (isLocalOnly).
     await userEvent.click(await fieldInput('Contesta'));
     await userEvent.click(
-      await screen.findByRole('option', { name: new RegExp(LOCAL_LABEL), hidden: true }),
+      await screen.findByRole('option', { name: /Qwen 3.5 9B \(predeterminado\)/, hidden: true }),
     );
     out = fromDraft(latest.current) as { llm?: { stages: Record<string, unknown>[] } };
     expect(out).not.toHaveProperty('llm');
+  });
+
+  // --- Modelos de Atentina por etapa (GET /llm/models) --------------------------------------------
+
+  it('una etapa con un modelo de Atentina guarda el slug, sin conexión, con sus parámetros', async () => {
+    mockApi([CONN]);
+    renderWithProviders(<Harness initial={toDraft(DEF)} />, { me: ADMIN });
+    await userEvent.click(await screen.findByRole('radio', { name: 'Un modelo por etapa' }));
+    // La opción del default va primero y con su rótulo; los demás modelos de Atentina y las conexiones siguen.
+    const contest = await fieldInput('Contesta');
+    await userEvent.click(contest);
+    const options = within(await screen.findByRole('listbox', { name: 'Contesta', hidden: true }));
+    expect(options.getAllByRole('option', { hidden: true }).map((o) => o.textContent)).toEqual([
+      'Qwen 3.5 9B (predeterminado)',
+      'GLM 5.3 Flash',
+      'Claude · …zz99',
+    ]);
+
+    await userEvent.click(screen.getByRole('option', { name: 'GLM 5.3 Flash', hidden: true }));
+    expect(latest.current.llm?.stages[0]).toMatchObject({ connection: null, model: 'glm-5.3-flash' });
+    const out = fromDraft(latest.current) as { llm: { stages: Record<string, unknown>[] } };
+    expect(out.llm.stages[0]).toEqual({ from_turn: 1, model: 'glm-5.3-flash' });
+    // Los parámetros y defaults son los del modelo elegido, no los del servidor propio.
+    await userEvent.click(screen.getByRole('button', { name: /Parámetros de esta etapa/ }));
+    const temp = await screen.findByRole('textbox', { name: 'Temperatura' });
+    await waitFor(() => expect(temp).toHaveValue('0.6'));
+    expect(screen.getByRole('textbox', { name: 'Máximo de tokens de salida' })).toHaveValue('512');
+    expect(screen.queryByRole('textbox', { name: 'Top K' })).not.toBeInTheDocument();
+  });
+
+  it('elegir un modelo de Atentina en una etapa con conexión limpia el modelo del proveedor', async () => {
+    mockApi([OR_CONN]);
+    const initial = toDraft({
+      ...DEF,
+      llm: { stages: [{ from_turn: 1, connection: 'k-or', model: OR_CONN.default_model }], fallback_local: true },
+    });
+    renderWithProviders(<Harness initial={initial} />, { me: ADMIN });
+    await userEvent.click(await fieldInput('Contesta'));
+    await userEvent.click(screen.getByRole('option', { name: 'GLM 5.3 Flash', hidden: true }));
+    await waitFor(() =>
+      expect(screen.queryByLabelText('Modelo del proveedor')).not.toBeInTheDocument(),
+    );
+    const out = fromDraft(latest.current) as { llm: { stages: Record<string, unknown>[] } };
+    expect(out.llm.stages[0]).toMatchObject({ model: 'glm-5.3-flash' });
+    expect(out.llm.stages[0]).not.toHaveProperty('connection');
+    expect(out.llm.stages[0]).not.toHaveProperty('provider');
+  });
+
+  it('un modelo que ya no está para el cliente se ve como no disponible', async () => {
+    mockApi([CONN]);
+    const initial = toDraft({
+      ...DEF,
+      llm: { stages: [{ from_turn: 1, model: 'modelo-viejo' }], fallback_local: true },
+    });
+    renderWithProviders(<Harness initial={initial} />, { me: ADMIN });
+    expect(await screen.findByDisplayValue('Modelo no disponible')).toBeInTheDocument();
+    expect(
+      screen.getByText(/Este modelo no está disponible para el cliente/),
+    ).toBeInTheDocument();
   });
 });

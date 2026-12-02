@@ -17,15 +17,18 @@ import { useMediaQuery } from '@mantine/hooks';
 import { IconKey, IconPlus, IconShieldLock, IconTrash } from '@tabler/icons-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import type { LlmConnection, LlmParamSpec, LlmProviderSpec } from '@/api/types';
+import type { LlmConnection, LlmModel, LlmParamSpec, LlmProviderSpec } from '@/api/types';
 import { confirmAction } from '@/components/confirm';
 import {
+  useAtentinaModels,
   useLlmConnections,
-  useLlmModels,
+  useLlmModels as useProviderModels,
   useLlmParams,
   useOpenRouterProviders,
 } from '@/features/llm/api';
 import { connectionLabel, KIND_LABEL, LOCAL_LABEL } from '@/features/llm/labels';
+import { defaultModel, modelDefaults, modelSpecs } from '@/features/llm/models';
+import { confirmParamsChange } from './confirmParams';
 import {
   blankProvider,
   blankStage,
@@ -40,18 +43,55 @@ import { GenerationEditor } from './GenerationEditor';
 const LOCAL = 'local';
 const ATENTINA = 'atentina';
 const BYOK = 'byok';
+const ATENTINA_PREFIX = 'atentina:';
 const GAP = 3; // turnos de diferencia que propone una etapa nueva
-
-function stageProvider(stage: LlmStageDraft, connections: LlmConnection[]): string {
-  if (!stage.connection) return 'vllm';
-  return connections.find((c) => c.id === stage.connection)?.kind ?? 'vllm';
-}
 
 const providerName = (kind: string, providers: LlmProviderSpec[]) =>
   kind === 'vllm' ? LOCAL_LABEL : (providers.find((p) => p.kind === kind)?.label ?? kind);
 
 const paramsOf = (kind: string, providers: LlmProviderSpec[]) =>
   providers.find((p) => p.kind === kind)?.params ?? [];
+
+/** Quién contesta un tramo: un modelo de Atentina (el default si no hay slug) o una conexión del cliente. */
+type Source =
+  | { type: 'model'; model: LlmModel | undefined }
+  | { type: 'connection'; connection: LlmConnection | undefined; kind: string };
+
+function sourceOf(
+  stage: Pick<LlmStageDraft, 'connection' | 'model'>,
+  connections: LlmConnection[],
+  models: LlmModel[],
+): Source {
+  if (stage.connection !== null) {
+    const connection = connections.find((c) => c.id === stage.connection);
+    return { type: 'connection', connection, kind: connection?.kind ?? 'vllm' };
+  }
+  const slug = stage.model.trim() || defaultModel(models)?.slug || '';
+  return { type: 'model', model: models.find((m) => m.slug === slug) };
+}
+
+/** Los parámetros que se muestran para la fuente, del catálogo de la UI. */
+function specsOf(
+  source: Source,
+  providers: LlmProviderSpec[],
+  allSpecs: Map<string, LlmParamSpec>,
+): LlmParamSpec[] {
+  if (source.type === 'model') {
+    return source.model ? modelSpecs(source.model, allSpecs) : paramsOf('vllm', providers);
+  }
+  return paramsOf(source.kind, providers);
+}
+
+/** Lo que rige si no se cambia nada: los defaults del modelo o los del proveedor de la conexión. */
+function baseDefaultsOf(source: Source, local: Record<string, unknown>): Record<string, unknown> {
+  if (source.type === 'model') return source.model ? modelDefaults(source.model) : local;
+  return source.kind === 'vllm' ? local : {};
+}
+
+function sourceName(source: Source, providers: LlmProviderSpec[]): string {
+  if (source.type === 'model') return source.model?.label ?? LOCAL_LABEL;
+  return source.connection ? providerName(source.kind, providers) : 'un proveedor externo';
+}
 
 /** Defaults efectivos: los del nivel de abajo pisados por los cambios de este. */
 const withRows = (base: Record<string, unknown>, rows: ParamDraft[]) => ({
@@ -64,9 +104,11 @@ function StageRow({
   stage,
   clientId,
   connections,
+  models,
   providers,
   allSpecs,
-  defaults,
+  local,
+  generation,
   unlocked,
   onUnlock,
   onChange,
@@ -76,44 +118,71 @@ function StageRow({
   stage: LlmStageDraft;
   clientId: string;
   connections: LlmConnection[];
+  models: LlmModel[];
   providers: LlmProviderSpec[];
   allSpecs: Map<string, LlmParamSpec>;
-  /** Lo que rige en esta etapa si no se cambia nada, por proveedor. */
-  defaults: (kind: string) => Record<string, unknown>;
+  /** Los defaults del LLM local (GET /llm/params). */
+  local: Record<string, unknown>;
+  /** La generación del agente: rige en todas las etapas. */
+  generation: ParamDraft[];
   unlocked: boolean;
   onUnlock: () => void;
   onChange: (patch: Partial<LlmStageDraft>) => void;
   onRemove: (() => void) | null;
 }) {
-  const external = stage.connection !== null;
-  const known = connections.find((c) => c.id === stage.connection);
-  const models = useLlmModels(clientId, known ? known.id : null);
-  const kind = stageProvider(stage, connections);
+  const source = sourceOf(stage, connections, models);
+  const external = source.type === 'connection' && !!source.connection;
+  const known = source.type === 'connection' ? source.connection : undefined;
+  const providerModels = useProviderModels(clientId, known ? known.id : null);
+  const kind = source.type === 'connection' ? source.kind : 'vllm';
   // Catalogo de proveedores del modelo de esta etapa; sin modelo o sin conexion openrouter no se pide.
   const openrouter = external && kind === 'openrouter';
   const providerQuery = useOpenRouterProviders(openrouter ? stage.model.trim() : '');
   const catalog = providerQuery.data;
 
   const options = [
-    { value: LOCAL, label: LOCAL_LABEL },
+    ...(models.length
+      ? models.map((m) => ({
+          value: m.is_default ? LOCAL : `${ATENTINA_PREFIX}${m.slug}`,
+          label: m.is_default ? `${m.label} (predeterminado)` : m.label,
+        }))
+      : [{ value: LOCAL, label: LOCAL_LABEL }]),
     ...connections.map((c) => ({ value: c.id, label: connectionLabel(c) })),
     // Una conexion dada de baja sigue en la definicion: se ve y se puede cambiar.
-    ...(stage.connection && !known
+    ...(stage.connection !== null && !known
       ? [{ value: stage.connection, label: 'Conexión dada de baja', disabled: true }]
       : []),
+    // Un modelo que el cliente ya no tiene (deshabilitado o sin habilitación) sigue en la definición.
+    ...(stage.connection === null &&
+    stage.model.trim() &&
+    !models.some((m) => m.slug === stage.model.trim())
+      ? [{ value: `${ATENTINA_PREFIX}${stage.model.trim()}`, label: 'Modelo no disponible', disabled: true }]
+      : []),
   ];
+  const value =
+    stage.connection ?? (stage.model.trim() ? `${ATENTINA_PREFIX}${stage.model.trim()}` : LOCAL);
 
-  const pick = (value: string | null) => {
-    if (!value || value === LOCAL)
-      return onChange({ connection: null, model: '', provider: blankProvider() });
-    const c = connections.find((x) => x.id === value);
+  const pick = (picked: string | null) => {
+    if (!picked) return;
+    if (picked === LOCAL) return onChange({ connection: null, model: '', provider: blankProvider() });
+    if (picked.startsWith(ATENTINA_PREFIX))
+      return onChange({
+        connection: null,
+        model: picked.slice(ATENTINA_PREFIX.length),
+        provider: blankProvider(),
+      });
+    const c = connections.find((x) => x.id === picked);
     onChange({
-      connection: value,
-      model: stage.model || c?.default_model || '',
+      connection: picked,
+      // Un slug de Atentina no sirve como modelo del proveedor: se propone el default de la conexión.
+      model: stage.connection === picked ? stage.model : (c?.default_model ?? ''),
       // El enrutado por proveedores es solo de OpenRouter: al cambiar de conexion no se arrastra.
       ...(c?.kind !== 'openrouter' ? { provider: blankProvider() } : {}),
     });
   };
+
+  const specs = specsOf(source, providers, allSpecs);
+  const defaults = withRows(baseDefaultsOf(source, local), generation);
 
   return (
     <div className="def-item" style={{ padding: 'var(--mantine-spacing-sm)' }}>
@@ -144,7 +213,7 @@ function StageRow({
           <Select
             label="Contesta"
             data={options}
-            value={stage.connection ?? LOCAL}
+            value={value}
             onChange={pick}
             allowDeselect={false}
             style={{ flex: '1 1 220px' }}
@@ -153,7 +222,7 @@ function StageRow({
             <Autocomplete
               label="Modelo del proveedor"
               placeholder={known?.default_model || 'nombre del modelo'}
-              data={models.data ?? []}
+              data={providerModels.data ?? []}
               value={stage.model}
               onChange={(model) => onChange({ model })}
               limit={50}
@@ -161,9 +230,14 @@ function StageRow({
             />
           )}
         </Group>
-        {external && models.isError && (
+        {external && providerModels.isError && (
           <Text size="xs" c="dimmed">
             No se pudo leer la lista de modelos del proveedor: escribí el nombre a mano.
+          </Text>
+        )}
+        {source.type === 'model' && stage.model.trim() && !source.model && (
+          <Text size="xs" c="orange.8">
+            Este modelo no está disponible para el cliente: en el turno contesta el default de Atentina.
           </Text>
         )}
         {openrouter && (
@@ -239,21 +313,21 @@ function StageRow({
         )}
         <GenerationEditor
           rows={stage.generation}
-          specs={paramsOf(kind, providers)}
+          specs={specs}
           allSpecs={allSpecs}
-          defaults={defaults(kind)}
+          defaults={defaults}
           unlocked={unlocked}
           onUnlock={onUnlock}
-          onChange={(generation) => onChange({ generation })}
+          onChange={(next) => onChange({ generation: next })}
           label="Parámetros de esta etapa"
-          notApplies={`No lo usa ${providerName(kind, providers)}: se descarta.`}
+          notApplies={`No lo usa ${sourceName(source, providers)}: se descarta.`}
         />
       </Stack>
     </div>
   );
 }
 
-/** Que modelo contesta: el de Atentina (default, en el servidor propio) o, con claves propias (BYOK), un
+/** Que modelo contesta: los de Atentina (el default es el de la plataforma) o, con claves propias (BYOK), un
  * proveedor por etapa de la conversacion; y con que parametros de generacion (app/llm/params.py). */
 export function LlmSection({
   draft,
@@ -267,7 +341,9 @@ export function LlmSection({
   const narrow = useMediaQuery('(max-width: 36em)');
   const list = useLlmConnections(clientId);
   const catalog = useLlmParams();
+  const atentina = useAtentinaModels();
   const connections = list.data ?? [];
+  const models = atentina.data ?? [];
   const providers = catalog.data?.providers ?? [];
   const allSpecs = new Map(providers.flatMap((p) => p.params).map((s) => [s.name, s]));
   const connectionsLink = '/models';
@@ -283,35 +359,36 @@ export function LlmSection({
     () => draft.generation.length > 0 || (draft.llm?.stages.some((s) => s.generation.length > 0) ?? false),
   );
   const unlock = async () => {
-    const ok = await confirmAction({
-      title: '¿Cambiar los parámetros del modelo?',
-      message:
-        'Los valores por defecto son los recomendados para este modelo. Cambiarlos puede hacer que el agente ' +
-        'conteste más lento, más largo o con menos precisión. Después de guardar, probalo con una llamada o el chat.',
-      confirmLabel: 'Cambiar',
-    });
-    if (ok) setUnlocked(true);
+    if (await confirmParamsChange()) setUnlocked(true);
   };
 
   // Los defaults del LLM local (su configuracion; lo que no aparece lo decide el servidor).
   const local: Record<string, unknown> = catalog.data?.local_defaults ?? {};
-  const kinds = byok ? [...new Set(llm.stages.map((st) => stageProvider(st, connections)))] : ['vllm'];
-  // Los del agente rigen en todas las etapas: se muestran los de los proveedores en uso, y el default del
-  // servidor propio solo si es el unico.
+  const sources = llm.stages.map((st) => sourceOf(st, connections, models));
+  // Los del agente rigen en todas las etapas: se muestran los de los modelos en uso y, si es uno solo, sus
+  // defaults; con modelos distintos, sin default conocido.
   const globalSpecs = [
-    ...new Map(kinds.flatMap((k) => paramsOf(k, providers)).map((s) => [s.name, s])).values(),
+    ...new Map(sources.flatMap((s) => specsOf(s, providers, allSpecs)).map((s) => [s.name, s])).values(),
   ];
-  const globalDefaults = kinds.length === 1 && kinds[0] === 'vllm' ? local : {};
-  const stageDefaults = (kind: string) => withRows(kind === 'vllm' ? local : {}, draft.generation);
+  const identity = (st: LlmStageDraft) =>
+    st.connection !== null
+      ? `c:${st.connection}`
+      : `m:${st.model.trim() || defaultModel(models)?.slug || ''}`;
+  const sameSource = llm.stages.every((st) => identity(st) === identity(llm.stages[0]!));
+  const globalDefaults = sameSource ? baseDefaultsOf(sources[0]!, local) : {};
 
   const setMode = async (mode: string) => {
     if (mode === BYOK) {
+      // Con conexiones, la primera; sin ellas, el default de Atentina y se elige en cada etapa.
       const first = connections[0];
-      if (!first) return;
       update((d) => ({
         ...d,
         llm: {
-          stages: [{ ...blankStage(1), connection: first.id, model: first.default_model ?? '' }],
+          stages: [
+            first
+              ? { ...blankStage(1), connection: first.id, model: first.default_model ?? '' }
+              : blankStage(1),
+          ],
           fallbackLocal: true,
         },
       }));
@@ -330,8 +407,16 @@ export function LlmSection({
   const external = byok ? llm.stages.filter((st) => st.connection !== null) : [];
   const last = llm.stages[llm.stages.length - 1]!;
   const where = (st: LlmStageDraft) => {
-    const c = connections.find((x) => x.id === st.connection);
-    return `${c ? KIND_LABEL[c.kind] : 'un proveedor externo'}${st.model ? ` (${st.model})` : ''}`;
+    const source = sourceOf(st, connections, models);
+    if (source.type === 'connection')
+      return `${source.connection ? KIND_LABEL[source.connection.kind] : 'un proveedor externo'}${st.model ? ` (${st.model})` : ''}`;
+    return `el modelo de Atentina${source.model ? ` (${source.model.label})` : ''}`;
+  };
+  const lastName = () => {
+    const source = sourceOf(last, connections, models);
+    if (source.type === 'connection')
+      return source.connection ? sourceName(source, providers) : 'un proveedor externo';
+    return source.model && !source.model.is_default ? source.model.label : LOCAL_LABEL;
   };
 
   return (
@@ -344,8 +429,8 @@ export function LlmSection({
             { value: ATENTINA, label: `Modelo ${LOCAL_LABEL}` },
             {
               value: BYOK,
-              label: 'Mis proveedores, por etapas',
-              disabled: !byok && connections.length === 0,
+              label: 'Un modelo por etapa',
+              disabled: !byok && connections.length === 0 && models.length <= 1,
             },
           ]}
           fullWidth
@@ -354,7 +439,7 @@ export function LlmSection({
         />
         <Text size="xs" c="dimmed">
           {byok
-            ? 'Cada etapa es un tramo de la conversación con su modelo: tus proveedores (BYOK) o el de Atentina.'
+            ? 'Cada etapa es un tramo de la conversación con su modelo: los de Atentina o tus proveedores (BYOK).'
             : 'El modelo de Atentina, en nuestros servidores: la conversación no sale de Atentina. Es el recomendado.'}
         </Text>
       </Stack>
@@ -401,9 +486,11 @@ export function LlmSection({
               stage={st}
               clientId={clientId}
               connections={connections}
+              models={models}
               providers={providers}
               allSpecs={allSpecs}
-              defaults={stageDefaults}
+              local={local}
+              generation={draft.generation}
               unlocked={unlocked}
               onUnlock={unlock}
               onChange={(patch) => patchStage(st.key, patch)}
@@ -455,7 +542,7 @@ export function LlmSection({
             ))}
             {last.connection === null && llm.stages.length > 1 && (
               <div>
-                Desde el turno {last.fromTurn} vuelve a {LOCAL_LABEL}.
+                Desde el turno {last.fromTurn} vuelve a {lastName()}.
               </div>
             )}
           </Alert>

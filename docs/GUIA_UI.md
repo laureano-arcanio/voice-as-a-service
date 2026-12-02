@@ -222,7 +222,7 @@ y fecha, con filtros por cliente y archivados); **Abrir como el cliente** lo abr
   - **Voz:** tarjetas con las voces (filtro por mujeres u hombres); al lado, la prueba con la voz elegida, con el primer mensaje como texto (editable). El audio pregenerado y la espera están en **Primer mensaje**. **Grabar audio**: un WAV por mensaje de cada llamada (telefónica o de WhatsApp; el cliente y el agente por separado), localmente en el servidor; con **Avisar que la llamada se graba**, el agente lo dice antes del saludo. **Ventana de contexto en WhatsApp (minutos)**: minutos sin mensaje del contacto para que la próxima conversación arranque en limpio, sin el historial anterior; vacío usa el default del servidor (1440 min = 24 hs).
 - **Modelo:** quién piensa.
   - **Tu propio agente:** prendido, contesta el agente del cliente (su endpoint compatible con OpenAI, por una conexión de **Modelos**) y Atentina pone la voz y el teléfono; se ocultan **Herramientas**, **Modelo de lenguaje**, **Prompt**, **Variables** y los datos del análisis ([`LLM_CONEXIONES.md`](features/LLM_CONEXIONES.md)). Es una opción del agente, no un motor aparte.
-  - **Modelo de lenguaje:** el de Atentina o los proveedores del cliente por etapas, con sus parámetros.
+  - **Modelo de lenguaje:** el de Atentina o los proveedores del cliente por etapas, con sus parámetros; el **Análisis** puede extraer con otro modelo.
 - **JSON:** la misma definición en JSON (formato en [`ARQUITECTURA.md`](ARQUITECTURA.md#definición-de-un-agente)), para pegar o editar a mano. Para salir de la pestaña el JSON tiene que parsear: lo escrito pasa al formulario.
 - En las cinco pestañas de edición y en JSON:
   - **Validación:** se valida mientras editás; los errores aparecen arriba y, al hacerles click, te
@@ -754,9 +754,9 @@ por agente, desde qué turno lo usa ([`LLM_CONEXIONES.md`](features/LLM_CONEXION
 2. En la lista: **Probar** de nuevo, **Editar** (nombre, modelo, o rotar la clave) y **Dar de baja**.
    La columna *Agentes* dice cuántos la usan: al darla de baja pasan a atentina-conversational-v1.
 3. **Agente > Modelo > Modelo de lenguaje:** arriba se elige entre **Modelo atentina-conversational-v1**
-   (el default) y **Mis proveedores, por etapas**. La segunda opción se habilita cuando el cliente ya cargó
-   una conexión; sin ninguna, la sección lo explica con el botón **Cargar una clave**. Volver al modelo de
-   Atentina pide confirmación y quita las etapas.
+   (el default) y **Un modelo por etapa**. La segunda opción se habilita cuando hay más de un modelo de
+   Atentina o el cliente ya cargó una conexión; sin ninguno de los dos, la sección lo explica con el botón
+   **Cargar una clave**. Volver al modelo de Atentina pide confirmación y quita las etapas.
 4. **Configurar parámetros del modelo** despliega todos los parámetros del modelo (temperatura, `top_p`,
    `top_k`/`min_p`, razonamiento y su tope, máximo de tokens…) con su **valor por defecto**, el recomendado
    para el modelo. Para cambiarlos: **Cambiar valores** y confirmar (se pregunta una vez por
@@ -764,12 +764,17 @@ por agente, desde qué turno lo usa ([`LLM_CONEXIONES.md`](features/LLM_CONEXION
    con la flecha o con **Volver todo al default**. Sin default conocido (otro proveedor) dice *Automático*.
 5. **Por etapas:** una etapa por tramo de la conversación. *Desde el turno* es el mensaje número N de la
    persona (la apertura no cuenta); la primera empieza siempre en 1 y hay hasta 3. Cada etapa elige quién
-   contesta (una conexión o atentina-conversational-v1), su modelo (la lista sale del proveedor; si no la
-   da, se escribe) y, en **Parámetros de esta etapa**, los suyos.
+   contesta: un modelo de Atentina (el default primero) o una conexión. Con un modelo de Atentina no hay
+   campo de modelo; con una conexión, su modelo (la lista sale del proveedor; si no la da, se escribe) y,
+   en **Parámetros de esta etapa**, los parámetros del modelo o del proveedor elegido.
 6. **Usar atentina-conversational-v1 si el proveedor falla** (activado por defecto): si el proveedor da
    error, ese turno lo contesta el servidor propio. Apagado, el error corta el turno.
 7. Las conversaciones con una etapa externa **salen de Atentina**: el editor lo avisa. En el detalle
    de una conversación, cada llamada al modelo muestra proveedor y modelo, y cuándo contestó el respaldo.
+8. **Análisis al terminar > Modelo de la extracción:** *El de la conversación* (el del turno que la lanza)
+   o un modelo de Atentina o una conexión aparte, con **Parámetros de la extracción**. Con otro modelo, la
+   extracción usa sus defaults y no la generación del agente, pensada para conversar. La traza del turno y
+   la de la extracción muestran cada modelo.
 
 Con la definición validada, si el modelo de una etapa OpenRouter no existe, no tiene proveedores o
 termina en `:free`, o si una conexión tiene la última prueba fallida, el editor muestra **Avisos del

@@ -79,7 +79,13 @@ describe('toDraft / fromDraft', () => {
 
   it('sin datos ni prompt no va analysis', () => {
     const d = toDraft({ ...def, analysis: undefined });
-    expect(d.analysis).toEqual({ summary: true, prompt: '', legacyInstructions: '', fields: [] });
+    expect(d.analysis).toEqual({
+      summary: true,
+      prompt: '',
+      legacyInstructions: '',
+      llm: null,
+      fields: [],
+    });
     expect(hasAnalysis(d.analysis)).toBe(false);
     expect(fromDraft(d)).not.toHaveProperty('analysis');
     expect(fromDraft({ ...d, analysis: { ...d.analysis, summary: false } })).not.toHaveProperty('analysis');
@@ -220,6 +226,60 @@ describe('toDraft / fromDraft', () => {
     });
   });
 
+  it('una etapa con un modelo de Atentina: ida y vuelta del slug sin conexión', () => {
+    const llm = {
+      stages: [
+        { from_turn: 1, model: 'glm-5.3-flash' },
+        { from_turn: 4, generation: { params: { temperature: 0.3 } } },
+      ],
+      fallback_local: true,
+    };
+    const d = toDraft({ ...def, llm });
+    expect(d.llm?.stages.map((s) => [s.connection, s.model])).toEqual([
+      [null, 'glm-5.3-flash'],
+      [null, ''],
+    ]);
+    expect(stableJson(fromDraft(d))).toBe(stableJson({ ...def, llm }));
+    // El default de Atentina (sin slug) no viaja si no hay nada más.
+    expect(
+      fromDraft(toDraft({ ...def, llm: { stages: [{ from_turn: 1 }], fallback_local: true } })),
+    ).not.toHaveProperty('llm');
+  });
+
+  it('analysis.llm: ida y vuelta del modelo de la extracción y de su generación', () => {
+    const withLlm = {
+      ...def,
+      analysis: {
+        ...def.analysis,
+        llm: { model: 'glm-5.3-flash', generation: { params: { max_tokens: 256 } } },
+      },
+    };
+    const d = toDraft(withLlm);
+    expect(d.analysis.llm).toMatchObject({ connection: null, model: 'glm-5.3-flash' });
+    expect(stableJson(fromDraft(d))).toBe(stableJson(withLlm));
+    // Una conexión lleva su modelo del proveedor.
+    const byok = {
+      ...def,
+      analysis: { ...def.analysis, llm: { connection: 'c1', model: 'vendor/model' } },
+    };
+    expect(stableJson(fromDraft(toDraft(byok)))).toBe(stableJson(byok));
+    // Elegir el default de Atentina a propósito se conserva (es distinto de "el de la conversación").
+    const implicit = toDraft({ ...def, analysis: { ...def.analysis, llm: {} } });
+    expect(implicit.analysis.llm).toEqual({ connection: null, model: '', generation: [] });
+    expect(fromDraft(implicit).analysis).toMatchObject({ llm: {} });
+    // Sin el bloque, el de la conversación.
+    expect(toDraft(def).analysis.llm).toBeNull();
+  });
+
+  it('hasAnalysis: elegir el modelo de la extracción ya pide el análisis', () => {
+    const d = toDraft({
+      ...def,
+      analysis: { summary: true, llm: { model: 'glm-5.3-flash' }, fields: [] },
+    });
+    expect(hasAnalysis(d.analysis)).toBe(true);
+    expect(fromDraft(d).analysis).toMatchObject({ llm: { model: 'glm-5.3-flash' } });
+  });
+
   it('generation del agente: ida y vuelta con tipos y sin parametros no va', () => {
     const d = toDraft({ ...def, generation: { params: { temperature: 0.4, enable_thinking: true } } });
     expect(d.generation.map((p) => [p.name, p.value])).toEqual([
@@ -308,6 +368,8 @@ describe('errores', () => {
     expect(errorTarget(d, 'variables')).toEqual({ section: 'variables' });
     expect(errorTarget(d, 'analysis.instructions')).toEqual({ section: 'analisis' });
     expect(errorTarget(d, 'analysis.prompt')).toEqual({ section: 'analisis' });
+    expect(errorTarget(d, 'analysis.llm.model')).toEqual({ section: 'analisis' });
+    expect(pathLabel(d, 'analysis.llm.model')).toBe('Análisis al terminar › Modelo de la extracción › modelo');
     expect(errorTarget(d, 'analysis.fields.1.description')).toEqual({
       section: 'dato',
       key: d.analysis.fields[1]!.key,

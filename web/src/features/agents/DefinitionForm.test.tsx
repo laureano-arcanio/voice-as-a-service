@@ -40,6 +40,44 @@ const AREAS = [
   { id: 'a2', name: 'Administración' },
 ];
 
+// Los modelos de Atentina y una conexión, para el modelo de la extracción.
+const MODELS = [
+  {
+    slug: 'atentina-conversational-v1',
+    label: 'Qwen 3.5 9B',
+    description: '',
+    is_default: true,
+    params: ['temperature'],
+    defaults: { temperature: 1 },
+    thinking_defaults: {},
+  },
+  {
+    slug: 'glm-5.3-flash',
+    label: 'GLM 5.3 Flash',
+    description: '',
+    is_default: false,
+    params: ['temperature', 'max_tokens'],
+    defaults: { temperature: 0.6, max_tokens: 512 },
+    thinking_defaults: {},
+  },
+];
+const CONN = {
+  id: 'k-1',
+  client_id: 'c-1',
+  name: 'Claude',
+  kind: 'anthropic',
+  base_url: 'https://api.anthropic.com',
+  last4: 'zz99',
+  default_model: 'claude-haiku-5-5',
+  json_mode: 'json_schema',
+  created_by: null,
+  created_at: '2026-10-15T12:00:00Z',
+  last_test_at: null,
+  last_test_ok: true,
+  last_test_detail: '',
+  used_by: 0,
+};
+
 function mockApi() {
   vi.stubGlobal(
     'fetch',
@@ -49,6 +87,40 @@ function mockApi() {
       if (url.pathname.endsWith('/tools')) return jsonResponse([]);
       if (url.pathname === '/api/v1/voices') return jsonResponse([]);
       if (url.pathname === '/api/v1/handoff-areas') return jsonResponse(AREAS);
+      if (url.pathname === '/api/v1/llm/models') return jsonResponse(MODELS);
+      if (url.pathname === '/api/v1/llm/params') {
+        return jsonResponse({
+          local_model: 'qwen',
+          local_defaults: { temperature: 1 },
+          models: MODELS,
+          providers: [
+            {
+              kind: 'vllm',
+              label: 'Servidor propio (local)',
+              params: [
+                {
+                  name: 'temperature',
+                  label: 'Temperatura',
+                  type: 'number',
+                  minimum: 0,
+                  maximum: 2,
+                  choices: [],
+                  hint: '',
+                },
+                {
+                  name: 'max_tokens',
+                  label: 'Máximo de tokens de salida',
+                  type: 'int',
+                  minimum: 1,
+                  choices: [],
+                  hint: '',
+                },
+              ],
+            },
+          ],
+        });
+      }
+      if (url.pathname.endsWith('/llm-connections')) return jsonResponse([CONN]);
       return jsonResponse({ detail: 'no mock' }, 404);
     }),
   );
@@ -345,6 +417,60 @@ describe('DefinitionForm: Análisis al terminar', () => {
     renderWithProviders(<FormHarness part="datos" initial={d} />, { me: CLIENT_USER });
     await screen.findByTestId('prompt-editor');
     expect(screen.queryByText(/versión anterior/)).toBeNull();
+  });
+
+  it('el modelo de la extracción arranca en el de la conversación; elegir otro guarda analysis.llm', async () => {
+    mockApi();
+    renderWithProviders(<FormHarness part="datos" initial={toDraft(DEF)} />, { me: CLIENT_USER });
+    const select = await screen.findByRole('textbox', { name: 'Modelo de la extracción' });
+    await waitFor(() => expect(select).toHaveValue('El de la conversación'));
+    expect(fromDraft(latest.current!).analysis).not.toHaveProperty('llm');
+
+    // Un modelo de Atentina: sin conexión, el slug.
+    await userEvent.click(select);
+    await userEvent.click(
+      await optionsOf(/Modelo de la extracción/).findByRole('option', {
+        name: 'GLM 5.3 Flash',
+        hidden: true,
+      }),
+    );
+    expect(latest.current!.analysis.llm).toMatchObject({
+      connection: null,
+      model: 'glm-5.3-flash',
+      generation: [],
+    });
+    expect(fromDraft(latest.current!).analysis).toMatchObject({ llm: { model: 'glm-5.3-flash' } });
+    // Su generación sale de los defaults del modelo, no de la del agente.
+    await userEvent.click(screen.getByRole('button', { name: /Parámetros de la extracción/ }));
+    const temp = await screen.findByRole('textbox', { name: 'Temperatura' });
+    await waitFor(() => expect(temp).toHaveValue('0.6'));
+
+    // Una conexión del cliente: su modelo y su id.
+    await userEvent.click(select);
+    await userEvent.click(
+      await optionsOf(/Modelo de la extracción/).findByRole('option', {
+        name: /Claude/,
+        hidden: true,
+      }),
+    );
+    expect(latest.current!.analysis.llm).toMatchObject({
+      connection: 'k-1',
+      model: 'claude-haiku-5-5',
+    });
+    expect(fromDraft(latest.current!).analysis).toMatchObject({
+      llm: { connection: 'k-1', model: 'claude-haiku-5-5' },
+    });
+
+    // Volver al de la conversación: no viaja `analysis.llm`.
+    await userEvent.click(select);
+    await userEvent.click(
+      await optionsOf(/Modelo de la extracción/).findByRole('option', {
+        name: 'El de la conversación',
+        hidden: true,
+      }),
+    );
+    expect(latest.current!.analysis.llm).toBeNull();
+    expect(fromDraft(latest.current!).analysis).not.toHaveProperty('llm');
   });
 
   it('el 422 de variables prohibidas del prompt del análisis se muestra en el editor', async () => {

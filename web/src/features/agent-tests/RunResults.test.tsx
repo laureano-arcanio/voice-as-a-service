@@ -1,6 +1,6 @@
 import { screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
-import { renderWithProviders } from '@/test/render';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { jsonResponse, renderWithProviders } from '@/test/render';
 import { RunResults } from './RunResults';
 import { fallbackCount, summaryText, type CaseResult, type Repetition, type VariantResult } from './api';
 
@@ -64,6 +64,8 @@ const variante = (over: Partial<VariantResult>): VariantResult => ({
 
 const unCaso = (variant: VariantResult): CaseResult => ({ ...result, variants: [variant] });
 
+afterEach(() => vi.unstubAllGlobals());
+
 describe('RunResults', () => {
   it('resalta el span de la falla y cuenta pasa X/N', () => {
     renderWithProviders(<RunResults results={[result]} />);
@@ -109,6 +111,45 @@ describe('RunResults', () => {
     expect(fallbackCount(variant)).toBe(3);
     renderWithProviders(<RunResults results={[unCaso(variant)]} />);
     expect(screen.getByText('3 de 5 las contestó el respaldo local (BadRequestError 400)')).toBeInTheDocument();
+  });
+
+  it('la traza de un modelo de Atentina muestra el label del catálogo', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL((input instanceof Request ? input : new Request(input)).url).pathname;
+        if (path === '/api/v1/llm/models')
+          return jsonResponse([
+            {
+              slug: 'glm-5.3-flash',
+              label: 'GLM 5.3 Flash',
+              description: '',
+              is_default: false,
+              params: [],
+              defaults: {},
+            },
+          ]);
+        return jsonResponse({ detail: 'no mock' }, 404);
+      }),
+    );
+    const withAtentina = (llm: Repetition['llm']): Repetition => ({
+      ...respuesta(false),
+      llm,
+    });
+    const variant = variante({
+      passed: 2,
+      total: 2,
+      repetitions: [
+        withAtentina({ provider: 'atentina', model: 'glm-5.3-flash' }),
+        // El respaldo desde un modelo de Atentina: el rótulo también sale del catálogo.
+        withAtentina({ provider: 'local', model: 'local-model', fallback_from: 'atentina:glm-5.3-flash' }),
+      ],
+    });
+    renderWithProviders(<RunResults results={[unCaso(variant)]} />);
+    expect(await screen.findByText('Atentina · GLM 5.3 Flash')).toBeInTheDocument();
+    expect(
+      await screen.findByText('Respaldo local (local-model) en lugar de Atentina · GLM 5.3 Flash'),
+    ).toBeInTheDocument();
   });
 
   it('el resumen de la lista suma los respaldos', () => {
