@@ -45,7 +45,7 @@ del dialer, los límites de login y el `api_limiter` viven en memoria; con más 
 app/
   main.py            create_app(): routers en /api/v1, webhooks, MCP, OAuth, hosts llamar./telefono., SPA; lifespan con los loops
   config.py          Settings (pydantic-settings, .env)
-  db.py              Base, jsonb, engine y sessionmaker
+  db.py              Base, jsonb, engine y sessionmaker. Dos pools: `get_request_sessionmaker` (solo `get_db`) y `get_sessionmaker` (loops, WhatsApp, motor, catálogo). La sesión de `get_db` espera al loop con la conexión tomada: no se consulta desde el loop sin `to_thread` (riesgo aceptado: endpoints `async` que commitean y piden otra conexión, bloquean hasta 30 s)
   runtime.py         ConversationEngine compartido por API y worker
   cli.py             seed (tier Interno, cliente atentina, agentes de referencia, número de Anura), create-admin, create-api-key,
                      agents-reference (pasa a los agentes de atentina su referencia reescrita)

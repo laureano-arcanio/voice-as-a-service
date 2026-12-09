@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 from ..agents.definitions import DefinitionSource
 from ..config import settings
 from ..conversation.engine import ConversationEngine
-from ..db import get_sessionmaker, utcnow
+from ..db import get_request_sessionmaker, get_sessionmaker, utcnow
 from ..models import ApiKey, Client, Role, User
 from ..runtime import get_conversation_engine
 from ..services import api_requests, api_usage, limits, oauth
@@ -44,7 +44,7 @@ _bearer = HTTPBearer(auto_error=False, description="API key del cliente (vaas_..
 
 
 def get_db() -> Iterator[Session]:
-    with get_sessionmaker()() as s:
+    with get_request_sessionmaker()() as s:
         yield s
 
 

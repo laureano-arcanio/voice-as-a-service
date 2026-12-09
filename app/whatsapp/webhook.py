@@ -3,6 +3,7 @@
 /wa/webhook: nuestra app (WA_APP_SECRET, WA_VERIFY_TOKEN). /wa/webhook/<clave>: la app de Meta propia de un
 cliente (cuenta own_app, docs/ARQUITECTURA.md), con su secret y su verify token."""
 import hashlib
+import asyncio
 import hmac
 import json
 import logging
@@ -158,7 +159,7 @@ async def receive_own(key: str, request: Request, db: Annotated[Session, Depends
                       service: Annotated[WhatsAppService, Depends(get_service)]):
     """Como /webhook, firmado con el app secret de esa cuenta, y solo con lo de su WABA y su numero."""
     raw = await _read_body(request)
-    account = _own_account(db, key)
+    account = await asyncio.to_thread(_own_account, db, key)
     secret = own_app.app_secret_for(account) if account else None
     if not secret or not _valid_signature(raw, request.headers.get("X-Hub-Signature-256"), secret):
         raise HTTPException(403)

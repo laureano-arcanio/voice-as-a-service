@@ -56,5 +56,14 @@ def get_engine() -> Engine:
 
 
 @cache
+def get_request_sessionmaker() -> sessionmaker[Session]:
+    # Pool de `get_db`: sus sesiones esperan al loop con la conexion tomada, asi que
+    # el loop nunca debe pedir conexiones de este pool (sino se traba hasta el timeout).
+    from .config import settings
+
+    return make_sessions(make_engine(settings.db_dsn))
+
+
+@cache
 def get_sessionmaker() -> sessionmaker[Session]:
     return make_sessions(get_engine())

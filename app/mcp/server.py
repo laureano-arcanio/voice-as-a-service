@@ -6,6 +6,7 @@ herramienta es un pedido a `/api/v1` en el mismo proceso (ASGI, sin red) con esa
 quota los aplica la API, no este módulo. Acá solo se adelanta el chequeo del plan para devolver el
 motivo claro (`feature_not_in_plan`) antes de pedir.
 """
+import asyncio
 import base64
 import binascii
 import json
@@ -127,6 +128,14 @@ def _origin_ok(request: Request) -> bool:
     return origin.rstrip("/").lower() in allowed
 
 
+def _record_usage(db, client_id, tool_name: str, error: bool, ms: int) -> None:
+    try:
+        mcp_usage.record(db, client_id, tool_name, error, ms)
+    except Exception:   # la métrica no corta la respuesta
+        db.rollback()
+        logger.exception("mcp: no se pudo anotar el uso de %s", tool_name)
+
+
 @router.post("/mcp", include_in_schema=False)
 async def mcp(request: Request, db: DB, who: Annotated[Identity, Depends(mcp_identity)]):
     if not _origin_ok(request):
@@ -166,6 +175,7 @@ async def mcp(request: Request, db: DB, who: Annotated[Identity, Depends(mcp_ide
             if not isinstance(acting, str) or not acting:
                 return _result(msg_id, _fail("invalid_arguments", "Falta client_id: el cliente en el que actúa "
                                                                   "(admin_list_clients)"))
+        db.close()   # suelta la conexion del pool de pedidos mientras dura la herramienta
         ctx = Ctx(request, who, acting)
         started = time.monotonic()
         try:
@@ -174,17 +184,15 @@ async def mcp(request: Request, db: DB, who: Annotated[Identity, Depends(mcp_ide
             await ctx.http.aclose()
         error = bool(result.get("isError", False))
         logger.info("mcp %s cliente=%s %s=%s error=%s", tool.name, ctx.client_id, who.kind, who.id, error)
-        try:
-            mcp_usage.record(db, who.client_id, tool.name, error, round((time.monotonic() - started) * 1000))
-        except Exception:   # la métrica no corta la respuesta
-            db.rollback()
-            logger.exception("mcp: no se pudo anotar el uso de %s", tool.name)
+        await asyncio.to_thread(_record_usage, db, who.client_id, tool.name, error,
+                                round((time.monotonic() - started) * 1000))
         return _result(msg_id, result)
     if method == "resources/list":
         return _result(msg_id, {"resources": guides.list_resources()})
     if method == "resources/read":
         uri = params.get("uri")
         if uri == guides.SCHEMA_URI:
+            db.close()
             ctx = Ctx(request, who)
             try:
                 r = await ctx.api("GET", "/agents/schema")
