@@ -67,7 +67,7 @@ termina con `make livekit-sip`. Por partes: `make up-agent`, `make up-app`, `mak
 | `proxy` | nginx (`proxy/nginx.conf`) que rutea `/llm`, `/stt` y `/tts`: entrada del entorno de desarrollo y del modo remoto, solo LAN y rutas de la API | nginx:alpine | 0.0.0.0:8100 (`PROXY_PORT`) | — |
 | `asterisk` | Puente SIP Anura ↔ LiveKit y Meta (WhatsApp, TLS 5061) ↔ LiveKit; grabación completa en `${RECORDINGS_DIR}/line-spool` | build (`network_mode: host`) | 5080, 5081, 5061, RTP 10000–10199 | — |
 | `livekit`, `livekit-sip`, `livekit-redis` | LiveKit propio (`docker-compose.livekit.yml`): rooms, despacho del agente y SIP | livekit-server v1.13.7, sip v1.17.0, redis:7-alpine | 7880, 7881, 7882/udp, 5060, RTP 20000–20199; Redis 127.0.0.1:6380 | — |
-| `tunnel` | Cloudflare Tunnel (`docker-compose.tunnel.yml`, `make up-tunnel`) | cloudflare/cloudflared:2026.9.0 | — | — |
+| `tunnel` | Cloudflare Tunnel (`docker-compose.tunnel.yml`, `make up-tunnel`) | cloudflare/cloudflared:2026.12.0 | — | — |
 | `prometheus`, `node-exporter`, `blackbox`, `alertmanager` | Observabilidad (`docker-compose.monitoring.yml`) + colector `atentina-hostmon` (systemd) | prom/* fijadas | 127.0.0.1:9090, :9093 | — |
 
 - La inferencia habla API OpenAI y exige `Authorization: Bearer $VLLM_API_KEY`. Los 810x son para debug local.
