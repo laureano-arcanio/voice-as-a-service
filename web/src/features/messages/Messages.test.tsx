@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ADMIN, CLIENT_USER, jsonResponse, renderWithProviders } from '@/test/render';
@@ -24,6 +24,9 @@ const BASE: MessageItem = {
   agent_name: null,
   area_name: 'Ventas',
   template_name: 'aviso_derivacion',
+  has_analysis: false,
+  analysis_status: null,
+  agent_version: null,
 };
 const CHAT: MessageItem = {
   ...BASE,
@@ -64,6 +67,7 @@ function mockApi(routes: Record<string, () => Response>) {
 interface RequestLog {
   method: string;
   path: string;
+  search?: string;
   body?: unknown;
 }
 
@@ -75,7 +79,7 @@ function mockRequests(routes: Record<string, () => Response>) {
       const req = input instanceof Request ? input : new Request(input);
       const url = new URL(req.url);
       const body = req.method === 'POST' ? await req.clone().json().catch(() => undefined) : undefined;
-      reqs.push({ method: req.method, path: url.pathname, body });
+      reqs.push({ method: req.method, path: url.pathname, search: url.search, body });
       const route = routes[`${req.method} ${url.pathname}`] ?? routes[url.pathname];
       return route ? route() : jsonResponse([]);
     }),
@@ -169,6 +173,60 @@ describe('lista de Mensajes', () => {
       expect(reqs.some((r) => r.method === 'POST' && r.path === '/api/v1/calls/bulk-delete')).toBe(true),
     );
     expect(reqs.find((r) => r.method === 'POST')?.body).toEqual({ ids: ['cv-1'] });
+  });
+
+  it('Admin del cliente: re-extrae un chat cerrado con el menú de versiones y refresca la lista', async () => {
+    const closed = { ...CHAT, status: 'closed' as const, has_analysis: true, agent_version: 2 };
+    const reqs = mockRequests({
+      '/api/v1/messages': () => jsonResponse({ items: [closed], total: 1 }),
+      'POST /api/v1/calls/cv-1/analyze': () => jsonResponse({ pending: false }),
+    });
+    renderWithProviders(<MessagesPage />, { me: CLIENT_USER });
+    const listGets = () => reqs.filter((r) => r.method === 'GET' && r.path === '/api/v1/messages').length;
+    await screen.findByText('Laura Gómez');
+    const before = listGets();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Volver a correr el análisis' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'La última versión del agente', hidden: true }));
+    await userEvent.click(
+      within(await screen.findByRole('dialog', { name: 'Volver a correr el análisis' })).getByRole('button', {
+        name: 'Volver a correr',
+      }),
+    );
+    await waitFor(() =>
+      expect(reqs.some((r) => r.method === 'POST' && r.path === '/api/v1/calls/cv-1/analyze')).toBe(true),
+    );
+    expect(reqs.find((r) => r.method === 'POST')?.search).toBe('?version=latest');
+    await waitFor(() => expect(listGets()).toBeGreaterThan(before));
+    expect(screen.queryByRole('button', { name: 'Borrar chat' })).not.toBeInTheDocument();
+  });
+
+  it('no ofrece re-extraer en un chat activo, sin análisis, en cola ni en un saliente', async () => {
+    mockApi({
+      '/api/v1/messages': () =>
+        jsonResponse({
+          items: [
+            { ...CHAT, id: 'a', has_analysis: true },
+            { ...CHAT, id: 'b', status: 'closed', has_analysis: false },
+            { ...CHAT, id: 'c', status: 'closed', has_analysis: true, analysis_status: 'running' },
+            { ...BASE, has_analysis: true },
+          ],
+          total: 4,
+        }),
+    });
+    renderWithProviders(<MessagesPage />, { me: CLIENT_USER });
+    await screen.findAllByText('Laura Gómez');
+    expect(screen.queryByRole('button', { name: 'Volver a correr el análisis' })).not.toBeInTheDocument();
+  });
+
+  it('un Usuario del cliente no ve re-extraer', async () => {
+    mockApi({
+      '/api/v1/messages': () =>
+        jsonResponse({ items: [{ ...CHAT, status: 'closed', has_analysis: true }], total: 1 }),
+    });
+    renderWithProviders(<MessagesPage />, { me: { ...CLIENT_USER, client_role: 'user' } });
+    await screen.findByText('Laura Gómez');
+    expect(screen.queryByRole('button', { name: 'Volver a correr el análisis' })).not.toBeInTheDocument();
   });
 
   it('con el chat activo, borrar queda deshabilitado; un Usuario no lo ve', async () => {

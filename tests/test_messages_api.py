@@ -197,3 +197,22 @@ def test_detalle_con_origen_del_mismo_cliente(api, admin, world):
         reply = s.query(WaMessage).filter_by(conversation_id=world["chat"], type="text", origin=None).one().id
     assert admin.get(f"{V1}/messages/{reply}").status_code == 404
     assert admin.get(f"{V1}/messages/nope").status_code == 404
+
+
+def test_el_chat_trae_los_datos_del_reanalisis_y_los_salientes_no(api, admin, world):
+    from app.agents.templates import reference_data
+    plain = admin.post(f"{V1}/agents", json={"client_id": world["a"]["id"], "name": "Sin análisis", "definition": {
+        k: v for k, v in reference_data("sales_discovery").items() if k != "analysis"}}).json()
+    with api.sessions() as s:
+        row = s.get(ConversationRow, world["chat"])
+        row.agent_version, row.analysis_status = 1, "running"
+        plain_chat = conv(s, world["a"]["id"], plain["id"], T(7), status="completed")
+        s.add(WaThread(conversation_id=plain_chat, account_id=world["acc_a"], client_id=world["a"]["id"],
+                       wa_id="5493515550007", created_at=T(7)))
+        s.commit()
+    items = {i["id"]: i for i in admin.get(f"{V1}/messages").json()["items"]}
+    chat = items[world["chat"]]
+    assert (chat["has_analysis"], chat["analysis_status"], chat["agent_version"]) == (True, "running", 1)
+    assert items[plain_chat]["has_analysis"] is False
+    out = items[world["ids"]["n1"]]
+    assert (out["has_analysis"], out["analysis_status"], out["agent_version"]) == (False, None, None)

@@ -147,6 +147,7 @@ class Messages:
              .where(ConversationRow.id.in_(ids)))
         out = {}
         for conv, thread, number, agent_name, client_name in self.s.execute(q):
+            workflow = self.reports.workflow(conv)
             closed = thread.closed_at is not None or conv.status == "completed"
             out[conv.id] = {
                 "id": conv.id, "kind": "chat", "direction": "in", "type": "chat", "purpose": None,
@@ -154,7 +155,8 @@ class Messages:
                 "wa_id": thread.wa_id, "name": thread.contact_name or (conv.fields or {}).get("contact_name"),
                 "business_number": number, "status": "closed" if closed else "active", "error": None,
                 "conversation_id": conv.id, "agent_name": agent_name, "area_name": None, "template_name": None,
-                "_key": conv.id}
+                "has_analysis": workflow is not None and workflow.analysis is not None and workflow.external is None,
+                "analysis_status": conv.analysis_status, "agent_version": conv.agent_version, "_key": conv.id}
         return out
 
     def _message_rows(self, ids: list[str]):
@@ -174,7 +176,8 @@ class Messages:
             "client_name": client_name, "wa_id": msg.wa_id, "name": detail.get("person_name"),
             "business_number": number, "status": msg.status, "error": msg.error,
             "conversation_id": msg.conversation_id, "agent_name": None, "area_name": detail.get("area_name"),
-            "template_name": _clean(detail.get("template")).get("name"), "_key": msg.id}
+            "template_name": _clean(detail.get("template")).get("name"),
+            "has_analysis": False, "analysis_status": None, "agent_version": None, "_key": msg.id}
 
     def _messages(self, ids: list[str]) -> dict[str, dict]:
         if not ids:

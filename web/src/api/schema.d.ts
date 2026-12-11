@@ -9037,6 +9037,22 @@ export interface components {
             /** Template Name */
             template_name: string | null;
             /**
+             * Has Analysis
+             * @description true si se puede volver a correr su análisis (POST /calls/{id}/analyze)
+             * @default false
+             */
+            has_analysis?: boolean;
+            /**
+             * Analysis Status
+             * @description Extracción final en la cola de la app: pending o running, está corriendo y los datos todavía no están; failed, se puede volver a correr; null, no corresponde
+             */
+            analysis_status?: ("armed" | "pending" | "running" | "done" | "failed") | null;
+            /**
+             * Agent Version
+             * @description Versión del agente con la que corrió el chat
+             */
+            agent_version?: number | null;
+            /**
              * Detail
              * @description purpose, area, persona, template {name, language, params}, body, campaña
              */
@@ -9117,6 +9133,22 @@ export interface components {
             area_name: string | null;
             /** Template Name */
             template_name: string | null;
+            /**
+             * Has Analysis
+             * @description true si se puede volver a correr su análisis (POST /calls/{id}/analyze)
+             * @default false
+             */
+            has_analysis?: boolean;
+            /**
+             * Analysis Status
+             * @description Extracción final en la cola de la app: pending o running, está corriendo y los datos todavía no están; failed, se puede volver a correr; null, no corresponde
+             */
+            analysis_status?: ("armed" | "pending" | "running" | "done" | "failed") | null;
+            /**
+             * Agent Version
+             * @description Versión del agente con la que corrió el chat
+             */
+            agent_version?: number | null;
         };
         /** MessageOut */
         MessageOut: {

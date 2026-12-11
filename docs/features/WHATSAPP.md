@@ -94,6 +94,7 @@ recrear); sin cliente ni cuenta, solo el admin. Filtros: `direction` `in|out`, `
 `status` `active|closed|sent|delivered|read|failed` (`failed` incluye `not_sent`; `active` y `closed` son solo de chats),
 `date_from`, `date_to`, `tz`, `limit` 1-500, `offset`; `{items, total}`. El ítem trae `name` (contacto del chat, persona del
 aviso o contacto de la agenda por teléfono), `purpose`, `area_name`, `template_name`, `business_number` y `error`.
+En los chats suma `has_analysis`, `analysis_status` y `agent_version`, como en `/calls`; los salientes van en `false`/`null`.
 
 `GET /messages/{id}` (404 si no existe, no es del cliente o no es fila de Mensajes) suma `detail` (la forma de
 `wa_messages.detail`), `updated_at`, `campaign {id, name}`, `reply_conversation_id` (la conversación que abrió la respuesta a la
@@ -103,6 +104,7 @@ conversación borra sus `wa_messages`: sus avisos dejan de verse.
 Pantalla (`web/src/features/messages/`, [`GUIA_UI.md`](../GUIA_UI.md#mensajes-mensajes-del-cliente-y-adminmensajes)): menú
 debajo de Conversaciones, `/mensajes`, `/mensajes/:id` y `/admin/...`. En la fila de un chat, el admin de la plataforma lo
 borra con confirmación (`POST /calls/bulk-delete`, deshabilitado mientras está `active`): se va el hilo con sus mensajes.
+El Admin del cliente (y el admin) tiene además "Volver a correr el análisis" (`POST /calls/{id}/analyze`, el de Conversaciones) en los chats cerrados con `has_analysis` y sin extracción en cola; refresca la lista.
 Los salientes no se borran por fila. Conversaciones ya no pide `mode=whatsapp`; Contactos y Campañas siguen mostrando los
 chats por `GET /calls`.
 
@@ -188,7 +190,7 @@ OGG ~240 bytes por carácter (600 caracteres ≈ 140 KB, bajo los 512 KB en que 
 - **Ventana de contexto por agente:** `Workflow.wa_session_minutes` (minutos sin mensajes del contacto para dar
   la conversación por terminada); `None` usa `WA_SESSION_HOURS` (24 h). Se edita en la sección Voz del editor del
   agente. `WhatsAppService._session_minutes` la resuelve por el agente que abrió el hilo, al atender un mensaje y en
-  el barrido (`sweep`, cada 300 s), que cierra los hilos vencidos y llama a `engine.finish` (extracción final).
+  el barrido (`sweep`, cada 300 s), que cierra los hilos vencidos y llama a `engine.finish` (extracción final): el análisis corre al terminar o al cerrar el chat.
 - No confundir con la ventana de 24 h de Meta (texto libre vs. plantillas), que aplica Meta.
 - La conversación corre con la versión del agente con que empezó: **Cerrar conversación** fuerza la vigente.
 

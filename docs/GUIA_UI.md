@@ -493,6 +493,7 @@ alcanza. En la navegación, arriba de todo.
   parámetro).
 - Solo el admin de la plataforma tiene el borrar por fila, únicamente en los chats: confirmación y deshabilitado mientras
   el chat está **Activa**. Se borra el chat con sus mensajes; un saliente no se borra por fila.
+- El Admin del cliente (y el admin) ve en los chats cerrados el ícono **Volver a correr el análisis**, igual que en Conversaciones y Chat web (menú de versión y confirmación). No aparece en chats **Activa**, sin análisis, con la extracción en cola ni en los salientes.
 
 ### Chat web (`/chat-web` del cliente y `/admin/chat-web`)
 

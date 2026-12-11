@@ -1623,6 +1623,13 @@ class MessageItem(BaseModel):
     agent_name: str | None
     area_name: str | None
     template_name: str | None
+    # Re-analizar el chat (POST /calls/{id}/analyze); los salientes van en false/null.
+    has_analysis: bool = Field(default=False, description="true si se puede volver a correr su análisis "
+                                                           "(POST /calls/{id}/analyze)")
+    analysis_status: Literal["armed", "pending", "running", "done", "failed"] | None = Field(
+        default=None, description="Extracción final en la cola de la app: pending o running, está corriendo y los "
+                                 "datos todavía no están; failed, se puede volver a correr; null, no corresponde")
+    agent_version: int | None = Field(default=None, description="Versión del agente con la que corrió el chat")
 
 
 class MessagePage(BaseModel):
