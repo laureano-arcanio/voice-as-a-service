@@ -91,7 +91,7 @@ function AgentCard({
               variant="default"
               leftSection={<IconPencil size={16} />}
               component={Link}
-              to={`/agents/${agent.id}?tab=conversacion`}
+              to={`/agents/${agent.id}`}
             >
               Editar
             </Button>

@@ -91,7 +91,7 @@ planes; "Tu propio agente", con `tiers.external_agent` (clave `external_agent` d
 - MCP (`app/mcp/catalog.py`): `list_llm_connections`, `create_llm_connection`, `update_llm_connection`,
   `delete_llm_connection`, `test_llm_connection` (con `mode: external`), `list_llm_connection_models`,
   `list_llm_params` y `list_llm_models` (solo OAuth); `external`, `llm` y `analysis.llm` entran por
-  `create_agent`/`update_agent`. Las Pruebas del agente aceptan `{connection_id: null, model: <slug>}` como variante
+  `create_agent`/`update_agent`. Los evals del agente aceptan `{connection_id: null, model: <slug>}` como variante
   (etiqueta `LLM de Atentina · <label del catálogo>`).
 - La API de inferencia (`/api/v1/inference`, [`../API_INFERENCIA.md`](../API_INFERENCIA.md)) es solo del servidor
   propio. STT y TTS son siempre propios.
@@ -367,9 +367,9 @@ con OpenAI, pasando `end_call`/`transfer_call` tal cual. La documentación públ
   modelo cambiado), con un aviso suave — al cambiar el modelo los tags se mantienen. Cambiar la conexión a una no
   OpenRouter o a un modelo de Atentina limpia los tags.
 - **Avisos del modelo** (`LlmWarnings.tsx`): al validar, un `Alert` amarillo con los `warnings` de la API (solo si la
-  validación no está vencida); al guardar, `confirmAction` «Guardar igual» / «Revisar» antes de la confirmación de las
-  pruebas. Cada aviso lleva a su campo (`llm.stages.N.model` → Modelo › etapa N › modelo).
-- **Pruebas y trazas:** en «Probar con otros modelos» (`ModelRunModal.tsx`) cada variante es una conexión o un modelo
+  validación no está vencida); al guardar, `confirmAction` «Guardar igual» / «Revisar» antes de la confirmación de los
+  evals. Cada aviso lleva a su campo (`llm.stages.N.model` → Modelo › etapa N › modelo).
+- **Evals y trazas:** en «Probar con otros modelos» (`ModelRunModal.tsx`) cada variante es una conexión o un modelo
   de Atentina (el default va sin `model`). La traza del turno y la de la extracción dicen `provider: "atentina"` y el
   `slug` en `model`; las corridas (`RunResults.tsx`) y el reporte técnico (`TechnicalTab.tsx`) lo muestran como
   "Atentina" y el label del catálogo.

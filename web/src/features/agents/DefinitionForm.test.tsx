@@ -143,7 +143,7 @@ describe('DefinitionForm', () => {
     mockApi();
     renderWithProviders(
       <DefinitionForm
-        part="conversacion"
+        part="prompt"
         {...props}
         errors={[{ path: 'prompt', message: '{{secrets.X}} no puede ir al LLM (solo en herramientas)' }]}
       />,

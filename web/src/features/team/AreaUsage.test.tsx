@@ -21,7 +21,7 @@ describe('AreaUsage', () => {
   it('lista agentes con su link, números y WhatsApp', () => {
     renderWithProviders(<AreaUsage usage={USO} />, { me: CLIENT_USER });
     const sofia = screen.getByRole('link', { name: 'Sofía' });
-    expect(sofia).toHaveAttribute('href', '/agents/ag-1?tab=herramientas');
+    expect(sofia).toHaveAttribute('href', '/agents/ag-1/herramientas');
     expect(sofia).toHaveAttribute('target', '_blank');
     expect(screen.getByText('si piden ventas')).toBeInTheDocument();
     expect(screen.getByText('Usa «Qué atiende»')).toBeInTheDocument();

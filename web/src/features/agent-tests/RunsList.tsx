@@ -25,7 +25,7 @@ function StateCell({ run }: { run: TestRun }) {
 /** Las corridas del agente, la más nueva primero; la fila entera abre el detalle (`detailPath`). */
 export function RunsList({ runs, detailPath }: { runs: TestRun[]; detailPath: (id: string) => string }) {
   const rowLink = useRowLink();
-  if (!runs.length) return <EmptyState>Todavía no se corrió ninguna prueba.</EmptyState>;
+  if (!runs.length) return <EmptyState>Todavía no se corrió ningún eval.</EmptyState>;
   return (
     <Card withBorder p={0}>
       <Table.ScrollContainer minWidth={640}>

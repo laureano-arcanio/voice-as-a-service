@@ -215,7 +215,7 @@ export function ModelRunModal({
           if (!isRunInProgress(e)) return notifyError(e, 'No se pudo correr');
           // La corrida activa va primera en la lista: se refresca y se cierra el modal.
           void qc.invalidateQueries({ queryKey: testKeys.runs(agent.id) });
-          notifyInfo('Ya hay una corrida de pruebas en curso: está primera en la lista de corridas.');
+          notifyInfo('Ya hay una corrida de evals en curso: está primera en la lista de corridas.');
           onClose();
         },
       },

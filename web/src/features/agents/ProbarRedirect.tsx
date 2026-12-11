@@ -4,5 +4,5 @@ import { Navigate, useSearchParams } from 'react-router';
 export function ProbarRedirect() {
   const [params] = useSearchParams();
   const agent = params.get('agent');
-  return <Navigate to={agent ? `/agents/${encodeURIComponent(agent)}?tab=probar` : '/agents'} replace />;
+  return <Navigate to={agent ? `/agents/${encodeURIComponent(agent)}/probar` : '/agents'} replace />;
 }

@@ -54,7 +54,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe('TestsTab', () => {
   it('la fila de la corrida muestra el modelo y el pasa X/N, y un clic abre el detalle con casos plegables', async () => {
     mockApi();
-    const { router } = renderWithProviders(<TestsTab agent={AGENT} />, { me: CLIENT_USER, path: '/?tab=pruebas' });
+    const { router } = renderWithProviders(<TestsTab agent={AGENT} />, { me: CLIENT_USER, path: '/agents/ag-1/evals' });
     expect(await screen.findByText('OpenRouter · glm-5')).toBeInTheDocument();
     expect(screen.getByText('pasa 4/5')).toBeInTheDocument();
 
@@ -70,16 +70,16 @@ describe('TestsTab', () => {
 
   it('con run= en la URL abre el detalle y «Corridas» vuelve a la lista', async () => {
     mockApi();
-    const { router } = renderWithProviders(<TestsTab agent={AGENT} />, { me: CLIENT_USER, path: '/?tab=pruebas&run=r1' });
+    const { router } = renderWithProviders(<TestsTab agent={AGENT} />, { me: CLIENT_USER, path: '/agents/ag-1/evals?run=r1' });
     await screen.findByText(/Corrida del/);
     await userEvent.click(screen.getByRole('button', { name: 'Corridas' }));
     await waitFor(() => expect(router.state.location.search).not.toContain('run='));
-    expect(router.state.location.search).toContain('tab=pruebas');
+    expect(router.state.location.pathname).toBe('/agents/ag-1/evals');
   });
 
   it('la vista Casos abre el detalle del caso desde la fila', async () => {
     mockApi();
-    renderWithProviders(<TestsTab agent={AGENT} />, { me: CLIENT_USER, path: '/?tab=pruebas&vista=casos' });
+    renderWithProviders(<TestsTab agent={AGENT} />, { me: CLIENT_USER, path: '/agents/ag-1/evals?vista=casos' });
     const row = (await screen.findByText('sin corridas')).closest('tr')!;
     await userEvent.click(within(row).getByText('sin corridas'));
     expect(await screen.findByRole('dialog')).toBeInTheDocument();

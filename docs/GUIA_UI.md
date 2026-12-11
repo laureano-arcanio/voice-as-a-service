@@ -25,7 +25,7 @@ Hay dos roles, y cada uno trabaja en su área ([`ARQUITECTURA.md`](ARQUITECTURA.
   (soporte)](#entrar-como-un-cliente-soporte)).
 
 Las pantallas del panel del cliente son las mismas para todos: no tienen selector de cliente ni columnas o
-acciones "solo admin". La pestaña **JSON**, el slug y **Ver prompt** del agente los ve todo cliente.
+acciones "solo admin". La pestaña **Prompt**, el slug y **Ver prompt** del agente los ve todo cliente.
 
 ## Primer ingreso
 
@@ -153,19 +153,19 @@ Entrando como el cliente, **Agentes > Nuevo agente**: nombre, slug (opcional), d
 elige motor: hay uno solo desde el 26-oct-2026): el **asistente básico** (atiende, responde con la
 base de conocimiento y, si no puede, toma nombre y contacto), una **plantilla por rubro** (salud, gimnasio,
 inmobiliaria, gastronomía, cobranzas, con datos de ejemplo en la base de conocimiento) o **en blanco** (un prompt
-con los títulos para completar y un primer mensaje). Las plantillas ya traen el nombre de la empresa. Te lleva a la pestaña **Conversación** para completarlo.
+con los títulos para completar y un primer mensaje). Las plantillas ya traen el nombre de la empresa. Te lleva a la pestaña **Prompt** para completarlo.
 
-El detalle del agente tiene pestañas. Cinco de ellas (Conversación, Análisis, Herramientas, Voz y canales y
+El detalle del agente tiene pestañas. Cinco de ellas (Prompt, Análisis, Herramientas, Voz y canales y
 Modelo) editan la misma definición: comparten el borrador y la barra de arriba (versión, estado de la
 validación, **Descartar** y **Guardar versión nueva**), así que cambiar de pestaña no pierde nada y guardar
 lleva lo de todas. Cada una responde una pregunta: qué dice, qué obtiene, qué puede hacer, cómo suena y
-quién piensa. Las ve igual el cliente y el admin que entró como él (ver [Agentes (cliente)](#agentes-cliente)). El
+quién piensa. Cada pestaña tiene su URL: `/agents/<id>` abre Prompt y `/agents/<id>/<pestaña>` las demás
+(`datos`, `herramientas`, `voz`, `modelo`, `versiones`, `evals`, `probar`, `link`, `chatweb`); un `?tab=` viejo
+se ignora. Las ve igual el cliente y el admin que entró como él (ver [Agentes (cliente)](#agentes-cliente)). El
 admin, en **Agentes** de `/admin`, ve los de todos los clientes en solo lectura (cliente, nombre, slug, versión, voz
 y fecha, con filtros por cliente y archivados); **Abrir como el cliente** lo abre para editarlo.
 
-- **Resumen:** la definición en limpio: agente, idioma, versión, prompt (las primeras líneas), primer mensaje,
-  variables y el análisis (resumen, prompt y datos).
-- **Conversación:** qué dice. Es lo que recibe el modelo.
+- **Prompt:** qué dice. Es lo que recibe el modelo.
   - **Agente:** nombre e idioma.
   - **Prompt:** el texto que va tal cual al modelo, con los títulos `#` (`# Identidad`, `# Objetivo`,
     `# Cómo conversar`, `# Información`, `# Límites`) y las variables `{{nombre}}`. Al tipear `{{` aparece la
@@ -188,7 +188,7 @@ y fecha, con filtros por cliente y archivados); **Abrir como el cliente** lo abr
   - **Escribir un resumen de lo hablado:** un párrafo para el detalle y las herramientas
     (`{{call.summary}}`).
   - **Prompt del análisis:** el system message del extractor (rol + instrucciones), completo y editable, con el
-    mismo editor de la pestaña Conversación (tipeá `{{` para insertar una variable). Vacío usa el de la plataforma,
+    mismo editor de la pestaña Prompt (tipeá `{{` para insertar una variable). Vacío usa el de la plataforma,
     que se muestra como sugerencia gris; **Partir del predeterminado** lo copia al editor para editarlo (al guardar,
     el agente deja de seguir al de la plataforma) y **Restaurar el predeterminado** lo vuelve a dejar en blanco.
     Los datos (`CAMPOS`, `VARIABLES`, `CONVERSATION`, `KNOWN FIELDS`), el esquema y, con el resumen activo, la frase
@@ -223,10 +223,9 @@ y fecha, con filtros por cliente y archivados); **Abrir como el cliente** lo abr
 - **Modelo:** quién piensa.
   - **Tu propio agente:** prendido, contesta el agente del cliente (su endpoint compatible con OpenAI, por una conexión de **Modelos**) y Atentina pone la voz y el teléfono; se ocultan **Herramientas**, **Modelo de lenguaje**, **Prompt**, **Variables** y los datos del análisis ([`LLM_CONEXIONES.md`](features/LLM_CONEXIONES.md)). Es una opción del agente, no un motor aparte.
   - **Modelo de lenguaje:** el de Atentina o los proveedores del cliente por etapas, con sus parámetros; el **Análisis** puede extraer con otro modelo.
-- **JSON:** la misma definición en JSON (formato en [`ARQUITECTURA.md`](ARQUITECTURA.md#definición-de-un-agente)), para pegar o editar a mano. Para salir de la pestaña el JSON tiene que parsear: lo escrito pasa al formulario.
-- En las cinco pestañas de edición y en JSON:
+- En las cinco pestañas de edición:
   - **Validación:** se valida mientras editás; los errores aparecen arriba y, al hacerles click, te
-    llevan a la pestaña y al campo (o a esa parte del JSON).
+    llevan a la pestaña y al campo.
   - **Guardar:** crea una **versión nueva**, o avisa "Sin cambios" si no cambió nada. Las llamadas en
     curso siguen con la versión con que empezaron.
   - `id` y `version` los pone la app (el slug y el número de versión): no hace falta tocarlos.
@@ -639,11 +638,11 @@ si ya terminó, "La llamada terminó" con el link al detalle. Sin entrar en 2 mi
   prendido, cada mensaje trae el reproductor de su WAV. En una llamada derivada, el tramo con la persona del
   equipo empieza con el separador "Llamada con <persona>", y lo que dijo ella va del lado del agente, en una
   burbuja blanca con borde y su nombre ("Ana Pérez (equipo)").
-- **Crear caso de prueba:** cada respuesta del agente que tiene un mensaje del usuario justo antes ofrece
-  **Crear caso de prueba**. Abre la conversación hasta ese turno, lo que respondió el agente y el resultado de la
+- **Crear caso de eval:** cada respuesta del agente que tiene un mensaje del usuario justo antes ofrece
+  **Crear caso de eval**. Abre la conversación hasta ese turno, lo que respondió el agente y el resultado de la
   herramienta; los chequeos sugeridos vienen tildados, se puede seleccionar texto de la respuesta para sumar
   **No tiene que decir esto**, **Probar ahora (5×)** la corre sin guardar y **Guardar** la deja en la pestaña
-  Pruebas del agente ([`features/CASOS_DE_PRUEBA.md`](features/CASOS_DE_PRUEBA.md)). No aparece en la apertura ni
+  Evals del agente ([`features/CASOS_DE_PRUEBA.md`](features/CASOS_DE_PRUEBA.md)). No aparece en la apertura ni
   en lo que dijo una persona del equipo.
 - **Teclas marcadas:** en llamadas del agente, del equipo y en derivaciones, las teclas que marca quien llama (y, en una saliente
   directa, las del teclado del panel) van en su lugar como un renglón chico centrado: "Quien llamó marcó 123",
@@ -706,24 +705,24 @@ El usuario de un cliente (o el admin que entró como él) crea y edita sus propi
 otro cliente.
 
 1. **Agentes > Nuevo agente** (o **Crear otro agente** en Inicio): nombre, descripción (opcional) y punto de
-   partida (asistente básico, una plantilla por rubro o en blanco). Te lleva a la pestaña **Conversación**.
-2. **Conversación**, **Análisis**, **Herramientas**, **Voz y canales** y **Modelo:** las cinco editan la misma
+   partida (asistente básico, una plantilla por rubro o en blanco). Te lleva a la pestaña **Prompt**.
+2. **Prompt**, **Análisis**, **Herramientas**, **Voz y canales** y **Modelo:** las cinco editan la misma
    definición (agente, prompt, primer mensaje y variables; análisis con resumen y datos;
    herramientas, secretos y derivación; voz y grabación; modelo). Se valida mientras editás y
    **Guardar** crea una versión nueva con lo de todas.
 3. **Versiones:** historial con autor; **Restaurar** guarda una anterior como versión nueva.
 4. **Probar:** **Hablar** (llamada de prueba) o conversación por texto, con un número de quien llama simulado y
    valores de prueba si hace falta, antes de ponerlo a atender. También con **Probar** en la lista. Desde una
-   respuesta del chat, **Crear caso de prueba**.
-5. **Pruebas:** los casos guardados y su **pasa X/N**; **Correr todos 5×** o **10×**; el detalle con la conversación,
+   respuesta del chat, **Crear caso de eval**.
+5. **Evals:** los casos guardados y su **pasa X/N**; **Correr todos 5×** o **10×**; el detalle con la conversación,
    los chequeos editables, el resultado grabado de la herramienta, el historial, las respuestas, **Correr este
    caso**, **Falla conocida** y **Borrar**. Los casos se crean desde una llamada o desde Probar (no hay «nuevo caso»).
    La pestaña abre en **Corridas** (fecha, estado, casos y, por variante, el modelo y el pasa X/N); un clic en la fila
    abre el detalle: progreso, **Cancelar**, y un plegable por caso con sus chequeos y respuestas. **Casos** lista los
    casos; un clic en la fila abre su detalle. Si ya hay una corrida en curso, un aviso dice que está primera en la lista.
-   En la barra de edición, **Correr pruebas** compara los cambios sin guardar con la publicada: la tabla dice
+   En la barra de edición, **Correr evals** compara los cambios sin guardar con la publicada: la tabla dice
    publicada X/N y cambios Y/N, en rojo lo que empeora; **Ver comparación** la reabre después de cerrarla. Al guardar,
-   si no se corrieron las pruebas o si algún caso empeora, avisa y deja guardar igual.
+   si no se corrieron los evals o si algún caso empeora, avisa y deja guardar igual.
    Cada repetición dice qué modelo la contestó y, si fue el respaldo local, por qué (`BadRequestError 400`,
    `circuito abierto`…); la variante muestra **N de M las contestó el respaldo local** y la lista suma **· N respaldo**.
    En el detalle, si hubo respaldos, un aviso naranja lo dice.
@@ -734,7 +733,7 @@ otro cliente.
    tuvo conversaciones ni atiende un número de WhatsApp).
 7. Para que atienda: elegilo en **Números** o en **WhatsApp**.
 
-La pestaña **JSON**, el slug y **Ver prompt** los ve todo cliente, como el admin. Por API el cliente hace lo
+La pestaña **Prompt**, el slug y **Ver prompt** los ve todo cliente, como el admin. Por API el cliente hace lo
 mismo con su API key (`POST /api/v1/agents` sin `client_id`); `engine` ya no existe en la definición
 (el de una definición vieja se ignora) y tu propio agente es `external`.
 
@@ -857,7 +856,7 @@ herramientas (`max_tools`); las de código, si incluye `code_tools`.
   un secreto, la herramienta dice **Falta X** y se carga ahí (**Cargar valor**: para todos los agentes o
   solo este). Sin sus secretos el agente no se guarda. Cambiar una herramienta rige en todos los agentes
   que la usan; no se puede borrar mientras un agente la use. Al guardar una revisión nueva de una herramienta
-  usada, un aviso enlaza a **Correr las pruebas** de cada agente que la usa.
+  usada, un aviso enlaza a los evals de cada agente que la usa.
 
 ### Secretos
 

@@ -492,7 +492,7 @@ export function CallLinkCard({ agent }: { agent: Agent }) {
               </div>
               <Anchor
                 component={Link}
-                to={`/agents/${agent.id}?tab=link`}
+                to={`/agents/${agent.id}/link`}
                 size="sm"
                 style={{ whiteSpace: 'nowrap' }}
               >

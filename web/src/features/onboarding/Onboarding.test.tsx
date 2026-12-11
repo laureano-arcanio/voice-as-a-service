@@ -140,7 +140,7 @@ describe('Inicio', () => {
     expect(await screen.findByText('Lucas · atención')).toBeInTheDocument();
     expect(screen.getByText('¡Tu agente ya está listo!')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Hablarle ahora' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Editar' })).toHaveAttribute('href', '/agents/ag-1?tab=conversacion');
+    expect(screen.getByRole('link', { name: 'Editar' })).toHaveAttribute('href', '/agents/ag-1');
     expect(screen.getByText('Te faltan 3')).toBeInTheDocument();
   });
 

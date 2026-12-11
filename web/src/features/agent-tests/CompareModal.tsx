@@ -55,7 +55,7 @@ export function CompareModal({
   const anyFallback = results.some((item) => item.variants.some((v) => fallbackCount(v) > 0));
 
   return (
-    <Modal opened={opened} onClose={onClose} size="xl" title="Comparación de pruebas">
+    <Modal opened={opened} onClose={onClose} size="xl" title="Comparación de evals">
       <Stack gap="md">
         {run.isError && <Alert color="red">No se pudo leer la corrida.</Alert>}
         {run.data && (

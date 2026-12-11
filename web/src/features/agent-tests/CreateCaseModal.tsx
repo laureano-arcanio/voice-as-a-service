@@ -78,7 +78,7 @@ function CaseForm({
     buildCaseBody(preview, {
       conversationId,
       messageIndex,
-      name: name.trim() || 'Caso de prueba',
+      name: name.trim() || 'Caso de eval',
       checks,
     });
 
@@ -101,7 +101,7 @@ function CaseForm({
   const save = () =>
     create.mutate(body(), {
       onSuccess: (created) => {
-        notifySuccess('Caso de prueba guardado.');
+        notifySuccess('Caso de eval guardado.');
         onCreated?.(created);
         onClose();
       },
@@ -165,10 +165,10 @@ function CaseForm({
       </div>
       <TextInput label="Nombre" value={name} onChange={(e) => setName(e.currentTarget.value)} maxLength={200} />
       {inProgress && (
-        <Alert color="yellow" title="Ya hay una corrida de pruebas en curso">
+        <Alert color="yellow" title="Ya hay una corrida de evals en curso">
           Terminá esa corrida, o cancelala desde{' '}
-          <Anchor component={Link} to={`/agents/${agentId}?tab=pruebas`}>
-            la pestaña Pruebas
+          <Anchor component={Link} to={`/agents/${agentId}/evals`}>
+            la pestaña Evals
           </Anchor>
           . El caso que estás armando no se pierde.
         </Alert>
@@ -176,7 +176,7 @@ function CaseForm({
       {runId && run.data && (
         <Card withBorder>
           <Text fw={600} mb="xs">
-            Corrida de prueba ({DEFAULT_REPETITIONS}×)
+            Corrida de evals ({DEFAULT_REPETITIONS}×)
           </Text>
           <Stack gap="sm">
             <RunStatus agentId={agentId} run={run.data} />
@@ -207,7 +207,7 @@ function CaseForm({
   );
 }
 
-/** Crear un caso de prueba desde un turno de una conversación (docs/features/CASOS_DE_PRUEBA.md). */
+/** Crear un caso de eval desde un turno de una conversación (docs/features/CASOS_DE_PRUEBA.md). */
 export function CreateCaseModal({
   agentId,
   clientId,
@@ -245,7 +245,7 @@ export function CreateCaseModal({
   );
 
   return (
-    <Modal opened={opened} onClose={close} size="xl" title="Crear caso de prueba">
+    <Modal opened={opened} onClose={close} size="xl" title="Crear caso de eval">
       <Stack gap="md">
         {preview.isError && (
           <Alert color="red" title="No se pudo leer la conversación">

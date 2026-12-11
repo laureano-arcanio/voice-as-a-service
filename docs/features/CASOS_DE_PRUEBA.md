@@ -1,4 +1,4 @@
-# Casos de prueba de un agente
+# Casos de eval de un agente
 
 **Estado:** implementado (backend, UI y MCP). Pendiente: cargar los casos de La Estrella en producción y correr el
 `qa` de la función completa antes del deploy (nivel 3).
@@ -10,9 +10,9 @@ cambios sin guardar, y dice **pasa X/N**. Informa; nunca bloquea y nunca ejecuta
 ## Cómo se usa
 
 - **Desde una llamada:** en el detalle, cada respuesta del agente con un mensaje del usuario justo antes tiene
-  «Crear caso de prueba». No aparece en la apertura ni en lo que habló una persona del equipo.
+  «Crear caso de eval». No aparece en la apertura ni en lo que habló una persona del equipo.
 - **Desde Probar:** el chat de prueba del agente ofrece la misma acción.
-- **Pestaña Pruebas** del agente: abre en **Corridas**, la lista de todas (fecha, estado, casos × repeticiones y, por
+- **Pestaña Evals** del agente: abre en **Corridas**, la lista de todas (fecha, estado, casos × repeticiones y, por
   variante, el modelo que contestó y el «pasa X/N» sumado, sin los casos de falla conocida). La fila entera abre el
   detalle (`?run=<id>` en la URL: Atrás vuelve a la lista, recargar sigue en el detalle): estado en castellano,
   progreso mientras corre y un plegable por caso, con su «pasa X/N» por variante, «empeora», «Falla conocida» y «N
@@ -25,16 +25,16 @@ cambios sin guardar, y dice **pasa X/N**. Informa; nunca bloquea y nunca ejecuta
   `Respaldo local (modelo) en lugar de X: motivo`—. La variante suma «N de M las contestó el respaldo local
   (motivo más frecuente)», la lista de casos «· N respaldo» y la comparación, un aviso naranja. Un «pasa 4/5» con
   4 del respaldo no se lee como del modelo configurado.
-- **Editor del agente:** «Correr pruebas» compara los cambios sin guardar contra la publicada. Al guardar avisa si
+- **Editor del agente:** «Correr evals» compara los cambios sin guardar contra la publicada. Al guardar avisa si
   no se corrieron o si algún caso empeora; nunca impide guardar. **Ver comparación** reabre la última corrida de
   esos cambios (o la que se acaba de lanzar) sin volver a correr (la tabla del editor). Si ya hay una corrida en curso, el 409 lleva a
-  Pruebas sin perder lo editado.
-- **Herramientas:** al guardar una revisión nueva de una herramienta usada por agentes, un aviso lleva a las
-  pruebas de cada uno.
+  Evals sin perder lo editado.
+- **Herramientas:** al guardar una revisión nueva de una herramienta usada por agentes, un aviso lleva a los
+  evals de cada uno.
 - **MCP:** `list_agent_test_cases`, `create_agent_test_case`, `run_agent_tests` (no destructiva: no llama ni manda
   nada; con `models` corre la publicada con otros modelos), `get_agent_test_run` y `cancel_agent_test_run`, en el
   grupo `agents` y solo Admin del cliente ([`MCP.md`](MCP.md)).
-- **Con otros modelos:** en la pestaña Pruebas, **Probar con otros modelos** corre la versión publicada con hasta
+- **Con otros modelos:** en la pestaña Evals, **Probar con otros modelos** corre la versión publicada con hasta
   3 modelos del cliente o modelos de Atentina, al lado de la publicada y sin guardar nada. Cada fila elige la
   conexión (con su modelo y, en OpenRouter, los proveedores) o un modelo de Atentina; avisa si la conexión tiene
   la última prueba fallida o si el modelo no existe, deja elegir 1, 3, 5 (default) o 10 repeticiones y muestra el
@@ -130,7 +130,7 @@ Por caso, variante y repetición, en memoria y sin `process_turn`. Cada variante
 - Si el caso puede derivar, carga las áreas de la versión probada con el horario **congelado a la hora del mensaje
   grabado**: abierta → sin horario; cerrada → semana vacía. Así el LLM ve «cerrada ahora» aunque la corrida sea en
   horario de atención.
-- Resuelve el LLM con un `LLMResolver` propio de las pruebas: una falla de un proveedor BYOK no abre el circuito de
+- Resuelve el LLM con un `LLMResolver` propio de los evals: una falla de un proveedor BYOK no abre el circuito de
   las llamadas en vivo. Usa `for_turn` con el turno del usuario y `converse` en streaming, como la voz.
 - Las herramientas son `RecordedTools` (`TurnTools`): devuelven el k-ésimo resultado grabado de ese nombre, o
   `{"ok": false, "error": "sin resultado grabado en el caso"}`. Nunca llaman a `run`, no escriben `tool_runs` y no

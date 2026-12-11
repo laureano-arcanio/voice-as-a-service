@@ -117,9 +117,9 @@ function CaseBody({
         onSuccess: (r) => setRunId(r.id),
         onError: (e) => {
           if (!isRunInProgress(e)) return notifyError(e, 'No se pudo correr');
-          // La corrida activa se ve en la pestaña Pruebas: se refresca y se cierra el detalle.
+          // La corrida activa se ve en la pestaña Evals: se refresca y se cierra el detalle.
           void qc.invalidateQueries({ queryKey: testKeys.runs(agent.id) });
-          notifyInfo('Ya hay una corrida en curso: seguí su avance en la pestaña Pruebas.');
+          notifyInfo('Ya hay una corrida en curso: seguí su avance en la pestaña Evals.');
           onClose();
         },
       },
@@ -127,7 +127,7 @@ function CaseBody({
 
   const del = async () => {
     const ok = await confirmAction({
-      title: '¿Borrar el caso de prueba?',
+      title: '¿Borrar el caso de eval?',
       message: 'Se borra el caso y su historial de corridas. Las conversaciones no se tocan.',
       confirmLabel: 'Borrar',
       danger: true,
@@ -301,7 +301,7 @@ export function CaseDetail({
   const detail = useTestCase(agent.id, caseId);
   const data = detail.data;
   return (
-    <Modal opened={opened} onClose={onClose} size="xl" title={data?.name ?? 'Caso de prueba'}>
+    <Modal opened={opened} onClose={onClose} size="xl" title={data?.name ?? 'Caso de eval'}>
       {detail.isError && <Alert color="red">No se pudo leer el caso.</Alert>}
       {data && caseId && (
         <CaseBody

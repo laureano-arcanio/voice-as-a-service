@@ -103,45 +103,7 @@ export function readWorkflow(d: Definition): WorkflowView {
   };
 }
 
-/** Las primeras `lines` líneas de un texto, para la vista en limpio. */
-export function firstLines(text: string, lines = 6): string {
-  return text.split('\n').slice(0, lines).join('\n').trim();
-}
-
 /** JSON indentado para el editor. */
 export function toJsonText(d: unknown): string {
   return JSON.stringify(d, null, 2);
-}
-
-/**
- * Posicion aproximada de una ruta de error (ej. "analysis.fields.0.description") en el texto
- * JSON: busca cada clave en orden. Indices de listas se saltean. -1 si no la encuentra.
- */
-export function findPathOffset(text: string, path: string): number {
-  if (!path) return -1;
-  let pos = 0;
-  let found = -1;
-  for (const seg of path.split('.')) {
-    if (/^\d+$/.test(seg)) continue;
-    const i = text.indexOf(JSON.stringify(seg) + ':', pos);
-    const j = i >= 0 ? i : text.indexOf(JSON.stringify(seg), pos);
-    if (j < 0) break;
-    found = j;
-    pos = j + seg.length + 2;
-  }
-  return found;
-}
-
-export type Parsed = { ok: true; value: Definition } | { ok: false; error: string };
-
-export function parseDefinition(text: string): Parsed {
-  try {
-    const value: unknown = JSON.parse(text);
-    if (!value || typeof value !== 'object' || Array.isArray(value)) {
-      return { ok: false, error: 'La definición tiene que ser un objeto JSON ({...}).' };
-    }
-    return { ok: true, value: value as Definition };
-  } catch (e) {
-    return { ok: false, error: `JSON inválido: ${e instanceof Error ? e.message : String(e)}` };
-  }
 }

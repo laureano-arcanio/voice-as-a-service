@@ -314,8 +314,8 @@
   {
    "name": "list_agent_test_cases",
    "toolset": "agents",
-   "title": "Casos de prueba de un agente",
-   "description": "Los casos de prueba guardados del agente, con el resultado de la última corrida (pasa X/N por variante). Los casos son copias de conversaciones y no ejecutan herramientas reales.",
+   "title": "Casos de eval de un agente",
+   "description": "Los casos de eval guardados del agente, con el resultado de la última corrida (pasa X/N por variante). Los casos son copias de conversaciones y no ejecutan herramientas reales.",
    "kind": "lectura",
    "features": [],
    "oauth": false,
@@ -324,8 +324,8 @@
   {
    "name": "get_agent_test_run",
    "toolset": "agents",
-   "title": "Corrida de pruebas",
-   "description": "El progreso y las respuestas de una corrida de pruebas: `queued`, `running` (con `done/total` y `cancel_requested_at` si se pidió cancelarla), `done`, `cancelled` (quedó lo que alcanzó a correr) o `failed` (con `error`). Con `include_results` en false, liviana: sin las respuestas. Informa; no bloquea nada.",
+   "title": "Corrida de evals",
+   "description": "El progreso y las respuestas de una corrida de evals: `queued`, `running` (con `done/total` y `cancel_requested_at` si se pidió cancelarla), `done`, `cancelled` (quedó lo que alcanzó a correr) o `failed` (con `error`). Con `include_results` en false, liviana: sin las respuestas. Informa; no bloquea nada.",
    "kind": "lectura",
    "features": [],
    "oauth": false,
@@ -548,7 +548,7 @@
   {
    "name": "create_agent_test_case",
    "toolset": "agents",
-   "title": "Crear un caso de prueba",
+   "title": "Crear un caso de eval",
    "description": "Crea un caso desde una conversación real y el índice del mensaje del usuario (preview antes con POST /agents/{id}/test-cases/preview). Guarda una copia: si se borra la llamada, el caso queda. No ejecuta ninguna herramienta real.",
    "kind": "escritura",
    "features": [],
@@ -558,7 +558,7 @@
   {
    "name": "run_agent_tests",
    "toolset": "agents",
-   "title": "Correr las pruebas de un agente",
+   "title": "Correr los evals de un agente",
    "description": "Encola una corrida de los casos del agente (o de los ids que pases): repite cada caso y dice pasa X/N. No llama ni manda nada y no ejecuta herramientas; informa, no bloquea. Con `definition` prueba los cambios sin guardar contra la versión publicada. Con `models` (hasta 3: `{connection_id, model, providers}`; `connection_id: null` y `model`: ese modelo de Atentina por slug, list_llm_models; con todo null, el default) corre la versión publicada con cada modelo, sin respaldo local, al lado de la publicada; `published_fallback: false` corre la publicada sin respaldo. Si ya hay una en curso, el error trae `run_id` (o cancelala con cancel_agent_test_run).",
    "kind": "lectura",
    "features": [],
@@ -568,7 +568,7 @@
   {
    "name": "cancel_agent_test_run",
    "toolset": "agents",
-   "title": "Cancelar una corrida de pruebas",
+   "title": "Cancelar una corrida de evals",
    "description": "Frena una corrida en cola o en curso: no manda más turnos al LLM; los que ya están en curso terminan (hasta 90 s) y queda `cancelled` con lo que alcanzó a correr.",
    "kind": "confirmar",
    "features": [],

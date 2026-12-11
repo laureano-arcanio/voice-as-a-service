@@ -180,7 +180,8 @@ export const routes: RouteObject[] = [
       // Enlaces a /probar?agent=x: se prueba en la pestaña Probar del agente.
       { path: 'probar', element: <ProbarRedirect /> },
       {
-        path: 'agents/:id',
+        // La pestaña del agente va en el path: /agents/:id (Prompt), /agents/:id/evals, etc.
+        path: 'agents/:id/*',
         ...page(async () => (await import('@/features/agents/AgentDetailPage')).AgentDetailPage),
       },
       { path: 'voices', ...page(async () => (await import('@/features/voices/VoicesPage')).VoicesPage) },

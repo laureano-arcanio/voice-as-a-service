@@ -188,10 +188,7 @@ describe('WebChatTab', () => {
     expect(screen.queryByText('Ocultar con Atentina')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Bienvenida')).not.toBeInTheDocument();
     expect(screen.getByText(/Al abrirse, el chat muestra el primer mensaje del agente/)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Conversación/ })).toHaveAttribute(
-      'href',
-      '/agents/ag-1?tab=conversacion',
-    );
+    expect(screen.getByRole('link', { name: /Prompt/ })).toHaveAttribute('href', '/agents/ag-1');
     await userEvent.type(screen.getByLabelText('Título'), '!');
     await userEvent.click(screen.getByRole('button', { name: 'Guardar' }));
 

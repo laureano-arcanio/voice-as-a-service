@@ -13,11 +13,11 @@ const messages = [
   { role: 'assistant', text: 'Hola, te atiende Ana.', person: 'Ana', handoff_leg: 'leg-1' },
 ] as ChatMessage[];
 
-describe('ChatView: crear caso de prueba', () => {
+describe('ChatView: crear caso de eval', () => {
   it('la acción aparece en la respuesta del agente después de un mensaje del usuario', () => {
     const onCreateCase = vi.fn();
     renderWithProviders(<ChatView messages={messages} onCreateCase={onCreateCase} />);
-    const actions = screen.getAllByRole('button', { name: 'Crear caso de prueba' });
+    const actions = screen.getAllByRole('button', { name: 'Crear caso de eval' });
     // Solo la respuesta a «¿Hay salidas a Castelli?»: no la apertura, ni lo que habló una persona del equipo.
     expect(actions).toHaveLength(1);
     actions[0].click();
@@ -26,6 +26,6 @@ describe('ChatView: crear caso de prueba', () => {
 
   it('sin la prop no cambia nada', () => {
     renderWithProviders(<ChatView messages={messages} />);
-    expect(screen.queryByRole('button', { name: 'Crear caso de prueba' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Crear caso de eval' })).not.toBeInTheDocument();
   });
 });

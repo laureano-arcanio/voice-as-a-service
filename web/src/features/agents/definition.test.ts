@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  findPathOffset,
-  firstLines,
-  parseDefinition,
-  readWorkflow,
-  toJsonText,
-} from './definition';
+import { readWorkflow, toJsonText } from './definition';
 
 const def = {
   id: 'demo',
@@ -64,23 +58,10 @@ describe('readWorkflow', () => {
     expect(w.external).toBe(false);
   });
 
-  it('las primeras líneas del prompt', () => {
-    expect(firstLines('# Uno\na\nb\nc\nd\ne\nf', 3)).toBe('# Uno\na\nb');
-  });
 });
 
-describe('editor', () => {
-  it('ubica la ruta de un error en el JSON', () => {
-    const text = toJsonText(def);
-    const pos = findPathOffset(text, 'analysis.fields.1.description');
-    expect(text.slice(pos, pos + 13)).toBe('"description"');
-    expect(pos).toBeGreaterThan(text.indexOf('"fields"'));
-  });
-
-  it('valida que sea un objeto JSON', () => {
-    expect(parseDefinition('{"a":1}').ok).toBe(true);
-    expect(parseDefinition('[1]').ok).toBe(false);
-    const bad = parseDefinition('{"a":');
-    expect(bad.ok).toBe(false);
+describe('toJsonText', () => {
+  it('indenta la definición', () => {
+    expect(toJsonText({ a: 1 })).toBe('{\n  "a": 1\n}');
   });
 });
