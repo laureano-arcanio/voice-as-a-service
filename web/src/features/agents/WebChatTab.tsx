@@ -536,8 +536,8 @@ function WidgetEditor({
                 </Stack>
                 <Text size="sm">
                   Al abrirse, el chat muestra el primer mensaje del agente (
-                  <Anchor href={`/agents/${agent.id}?tab=conversacion`}>
-                    Conversación &gt; Primer mensaje
+                  <Anchor href={`/agents/${agent.id}`}>
+                    Prompt &gt; Primer mensaje
                   </Anchor>
                   ). Sin primer mensaje, arranca sin bienvenida.
                 </Text>

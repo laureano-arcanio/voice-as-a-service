@@ -274,9 +274,9 @@ function ToolEditor({
         {saved && update.isSuccess && saved.used_by.length > 0 && (
           <Alert color="blue" title="Cambió una herramienta que usan agentes">
             <Group gap="xs" wrap="wrap">
-              <Text size="sm">Corré las pruebas de los agentes que la usan:</Text>
+              <Text size="sm">Corré los evals de los agentes que la usan:</Text>
               {saved.used_by.map((a) => (
-                <Anchor key={a.id} component={Link} to={`/agents/${a.id}?tab=pruebas`} size="sm">
+                <Anchor key={a.id} component={Link} to={`/agents/${a.id}/evals`} size="sm">
                   {a.name}
                 </Anchor>
               ))}

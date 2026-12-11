@@ -62,7 +62,7 @@ export function NewAgentModal({ opened, onClose }: { opened: boolean; onClose: (
                 notifySuccess(`Agente ${agent.name} creado.`);
                 onClose();
                 form.reset();
-                void navigate(`/agents/${agent.id}?tab=conversacion`);
+                void navigate(`/agents/${agent.id}`);
               },
               onError: (e) => notifyError(e, 'No se pudo crear el agente'),
             },

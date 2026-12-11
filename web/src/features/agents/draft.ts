@@ -93,13 +93,13 @@ export const TOOL_SETTINGS = { maxCallsPerTurn: 3, limitMessage: 'Disculpá, no 
 export const sectionId = (name: string) => `def-${name}`;
 
 /** Pestañas de edicion del agente: cada seccion del formulario vive en una. */
-export type Part = 'conversacion' | 'datos' | 'herramientas' | 'voz' | 'modelo';
-export const PARTS: Part[] = ['conversacion', 'datos', 'herramientas', 'voz', 'modelo'];
+export type Part = 'prompt' | 'datos' | 'herramientas' | 'voz' | 'modelo';
+export const PARTS: Part[] = ['prompt', 'datos', 'herramientas', 'voz', 'modelo'];
 export const SECTION_PART: Record<string, Part> = {
-  agente: 'conversacion',
-  prompt: 'conversacion',
-  primer_mensaje: 'conversacion',
-  variables: 'conversacion',
+  agente: 'prompt',
+  prompt: 'prompt',
+  primer_mensaje: 'prompt',
+  variables: 'prompt',
   analisis: 'datos',
   dato: 'datos',
   herramientas: 'herramientas',

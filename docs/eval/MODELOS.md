@@ -1,7 +1,7 @@
 # Modelos candidatos para el LLM del agente
 
 Registro de los LLM open source probados como modelo de conversación, con qué eval, en qué hardware y qué dieron.
-Sirve para decidir un cambio de modelo, o qué servir como modelo propio, sin repetir pruebas. Cada corrida nueva suma
+Sirve para decidir un cambio de modelo, o qué servir como modelo propio, sin repetir evals. Cada corrida nueva suma
 filas; no se borran las viejas: un resultado vale para su versión de agente, modelo, cuantización y vLLM.
 
 **Qué se busca:** el agente conversa por voz, así que importa la latencia del turno. El modelo tiene que contestar
@@ -12,7 +12,7 @@ el agente de La Estrella usa DeepSeek v4.1 flash por BYOK.
 
 | Set | Qué es | Tamaño | Cómo se corre |
 |---|---|---|---|
-| `estrella-v73` | Casos de prueba del agente de La Estrella, versión publicada v73, herramienta `estrella_salidas` rev 16 ([`CASOS_DE_PRUEBA`](../features/CASOS_DE_PRUEBA.md)): derivaciones, sentido del viaje, localidades por sonido, precios y horarios sin inventar | 22 casos × 5 repeticiones = 110 turnos | `scratch/llm-local/` (abajo) |
+| `estrella-v73` | Casos de eval del agente de La Estrella, versión publicada v73, herramienta `estrella_salidas` rev 16 ([`CASOS_DE_PRUEBA`](../features/CASOS_DE_PRUEBA.md)): derivaciones, sentido del viaje, localidades por sonido, precios y horarios sin inventar | 22 casos × 5 repeticiones = 110 turnos | `scratch/llm-local/` (abajo) |
 | `eval-llm` | Agentes `eval_*` × personas ([`README.md`](README.md)) | ~90 conversaciones | `make eval-llm`; ninguna corrida registrada todavía |
 
 Un set nuevo se agrega con su versión: si cambia el prompt o los casos, es otro set (`estrella-v74`) y no se compara
@@ -20,7 +20,7 @@ con el anterior.
 
 ## Método
 
-- **Motor:** el de la pestaña Pruebas (`app/agent_tests/runner.execute`), con la versión publicada del agente en una
+- **Motor:** el de la pestaña Evals (`app/agent_tests/runner.execute`), con la versión publicada del agente en una
   sola etapa al LLM local, sin respaldo, y con los resultados de herramienta grabados en cada caso. Sin base.
 - **Hardware:** una RTX 3090 24 GB del host de desarrollo (.99), sin otra carga. vLLM `vllm/vllm-openai:latest`
   (0.29 al 1-dic-2026) con `--max-model-len=16384 --gpu-memory-utilization=0.90 --max-num-seqs=8`.
@@ -32,7 +32,7 @@ con el anterior.
   `tok` = tokens de salida p50; `md` = respuestas con markdown (en voz se lee mal); `en` = respuestas con inglés o
   `<think>`; `err` = turnos que dieron error de API.
 
-Las referencias de producción se bajaron por la API de las corridas de la pestaña Pruebas: corren en server2 con
+Las referencias de producción se bajaron por la API de las corridas de la pestaña Evals: corren en server2 con
 carga real, así que su latencia no es comparable 1 a 1 con la de .99.
 
 ## Resultados
@@ -56,7 +56,7 @@ Fuera de la tabla, por otra versión del agente: Qwen3.5-9B w4a16 en server2 (pr
 
 ### Por caso (`estrella-v73`, 1-dic-2026, pasa de 5)
 
-Los nombres son los de los casos, con la transcripción del STT tal cual (los errores son parte de la prueba).
+Los nombres son los de los casos, con la transcripción del STT tal cual (los errores son parte del eval).
 
 | Caso | DeepSeek | Gemma 12B | Ministral 14B | Mistral S 24B | Qwen3 30B | Granite 8B | Gemma 26B | Tracer | Tracer razona |
 |---|---|---|---|---|---|---|---|---|---|

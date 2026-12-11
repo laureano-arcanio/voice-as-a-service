@@ -59,7 +59,7 @@ const LANGUAGES = ['es-AR', 'es-UY', 'es-CL', 'es-MX', 'es-ES', 'en-US', 'pt-BR'
 const TYPE_LABEL: Record<string, string> = Object.fromEntries(FIELD_TYPES.map((t) => [t.value, t.label]));
 
 /** La pestaña que se esta editando: cada seccion se muestra solo en la suya (SECTION_PART). */
-const PartContext = createContext<Part>('conversacion');
+const PartContext = createContext<Part>('prompt');
 
 /** Mensaje del error del servidor para esa ruta, o undefined. */
 const errorAt = (errors: FieldError[], path: string) => errors.find((e) => e.path === path)?.message;

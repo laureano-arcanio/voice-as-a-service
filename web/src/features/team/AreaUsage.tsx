@@ -25,7 +25,7 @@ export function AreaUsage({ usage }: { usage: HandoffArea['used_by'] }) {
         <>
           {agents.map((a) => (
             <Group key={a.id} gap={6} wrap="nowrap" align="baseline">
-              {link(`/agents/${a.id}?tab=herramientas`, a.name)}
+              {link(`/agents/${a.id}/herramientas`, a.name)}
               <Text size="xs" c="dimmed">
                 {a.when ? a.when : 'Usa «Qué atiende»'}
               </Text>

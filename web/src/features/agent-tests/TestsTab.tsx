@@ -32,7 +32,7 @@ function passColor(c: TestCaseSummary) {
   return passed === total ? 'green' : passed === 0 ? 'red' : 'yellow';
 }
 
-/** La pestaña Pruebas del agente: corridas (lista y detalle) y casos guardados (docs/features/CASOS_DE_PRUEBA.md). */
+/** La pestaña Evals del agente: corridas (lista y detalle) y casos guardados (docs/features/CASOS_DE_PRUEBA.md). */
 export function TestsTab({ agent }: { agent: AgentDetail }) {
   const cases = useTestCases(agent.id);
   const runs = useTestRuns(agent.id);
@@ -86,7 +86,7 @@ export function TestsTab({ agent }: { agent: AgentDetail }) {
   if ((agent.definition as { external?: unknown }).external)
     return (
       <Alert color="blue">
-        Los casos de prueba no aplican a tu propio agente: el prompt y las herramientas son de tu endpoint.
+        Los casos de eval no aplican a tu propio agente: el prompt y las herramientas son de tu endpoint.
       </Alert>
     );
 
@@ -95,7 +95,7 @@ export function TestsTab({ agent }: { agent: AgentDetail }) {
     <Stack gap="md">
       <Group justify="space-between" wrap="wrap">
         <div>
-          <Title order={4}>Pruebas</Title>
+          <Title order={4}>Evals</Title>
           <Text size="xs" c="dimmed">
             Conversaciones grabadas con chequeos: se corren contra la versión guardada o contra los cambios sin
             guardar. Informan, no bloquean, y nunca ejecutan una herramienta real.
@@ -120,7 +120,7 @@ export function TestsTab({ agent }: { agent: AgentDetail }) {
       {list.length === 0 && !cases.isPending && (
         <Card withBorder>
           <Text size="sm">
-            Todavía no hay casos. Se crean desde una llamada (el botón «Crear caso de prueba» en cada respuesta del
+            Todavía no hay casos. Se crean desde una llamada (el botón «Crear caso de eval» en cada respuesta del
             agente) o desde la pestaña <b>Probar</b>, en la respuesta que querés fijar.
           </Text>
         </Card>

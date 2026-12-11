@@ -269,7 +269,7 @@ export function ChatView({
   maxHeight?: number;
   /** Para el reproductor de cada mensaje grabado (agent.record_audio). */
   conversationId?: string;
-  /** Con la accion "Crear caso de prueba" en cada respuesta del agente (indice del mensaje del usuario). */
+  /** Con la accion "Crear caso de eval" en cada respuesta del agente (indice del mensaje del usuario). */
   onCreateCase?: (userIndex: number) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -349,7 +349,7 @@ export function ChatView({
                       mt={4}
                       onClick={() => onCreateCase(i - 1)}
                     >
-                      Crear caso de prueba
+                      Crear caso de eval
                     </Button>
                   )}
               </div>

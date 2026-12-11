@@ -10,7 +10,6 @@ import {
   Stack,
   Tabs,
   Text,
-  Title,
 } from '@mantine/core';
 import { useDebouncedValue, useDisclosure, useWindowEvent } from '@mantine/hooks';
 import {
@@ -18,11 +17,9 @@ import {
   IconCpu,
   IconDeviceFloppy,
   IconEye,
-  IconFileCode,
   IconFileText,
   IconFlask,
   IconHistory,
-  IconInfoCircle,
   IconLink,
   IconListDetails,
   IconMessage,
@@ -32,16 +29,13 @@ import {
   IconTool,
 } from '@tabler/icons-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ReactCodeMirrorRef } from '@uiw/react-codemirror';
 import type { ComponentType } from 'react';
-import { useEffect, useRef, useState } from 'react';
-import { useBlocker, useSearchParams } from 'react-router';
+import { useEffect, useState } from 'react';
+import { useBlocker, useNavigate, useParams } from 'react-router';
 import { ApiError, errorMessage, type FieldError } from '@/api/errors';
 import type { AgentDetail, Definition } from '@/api/types';
 import { confirmAction } from '@/components/confirm';
-import { JsonEditor } from '@/components/JsonEditor';
 import { QueryState } from '@/components/QueryState';
-import { focusOffset } from '@/lib/editor';
 import { notifyError, notifyInfo, notifySuccess } from '@/lib/notify';
 import { usePromptPreview, useSaveDefinition, validateDefinition } from './api';
 import { CompareModal } from '@/features/agent-tests/CompareModal';
@@ -58,7 +52,6 @@ import {
 } from '@/features/agent-tests/api';
 import { AgentTestPanel } from './AgentTestPanel';
 import { CallLinkTab } from './CallLinkTab';
-import { findPathOffset, parseDefinition, toJsonText } from './definition';
 import { DefinitionForm } from './DefinitionForm';
 import { ErrorList } from './ErrorList';
 import { type LlmWarning, LlmWarnings } from './LlmWarnings';
@@ -75,36 +68,23 @@ import {
   stableJson,
   toDraft,
 } from './draft';
+import { type Tab, TABS, tabFromPath } from './tabs';
 import { VersionsTab } from './VersionsTab';
 import { WebChatTab } from './WebChatTab';
-import { WorkflowSummary } from './WorkflowSummary';
 
-/** Las pestañas del agente. Las de edicion (PARTS y json) comparten un borrador y una barra de guardado. */
-type Tab = 'resumen' | Part | 'json' | 'versiones' | 'pruebas' | 'probar' | 'link' | 'chatweb';
-const TABS: Tab[] = ['resumen', ...PARTS, 'json', 'versiones', 'pruebas', 'probar', 'link', 'chatweb'];
 const TAB_META: Record<Tab, { label: string; icon: ComponentType<{ size?: number }> }> = {
-  resumen: { label: 'Resumen', icon: IconInfoCircle },
-  conversacion: { label: 'Conversación', icon: IconMessage },
+  prompt: { label: 'Prompt', icon: IconMessage },
   datos: { label: 'Análisis', icon: IconListDetails },
   herramientas: { label: 'Herramientas', icon: IconTool },
   voz: { label: 'Voz y canales', icon: IconMicrophone },
   modelo: { label: 'Modelo', icon: IconCpu },
-  json: { label: 'JSON', icon: IconFileCode },
   versiones: { label: 'Versiones', icon: IconHistory },
-  pruebas: { label: 'Pruebas', icon: IconFlask },
+  evals: { label: 'Evals', icon: IconFlask },
   probar: { label: 'Probar', icon: IconPlayerPlay },
   link: { label: 'Link para llamar', icon: IconLink },
   chatweb: { label: 'Chat web', icon: IconMessageChatbot },
 };
 const isPart = (t: Tab): t is Part => (PARTS as string[]).includes(t);
-const isEditing = (t: Tab) => isPart(t) || t === 'json';
-
-/** `?tab=`: `definicion` (la pestaña única de antes) abre Conversación. */
-function tabFromParams(params: URLSearchParams): Tab {
-  const raw = params.get('tab') ?? 'resumen';
-  const t = (raw === 'definicion' ? 'conversacion' : raw) as Tab;
-  return TABS.includes(t) ? t : 'resumen';
-}
 
 /** La definicion como la deja el formulario: para comparar sin importar el formato. */
 const canonical = (d: Definition) => stableJson(fromDraft(toDraft(d)));
@@ -121,10 +101,13 @@ function toLlmWarnings(warnings: Record<string, unknown>[] | undefined): LlmWarn
   }));
 }
 
-/** Aviso al salir con cambios sin guardar (navegacion interna y cierre de pestaña). */
-function UnsavedGuard({ dirty }: { dirty: boolean }) {
+/** Aviso al salir con cambios sin guardar (navegacion interna y cierre de pestaña). Las pestañas del
+ * mismo agente son paths: cambiar de pestaña conserva el borrador y no pregunta. */
+function UnsavedGuard({ dirty, agentId }: { dirty: boolean; agentId: string }) {
+  const base = `/agents/${agentId}`;
   const blocker = useBlocker(
-    ({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname,
+    ({ nextLocation }) =>
+      dirty && nextLocation.pathname !== base && !nextLocation.pathname.startsWith(`${base}/`),
   );
   useWindowEvent('beforeunload', (e) => {
     if (dirty) e.preventDefault();
@@ -150,12 +133,12 @@ function PromptModal({
   opened,
   onClose,
 }: {
-  definition: Definition | null;
+  definition: Definition;
   opened: boolean;
   onClose: () => void;
 }) {
   const [channel, setChannel] = useState<'voice' | 'whatsapp'>('voice');
-  const query = usePromptPreview(definition ?? {}, channel, opened && definition !== null);
+  const query = usePromptPreview(definition, channel, opened);
   return (
     <Modal opened={opened} onClose={onClose} title="Prompt generado" size="xl">
       <Stack gap="sm">
@@ -172,45 +155,37 @@ function PromptModal({
           value={channel}
           onChange={(v) => setChannel(v as 'voice' | 'whatsapp')}
         />
-        {definition === null ? (
-          <Alert color="red" icon={<IconAlertCircle size={18} />}>
-            El JSON no es válido: corregilo para ver el prompt.
-          </Alert>
-        ) : (
-          <QueryState query={query}>
-            {(p) => (
-              <Stack gap="sm">
-                <Text size="sm" fw={600}>
-                  Prompt de sistema{' '}
-                  {definition?.external ? (
-                    <Text span size="xs" c="dimmed" fw={400}>
-                      · tu propio agente: el prompt de sistema opcional que va antes de la conversación
-                    </Text>
-                  ) : null}
-                </Text>
-                <pre className="code">{p.system}</pre>
-              </Stack>
-            )}
-          </QueryState>
-        )}
+        <QueryState query={query}>
+          {(p) => (
+            <Stack gap="sm">
+              <Text size="sm" fw={600}>
+                Prompt de sistema{' '}
+                {definition.external ? (
+                  <Text span size="xs" c="dimmed" fw={400}>
+                    · tu propio agente: el prompt de sistema opcional que va antes de la conversación
+                  </Text>
+                ) : null}
+              </Text>
+              <pre className="code">{p.system}</pre>
+            </Stack>
+          )}
+        </QueryState>
       </Stack>
     </Modal>
   );
 }
 
 export function AgentTabs({ agent }: { agent: AgentDetail }) {
-  const [params, setParams] = useSearchParams();
-  const tab = tabFromParams(params);
-  const mode = tab === 'json' ? 'json' : 'form';
+  const { '*': sub } = useParams();
+  const navigate = useNavigate();
+  const tab = tabFromPath(sub);
   const baseline = canonical(agent.definition);
   const [base, setBase] = useState(baseline);
   const [draft, setDraft] = useState<Draft>(() => toDraft(agent.definition));
-  const [jsonText, setJsonText] = useState(() => toJsonText(agent.definition));
   const [opened, setOpened] = useState<Set<string>>(() => new Set());
   const [promptOpen, prompt] = useDisclosure(false);
-  const editorRef = useRef<ReactCodeMirrorRef>(null);
   const save = useSaveDefinition(agent.id);
-  // Pruebas del agente: el aviso al guardar y la comparacion de los cambios sin guardar (T6).
+  // Evals del agente: el aviso al guardar y la comparacion de los cambios sin guardar (T6).
   const cases = useTestCases(agent.id);
   const hasCases = (cases.data?.length ?? 0) > 0;
   const createRun = useCreateRun(agent.id);
@@ -222,16 +197,14 @@ export function AgentTabs({ agent }: { agent: AgentDetail }) {
   const compareRun = useTestRun(agent.id, compareRunId);
   // La última corrida de este agente trae la variante de los cambios sin guardar: se puede reabrir la comparación.
   const latestHasDraft = (latest.data?.variants ?? []).some((v) => v.key === 'borrador');
-  // Volver a Pruebas muestra las corridas nuevas aunque se hayan lanzado por API o MCP (las pestañas quedan montadas).
+  // Volver a Evals muestra las corridas nuevas aunque se hayan lanzado por API o MCP (las pestañas quedan montadas).
   useEffect(() => {
-    if (tab === 'pruebas') void qc.invalidateQueries({ queryKey: testKeys.runs(agent.id) });
+    if (tab === 'evals') void qc.invalidateQueries({ queryKey: testKeys.runs(agent.id) });
   }, [tab, agent.id, qc]);
 
-  // La definicion en edicion: la del formulario o la del JSON (null si no parsea).
-  const parsedJson = mode === 'json' ? parseDefinition(jsonText) : null;
-  const current: Definition | null =
-    mode === 'form' ? fromDraft(draft) : parsedJson?.ok ? parsedJson.value : null;
-  const currentKey = current ? canonical(current) : `json:${jsonText}`;
+  // La definicion en edicion que arma el formulario.
+  const current: Definition = fromDraft(draft);
+  const currentKey = canonical(current);
   const dirty = currentKey !== base;
   const compared = compareRun.data?.status === 'done' && compareKey === currentKey;
   const compareResults = caseResults(compareRun.data);
@@ -239,21 +212,17 @@ export function AgentTabs({ agent }: { agent: AgentDetail }) {
   // Llego una version nueva (guardado, restauracion u otra sesion): si no hay cambios, se muestra.
   if (baseline !== base) {
     setBase(baseline);
-    if (!dirty) {
-      setDraft(toDraft(agent.definition));
-      setJsonText(toJsonText(agent.definition));
-    }
+    if (!dirty) setDraft(toDraft(agent.definition));
   }
 
-  const [debounced] = useDebouncedValue(current ? JSON.stringify(current) : null, 500);
+  const [debounced] = useDebouncedValue(JSON.stringify(current), 500);
   const validation = useQuery({
     queryKey: ['agents', 'validate', agent.id, debounced],
-    queryFn: ({ signal }) => validateDefinition(JSON.parse(debounced!) as Definition, signal),
-    enabled: debounced !== null,
+    queryFn: ({ signal }) => validateDefinition(JSON.parse(debounced) as Definition, signal),
     staleTime: Infinity,
     gcTime: 30_000,
   });
-  const stale = (current ? JSON.stringify(current) : null) !== debounced || validation.isFetching;
+  const stale = JSON.stringify(current) !== debounced || validation.isFetching;
   const errors = validation.data?.valid === false ? toFieldErrors(validation.data.errors) : [];
   // Avisos del modelo (no bloquean): solo se muestran si son de la definicion que se esta viendo.
   const warnings = stale ? [] : toLlmWarnings(validation.data?.warnings);
@@ -268,35 +237,16 @@ export function AgentTabs({ agent }: { agent: AgentDetail }) {
       return next;
     });
 
-  const goTo = (next: Tab) =>
-    setParams(
-      (prev) => {
-        const p = new URLSearchParams(prev);
-        if (next === 'resumen') p.delete('tab');
-        else p.set('tab', next);
-        // La vista y la corrida abierta de Pruebas son de esa pestaña.
-        p.delete('vista');
-        p.delete('run');
-        return p;
-      },
-      { replace: true },
-    );
-
-  // Cambiar de pestaña conserva el borrador. Al salir de JSON, lo que esta escrito pasa al formulario:
-  // si no parsea, no se sale (se perderia).
-  const changeTab = (next: Tab) => {
+  // Cambiar de pestaña conserva el borrador; la vista y la corrida abierta de Evals son de esa pestaña.
+  const goTo = (next: Tab) => {
     if (next === tab) return;
-    if (tab === 'json') {
-      const p = parseDefinition(jsonText);
-      if (!p.ok) return notifyError(new Error(p.error), 'Corregí el JSON para salir de esta pestaña');
-      setDraft(toDraft(p.value));
-    } else if (next === 'json') setJsonText(toJsonText(fromDraft(draft)));
-    goTo(next);
+    void navigate(next === 'prompt' ? `/agents/${agent.id}` : `/agents/${agent.id}/${next}`, {
+      replace: true,
+    });
   };
 
-  // Lleva al campo de un error: en JSON, al offset; en el formulario, a la pestaña y la seccion.
+  // Lleva al campo de un error: a la pestaña y la seccion.
   const reveal = (path: string) => {
-    if (mode === 'json') return focusOffset(editorRef.current, findPathOffset(jsonText, path));
     const target = errorTarget(draft, path);
     if (!target) return;
     let id: string;
@@ -314,7 +264,6 @@ export function AgentTabs({ agent }: { agent: AgentDetail }) {
   };
 
   const runTests = () => {
-    if (!current) return notifyError(new Error('Corregí el JSON antes de correr.'), 'No se puede correr');
     createRun.mutate(
       { repetitions: 5, definition: current },
       {
@@ -325,10 +274,10 @@ export function AgentTabs({ agent }: { agent: AgentDetail }) {
         },
         onError: (e) => {
           if (!isRunInProgress(e)) return notifyError(e, 'No se pudo correr');
-          // Ya hay una en curso: se muestra en Pruebas. El borrador sigue en el estado (cambiar de pestaña no lo pierde).
+          // Ya hay una en curso: se muestra en Evals. El borrador sigue en el estado (cambiar de pestaña no lo pierde).
           void qc.invalidateQueries({ queryKey: testKeys.runs(agent.id) });
-          notifyInfo('Ya hay una corrida de pruebas en curso: seguí su avance en Pruebas.');
-          goTo('pruebas');
+          notifyInfo('Ya hay una corrida de evals en curso: seguí su avance en Evals.');
+          goTo('evals');
         },
       },
     );
@@ -342,7 +291,6 @@ export function AgentTabs({ agent }: { agent: AgentDetail }) {
   };
 
   const doSave = async () => {
-    if (!current) return notifyError(new Error('Corregí el JSON antes de guardar.'), 'No se puede guardar');
     if (warnings.length) {
       const ok = await confirmAction({
         title: 'Avisos del modelo de lenguaje',
@@ -357,10 +305,10 @@ export function AgentTabs({ agent }: { agent: AgentDetail }) {
     }
     if (hasCases && !compared) {
       const ok = await confirmAction({
-        title: 'No se corrieron las pruebas de este cambio',
-        message: 'Podés guardar igual o correr las pruebas antes de publicar. Nunca impide guardar.',
+        title: 'No se corrieron los evals de este cambio',
+        message: 'Podés guardar igual o correr los evals antes de publicar. Nunca impide guardar.',
         confirmLabel: 'Guardar igual',
-        cancelLabel: 'Correr pruebas',
+        cancelLabel: 'Correr evals',
       });
       if (!ok) {
         runTests();
@@ -376,8 +324,8 @@ export function AgentTabs({ agent }: { agent: AgentDetail }) {
             <Text size="sm" fw={600}>
               {names.join(', ')}
             </Text>
-            <Anchor href={`/agents/${agent.id}?tab=pruebas`} size="sm">
-              Ver las pruebas
+            <Anchor href={`/agents/${agent.id}/evals`} size="sm">
+              Ver los evals
             </Anchor>
           </Stack>
         ),
@@ -395,7 +343,6 @@ export function AgentTabs({ agent }: { agent: AgentDetail }) {
           const next = keepKeys(d, toDraft(saved.definition));
           return stableJson(fromDraft(next)) === savedKey ? next : toDraft(saved.definition);
         });
-        setJsonText(toJsonText(saved.definition));
         if (saved.version === prevVersion)
           notifySuccess('La definición es igual a la vigente.', 'Sin cambios');
         else notifySuccess(`Versión ${saved.version} guardada.`);
@@ -414,15 +361,14 @@ export function AgentTabs({ agent }: { agent: AgentDetail }) {
       })
     ) {
       setDraft(toDraft(agent.definition));
-      setJsonText(toJsonText(agent.definition));
     }
   };
 
-  const label = (path: string) => (mode === 'form' ? pathLabel(draft, path) : path);
+  const label = (path: string) => pathLabel(draft, path);
 
   return (
-    <Tabs value={tab} onChange={(v) => v && changeTab(v as Tab)} keepMounted>
-      <UnsavedGuard dirty={dirty} />
+    <Tabs value={tab} onChange={(v) => v && goTo(v as Tab)} keepMounted>
+      <UnsavedGuard dirty={dirty} agentId={agent.id} />
       <PromptModal definition={current} opened={promptOpen} onClose={prompt.close} />
       <Tabs.List mb="md">
         {TABS.map((t) => {
@@ -435,7 +381,7 @@ export function AgentTabs({ agent }: { agent: AgentDetail }) {
         })}
       </Tabs.List>
 
-      {isEditing(tab) && (
+      {isPart(tab) && (
         <Stack gap="md">
           <Card py="sm" className="def-toolbar">
             <Group justify="space-between" wrap="wrap" gap="sm">
@@ -444,9 +390,7 @@ export function AgentTabs({ agent }: { agent: AgentDetail }) {
                   {`${agent.slug} · v${agent.version}`}
                 </Text>
                 {dirty && <Badge color="yellow">Cambios sin guardar</Badge>}
-                {current === null ? (
-                  <Badge color="red">JSON inválido</Badge>
-                ) : stale ? (
+                {stale ? (
                   <Badge color="gray">Validando…</Badge>
                 ) : errors.length ? (
                   <Badge color="red">{errors.length === 1 ? '1 error' : `${errors.length} errores`}</Badge>
@@ -473,9 +417,8 @@ export function AgentTabs({ agent }: { agent: AgentDetail }) {
                     leftSection={<IconFlask size={16} />}
                     onClick={runTests}
                     loading={createRun.isPending}
-                    disabled={!current}
                   >
-                    Correr pruebas
+                    Correr evals
                   </Button>
                 )}
                 {(compareRunId || latestHasDraft) && (
@@ -501,11 +444,6 @@ export function AgentTabs({ agent }: { agent: AgentDetail }) {
             </Group>
           </Card>
 
-          {parsedJson && !parsedJson.ok && (
-            <Alert color="red" icon={<IconAlertCircle size={18} />}>
-              {parsedJson.error}
-            </Alert>
-          )}
           {validation.isError && (
             <Alert color="red" icon={<IconAlertCircle size={18} />}>
               No se pudo validar: {errorMessage(validation.error)}
@@ -523,30 +461,17 @@ export function AgentTabs({ agent }: { agent: AgentDetail }) {
             </Alert>
           )}
 
-          {isPart(tab) ? (
-            <DefinitionForm
-              part={tab}
-              draft={draft}
-              update={update}
-              opened={opened}
-              toggle={toggle}
-              voiceSeed={agent.id}
-              clientId={agent.client_id}
-              agentId={agent.id}
-              errors={[...saveErrors, ...errors]}
-            />
-          ) : (
-            <Card>
-              <Title order={4} mb={4}>
-                Definición en JSON
-              </Title>
-              <Text size="xs" c="dimmed" mb="sm">
-                La misma definición que arman las otras pestañas. <b>id</b> y <b>version</b> los fija el
-                servidor (el slug del agente y la versión siguiente): si los cambiás acá, se ignoran.
-              </Text>
-              <JsonEditor value={jsonText} onChange={setJsonText} editorRef={editorRef} />
-            </Card>
-          )}
+          <DefinitionForm
+            part={tab}
+            draft={draft}
+            update={update}
+            opened={opened}
+            toggle={toggle}
+            voiceSeed={agent.id}
+            clientId={agent.client_id}
+            agentId={agent.id}
+            errors={[...saveErrors, ...errors]}
+          />
           <Text size="xs" c="dimmed">
             Guardar crea una versión nueva con lo de todas las pestañas; las llamadas en curso siguen con la
             suya.
@@ -554,13 +479,10 @@ export function AgentTabs({ agent }: { agent: AgentDetail }) {
         </Stack>
       )}
 
-      <Tabs.Panel value="resumen">
-        <WorkflowSummary definition={agent.definition} clientId={agent.client_id} />
-      </Tabs.Panel>
       <Tabs.Panel value="versiones">
         <VersionsTab agent={agent} />
       </Tabs.Panel>
-      <Tabs.Panel value="pruebas">
+      <Tabs.Panel value="evals">
         <TestsTab agent={agent} />
       </Tabs.Panel>
       <Tabs.Panel value="probar">
