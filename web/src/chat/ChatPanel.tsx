@@ -6,7 +6,6 @@ import {
   ComposerPrimitive,
   MessagePrimitive,
   ThreadPrimitive,
-  useAuiState,
   type AssistantRuntime,
 } from '@assistant-ui/react';
 import { contrast, isHex, textOn } from '@/branding/color';
@@ -24,6 +23,7 @@ export interface ChatPanelProps {
   closed?: boolean;
   error?: string | null;
   preview?: boolean;
+  loading?: boolean;
   onClose?: () => void;
   onRestart?: () => void;
 }
@@ -45,7 +45,6 @@ function AssistantMessage() {
 }
 
 function Composer({ disabled }: { disabled?: boolean }) {
-  const length = useAuiState((state) => state.composer.text.length);
   return (
     <>
       <ComposerPrimitive.Root className="chat-composer">
@@ -60,9 +59,6 @@ function Composer({ disabled }: { disabled?: boolean }) {
           disabled={disabled}
         />
         <div className="chat-composer-foot">
-          <span className="chat-counter">
-            {length}/{MAX_CHARS}
-          </span>
           <ComposerPrimitive.Send type="button" className="chat-send" disabled={disabled}>
             Enviar
           </ComposerPrimitive.Send>
@@ -92,6 +88,7 @@ export function ChatPanel({
   closed = false,
   error = null,
   preview = false,
+  loading = false,
   onClose,
   onRestart,
 }: ChatPanelProps) {
@@ -99,7 +96,6 @@ export function ChatPanel({
   const ink = textOn(accent);
   const title = data.title || 'Chat';
   const privacy = safeHttp(data.privacy_url);
-  const home = safeHttp(data.home_url);
   const style = {
     '--chat-accent': accent,
     '--chat-accent-ink': ink,
@@ -159,12 +155,19 @@ export function ChatPanel({
           ) : null}
         </div>
 
-        <ThreadPrimitive.Root className="chat-thread">
-          <ThreadPrimitive.Viewport className="chat-viewport" autoScroll>
-            <ThreadPrimitive.Messages components={{ UserMessage, AssistantMessage }} />
-          </ThreadPrimitive.Viewport>
-        </ThreadPrimitive.Root>
-        {running ? (
+        {loading ? (
+          <div className="chat-loading" role="status" aria-live="polite">
+            <div className="chat-loading-ring" aria-hidden="true" />
+            <p className="chat-loading-text">Cargando…</p>
+          </div>
+        ) : (
+          <ThreadPrimitive.Root className="chat-thread">
+            <ThreadPrimitive.Viewport className="chat-viewport" autoScroll>
+              <ThreadPrimitive.Messages components={{ UserMessage, AssistantMessage }} />
+            </ThreadPrimitive.Viewport>
+          </ThreadPrimitive.Root>
+        )}
+        {running && !loading ? (
           <p className="chat-typing" role="status">
             <span className="chat-dot" />
             <span className="chat-dot" />
@@ -177,29 +180,13 @@ export function ChatPanel({
           <Composer disabled={disabled} />
         </div>
 
-        {(privacy || !data.hide_branding) && (
+        {privacy ? (
           <footer className="chat-foot">
-            {privacy ? (
-              <a href={privacy} target="_blank" rel="noopener noreferrer">
-                Privacidad
-              </a>
-            ) : (
-              <span />
-            )}
-            {!data.hide_branding ? (
-              <span>
-                con{' '}
-                {home ? (
-                  <a href={home} target="_blank" rel="noopener noreferrer">
-                    Atentina
-                  </a>
-                ) : (
-                  'Atentina'
-                )}
-              </span>
-            ) : null}
+            <a href={privacy} target="_blank" rel="noopener noreferrer">
+              Privacidad
+            </a>
           </footer>
-        )}
+        ) : null}
       </div>
     </AssistantRuntimeProvider>
   );

@@ -146,6 +146,10 @@ describe('detalle de Chat web', () => {
     expect(screen.getByText('Ana')).toBeInTheDocument();
     expect(screen.getByText(/Post-call: Registrado/)).toBeInTheDocument();
     expect(screen.getByText('Quiere un turno.')).toBeInTheDocument();
+    // Como en el detalle de llamadas: los datos a la izquierda y la conversación a la derecha.
+    const datos = screen.getByRole('heading', { name: 'Datos' });
+    const conversacion = screen.getByRole('heading', { name: 'Conversación' });
+    expect(datos.compareDocumentPosition(conversacion) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // Las trazas del LLM son la vista privada del panel.
     await userEvent.click(screen.getByRole('switch', { name: 'Detalle técnico' }));
     expect(await screen.findByText(/converse/)).toBeInTheDocument();

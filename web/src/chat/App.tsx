@@ -236,6 +236,7 @@ function Chat({ data, page }: ChatProps) {
       disabled={unavailable || closed || restoring}
       closed={closed}
       error={unavailable ? null : error}
+      loading={restoring}
       onClose={close}
       onRestart={restart}
     />

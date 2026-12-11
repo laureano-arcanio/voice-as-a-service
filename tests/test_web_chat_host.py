@@ -70,7 +70,7 @@ def test_page_csp_with_allowed_domains_and_no_xfo(chat):
     assert data["allowed_hosts"] == ["shop.com.ar", "*.ejemplo.com", "localhost:8299"]
     assert data["panel_origins"] == ["https://app.example.com", "https://otro.example.com"]
     assert data["api_base"] == "/api/v1/public/web-widgets"
-    assert data["home_url"] == "https://atentina.example"
+    assert "home_url" not in data and "hide_branding" not in data
     assert data["turnstile_site_key"] == "site-key"
 
 

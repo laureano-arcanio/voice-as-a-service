@@ -13,7 +13,6 @@ import {
   SegmentedControl,
   SimpleGrid,
   Stack,
-  Switch,
   TagsInput,
   Text,
   Textarea,
@@ -43,7 +42,6 @@ import { CopyIcon } from '@/components/Copy';
 import { PlanAlert } from '@/components/PlanGate';
 import { QueryState } from '@/components/QueryState';
 import { useMe } from '@/features/auth/api';
-import { useFeatureLock } from '@/features/billing/features';
 import { formatNumber } from '@/lib/format';
 import { initials } from '@/lib/initials';
 import { notifyError, notifySuccess } from '@/lib/notify';
@@ -68,7 +66,6 @@ type Values = {
   position: string;
   welcome_text: string;
   privacy_url: string;
-  hide_branding: boolean;
   allowed_origins: string[];
 };
 
@@ -80,7 +77,6 @@ function toValues(widget: WebWidget): Values {
     position: widget.position === 'left' ? 'left' : 'right',
     welcome_text: widget.welcome_text,
     privacy_url: widget.privacy_url,
-    hide_branding: widget.hide_branding,
     allowed_origins: widget.allowed_origins,
   };
 }
@@ -314,8 +310,6 @@ function WidgetEditor({
   const del = useDeleteWebChat(agent.id);
   const setImage = useSetWebChatImage(agent.id);
   const removeImage = useRemoveWebChatImage(agent.id);
-  // La marca blanca del plan habilita "Ocultar con Atentina".
-  const whiteLabel = !useFeatureLock('white_label').locked;
   const form = useForm<Values>({ initialValues: toValues(widget) });
   const v = form.values;
   const colorRatio = isHex(v.color) ? contrast(WHITE, v.color) : 0;
@@ -343,7 +337,6 @@ function WidgetEditor({
         position: values.position,
         welcome_text: values.welcome_text.trim(),
         privacy_url: values.privacy_url.trim(),
-        hide_branding: values.hide_branding,
         allowed_origins: origins,
       },
       {
@@ -422,7 +415,6 @@ function WidgetEditor({
     position: v.position === 'left' ? 'left' : 'right',
     welcome_text: v.welcome_text.trim(),
     privacy_url: v.privacy_url.trim(),
-    hide_branding: v.hide_branding && whiteLabel,
   };
 
   return (
@@ -563,17 +555,6 @@ function WidgetEditor({
                   maxLength={500}
                   error={errorFor('privacy_url')}
                   {...form.getInputProps('privacy_url')}
-                />
-                <Switch
-                  label="Ocultar con Atentina"
-                  description={
-                    whiteLabel
-                      ? 'Sin el pie "con Atentina".'
-                      : 'Tu plan no incluye la marca blanca: el pie sigue visible.'
-                  }
-                  disabled={!whiteLabel}
-                  checked={v.hide_branding}
-                  onChange={(e) => form.setFieldValue('hide_branding', e.currentTarget.checked)}
                 />
                 <Group justify="flex-end">
                   <Button type="submit" disabled={!form.isDirty()} loading={update.isPending}>

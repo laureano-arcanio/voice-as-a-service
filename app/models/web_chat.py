@@ -44,7 +44,6 @@ class WebWidget(IdMixin, TimestampMixin, Base):
     position: Mapped[str] = mapped_column(String(8), default="right", server_default="right")
     welcome_text: Mapped[str] = mapped_column(String(500), default="", server_default="")
     privacy_url: Mapped[str] = mapped_column(String(500), default="", server_default="")
-    hide_branding: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # Pausado: la burbuja no aparece y los chats en curso se cierran; el widget se conserva.
     paused: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_by: Mapped[str | None] = mapped_column(

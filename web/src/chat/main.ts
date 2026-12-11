@@ -1,5 +1,8 @@
-// Bootstrap del iframe del chat web (docs/features/CHAT_WEB.md). Solo protocolo y datos: el chat
-// (React + assistant-ui) se carga con import() la primera vez que el visitante abre la burbuja.
+// Bootstrap del iframe del chat web (docs/features/CHAT_WEB.md). Solo protocolo, datos y el
+// cargador: React + assistant-ui se baja con import() al abrir la burbuja (y se precarga en un
+// rato libre despues del init, si el chat esta disponible).
+import './loading.css';
+import { renderLoadError, renderLoading } from './loading';
 import { CHAT_SOURCE, CHAT_VERSION, isAllowedParent, isPanelOrigin, type ChatData } from './protocol';
 
 const data: ChatData = JSON.parse(document.getElementById('chat-data')?.textContent || '{"found":false}');
@@ -9,6 +12,9 @@ const allowedHosts = data.allowed_hosts ?? [];
 
 let page = '';
 let mounted = false;
+let preloaded = false;
+let loadFailed = false;
+let parentOrigin: string | null = null;
 
 function hostAllowed(origin: string): boolean {
   return origin === location.origin || isAllowedParent(origin, allowedHosts, panelOrigins);
@@ -29,11 +35,43 @@ function replyReady(target: WindowProxy, targetOrigin: string): void {
   );
 }
 
+/** Cierra el panel desde el cargador, solo al origen del `init` ya validado. Nunca a '*'. */
+function closeChat(): void {
+  if (!parentOrigin) return;
+  window.parent.postMessage({ source: CHAT_SOURCE, v: CHAT_VERSION, type: 'close' }, parentOrigin);
+}
+
+/** Deja el chunk de App en cache sin montar: el import() de open() resuelve al instante. */
+function preload(): void {
+  if (preloaded || !data.found || !data.available) return;
+  preloaded = true;
+  const run = () => {
+    void import('./App').catch(() => {});
+  };
+  const win = window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void };
+  if (win.requestIdleCallback) win.requestIdleCallback(run, { timeout: 2500 });
+  else window.setTimeout(run, 2000);
+}
+
 async function open(): Promise<void> {
   if (!root || mounted) return;
   mounted = true;
-  const { mount } = await import('./App');
-  mount(root, data, { page });
+  renderLoading(root, { color: data.color, onClose: parentOrigin ? closeChat : undefined });
+  try {
+    const { mount } = await import('./App');
+    mount(root, data, { page });
+    loadFailed = false;
+  } catch (error) {
+    mounted = false;
+    console.error('[chat web] no se pudo cargar la app', error);
+    const retryFailed = loadFailed;
+    loadFailed = true;
+    renderLoadError(root, {
+      onRetry: () => void open(),
+      onClose: parentOrigin ? closeChat : undefined,
+      retryFailed,
+    });
+  }
 }
 
 window.addEventListener('message', (event) => {
@@ -44,8 +82,10 @@ window.addEventListener('message', (event) => {
 
   if (message.type === 'init') {
     if (!hostAllowed(event.origin)) return;
+    parentOrigin = event.origin;
     page = typeof message.page === 'string' ? message.page : '';
     replyReady(event.source as WindowProxy, event.origin);
+    preload();
   } else if (message.type === 'open') {
     void open();
   } else if (message.type === 'preview') {

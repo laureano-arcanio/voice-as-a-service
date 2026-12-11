@@ -229,6 +229,22 @@ def test_published_queries_are_one_per_table(chat, admin):
         assert sum(table in tables for tables in statements) == 1, (table, statements)
 
 
+def test_legacy_hide_branding_is_ignored(chat):
+    """Un cuerpo viejo con `hide_branding` sigue dando 200/201 y el campo se descarta; ya no se devuelve."""
+    r = create(chat, hide_branding=True, title="Hola")
+    assert r.status_code == 201, r.text
+    widget = r.json()
+    assert widget["title"] == "Hola" and "hide_branding" not in widget
+    assert "hide_branding" not in state(chat)["widget"]
+
+    r = chat.user.patch(url(chat), json={"hide_branding": True, "title": "Nuevo"})
+    assert r.status_code == 200, r.text
+    assert r.json()["title"] == "Nuevo" and "hide_branding" not in r.json()
+
+    public = chat.client.get(f"{V1}/public/web-widgets/{widget['token']}")
+    assert public.status_code == 200 and "hide_branding" not in public.json()
+
+
 # ---------- MCP ----------
 
 def test_mcp_tools(chat, admin):  # noqa: F811  (fixture)
@@ -247,3 +263,10 @@ def test_mcp_tools(chat, admin):  # noqa: F811  (fixture)
     rotated = ok(mcp.call("rotate_web_widget", agent_id=chat.agent["id"]))
     assert rotated["token"] != created["token"]
     ok(mcp.call("delete_web_widget", agent_id=chat.agent["id"]))
+
+
+def test_mcp_rejects_hide_branding(chat, admin):  # noqa: F811  (fixture)
+    mcp = Mcp(chat, new_key(admin, chat.acme), "web_chat")
+    ok(mcp.call("create_web_widget", agent_id=chat.agent["id"]))
+    out = mcp.call("update_web_widget", agent_id=chat.agent["id"], hide_branding=True)
+    assert out["isError"] and out["structuredContent"]["code"] == "invalid_arguments"

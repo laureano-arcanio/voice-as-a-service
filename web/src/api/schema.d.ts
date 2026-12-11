@@ -9974,8 +9974,6 @@ export interface components {
             welcome_text: string;
             /** Privacy Url */
             privacy_url: string;
-            /** Hide Branding */
-            hide_branding: boolean;
             /** Allowed Origins */
             allowed_origins: string[];
             /** Available */
@@ -13995,11 +13993,6 @@ export interface components {
              */
             privacy_url?: string;
             /**
-             * Hide Branding
-             * @default false
-             */
-            hide_branding?: boolean;
-            /**
              * Paused
              * @default false
              */
@@ -14043,8 +14036,6 @@ export interface components {
             welcome_text: string;
             /** Privacy Url */
             privacy_url: string;
-            /** Hide Branding */
-            hide_branding: boolean;
             /** Paused */
             paused: boolean;
             /** Allowed Origins */
@@ -14073,8 +14064,6 @@ export interface components {
             welcome_text?: string | null;
             /** Privacy Url */
             privacy_url?: string | null;
-            /** Hide Branding */
-            hide_branding?: boolean | null;
             /** Paused */
             paused?: boolean | null;
             /** Allowed Origins */

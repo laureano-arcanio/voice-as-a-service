@@ -1987,7 +1987,6 @@ class WebWidgetIn(BaseModel):
     position: str = Field(default="right", pattern=r"^(right|left)$", description="Lado de la burbuja")
     welcome_text: str = Field(default="", max_length=500, description="Primer mensaje; sin variables {{...}}")
     privacy_url: str = Field(default="", max_length=500)
-    hide_branding: bool = False
     paused: bool = False
     allowed_origins: list[str] = Field(default_factory=list,
                                        description="Dominios donde se puede mostrar (hasta 20)")
@@ -2000,7 +1999,6 @@ class WebWidgetPatch(BaseModel):
     position: str | None = Field(default=None, pattern=r"^(right|left)$")
     welcome_text: str | None = Field(default=None, max_length=500)
     privacy_url: str | None = Field(default=None, max_length=500)
-    hide_branding: bool | None = None
     paused: bool | None = None
     allowed_origins: list[str] | None = None
 
@@ -2033,7 +2031,6 @@ class WebWidgetOut(ORM):
     position: str
     welcome_text: str
     privacy_url: str
-    hide_branding: bool
     paused: bool
     allowed_origins: list[str]
     last_seen_host: str | None
@@ -2060,7 +2057,6 @@ class PublicWebWidgetOut(BaseModel):
     position: str
     welcome_text: str
     privacy_url: str
-    hide_branding: bool
     allowed_origins: list[str]
     available: bool
 

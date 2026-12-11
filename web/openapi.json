@@ -31065,10 +31065,6 @@
       "type": "string",
       "title": "Privacy Url"
      },
-     "hide_branding": {
-      "type": "boolean",
-      "title": "Hide Branding"
-     },
      "allowed_origins": {
       "items": {
        "type": "string"
@@ -31090,7 +31086,6 @@
      "position",
      "welcome_text",
      "privacy_url",
-     "hide_branding",
      "allowed_origins",
      "available"
     ],
@@ -41876,11 +41871,6 @@
       "title": "Privacy Url",
       "default": ""
      },
-     "hide_branding": {
-      "type": "boolean",
-      "title": "Hide Branding",
-      "default": false
-     },
      "paused": {
       "type": "boolean",
       "title": "Paused",
@@ -41965,10 +41955,6 @@
       "type": "string",
       "title": "Privacy Url"
      },
-     "hide_branding": {
-      "type": "boolean",
-      "title": "Hide Branding"
-     },
      "paused": {
       "type": "boolean",
       "title": "Paused"
@@ -42025,7 +42011,6 @@
      "position",
      "welcome_text",
      "privacy_url",
-     "hide_branding",
      "paused",
      "allowed_origins",
      "last_seen_host",
@@ -42106,17 +42091,6 @@
        }
       ],
       "title": "Privacy Url"
-     },
-     "hide_branding": {
-      "anyOf": [
-       {
-        "type": "boolean"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Hide Branding"
      },
      "paused": {
       "anyOf": [

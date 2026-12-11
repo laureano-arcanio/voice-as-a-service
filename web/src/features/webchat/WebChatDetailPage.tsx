@@ -139,8 +139,19 @@ export function WebChatDetailPage() {
                 <Text size="sm" mt="sm" c="dimmed">Post-call: {c.post_call_note}</Text>
               )}
             </Card>
-            <Grid>
-              <Grid.Col span={{ base: 12, lg: 8 }}>
+            <Grid gutter="md">
+              <Grid.Col span={{ base: 12, lg: 5 }}>
+                <Stack gap="md">
+                  <FieldsCard fields={c.fields} />
+                  {c.summary && (
+                    <Card>
+                      <Title order={4} mb="sm">Resumen</Title>
+                      <Text size="sm">{c.summary}</Text>
+                    </Card>
+                  )}
+                </Stack>
+              </Grid.Col>
+              <Grid.Col span={{ base: 12, lg: 7 }}>
                 <Card>
                   <Group justify="space-between" mb="sm">
                     <Title order={4}>Conversación</Title>
@@ -153,17 +164,6 @@ export function WebChatDetailPage() {
                   </Group>
                   <ChatView messages={c.messages} showLlm={showLlm} llmTitle={llmTitle} />
                 </Card>
-              </Grid.Col>
-              <Grid.Col span={{ base: 12, lg: 4 }}>
-                <Stack gap="md">
-                  <FieldsCard fields={c.fields} />
-                  {c.summary && (
-                    <Card>
-                      <Title order={4} mb="sm">Resumen</Title>
-                      <Text size="sm">{c.summary}</Text>
-                    </Card>
-                  )}
-                </Stack>
               </Grid.Col>
             </Grid>
           </Stack>

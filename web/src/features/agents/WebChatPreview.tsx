@@ -11,7 +11,6 @@ export type WebChatDraft = Partial<
     | 'position'
     | 'welcome_text'
     | 'privacy_url'
-    | 'hide_branding'
   >
 >;
 

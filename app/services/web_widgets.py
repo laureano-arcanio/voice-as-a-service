@@ -34,8 +34,7 @@ from .images import encode_square
 
 TOKEN_BYTES = 9          # 12 caracteres de base64url, 72 bits
 # Lo que se puede cambiar de un widget (PATCH).
-EDITABLE = ("title", "subtitle", "color", "position", "welcome_text", "privacy_url", "hide_branding", "paused",
-            "allowed_origins")
+EDITABLE = ("title", "subtitle", "color", "position", "welcome_text", "privacy_url", "paused", "allowed_origins")
 POSITIONS = ("right", "left")
 MAX_ORIGINS = 20
 COLOR_RE = re.compile(r"^#[0-9a-f]{6}$")
@@ -390,7 +389,6 @@ class PublicView:
     position: str
     welcome_text: str
     privacy_url: str
-    hide_branding: bool
     allowed_origins: list[str]
     available: bool
 
@@ -417,7 +415,6 @@ def public_view(s: Session, token: str) -> PublicView:
         position=widget.position,
         welcome_text=widget.welcome_text,
         privacy_url=widget.privacy_url,
-        hide_branding=bool(widget.hide_branding and lim.white_label),
         allowed_origins=usable_origins(widget.allowed_origins or []),
         available=enabled() and client.active and not widget.paused and lim.max_web_widgets != 0,
     )

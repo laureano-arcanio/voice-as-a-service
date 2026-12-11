@@ -33,7 +33,6 @@ const WIDGET: WebWidget = {
   position: 'right',
   welcome_text: '¡Hola!',
   privacy_url: '',
-  hide_branding: false,
   paused: false,
   allowed_origins: ['shop.com.ar'],
   last_seen_host: null,
@@ -175,6 +174,25 @@ describe('WebChatTab', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Guardar' }));
 
     expect(await screen.findByText(/Dominio 1: No es un dominio válido/)).toBeInTheDocument();
+  });
+
+
+  it('guarda sin el switch "Ocultar con Atentina" ni hide_branding', async () => {
+    const calls = mockApi({
+      'GET /api/v1/agents/ag-1/web-widget': () => jsonResponse(state()),
+      'GET /api/v1/plan/features': () => jsonResponse(features()),
+      'PATCH /api/v1/agents/ag-1/web-widget': () => jsonResponse(WIDGET),
+    });
+    renderWithProviders(<WebChatTab agent={AGENT} />, { me: CLIENT_USER });
+    await screen.findByText('Dónde aparece');
+
+    expect(screen.queryByText('Ocultar con Atentina')).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Bienvenida'), '!');
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+
+    await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
+    const patch = calls.find((c) => c.method === 'PATCH');
+    expect(patch?.body).not.toHaveProperty('hide_branding');
   });
 
   it('muestra el uso del mes y cuándo se vio por última vez', async () => {

@@ -1,0 +1,100 @@
+/* Cargador del iframe del chat web (docs/features/CHAT_WEB.md). Se importa desde main.ts, antes
+   del import() de App: el CSS tiene que verse mientras baja el chunk de React. */
+html,
+body,
+#chat-root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: #ffffff;
+}
+
+.chat-loading {
+  box-sizing: border-box;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 24px;
+  background: #ffffff;
+  color: #33415c;
+  font-family: 'Figtree Variable', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  text-align: center;
+}
+
+.chat-shell > .chat-loading {
+  flex: 1;
+  min-height: 0;
+}
+
+.chat-loading-ring {
+  width: 40px;
+  height: 40px;
+  border: 3px solid #e3e8ef;
+  border-top-color: var(--chat-accent, #2456e6);
+  border-radius: 50%;
+  animation: chat-loading-spin 0.9s linear infinite;
+}
+
+.chat-loading-text {
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  color: #64748b;
+}
+
+.chat-loading-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #64748b;
+  cursor: pointer;
+}
+
+.chat-loading-close:hover {
+  background: #f1f4f9;
+  color: #33415c;
+}
+
+.chat-loading-retry {
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 8px 16px;
+  background: #ffffff;
+  color: #0b1220;
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.chat-loading-retry:hover {
+  background: #f6f8fb;
+}
+
+@keyframes chat-loading-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-loading-ring {
+    animation: none;
+  }
+}

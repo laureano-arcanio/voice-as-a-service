@@ -16,14 +16,12 @@ export interface ChatData {
   position?: 'left' | 'right';
   welcome_text?: string;
   privacy_url?: string;
-  hide_branding?: boolean;
   turnstile_site_key?: string;
   /** Dominios permitidos del widget (host, o `*.x`), sin esquema. */
   allowed_hosts?: string[];
   /** Origenes del panel (APP_ORIGINS), para la vista previa. */
   panel_origins?: string[];
   api_base?: string;
-  home_url?: string;
 }
 
 export interface InitMessage {

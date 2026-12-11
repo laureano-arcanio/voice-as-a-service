@@ -90,12 +90,10 @@ def _data(view: service.PublicView | None) -> dict:
         "position": view.position,
         "welcome_text": view.welcome_text,
         "privacy_url": view.privacy_url,
-        "hide_branding": view.hide_branding,
         "turnstile_site_key": settings.turnstile_site_key,
         "allowed_hosts": list(view.allowed_origins),
         "panel_origins": panel_origins(),
         "api_base": "/api/v1/public/web-widgets",
-        "home_url": settings.site_url,
     }
 
 
