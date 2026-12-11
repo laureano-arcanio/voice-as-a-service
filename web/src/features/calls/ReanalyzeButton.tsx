@@ -15,6 +15,7 @@ export function ReanalyzeButton({
   callStatus,
   analysisStatus,
   compact = false,
+  extraKeys,
 }: {
   conversationId: string;
   /** La versión con la que corrió la conversación (vN en el menú). */
@@ -24,9 +25,11 @@ export function ReanalyzeButton({
   /** `pending` o `running`: la extracción final está corriendo y el botón no aplica. */
   analysisStatus?: string | null;
   compact?: boolean;
+  /** Claves que se refrescan además de las conversaciones (la lista y el detalle de Chat web). */
+  extraKeys?: readonly (readonly unknown[])[];
 }) {
   const isClientAdmin = useIsClientAdmin();
-  const reanalyze = useReanalyze(conversationId);
+  const reanalyze = useReanalyze(conversationId, extraKeys);
   if (!isClientAdmin || !canReanalyze({ has_analysis: hasAnalysis, status: callStatus, analysis_status: analysisStatus }))
     return null;
 

@@ -105,8 +105,9 @@ export function useStartCall() {
 }
 
 /** Borra conversaciones (solo admin): la llamada con su consumo del mes, el hilo y los
- * mensajes de WhatsApp y las grabaciones. Los ids inexistentes se ignoran. */
-export function useDeleteConversations() {
+ * mensajes de WhatsApp, el chat web y las grabaciones. Los ids inexistentes se ignoran.
+ * `extraKeys` refresca además las listas de la pantalla que borra (Chat web, Mensajes). */
+export function useDeleteConversations(extraKeys: readonly (readonly unknown[])[] = []) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (ids: string[]) => unwrap(api.POST('/api/v1/calls/bulk-delete', { body: { ids } })),
@@ -114,6 +115,7 @@ export function useDeleteConversations() {
       void qc.invalidateQueries({ queryKey: callKeys.all });
       void qc.invalidateQueries({ queryKey: reportKeys.all });
       void qc.invalidateQueries({ queryKey: ['clients'] });
+      for (const key of extraKeys) void qc.invalidateQueries({ queryKey: key });
     },
   });
 }
@@ -151,7 +153,7 @@ export function useCloseWhatsApp(conversationId: string) {
  * conversación. `pending` si al vencer la espera la extracción sigue corriendo en el fondo. */
 export type ReanalyzeVersion = 'conversation' | 'latest';
 
-export function useReanalyze(conversationId: string) {
+export function useReanalyze(conversationId: string, extraKeys: readonly (readonly unknown[])[] = []) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (version: ReanalyzeVersion) =>
@@ -160,7 +162,10 @@ export function useReanalyze(conversationId: string) {
           params: { path: { conversation_id: conversationId }, query: { version } },
         }),
       ),
-    onSettled: () => void qc.invalidateQueries({ queryKey: callKeys.all }),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: callKeys.all });
+      for (const key of extraKeys) void qc.invalidateQueries({ queryKey: key });
+    },
   });
 }
 

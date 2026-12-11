@@ -182,14 +182,15 @@ async def hang_up_call(conversation_id: str, p: CurrentPrincipal, db: DB):
 @router.delete("/calls/{conversation_id}", status_code=204)
 def delete_call(conversation_id: str, _: AdminPrincipal, db: DB):
     """Borra la conversacion con su llamada (y el consumo del mes), su hilo y mensajes de
-    WhatsApp y sus grabaciones. Solo admin; 409 si la llamada esta en curso."""
+    WhatsApp, su chat web y sus grabaciones. Solo admin; 409 si la llamada o el chat web
+    estan en curso."""
     service.delete_conversation(db, conversation_id)
 
 
 @router.post("/calls/bulk-delete", response_model=CallBulkDeleteOut)
 def bulk_delete_calls(body: CallBulkDeleteIn, _: AdminPrincipal, db: DB):
     """Borra varias conversaciones (las seleccionadas en la UI). Devuelve cuantas habia;
-    los ids inexistentes se ignoran. Solo admin; 409 si alguna llamada esta en curso."""
+    los ids inexistentes se ignoran. Solo admin; 409 si alguna llamada o chat web esta en curso."""
     return CallBulkDeleteOut(deleted=service.delete_conversations(db, body.ids))
 
 

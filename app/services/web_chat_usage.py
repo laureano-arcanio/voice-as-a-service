@@ -53,11 +53,16 @@ def month_turns(s: Session, client_id: str, now: datetime.datetime | None = None
         WebChat.client_id == client_id, WebChat.created_at >= start, WebChat.created_at < end)) or 0
 
 
+def active_where(now: datetime.datetime | None = None) -> list:
+    """Condiciones de un chat en curso: abierto con un mensaje del visitante en la ventana de 5 min."""
+    since = (now or utcnow()) - ACTIVE_WINDOW
+    return [WebChat.closed_at.is_(None), WebChat.last_user_at >= since]
+
+
 def active_chats(s: Session, client_id: str | None = None, now: datetime.datetime | None = None) -> int:
     """Chats abiertos con un mensaje del visitante en la ventana de 5 min. Sin `client_id`, los de
     todos los clientes (tope global `WEB_CHAT_MAX_CONCURRENT`)."""
-    since = (now or utcnow()) - ACTIVE_WINDOW
-    where = [WebChat.closed_at.is_(None), WebChat.last_user_at >= since]
+    where = active_where(now)
     if client_id is not None:
         where.append(WebChat.client_id == client_id)
     return s.scalar(select(func.count()).select_from(WebChat).where(*where)) or 0

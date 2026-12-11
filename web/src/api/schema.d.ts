@@ -1088,7 +1088,8 @@ export interface paths {
         /**
          * Delete Call
          * @description Borra la conversacion con su llamada (y el consumo del mes), su hilo y mensajes de
-         *     WhatsApp y sus grabaciones. Solo admin; 409 si la llamada esta en curso.
+         *     WhatsApp, su chat web y sus grabaciones. Solo admin; 409 si la llamada o el chat web
+         *     estan en curso.
          */
         delete: operations["delete_call_api_v1_calls__conversation_id__delete"];
         options?: never;
@@ -1173,7 +1174,7 @@ export interface paths {
         /**
          * Bulk Delete Calls
          * @description Borra varias conversaciones (las seleccionadas en la UI). Devuelve cuantas habia;
-         *     los ids inexistentes se ignoran. Solo admin; 409 si alguna llamada esta en curso.
+         *     los ids inexistentes se ignoran. Solo admin; 409 si alguna llamada o chat web esta en curso.
          */
         post: operations["bulk_delete_calls_api_v1_calls_bulk_delete_post"];
         delete?: never;
@@ -13793,6 +13794,17 @@ export interface components {
              * @description complete, partial o empty (los datos que tomó el agente)
              */
             conversion: string | null;
+            /**
+             * Has Analysis
+             * @description true si se puede volver a correr su análisis (POST /calls/{id}/analyze)
+             * @default false
+             */
+            has_analysis?: boolean;
+            /**
+             * Analysis Status
+             * @description Extracción final en la cola de la app: pending o running, está corriendo y los datos todavía no están; failed, se puede volver a correr; null, no corresponde
+             */
+            analysis_status?: ("armed" | "pending" | "running" | "done" | "failed") | null;
             /** Agent Version */
             agent_version: number | null;
             /** Page Url */
@@ -13869,6 +13881,17 @@ export interface components {
              * @description complete, partial o empty (los datos que tomó el agente)
              */
             conversion: string | null;
+            /**
+             * Has Analysis
+             * @description true si se puede volver a correr su análisis (POST /calls/{id}/analyze)
+             * @default false
+             */
+            has_analysis?: boolean;
+            /**
+             * Analysis Status
+             * @description Extracción final en la cola de la app: pending o running, está corriendo y los datos todavía no están; failed, se puede volver a correr; null, no corresponde
+             */
+            analysis_status?: ("armed" | "pending" | "running" | "done" | "failed") | null;
         };
         /** WebChatMessageIn */
         WebChatMessageIn: {

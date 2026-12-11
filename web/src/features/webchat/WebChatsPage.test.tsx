@@ -1,10 +1,16 @@
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ADMIN, CLIENT_USER, jsonResponse, renderWithProviders } from '@/test/render';
 import type { WebChatDetail, WebChatItem } from './api';
 import { WebChatDetailPage } from './WebChatDetailPage';
 import { WebChatsPage } from './WebChatsPage';
+
+vi.mock('@/lib/notify', () => ({
+  notifyError: vi.fn(),
+  notifySuccess: vi.fn(),
+  notifyInfo: vi.fn(),
+}));
 
 const BASE: WebChatItem = {
   id: 'cv-1',
@@ -62,6 +68,30 @@ function mockApi(routes: Record<string, () => Response>) {
     }),
   );
   return urls;
+}
+
+interface RequestLog {
+  method: string;
+  path: string;
+  search: string;
+  body?: unknown;
+}
+
+/** Mock con método, query y cuerpo: para las acciones de la fila. */
+function mockRequests(routes: Record<string, () => Response>) {
+  const reqs: RequestLog[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url);
+      const body = req.method === 'POST' ? await req.clone().json().catch(() => undefined) : undefined;
+      reqs.push({ method: req.method, path: url.pathname, search: url.search, body });
+      const route = routes[`${req.method} ${url.pathname}`] ?? routes[url.pathname];
+      return route ? route() : jsonResponse([]);
+    }),
+  );
+  return reqs;
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -132,6 +162,84 @@ describe('lista de Chat web', () => {
   });
 });
 
+describe('acciones de la fila de Chat web', () => {
+  const ANALYZED = { ...CLOSED, has_analysis: true };
+
+  it('Admin del cliente: re-extrae con el menú de versiones y refresca la lista', async () => {
+    const reqs = mockRequests({
+      '/api/v1/web-chats': () => jsonResponse({ items: [ANALYZED], total: 1 }),
+      '/api/v1/agents': () => jsonResponse([]),
+      'POST /api/v1/calls/cv-2/analyze': () => jsonResponse({ pending: false }),
+    });
+    renderWithProviders(<WebChatsPage />, { me: CLIENT_USER });
+    const listGets = () => reqs.filter((r) => r.method === 'GET' && r.path === '/api/v1/web-chats').length;
+    await screen.findByText('Ventas');
+    const before = listGets();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Volver a correr el análisis' }));
+    expect(
+      await screen.findByRole('menuitem', { name: 'La versión de esta conversación', hidden: true }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'La última versión del agente', hidden: true }));
+    await userEvent.click(
+      within(await screen.findByRole('dialog', { name: 'Volver a correr el análisis' })).getByRole('button', {
+        name: 'Volver a correr',
+      }),
+    );
+    await waitFor(() =>
+      expect(reqs.some((r) => r.method === 'POST' && r.path === '/api/v1/calls/cv-2/analyze')).toBe(true),
+    );
+    expect(reqs.find((r) => r.method === 'POST')?.search).toBe('?version=latest');
+    await waitFor(() => expect(listGets()).toBeGreaterThan(before));
+    // Borrar es del admin de la plataforma.
+    expect(screen.queryByRole('button', { name: 'Borrar chat' })).not.toBeInTheDocument();
+  });
+
+  it('admin: borra el chat de la fila con confirmación', async () => {
+    const reqs = mockRequests({
+      '/api/v1/web-chats': () => jsonResponse({ items: [CLOSED], total: 1 }),
+      '/api/v1/agents': () => jsonResponse([]),
+      '/api/v1/clients': () => jsonResponse([]),
+      'POST /api/v1/calls/bulk-delete': () => jsonResponse({ deleted: 1 }),
+    });
+    renderWithProviders(<WebChatsPage />, { me: ADMIN });
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Borrar chat' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Borrar chat' });
+    expect(within(dialog).getByText(/Se borra el chat con sus mensajes/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/grabaciones/)).not.toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Borrar' }));
+    await waitFor(() =>
+      expect(reqs.some((r) => r.method === 'POST' && r.path === '/api/v1/calls/bulk-delete')).toBe(true),
+    );
+    expect(reqs.find((r) => r.method === 'POST')?.body).toEqual({ ids: ['cv-2'] });
+  });
+
+  it('con el chat en curso, borrar queda deshabilitado y no se re-extrae', async () => {
+    mockRequests({
+      '/api/v1/web-chats': () => jsonResponse({ items: [{ ...BASE, has_analysis: true }], total: 1 }),
+      '/api/v1/agents': () => jsonResponse([]),
+      '/api/v1/clients': () => jsonResponse([]),
+    });
+    renderWithProviders(<WebChatsPage />, { me: ADMIN });
+
+    expect(await screen.findByRole('button', { name: 'Borrar chat' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Volver a correr el análisis' })).not.toBeInTheDocument();
+  });
+
+  it('un Usuario del cliente sin el rol de admin no ve las acciones', async () => {
+    mockApi({
+      '/api/v1/web-chats': () => jsonResponse({ items: [ANALYZED], total: 1 }),
+      '/api/v1/agents': () => jsonResponse([]),
+    });
+    renderWithProviders(<WebChatsPage />, { me: { ...CLIENT_USER, client_role: 'user' } });
+
+    await screen.findByText('Ventas');
+    expect(screen.queryByRole('button', { name: 'Borrar chat' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Volver a correr el análisis' })).not.toBeInTheDocument();
+  });
+});
+
 describe('detalle de Chat web', () => {
   it('muestra la conversación, los datos, el post-call y las trazas', async () => {
     mockApi({ '/api/v1/web-chats/cv-1': () => jsonResponse(DETAIL) });
@@ -153,5 +261,36 @@ describe('detalle de Chat web', () => {
     // Las trazas del LLM son la vista privada del panel.
     await userEvent.click(screen.getByRole('switch', { name: 'Detalle técnico' }));
     expect(await screen.findByText(/converse/)).toBeInTheDocument();
+  });
+
+  it('Admin del cliente: re-extraer con el chat cerrado; en curso o siendo Usuario, no', async () => {
+    const closed = { ...DETAIL, status: 'closed' as const, has_analysis: true, analysis_status: null };
+    mockApi({ '/api/v1/web-chats/cv-1': () => jsonResponse(closed) });
+    const first = renderWithProviders(<WebChatDetailPage />, {
+      me: CLIENT_USER,
+      path: '/chat-web/cv-1',
+      routes: [{ path: '/chat-web/:id', element: <WebChatDetailPage /> }],
+    });
+    expect(await screen.findByRole('button', { name: 'Volver a correr el análisis' })).toBeInTheDocument();
+    first.unmount();
+
+    mockApi({ '/api/v1/web-chats/cv-1': () => jsonResponse({ ...DETAIL, has_analysis: true }) });
+    const second = renderWithProviders(<WebChatDetailPage />, {
+      me: CLIENT_USER,
+      path: '/chat-web/cv-1',
+      routes: [{ path: '/chat-web/:id', element: <WebChatDetailPage /> }],
+    });
+    await screen.findByText('Quiero un turno');
+    expect(screen.queryByRole('button', { name: 'Volver a correr el análisis' })).not.toBeInTheDocument();
+    second.unmount();
+
+    mockApi({ '/api/v1/web-chats/cv-1': () => jsonResponse(closed) });
+    renderWithProviders(<WebChatDetailPage />, {
+      me: { ...CLIENT_USER, client_role: 'user' },
+      path: '/chat-web/cv-1',
+      routes: [{ path: '/chat-web/:id', element: <WebChatDetailPage /> }],
+    });
+    await screen.findByText('Quiero un turno');
+    expect(screen.queryByRole('button', { name: 'Volver a correr el análisis' })).not.toBeInTheDocument();
   });
 });

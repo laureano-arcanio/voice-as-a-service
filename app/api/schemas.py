@@ -2101,6 +2101,12 @@ class WebChatItem(BaseModel):
     status: Literal["active", "idle", "closed"] = Field(
         description="active: en curso (mensaje en 5 min); idle: abierta sin mensajes; closed: cerrada")
     conversion: str | None = Field(description="complete, partial o empty (los datos que tomó el agente)")
+    # Re-analizarlo (POST /calls/{id}/analyze): solo si el agente tiene análisis y no es tu propio agente.
+    has_analysis: bool = Field(default=False, description="true si se puede volver a correr su análisis "
+                                                           "(POST /calls/{id}/analyze)")
+    analysis_status: Literal["armed", "pending", "running", "done", "failed"] | None = Field(
+        default=None, description="Extracción final en la cola de la app: pending o running, está corriendo y los "
+                                 "datos todavía no están; failed, se puede volver a correr; null, no corresponde")
 
 
 class WebChatPage(BaseModel):
