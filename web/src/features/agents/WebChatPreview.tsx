@@ -9,7 +9,6 @@ export type WebChatDraft = Partial<
     | 'image_url'
     | 'color'
     | 'position'
-    | 'welcome_text'
     | 'privacy_url'
   >
 >;
@@ -19,18 +18,27 @@ export type WebChatDraft = Partial<
  * con `targetOrigin` = origen de `page_url` al cargar, en cada cambio y al `ready` (sin repetir
  * el mismo borrador, para no entrar en un ida y vuelta con el iframe).
  */
-export function WebChatPreview({ pageUrl, draft }: { pageUrl: string; draft: WebChatDraft }) {
+export function WebChatPreview({
+  pageUrl,
+  version,
+  draft,
+}: {
+  pageUrl: string;
+  version: number;
+  draft: WebChatDraft;
+}) {
   const frame = useRef<HTMLIFrameElement>(null);
   const sent = useRef('');
   const target = useMemo(() => {
     try {
       const url = new URL(pageUrl, window.location.origin);
       url.searchParams.set('preview', '1');
+      url.searchParams.set('v', String(version));
       return { src: url.toString(), origin: url.origin };
     } catch {
       return null;
     }
-  }, [pageUrl]);
+  }, [pageUrl, version]);
 
   const send = useCallback(() => {
     const win = frame.current?.contentWindow;

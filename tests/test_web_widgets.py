@@ -82,9 +82,9 @@ def test_create_read_update_rotate_delete(chat):
     assert rotated["token"] != widget["token"] and rotated["title"] == "Hola" and rotated["paused"]
     with chat.sessions() as s:
         with pytest.raises(NotFound):
-            web_widgets.public_view(s, widget["token"])
+            web_widgets.public_view(s, widget["token"], chat.engine.definitions)
     with chat.sessions() as s:
-        assert web_widgets.public_view(s, rotated["token"]).title == "Hola"
+        assert web_widgets.public_view(s, rotated["token"], chat.engine.definitions).title == "Hola"
 
     assert chat.user.delete(url(chat)).status_code == 204
     assert state(chat)["widget"] is None
@@ -98,8 +98,7 @@ def test_invalid_values_are_rejected(chat):
     body = payload.json()
     assert body["code"] == "invalid_origin" and body["errors"][0]["path"] == "allowed_origins.0"
     for value, code in (({"color": "rojo"}, "invalid_color"),
-                        ({"privacy_url": "javascript:alert(1)"}, "invalid_privacy_url"),
-                        ({"welcome_text": "Hola {{name}}"}, "invalid_welcome_text")):
+                        ({"privacy_url": "javascript:alert(1)"}, "invalid_privacy_url")):
         r = chat.user.patch(url(chat), json=value)
         assert r.status_code == 422 and r.json()["code"] == code
 
@@ -245,6 +244,22 @@ def test_legacy_hide_branding_is_ignored(chat):
     assert public.status_code == 200 and "hide_branding" not in public.json()
 
 
+def test_legacy_welcome_text_is_ignored(chat):
+    """Un cuerpo viejo con `welcome_text` sigue dando 200/201 y el campo se descarta; ya no se devuelve."""
+    r = create(chat, welcome_text="Hola", title="Hola")
+    assert r.status_code == 201, r.text
+    widget = r.json()
+    assert widget["title"] == "Hola" and "welcome_text" not in widget
+    assert "welcome_text" not in state(chat)["widget"]
+
+    r = chat.user.patch(url(chat), json={"welcome_text": "Otro", "title": "Nuevo"})
+    assert r.status_code == 200, r.text
+    assert r.json()["title"] == "Nuevo" and "welcome_text" not in r.json()
+
+    public = chat.client.get(f"{V1}/public/web-widgets/{widget['token']}")
+    assert public.status_code == 200 and "welcome_text" not in public.json()
+
+
 # ---------- MCP ----------
 
 def test_mcp_tools(chat, admin):  # noqa: F811  (fixture)
@@ -269,4 +284,11 @@ def test_mcp_rejects_hide_branding(chat, admin):  # noqa: F811  (fixture)
     mcp = Mcp(chat, new_key(admin, chat.acme), "web_chat")
     ok(mcp.call("create_web_widget", agent_id=chat.agent["id"]))
     out = mcp.call("update_web_widget", agent_id=chat.agent["id"], hide_branding=True)
+    assert out["isError"] and out["structuredContent"]["code"] == "invalid_arguments"
+
+
+def test_mcp_rejects_welcome_text(chat, admin):  # noqa: F811  (fixture)
+    mcp = Mcp(chat, new_key(admin, chat.acme), "web_chat")
+    ok(mcp.call("create_web_widget", agent_id=chat.agent["id"]))
+    out = mcp.call("update_web_widget", agent_id=chat.agent["id"], welcome_text="Hola")
     assert out["isError"] and out["structuredContent"]["code"] == "invalid_arguments"

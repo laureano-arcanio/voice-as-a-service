@@ -1985,7 +1985,6 @@ class WebWidgetIn(BaseModel):
     subtitle: str = Field(default="", max_length=120)
     color: str = Field(default="", description="#rrggbb o vacio (el del panel)")
     position: str = Field(default="right", pattern=r"^(right|left)$", description="Lado de la burbuja")
-    welcome_text: str = Field(default="", max_length=500, description="Primer mensaje; sin variables {{...}}")
     privacy_url: str = Field(default="", max_length=500)
     paused: bool = False
     allowed_origins: list[str] = Field(default_factory=list,
@@ -1997,7 +1996,6 @@ class WebWidgetPatch(BaseModel):
     subtitle: str | None = Field(default=None, max_length=120)
     color: str | None = None
     position: str | None = Field(default=None, pattern=r"^(right|left)$")
-    welcome_text: str | None = Field(default=None, max_length=500)
     privacy_url: str | None = Field(default=None, max_length=500)
     paused: bool | None = None
     allowed_origins: list[str] | None = None
@@ -2029,7 +2027,6 @@ class WebWidgetOut(ORM):
     subtitle: str
     color: str
     position: str
-    welcome_text: str
     privacy_url: str
     paused: bool
     allowed_origins: list[str]
@@ -2055,7 +2052,7 @@ class PublicWebWidgetOut(BaseModel):
     image_url: str | None
     color: str
     position: str
-    welcome_text: str
+    opening: str
     privacy_url: str
     allowed_origins: list[str]
     available: bool
@@ -2070,6 +2067,7 @@ class WebChatSessionIn(BaseModel):
 class WebChatSessionOut(BaseModel):
     session_token: str = Field(description="JWT del visitante (Authorization: Bearer)")
     expires_in: int = Field(description="Segundos de validez de la sesion")
+    opening: str = Field(default="", description="La apertura guardada (el primer mensaje del agente); vacia sin apertura")
 
 
 class WebChatMessageIn(BaseModel):

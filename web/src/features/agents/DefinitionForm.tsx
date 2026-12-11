@@ -668,7 +668,7 @@ export function DefinitionForm({
         <Section
           name="primer_mensaje"
           title="Primer mensaje"
-          description="Lo primero que dice en una llamada. Por WhatsApp entrante escribe primero la persona."
+          description="Lo primero que dice en una llamada y al abrir el chat web. Por WhatsApp entrante escribe primero la persona."
         >
           <Stack gap="sm">
             <PromptEditor

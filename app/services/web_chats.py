@@ -286,7 +286,6 @@ class _WidgetInfo:
     client_slug: str
     allowed_origins: list[str]
     paused: bool
-    welcome_text: str
     active: bool
 
 
@@ -296,14 +295,15 @@ def _widget_info(token: str) -> _WidgetInfo:
         widget, agent, client = web_widgets._resolve(s, token)
         return _WidgetInfo(id=widget.id, agent_id=agent.id, client_id=client.id, client_slug=client.slug,
                            allowed_origins=list(widget.allowed_origins or []), paused=bool(widget.paused),
-                           welcome_text=widget.welcome_text or "", active=bool(client.active))
+                           active=bool(client.active))
 
 
 # ---------- admision ----------
 
-def _admit(engine: ConversationEngine, info: _WidgetInfo, site_host: str, page_url: str) -> str:
+def _admit(engine: ConversationEngine, info: _WidgetInfo, site_host: str, page_url: str) -> tuple[str, str]:
     """Bajo el lock del cliente: plan, conversaciones del mes, chats a la vez (del cliente y globales) y el
-    alta de la conversacion junto con su fila de `web_chats`, por una sola conexion. Devuelve la conversacion."""
+    alta de la conversacion junto con su fila de `web_chats`, por una sola conexion. Devuelve la conversacion y
+    la apertura que se guardo (el primer mensaje del agente, o "")."""
     sessions = get_sessionmaker()
     with sessions() as s:
         client = quota.lock_client(s, info.client_id)
@@ -326,11 +326,18 @@ def _admit(engine: ConversationEngine, info: _WidgetInfo, site_host: str, page_u
         if agent is None or agent.archived_at is not None:
             raise NotFound("Este chat ya no está activo.", "widget_not_found")
         try:
-            state, _ = engine.new_conversation(agent.id, client.id, session=s, channel=WEB_CHAT_CHANNEL,
-                                               opening=info.welcome_text or False,
-                                               call={"mode": WEB_CHAT_CHANNEL, "direction": "inbound"})
+            workflow = engine.definitions.get(agent.id, agent.version, s)
+            has_pre_call = bool(workflow.workflows and workflow.workflows.pre_call)
+            state, text = engine.new_conversation(
+                agent.id, client.id, session=s, channel=WEB_CHAT_CHANNEL,
+                opening=bool(workflow.first_message.strip()), call=web_widgets.OPENING_CALL)
         except KeyError:
             raise NotFound("Este chat ya no está activo.", "widget_not_found") from None
+        # Sin pre-call y con el primer mensaje vacio (solo variables sin valor): nunca un mensaje del asistente
+        # vacio. Con pre-call se renderiza despues y se guarda igual que en voz.
+        if not has_pre_call and not text.strip():
+            state.messages = []
+            text = ""
         ConversationStore.add(s, state)
         now = utcnow()
         s.add(WebChat(conversation_id=state.conversation_id, widget_id=widget.id, client_id=client.id,
@@ -339,13 +346,14 @@ def _admit(engine: ConversationEngine, info: _WidgetInfo, site_host: str, page_u
             widget.last_seen_host = site_host
             widget.last_seen_at = now
         s.commit()
-        return state.conversation_id
+        return state.conversation_id, text
 
 
 async def start_session(engine: ConversationEngine, token: str, turnstile_token: str, site: str,
-                        page_url: str, ip: str) -> tuple[str, int]:
-    """Canjea el Turnstile por la sesion del visitante. Devuelve (JWT, segundos). El motivo real de un rechazo
-    queda en el log con el widget y el cliente; al visitante solo le llega `unavailable` o `busy`."""
+                        page_url: str, ip: str) -> tuple[str, int, str]:
+    """Canjea el Turnstile por la sesion del visitante. Devuelve (JWT, segundos, apertura guardada). El motivo
+    real de un rechazo queda en el log con el widget y el cliente; al visitante solo le llega `unavailable` o
+    `busy`."""
     if not web_widgets.enabled():
         raise ChatUnavailable(UNAVAILABLE)
     key = f"chat-session:{client_key(ip)}"
@@ -361,7 +369,7 @@ async def start_session(engine: ConversationEngine, token: str, turnstile_token:
     if not await demo_service.verify_turnstile(turnstile_token, ip):
         raise Forbidden("No pudimos verificar que seas una persona. Recargá la página.", "captcha_failed")
     try:
-        conversation_id = await asyncio.to_thread(_admit, engine, info, site_host, clean_page)
+        conversation_id, opening = await asyncio.to_thread(_admit, engine, info, site_host, clean_page)
     except QuotaExceeded as e:
         logger.info("chat web %s (cliente %s): sesión rechazada (%s)", info.id, info.client_slug, e.code)
         if e.code in BUSY_CODES:
@@ -369,11 +377,14 @@ async def start_session(engine: ConversationEngine, token: str, turnstile_token:
         raise ChatUnavailable(UNAVAILABLE) from None
     limiter.hit(key)
     try:
-        await engine.run_pre_call(conversation_id, actor=f"webchat:{site_host or 'web'}")
+        pre_call = await engine.run_pre_call(conversation_id, actor=f"webchat:{site_host or 'web'}")
     except Exception:
+        pre_call = None
         logger.exception("chat web %s: fallo el pre-call", conversation_id)
+    if pre_call is not None:
+        opening = pre_call
     session_token, expires = security.create_widget_session(conversation_id, info.id)
-    return session_token, int((expires - datetime.datetime.now(datetime.UTC)).total_seconds())
+    return session_token, int((expires - datetime.datetime.now(datetime.UTC)).total_seconds()), opening
 
 
 # ---------- mensajes ----------

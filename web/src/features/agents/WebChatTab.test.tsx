@@ -31,7 +31,6 @@ const WIDGET: WebWidget = {
   subtitle: '',
   color: '#2456e6',
   position: 'right',
-  welcome_text: '¡Hola!',
   privacy_url: '',
   paused: false,
   allowed_origins: ['shop.com.ar'],
@@ -170,7 +169,7 @@ describe('WebChatTab', () => {
     renderWithProviders(<WebChatTab agent={AGENT} />, { me: CLIENT_USER });
     await screen.findByText('Dónde aparece');
 
-    await userEvent.type(screen.getByLabelText('Bienvenida'), '!');
+    await userEvent.type(screen.getByLabelText('Título'), '!');
     await userEvent.click(screen.getByRole('button', { name: 'Guardar' }));
 
     expect(await screen.findByText(/Dominio 1: No es un dominio válido/)).toBeInTheDocument();
@@ -187,12 +186,19 @@ describe('WebChatTab', () => {
     await screen.findByText('Dónde aparece');
 
     expect(screen.queryByText('Ocultar con Atentina')).not.toBeInTheDocument();
-    await userEvent.type(screen.getByLabelText('Bienvenida'), '!');
+    expect(screen.queryByLabelText('Bienvenida')).not.toBeInTheDocument();
+    expect(screen.getByText(/Al abrirse, el chat muestra el primer mensaje del agente/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Conversación/ })).toHaveAttribute(
+      'href',
+      '/agents/ag-1?tab=conversacion',
+    );
+    await userEvent.type(screen.getByLabelText('Título'), '!');
     await userEvent.click(screen.getByRole('button', { name: 'Guardar' }));
 
     await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
     const patch = calls.find((c) => c.method === 'PATCH');
     expect(patch?.body).not.toHaveProperty('hide_branding');
+    expect(patch?.body).not.toHaveProperty('welcome_text');
   });
 
   it('muestra el uso del mes y cuándo se vio por última vez', async () => {

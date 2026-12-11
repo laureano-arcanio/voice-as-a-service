@@ -16,6 +16,7 @@ import { ChatPanel } from './ChatPanel';
 import { Preview } from './Preview';
 import { CHAT_SOURCE, CHAT_VERSION, type ChatData } from './protocol';
 import { clearSession, readSession, saveSession } from './session';
+import { replaceOpening, welcomeMessages } from './welcome';
 import { CaptchaError, turnstileToken } from './turnstile';
 
 export interface MountOptions {
@@ -41,11 +42,6 @@ function complete(id: string, role: 'user' | 'assistant', text: string): ThreadM
 
 function runningMessage(id: string, text: string): ThreadMessageLike {
   return { id, role: 'assistant', content: [{ type: 'text', text }], status: { type: 'running' } };
-}
-
-function welcomeMessages(data: ChatData): ThreadMessageLike[] {
-  const text = (data.welcome_text ?? '').trim();
-  return text ? [complete('welcome', 'assistant', text)] : [];
 }
 
 function toThread(message: ChatMessage, index: number): ThreadMessageLike {
@@ -78,7 +74,7 @@ function Chat({ data, page }: ChatProps) {
     () => new ChatApi(data.api_base || '/api/v1/public/web-widgets', token),
     [data.api_base, token],
   );
-  const [messages, setMessages] = useState<ThreadMessageLike[]>(() => welcomeMessages(data));
+  const [messages, setMessages] = useState<ThreadMessageLike[]>(() => welcomeMessages(data.opening));
   const [running, setRunning] = useState(false);
   const [closed, setClosed] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -162,6 +158,7 @@ function Chat({ data, page }: ChatProps) {
           if (!data.turnstile_site_key || !container) throw 'captcha_unavailable';
           const captcha = await turnstileToken(data.turnstile_site_key, container);
           const created = await api.createSession(captcha, parentOrigin(), page);
+          setMessages((previous) => replaceOpening(previous, created.opening));
           session = created.session_token;
           saveSession(token, session);
           sessionRef.current = session;
@@ -204,7 +201,7 @@ function Chat({ data, page }: ChatProps) {
   const restart = useCallback(() => {
     clearSession(token);
     sessionRef.current = null;
-    setMessages(welcomeMessages(data));
+    setMessages(welcomeMessages(data.opening));
     setClosed(false);
     setError(null);
   }, [data, token]);

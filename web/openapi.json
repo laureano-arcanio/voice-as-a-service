@@ -17331,7 +17331,7 @@
       }
      },
      "422": {
-      "description": "invalid_origin, invalid_color, invalid_privacy_url o invalid_welcome_text"
+      "description": "invalid_origin, invalid_color o invalid_privacy_url"
      }
     }
    },
@@ -31057,9 +31057,9 @@
       "type": "string",
       "title": "Position"
      },
-     "welcome_text": {
+     "opening": {
       "type": "string",
-      "title": "Welcome Text"
+      "title": "Opening"
      },
      "privacy_url": {
       "type": "string",
@@ -31084,7 +31084,7 @@
      "image_url",
      "color",
      "position",
-     "welcome_text",
+     "opening",
      "privacy_url",
      "allowed_origins",
      "available"
@@ -41744,6 +41744,12 @@
       "type": "integer",
       "title": "Expires In",
       "description": "Segundos de validez de la sesion"
+     },
+     "opening": {
+      "type": "string",
+      "title": "Opening",
+      "description": "La apertura guardada (el primer mensaje del agente); vacia sin apertura",
+      "default": ""
      }
     },
     "type": "object",
@@ -41858,13 +41864,6 @@
       "description": "Lado de la burbuja",
       "default": "right"
      },
-     "welcome_text": {
-      "type": "string",
-      "maxLength": 500,
-      "title": "Welcome Text",
-      "description": "Primer mensaje; sin variables {{...}}",
-      "default": ""
-     },
      "privacy_url": {
       "type": "string",
       "maxLength": 500,
@@ -41947,10 +41946,6 @@
       "type": "string",
       "title": "Position"
      },
-     "welcome_text": {
-      "type": "string",
-      "title": "Welcome Text"
-     },
      "privacy_url": {
       "type": "string",
       "title": "Privacy Url"
@@ -42009,7 +42004,6 @@
      "subtitle",
      "color",
      "position",
-     "welcome_text",
      "privacy_url",
      "paused",
      "allowed_origins",
@@ -42067,18 +42061,6 @@
        }
       ],
       "title": "Position"
-     },
-     "welcome_text": {
-      "anyOf": [
-       {
-        "type": "string",
-        "maxLength": 500
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Welcome Text"
      },
      "privacy_url": {
       "anyOf": [

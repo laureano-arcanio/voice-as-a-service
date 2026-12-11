@@ -67,6 +67,9 @@ def test_page_csp_with_allowed_domains_and_no_xfo(chat):
     data = page_data(r.text)
     assert data["found"] and data["token"] == widget["token"] and data["available"] is True
     assert data["title"] == "Prueba"
+    assert data["opening"] == ("Hola, te habla Sofía de Browix. ¿Tenés unos minutos para que te cuente nuestra "
+                               "propuesta para tu empresa?")
+    assert "welcome_text" not in data
     assert data["allowed_hosts"] == ["shop.com.ar", "*.ejemplo.com", "localhost:8299"]
     assert data["panel_origins"] == ["https://app.example.com", "https://otro.example.com"]
     assert data["api_base"] == "/api/v1/public/web-widgets"

@@ -14,7 +14,7 @@ export interface ChatData {
   image_url?: string | null;
   color?: string;
   position?: 'left' | 'right';
-  welcome_text?: string;
+  opening?: string;
   privacy_url?: string;
   turnstile_site_key?: string;
   /** Dominios permitidos del widget (host, o `*.x`), sin esquema. */

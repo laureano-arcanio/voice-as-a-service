@@ -19,7 +19,7 @@ from ...services import web_widgets as service
 from ...services.errors import Forbidden, NotFound
 from ...services.images import IMAGE_MAX_BYTES, IMAGE_TYPES
 from .. import http as http_module
-from ..deps import DB, CurrentPrincipal, Engine, client_ip
+from ..deps import DB, CurrentPrincipal, Definitions, Engine, client_ip
 from ..schemas import (
     PublicWebWidgetOut,
     WebChatMessageIn,
@@ -117,7 +117,7 @@ def create_widget(agent_id: str, body: WebWidgetIn, p: CurrentPrincipal, db: DB)
 
 
 @router.patch("/agents/{agent_id}/web-widget", response_model=WebWidgetOut,
-              responses={422: {"description": "invalid_origin, invalid_color, invalid_privacy_url o invalid_welcome_text"}})
+              responses={422: {"description": "invalid_origin, invalid_color o invalid_privacy_url"}})
 def update_widget(agent_id: str, body: WebWidgetPatch, p: CurrentPrincipal, db: DB, engine: Engine,
                   background: BackgroundTasks):
     """Apariencia, dominios permitidos y pausa; pausar cierra las conversaciones abiertas (`widget_off`)."""
@@ -182,9 +182,9 @@ def delete_widget(agent_id: str, p: CurrentPrincipal, db: DB, engine: Engine, ba
 # ---------- publico: el visitante ----------
 
 @router.get("/public/web-widgets/{token}", response_model=PublicWebWidgetOut, responses={404: PUBLIC_ERRORS[404]})
-def public_widget(token: str, db: DB):
+def public_widget(token: str, definitions: Definitions, db: DB):
     """Lo que muestra la pagina publica del chat."""
-    view = service.public_view(db, token)
+    view = service.public_view(db, token, definitions)
     return PublicWebWidgetOut(**{k: v for k, v in view.__dict__.items() if k != "token"})
 
 
@@ -201,9 +201,9 @@ def public_widget_image(token: str, db: DB):
 async def public_session(token: str, body: WebChatSessionIn, request: Request, engine: Engine):
     """Turnstile -> sesion corta del visitante. El sitio del pedido tiene que ser uno permitido por el widget."""
     _check_origin(request)
-    session_token, expires_in = await web_chats.start_session(
+    session_token, expires_in, opening = await web_chats.start_session(
         engine, token, body.turnstile_token, body.site, body.page_url, client_ip(request))
-    return WebChatSessionOut(session_token=session_token, expires_in=expires_in)
+    return WebChatSessionOut(session_token=session_token, expires_in=expires_in, opening=opening)
 
 
 @router.post("/public/web-widgets/{token}/messages", response_class=StreamingResponse,

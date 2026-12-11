@@ -3,8 +3,9 @@
 - Del cliente: uno activo por agente, con el tope del tier (`max_web_widgets`); se pausa, se
   regenera (revoca y crea otro con la misma config) o se revoca. La apariencia y los dominios
   permitidos (`allowed_origins`) los elige el cliente.
-- Publico (T4/T5): `public_view` y `_resolve` leen el widget por `token`; la CSP del iframe arma
-  `frame-ancestors` solo con valores normalizados y validados aca.
+- Publico (T4/T5): `public_view` y `_resolve` leen el widget por `token`; la apertura del chat es el
+  `first_message` del agente renderizado para `webchat` (el mismo que usa el motor); la CSP del iframe
+  arma `frame-ancestors` solo con valores normalizados y validados aca.
 - Los dominios se normalizan (minusculas, solo host, IDN a punycode) y se validan con una regex
   estricta: nada con `;`, espacios o comillas puede terminar en un header CSP. Ademas el dominio
   tiene que ser registrable (Public Suffix List): `com.ar` o `github.io` no son de un sitio, y la
@@ -14,6 +15,7 @@
 """
 import encodings.idna
 import ipaddress
+import logging
 import re
 import secrets
 from dataclasses import dataclass
@@ -25,16 +27,23 @@ from publicsuffixlist import PublicSuffixList
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from ..agents.definitions import DefinitionSource
 from ..config import settings
+from ..conversation import variables
+from ..conversation.models import WEB_CHAT_CHANNEL, ConversationState
 from ..db import utcnow
 from ..models import Agent, Client, WebWidget
 from . import limits as limits_service
 from .errors import Conflict, Invalid, NotFound, QuotaExceeded
 from .images import encode_square
 
+logger = logging.getLogger(__name__)
+
 TOKEN_BYTES = 9          # 12 caracteres de base64url, 72 bits
 # Lo que se puede cambiar de un widget (PATCH).
-EDITABLE = ("title", "subtitle", "color", "position", "welcome_text", "privacy_url", "paused", "allowed_origins")
+EDITABLE = ("title", "subtitle", "color", "position", "privacy_url", "paused", "allowed_origins")
+# Los datos de la llamada de la apertura del chat (como `_admit` en web_chats.py).
+OPENING_CALL = {"mode": WEB_CHAT_CHANNEL, "direction": "inbound"}
 POSITIONS = ("right", "left")
 MAX_ORIGINS = 20
 COLOR_RE = re.compile(r"^#[0-9a-f]{6}$")
@@ -242,14 +251,6 @@ def _check_privacy_url(value: str | None) -> str:
     return url
 
 
-def _check_welcome(value: str | None) -> str:
-    text = (value or "").strip()
-    if "{{" in text:
-        raise Invalid("La bienvenida no puede tener variables {{...}}", "invalid_welcome_text",
-                      [{"path": "welcome_text", "message": "No puede tener variables {{...}}"}])
-    return text
-
-
 def _check_position(value: str | None) -> str:
     position = (value or "").strip().lower()
     if position not in POSITIONS:
@@ -288,8 +289,6 @@ def _values(fields: dict) -> dict:
         values["color"] = _check_color(values["color"])
     if "privacy_url" in values:
         values["privacy_url"] = _check_privacy_url(values["privacy_url"])
-    if "welcome_text" in values:
-        values["welcome_text"] = _check_welcome(values["welcome_text"])
     if "position" in values:
         values["position"] = _check_position(values["position"])
     return values
@@ -379,6 +378,27 @@ def remove_image(s: Session, widget: WebWidget) -> WebWidget:
 
 # ---------- publico ----------
 
+def opening(s: Session, agent: Agent, definitions: DefinitionSource) -> str:
+    """El primer mensaje del agente renderizado para `webchat`, como lo arma `new_conversation`: el mismo
+    texto que se guarda como apertura. Sin `first_message` (o con la definicion rota) queda vacio."""
+    try:
+        workflow = definitions.get(agent.id, agent.version, s)
+    except KeyError:
+        logger.warning("chat web: falta la version %s del agente %s", agent.version, agent.id)
+        return ""
+    if not workflow.first_message.strip():
+        return ""
+    try:
+        state = ConversationState(conversation_id="", agent_id=agent.id, agent_version=agent.version,
+                                  channel=WEB_CHAT_CHANNEL,
+                                  fields={name: None for name in workflow.analysis_fields})
+        variables.start(state, workflow, None, OPENING_CALL)
+        return variables.render(workflow.first_message, state, workflow)
+    except ValueError:
+        logger.warning("chat web: definicion invalida del agente %s", agent.id)
+        return ""
+
+
 @dataclass
 class PublicView:
     token: str
@@ -387,7 +407,7 @@ class PublicView:
     image_url: str | None
     color: str
     position: str
-    welcome_text: str
+    opening: str
     privacy_url: str
     allowed_origins: list[str]
     available: bool
@@ -402,7 +422,7 @@ def _resolve(s: Session, token: str) -> tuple[WebWidget, Agent, Client]:
     return widget, agent, client
 
 
-def public_view(s: Session, token: str) -> PublicView:
+def public_view(s: Session, token: str, definitions: DefinitionSource) -> PublicView:
     widget, agent, client = _resolve(s, token)
     definition = agent.definition or {}
     lim = limits_service.effective_limits(s, client)
@@ -413,7 +433,7 @@ def public_view(s: Session, token: str) -> PublicView:
         image_url=image_url(widget),
         color=widget.color,
         position=widget.position,
-        welcome_text=widget.welcome_text,
+        opening=opening(s, agent, definitions),
         privacy_url=widget.privacy_url,
         allowed_origins=usable_origins(widget.allowed_origins or []),
         available=enabled() and client.active and not widget.paused and lim.max_web_widgets != 0,

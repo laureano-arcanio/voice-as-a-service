@@ -6,13 +6,7 @@ import { isHex, textOn } from '@/branding/color';
 import { ChatPanel } from './ChatPanel';
 import type { ChatData } from './protocol';
 import { previewDraft } from './previewMessage';
-
-function welcome(text?: string): ThreadMessageLike[] {
-  const clean = (text ?? '').trim();
-  return clean
-    ? [{ id: 'preview-welcome', role: 'assistant', content: [{ type: 'text', text: clean }], status: { type: 'complete', reason: 'stop' } }]
-    : [];
-}
+import { welcomeMessages } from './welcome';
 
 export function Preview({ data: initial, page: _page }: { data: ChatData; page?: string }) {
   const origins = useMemo(() => initial.panel_origins ?? [], [initial.panel_origins]);
@@ -30,7 +24,7 @@ export function Preview({ data: initial, page: _page }: { data: ChatData; page?:
     return () => window.removeEventListener('message', onMessage);
   }, [origins]);
 
-  const messages = useMemo(() => welcome(data.welcome_text), [data.welcome_text]);
+  const messages = useMemo(() => welcomeMessages(data.opening), [data.opening]);
   const runtime = useExternalStoreRuntime<ThreadMessageLike>({
     messages,
     isDisabled: true,

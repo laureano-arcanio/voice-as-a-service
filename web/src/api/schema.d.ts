@@ -9970,8 +9970,8 @@ export interface components {
             color: string;
             /** Position */
             position: string;
-            /** Welcome Text */
-            welcome_text: string;
+            /** Opening */
+            opening: string;
             /** Privacy Url */
             privacy_url: string;
             /** Allowed Origins */
@@ -13923,6 +13923,12 @@ export interface components {
              * @description Segundos de validez de la sesion
              */
             expires_in: number;
+            /**
+             * Opening
+             * @description La apertura guardada (el primer mensaje del agente); vacia sin apertura
+             * @default
+             */
+            opening?: string;
         };
         /** WebChatTranscriptOut */
         WebChatTranscriptOut: {
@@ -13982,12 +13988,6 @@ export interface components {
              */
             position?: string;
             /**
-             * Welcome Text
-             * @description Primer mensaje; sin variables {{...}}
-             * @default
-             */
-            welcome_text?: string;
-            /**
              * Privacy Url
              * @default
              */
@@ -14032,8 +14032,6 @@ export interface components {
             color: string;
             /** Position */
             position: string;
-            /** Welcome Text */
-            welcome_text: string;
             /** Privacy Url */
             privacy_url: string;
             /** Paused */
@@ -14060,8 +14058,6 @@ export interface components {
             color?: string | null;
             /** Position */
             position?: string | null;
-            /** Welcome Text */
-            welcome_text?: string | null;
             /** Privacy Url */
             privacy_url?: string | null;
             /** Paused */
@@ -24024,7 +24020,7 @@ export interface operations {
                     "application/json": components["schemas"]["WebWidgetOut"];
                 };
             };
-            /** @description invalid_origin, invalid_color, invalid_privacy_url o invalid_welcome_text */
+            /** @description invalid_origin, invalid_color o invalid_privacy_url */
             422: {
                 headers: {
                     [name: string]: unknown;

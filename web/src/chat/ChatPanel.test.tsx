@@ -22,7 +22,7 @@ function Harness({
   });
   return (
     <ChatPanel
-      data={{ found: true, available: true, title: 'Daniela', welcome_text: 'Hola', ...data }}
+      data={{ found: true, available: true, title: 'Daniela', opening: 'Hola', ...data }}
       runtime={runtime}
       loading={loading}
       onClose={onClose}

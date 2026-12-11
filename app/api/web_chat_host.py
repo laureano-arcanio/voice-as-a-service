@@ -21,7 +21,7 @@ from ..config import settings
 from ..services import web_widgets as service
 from ..services.errors import NotFound
 from .call_link_host import _json_for_html
-from .deps import DB
+from .deps import DB, Definitions
 
 router = APIRouter(include_in_schema=False)
 
@@ -88,7 +88,7 @@ def _data(view: service.PublicView | None) -> dict:
         "image_url": view.image_url,
         "color": view.color,
         "position": view.position,
-        "welcome_text": view.welcome_text,
+        "opening": view.opening,
         "privacy_url": view.privacy_url,
         "turnstile_site_key": settings.turnstile_site_key,
         "allowed_hosts": list(view.allowed_origins),
@@ -118,12 +118,12 @@ def widget_loader():
 
 
 @router.get("/chat/w/{token}")
-def chat_page(token: str, db: DB):
+def chat_page(token: str, definitions: Definitions, db: DB):
     page = settings.web_dist_dir / PAGE
     if not page.exists():
         return HTMLResponse("Sin build de la UI (cd web && npm run build)", status_code=503)
     try:
-        view, status = service.public_view(db, token), 200
+        view, status = service.public_view(db, token, definitions), 200
     except NotFound:
         view, status = None, 404
     headers = {**HEADERS, "Content-Security-Policy": content_security_policy(view)}

@@ -29,7 +29,8 @@ def test_0072_borra_hide_branding_y_la_recrea_en_false(tmp_path):
     with engine.connect() as conn:
         assert conn.execute(sa.text("SELECT id, token FROM web_widgets")).one() == ("w1", "tok123456789")
         diff = compare_metadata(MigrationContext.configure(conn, opts={"compare_type": True}), Base.metadata)
-    assert [d for d in diff if "web_widgets" in repr(d)] == []
+    # La 0073 (posterior) borra `welcome_text`: acá solo importa que 0072 y el modelo coincidan en el resto.
+    assert [d for d in diff if "web_widgets" in repr(d) and "welcome_text" not in repr(d)] == []
 
     _run(engine, command.downgrade, "0071")
     assert "hide_branding" in _columns(engine, "web_widgets")

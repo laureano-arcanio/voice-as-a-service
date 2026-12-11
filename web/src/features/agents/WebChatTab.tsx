@@ -1,5 +1,6 @@
 import {
   Alert,
+  Anchor,
   Avatar,
   Badge,
   Button,
@@ -15,7 +16,6 @@ import {
   Stack,
   TagsInput,
   Text,
-  Textarea,
   TextInput,
   Title,
 } from '@mantine/core';
@@ -64,7 +64,6 @@ type Values = {
   subtitle: string;
   color: string;
   position: string;
-  welcome_text: string;
   privacy_url: string;
   allowed_origins: string[];
 };
@@ -75,7 +74,6 @@ function toValues(widget: WebWidget): Values {
     subtitle: widget.subtitle,
     color: widget.color,
     position: widget.position === 'left' ? 'left' : 'right',
-    welcome_text: widget.welcome_text,
     privacy_url: widget.privacy_url,
     allowed_origins: widget.allowed_origins,
   };
@@ -335,7 +333,6 @@ function WidgetEditor({
         subtitle: values.subtitle.trim(),
         color: values.color,
         position: values.position,
-        welcome_text: values.welcome_text.trim(),
         privacy_url: values.privacy_url.trim(),
         allowed_origins: origins,
       },
@@ -413,7 +410,6 @@ function WidgetEditor({
     image_url: widget.image_url,
     color: v.color,
     position: v.position === 'left' ? 'left' : 'right',
-    welcome_text: v.welcome_text.trim(),
     privacy_url: v.privacy_url.trim(),
   };
 
@@ -538,16 +534,13 @@ function WidgetEditor({
                     onChange={(value) => form.setFieldValue('position', value)}
                   />
                 </Stack>
-                <Textarea
-                  label="Bienvenida"
-                  description="Primer mensaje que ve el visitante. Sin variables {{...}}."
-                  placeholder="¡Hola! ¿En qué te puedo ayudar?"
-                  maxLength={500}
-                  autosize
-                  minRows={2}
-                  error={errorFor('welcome_text')}
-                  {...form.getInputProps('welcome_text')}
-                />
+                <Text size="sm">
+                  Al abrirse, el chat muestra el primer mensaje del agente (
+                  <Anchor href={`/agents/${agent.id}?tab=conversacion`}>
+                    Conversación &gt; Primer mensaje
+                  </Anchor>
+                  ). Sin primer mensaje, arranca sin bienvenida.
+                </Text>
                 <TextInput
                   label="Privacidad"
                   placeholder="https://mitienda.com.ar/privacidad"
@@ -571,7 +564,7 @@ function WidgetEditor({
                     Se actualiza con los cambios, sin guardar.
                   </Text>
                 </Group>
-                <WebChatPreview pageUrl={widget.page_url} draft={draft} />
+                <WebChatPreview pageUrl={widget.page_url} version={agent.version} draft={draft} />
               </Stack>
             </Card>
           </SimpleGrid>

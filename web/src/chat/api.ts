@@ -17,6 +17,8 @@ export interface Transcript {
 export interface SessionCreated {
   session_token: string;
   expires_in: number;
+  /** Apertura guardada de la conversacion; "" si el agente no tiene primer mensaje. */
+  opening?: string;
 }
 
 export class ChatApiError extends Error {

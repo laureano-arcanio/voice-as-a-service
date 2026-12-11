@@ -12,12 +12,14 @@ llamar (`CallMode.web`).
 
 ## Modelo de datos y límites del tier
 
-Migraciones `0071_web_chat` (tablas nuevas y columnas del tier nulas, más un `UPDATE` por nombre) y
-`0072_web_widgets_sin_hide_branding` (borra `web_widgets.hide_branding`; el downgrade la recrea en `false`).
+Migraciones `0071_web_chat` (tablas nuevas y columnas del tier nulas, más un `UPDATE` por nombre),
+`0072_web_widgets_sin_hide_branding` (borra `web_widgets.hide_branding`; el downgrade la recrea en `false`) y
+`0073_web_widgets_sin_welcome_text` (borra `web_widgets.welcome_text`: la apertura pasa a ser el `first_message` del
+agente; el downgrade la recrea vacía).
 
 | Tabla / columna | Qué es |
 |---|---|
-| `web_widgets` | `client_id` (CASCADE), `agent_id` (CASCADE), `token` (único), `allowed_origins` (JSON, `[]`), `title`, `subtitle`, `image` (archivo con prefijo `w-` en `CALL_LINK_IMAGES_DIR`), `color`, `position` (`right`/`left`), `welcome_text`, `privacy_url`, `paused`, `created_by` (SET NULL), `revoked_at`, `last_seen_host`, `last_seen_at` |
+| `web_widgets` | `client_id` (CASCADE), `agent_id` (CASCADE), `token` (único), `allowed_origins` (JSON, `[]`), `title`, `subtitle`, `image` (archivo con prefijo `w-` en `CALL_LINK_IMAGES_DIR`), `color`, `position` (`right`/`left`), `privacy_url`, `paused`, `created_by` (SET NULL), `revoked_at`, `last_seen_host`, `last_seen_at` |
 | Índice `uq_web_widgets_agent_active` | Un widget activo por agente (`agent_id` donde `revoked_at` es nulo) |
 | `web_chats` | Una fila por conversación (como `wa_threads`): `conversation_id` (PK, CASCADE), `widget_id` (RESTRICT), `client_id` y `agent_id` (RESTRICT), `site_host`, `page_url`, `turns`, `last_user_at`, `closed_at`, `close_reason` (`idle`, `limit`, `widget_off`), `created_at`. No se guarda la IP |
 | `tiers` | `max_web_widgets`, `web_chat_conversations_month`, `web_chat_max_concurrent`, `web_chat_turns_month` (nulos, CHECK `>= 0`) |
@@ -75,7 +77,7 @@ Del cliente (`/api/v1`, sesión o API key con acceso al agente; pestaña **Chat 
 | Ruta | Qué hace | MCP |
 |---|---|---|
 | `GET /agents/{id}/web-widget` | El widget (o null) con `script_url`, `snippet`, `page_url`, `test_url`, `image_url`, dominios y `last_seen_*`; y el estado: `plan_max`, `plan_used`, `enabled`, `default_title` y `usage` (`widgets`, `conversations`, `turns` y `active`, cada uno `used`/`limit`) | `get_web_widget` |
-| `POST /agents/{id}/web-widget` | Crea (uno por agente): `title`, `subtitle`, `color`, `position` (`right`/`left`), `welcome_text`, `privacy_url`, `paused`, `allowed_origins`. 409 `web_widget_exists`; 429 `web_chat_not_in_plan` / `web_widgets_limit` | `create_web_widget` |
+| `POST /agents/{id}/web-widget` | Crea (uno por agente): `title`, `subtitle`, `color`, `position` (`right`/`left`), `privacy_url`, `paused`, `allowed_origins`. 409 `web_widget_exists`; 429 `web_chat_not_in_plan` / `web_widgets_limit` | `create_web_widget` |
 | `PATCH /agents/{id}/web-widget` | Los mismos campos; `allowed_origins` reemplaza la lista. `paused: true` cierra las conversaciones abiertas (`widget_off`) | `update_web_widget` |
 | `POST /agents/{id}/web-widget/rotate` | Revoca y crea otro con la misma config e imagen: el token viejo da 404 y las conversaciones abiertas se cierran (`widget_off`) | `rotate_web_widget` |
 | `DELETE /agents/{id}/web-widget` | Revoca (y borra la imagen) y cierra las conversaciones abiertas (`widget_off`) | `delete_web_widget` |
@@ -87,8 +89,8 @@ minúsculas; IDN a punycode (`ñandú.com` → `xn--and-6ma2c.com`); `*.` solo c
 `com.ar`, `gob.ar`, `co.uk` y `github.io` son sufijos públicos y se rechazan con un mensaje que nombra el valor; la
 sección privada también cuenta (`*.github.io` no, `usuario.github.io` sí). `localhost:<puerto>` no pasa por la PSL y
 un TLD desconocido usa la regla `*` (`shop.example` vale). La lista la trae `publicsuffixlist==1.1.2.20261209` (MPL-2.0,
-sin red): se actualiza subiendo la versión fija de `requirements.txt`. `color` `#rrggbb` o vacío, `privacy_url`
-`http(s)://` de hasta 500 y `welcome_text` sin `{{`. **Ningún valor guardado sale de esa validación**: T5 arma
+sin red): se actualiza subiendo la versión fija de `requirements.txt`. `color` `#rrggbb` o vacío y `privacy_url`
+`http(s)://` de hasta 500. **Ningún valor guardado sale de esa validación**: T5 arma
 `frame-ancestors` solo con ellos (`host_matches` para el sitio del visitante y `frame_ancestors` para la CSP); un valor
 viejo que no pasa la regla se ignora al leer (`usable_origins`) en esas tres funciones, aunque el panel lo siga
 mostrando y el próximo guardado dé 422 en su índice. `host_matches` acepta `*.x` solo para subdominios, no para `x`.
@@ -113,9 +115,9 @@ la ruta da 401.
 
 | Ruta (`/api/v1`) | Qué hace |
 |---|---|
-| `GET /public/web-widgets/{token}` | La vista pública (`public_view`): título, subtítulo, imagen, color, posición, bienvenida, privacidad, `allowed_origins` y `available`. 404 `widget_not_found` |
+| `GET /public/web-widgets/{token}` | La vista pública (`public_view`): título, subtítulo, imagen, color, posición, `opening` (el primer mensaje del agente renderizado), privacidad, `allowed_origins` y `available`. 404 `widget_not_found` |
 | `GET /public/web-widgets/{token}/image` | La imagen del widget (`w-<hex>` en `CALL_LINK_IMAGES_DIR`), 404 si no tiene |
-| `POST .../sessions` | `{turnstile_token, site, page_url}` → 201 `{session_token, expires_in}` |
+| `POST .../sessions` | `{turnstile_token, site, page_url}` → 201 `{session_token, expires_in, opening}` (`opening` = la apertura guardada, `""` sin ella) |
 | `POST .../messages` | `{text}` → `text/event-stream` con el turno |
 | `GET .../messages` | `{messages: [{role, text, at}], closed, busy}` para retomar al recargar |
 
@@ -126,10 +128,14 @@ la ruta da 401.
 `quota.lock_client` (el mismo lock de la admisión de llamadas), plan (`max_web_widgets == 0` →
 `web_chat_not_in_plan`), conversaciones del mes (`web_chat_limit`), chats a la vez del cliente
 (`web_chat_concurrency`), global `active_chats(s, None) >= WEB_CHAT_MAX_CONCURRENT` (`web_chat_global_limit`),
-`engine.new_conversation(..., channel=webchat, opening=welcome or False)`, `ConversationStore.add` y la fila de
-`web_chats` en la misma transacción; commit, `last_seen_*` del widget y `engine.run_pre_call`. La bienvenida guardada
-es la apertura: el modelo y la transcripción ven lo que vio el visitante. Sin pre-call la conversación arranca sin
-mensajes y el primero del visitante es el turno 1.
+`engine.new_conversation(..., channel=webchat, opening=bool(first_message.strip()))`, `ConversationStore.add` y la
+fila de `web_chats` en la misma transacción; commit, `last_seen_*` del widget y `engine.run_pre_call`. La apertura es
+el `first_message` del agente renderizado con las variables para `webchat` (`{{channel}}`, `{{agent.slug}}`, los
+`default` de la definición y lo que traiga el pre-call): el mismo texto que muestra la página (`public_view.opening`),
+el que devuelve `POST sessions` y el que queda guardado en `conversations.messages`, así el modelo y la transcripción
+ven lo que vio el visitante. Sin `first_message` no hay apertura; si al renderizar queda vacío (solo variables sin
+valor) tampoco se guarda un mensaje del asistente vacío. Sin pre-call la conversación arranca sin mensajes y el
+primero del visitante es el turno 1; con pre-call la apertura se renderiza después con lo que trae.
 
 `site` es el origen del sitio del cliente (no el del chat): se guarda solo el host evaluado con
 `web_widgets.host_matches` o uno propio (el host del chat o los de `APP_ORIGINS`); si no, 403 `origin_not_allowed`.
@@ -221,10 +227,12 @@ resto de los límites, cuentan en el mes en que empezó la conversación.
 - **Turnstile en local:** con las claves de prueba (`TURNSTILE_SITE_KEY=1x00000000000000000000AA`,
   `TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA`) valida cualquier token; sin las dos claves el chat dice
   `available: false` y las sesiones dan `unavailable`.
-- **`hide_branding`:** se quitó con la migración 0072. La API ignora lo desconocido: un `POST`/`PATCH` viejo con ese
-  campo da 200/201 y lo descarta (las respuestas, la vista pública y `#chat-data` no lo traen). El MCP sí rechaza
-  argumentos fuera del esquema (`invalid_arguments`): un cliente con la lista vieja de herramientas tiene que
-  refrescarla.
+- **`hide_branding` y `welcome_text`:** se quitaron con las migraciones 0072 y 0073. La API ignora lo desconocido: un
+  `POST`/`PATCH` viejo con esos campos da 200/201 y los descarta (las respuestas, la vista pública y `#chat-data` no
+  los traen). El MCP sí rechaza argumentos fuera del esquema (`invalid_arguments`): un cliente con la lista vieja de
+  herramientas tiene que refrescarla. La apertura ahora es el `first_message` del agente: solo se sustituyen las
+  `{{x}}` que el texto nombra, así que no se filtran variables que no estén ahí (y `secrets.*`, `fields.*` y
+  `call.summary` no pueden estar en `first_message`).
 
 ## Host, página y loader
 
@@ -244,9 +252,9 @@ resto de los límites, cuentan en el mes en que empezó la conversación.
   200 con `available: false` y sus dominios. `SecurityHeadersMiddleware` **no** agrega `X-Frame-Options` cuando
   la respuesta trae una CSP con `frame-ancestors` distinto de `'none'`; el panel y `llamar.` siguen con `DENY`.
 - **Datos de la página** (`ChatData` en `web/src/chat/protocol.ts`): `found`, `token`, `available`, `title`,
-  `subtitle`, `image_url`, `color`, `position`, `welcome_text`, `privacy_url`, `turnstile_site_key`,
-  `allowed_hosts` (dominios normalizados del widget), `panel_origins` (`APP_ORIGINS`) y `api_base`
-  (`/api/v1/public/web-widgets`, relativo: el iframe llama a su mismo origen).
+  `subtitle`, `image_url`, `color`, `position`, `opening` (el primer mensaje renderizado; `""` o ausente = sin
+  apertura), `privacy_url`, `turnstile_site_key`, `allowed_hosts` (dominios normalizados del widget), `panel_origins`
+  (`APP_ORIGINS`) y `api_base` (`/api/v1/public/web-widgets`, relativo: el iframe llama a su mismo origen).
 - **Loader** (`web/public/widget.js`, JS plano sin dependencias; Vite lo copia a `dist/`): con
   `document.currentScript` toma el `data-widget` y deriva el iframe de su `src` (`<base>/widget.js` →
   `<base>/w/<token>`), así anda igual en `chat.` que en `<panel>/chat/`. Una sola carga por página
@@ -279,8 +287,9 @@ El iframe (`web/src/chat/`) usa las primitivas de `@assistant-ui/react` (`Thread
 (`App.tsx`, `ChatPanel.tsx` y `Preview.tsx`); `api.ts` (SSE) y `session.ts` (storage) no la importan.
 
 - **Panel:** encabezado con la imagen del widget o sus iniciales, título y subtítulo, y cerrar (`close` al
-  loader); la bienvenida como primer mensaje (si `welcome_text` no está vacío, sin pedir nada); composer con
-  el tope de 1.000 caracteres (`maxLength`, sin contador visible); pie solo con "Privacidad" si hay
+  loader); la bienvenida como primer mensaje es el `opening` que arma el server con el `first_message` del
+  agente (sin primer mensaje, sin bienvenida); composer con el tope de 1.000 caracteres (`maxLength`, sin
+  contador visible); pie solo con "Privacidad" si hay
   `privacy_url` (sin "con Atentina" para nadie). El color de `color` se aplica con `textOn`/`contrast` de
   `web/src/branding/color.ts`.
 - **Carga:** al abrir la burbuja, el cargador centrado ("Cargando…") con una X que cierra el panel (solo al
@@ -290,7 +299,9 @@ El iframe (`web/src/chat/`) usa las primitivas de `@assistant-ui/react` (`Thread
   no hay X en el cargador (el panel tiene la suya).
 - **Sesión y turnos:** el primer mensaje pide el Turnstile `interaction-only` en un contenedor visible del
   panel y hace `POST sessions` con `site` (`location.ancestorOrigins[0]` o el origen de
-  `document.referrer`) y el `page_url` del `init`. Cada mensaje hace `POST messages` y lee el stream con
+  `document.referrer`) y el `page_url` del `init`. La respuesta de `POST sessions` trae la `opening` guardada:
+  el iframe reemplaza la bienvenida por ese texto (o la quita si viene vacía) antes del mensaje del visitante,
+  así lo mostrado es lo que ve el LLM. Cada mensaje hace `POST messages` y lee el stream con
   `fetch` + `ReadableStream`: `SseParser` maneja eventos partidos entre chunks y pings; los `delta` se
   muestran y `done` reemplaza el texto. Error: texto genérico y el mensaje vuelve al composer. 401/410:
   se borra la sesión y aparece "Empezar otra conversación".
@@ -326,9 +337,11 @@ feature="web_chat"` y el botón queda deshabilitado. Con widget:
   una página de prueba" (`test_url`, cuenta como uso real); y "Copiar instrucciones para mi desarrollador" (snippet,
   antes de `</body>`, dominios y `script-src`/`frame-src` del origen del chat para sitios con CSP).
 - **Apariencia y Vista previa:** campos de T3 (imagen con el uploader del link, color con el contraste que va a usar
-  el iframe, posición, bienvenida y privacidad).
-  `WebChatPreview` es un `<iframe src="{page_url}?preview=1">` que manda `preview {draft}` con `targetOrigin` =
-  origen de `page_url` al cargar, en cada cambio y al `ready`, sin repetir el mismo borrador.
+  el iframe, posición y privacidad). En lugar de la bienvenida hay un texto fijo con link a **Conversación > Primer
+  mensaje** ("Sin primer mensaje, arranca sin bienvenida").
+  `WebChatPreview` es un `<iframe src="{page_url}?preview=1&v=<version>">` que manda `preview {draft}` con
+  `targetOrigin` = origen de `page_url` al cargar, en cada cambio y al `ready`, sin repetir el mismo borrador. La
+  versión del agente en el `src` recarga el iframe al guardar el agente (las pestañas quedan montadas).
 
 La columna **Publicado en** de la lista de agentes (`PublishedCell`) muestra con íconos y tooltip el número, el
 WhatsApp, el link para llamar y el chat web, desde `published`.
@@ -372,14 +385,17 @@ Conversaciones ni Reportes (ver "Motor y canal").
 `WEB_CHAT_MAX_CONCURRENT=10`, `WEB_CHAT_IP_SESSIONS_PER_HOUR=10`, `WEB_CHAT_IP_SESSIONS_PER_DAY=30` y
 `WEB_CHAT_IP_MESSAGES_PER_MINUTE=20`. `TURNSTILE_SITE_KEY` y `TURNSTILE_SECRET_KEY` son los del link y ya están.
 
-**Despliegue de los ajustes (contador, "con Atentina", carga):** un solo deploy con todo. Tras el pull,
-`make migrate-test` (si falla, parar sin recrear) y `make up-app`: hace el build, corre `0071`/`0072` y recién
-después recrea `app`; no corta llamadas. **Antes**, en server2 (`make psql`):
+**Despliegue de los ajustes (contador, "con Atentina", carga y apertura):** un solo deploy con T1 y T2. Tras el
+pull, `make migrate-test` (si falla, parar sin recrear) y `make up-app`: hace el build, corre `0071`/`0072`/`0073` y
+recién después recrea `app`; no corta llamadas. **Antes**, en server2 (`make psql`):
+`select id, token, welcome_text from web_widgets where welcome_text <> '';` (guardá la salida: es lo que se pierde;
+los textos se recargan a mano en el `first_message` del agente) y
 `select count(*) from web_chats where closed_at is null and last_user_at > now() - interval '10 minutes';` — si da 0,
-adelante; si no, esperar (entre la migración y el recreate, el `app` viejo que todavía mapea `hide_branding` devuelve
-500 a esos chats). No hace falta `up-agent`: el worker no lee `web_widgets`. Sin claves nuevas en `.env`. Vuelta
-atrás: `make migrate-down REV=0071` (la columna vuelve en `false`) **antes** del `git revert` y `make up-app`; los
-`true` guardados no se recuperan.
+adelante; si no, esperar (entre la migración y el recreate, el `app` viejo que todavía mapea `welcome_text` devuelve
+500 a esos chats). No hace falta `up-agent`: el worker no lee `web_widgets` y el motor no cambia. Sin claves nuevas en
+`.env`. Después, abrir la burbuja en `atentina.com.ar` y ver el primer mensaje de "Atentina Comercial". Vuelta atrás:
+`make migrate-down REV=0072` (la columna vuelve vacía) **antes** del `git revert` y `make up-app`; los textos se
+recargan a mano desde la salida guardada.
 
 `make up-app` reconstruye la imagen también por la dependencia `publicsuffixlist` (capa de pip del `Dockerfile`):
 `make test-image` en local antes de `make test`; `make up-app` en el deploy. El worker de voz no cambia de

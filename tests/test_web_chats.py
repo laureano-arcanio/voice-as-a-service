@@ -3,6 +3,7 @@ tier y el global, SSE con un worker, cierre y transcripcion. LLM falso; sin Turn
 import asyncio
 import datetime
 import json
+import re
 
 import pytest
 from sqlalchemy import update
@@ -23,6 +24,9 @@ from .test_whatsapp_api import admin  # noqa: F401  (fixture)
 # La request de TestClient: el origen propio es http://testserver (el Host); el sitio, el del cliente.
 ORIGIN = {"Origin": "http://testserver"}
 SITE = "https://shop.example"
+# El first_message de la plantilla demo_booking (la del fixture), sin variables.
+OPENING = ("Hola, te habla Sofía de Browix. ¿Tenés unos minutos para que te cuente nuestra propuesta "
+           "para tu empresa?")
 
 
 @pytest.fixture
@@ -129,7 +133,7 @@ def test_session_and_turn_end_to_end(chat, monkeypatch):
     r = start(chat, page_url="https://shop.example/productos?x=1#top")
     assert r.status_code == 201, r.text
     body = r.json()
-    assert body["expires_in"] > 7000
+    assert body["expires_in"] > 7000 and body["opening"] == OPENING
     jwt = body["session_token"]
     claims = security.decode_widget_session(jwt)
     assert claims["wid"] == chat.widget["id"]
@@ -151,24 +155,73 @@ def test_session_and_turn_end_to_end(chat, monkeypatch):
     assert r.status_code == 200
     body = r.json()
     assert [(m["role"], m["text"]) for m in body["messages"]] == [
-        ("user", "Quiero turnos"), ("assistant", "Hola, ¿en qué te ayudo?")]
+        ("assistant", OPENING), ("user", "Quiero turnos"), ("assistant", "Hola, ¿en qué te ayudo?")]
     # Solo role, text y at: sin llm, tools ni fields.
     assert all(set(m) == {"role", "text", "at"} for m in body["messages"])
     assert body["closed"] is False and body["busy"] is False
     assert _chat_row(chat, claims["sub"]).turns == 1
 
 
-def test_welcome_text_is_the_opening(chat):
-    with chat.sessions() as s:
-        widget = s.get(WebWidget, chat.widget["id"])
-        widget.welcome_text = "¡Hola! Soy Sofía."
-        s.commit()
+def test_first_message_is_the_opening(chat, admin):  # noqa: F811  (fixture)
+    """La pagina, la vista publica y la sesion traen el first_message renderizado, y es lo que se guarda."""
+    definition = admin.get(f"{V1}/agents/{chat.agent['id']}").json()["definition"]
+    definition["first_message"] = "Hola {{channel}} {{agent.slug}}: {{motivo}}."
+    definition["variables"] = [*definition["variables"],
+                               {"name": "interno", "default": "no mostrar", "description": "Solo para el LLM"}]
+    for variable in definition["variables"]:
+        if variable["name"] == "motivo":
+            variable["default"] = "turnos"
+    r = admin.put(f"{V1}/agents/{chat.agent['id']}/definition", json={"definition": definition})
+    assert r.status_code == 200, r.text
+    expected = f"Hola webchat {chat.agent['slug']}: turnos."
+
+    r = chat.client.get(f"/chat/w/{chat.token}")
+    assert r.status_code == 200
+    data = json.loads(re.search(r'<script type="application/json" id="chat-data">(.*?)</script>',
+                                r.text).group(1))
+    assert data["opening"] == expected and "no mostrar" not in r.text
+    public = chat.client.get(f"{V1}/public/web-widgets/{chat.token}").json()
+    assert public["opening"] == expected and "no mostrar" not in str(public)
+
     r = start(chat)
-    assert r.status_code == 201
+    assert r.status_code == 201, r.text
+    assert r.json()["opening"] == expected
     claims = security.decode_widget_session(r.json()["session_token"])
     with chat.sessions() as s:
         row = s.get(ConversationRow, claims["sub"])
-        assert [(m["role"], m["text"]) for m in row.messages] == [("assistant", "¡Hola! Soy Sofía.")]
+        assert [(m["role"], m["text"]) for m in row.messages] == [("assistant", expected)]
+
+
+def test_first_message_empty_or_without_value_means_no_opening(chat, admin):  # noqa: F811
+    for text in ("", "{{desconocida}}"):
+        definition = admin.get(f"{V1}/agents/{chat.agent['id']}").json()["definition"]
+        definition["first_message"] = text
+        assert admin.put(f"{V1}/agents/{chat.agent['id']}/definition",
+                         json={"definition": definition}).status_code == 200
+        r = start(chat)
+        assert r.status_code == 201 and r.json()["opening"] == ""
+        claims = security.decode_widget_session(r.json()["session_token"])
+        with chat.sessions() as s:
+            assert s.get(ConversationRow, claims["sub"]).messages == []
+
+
+def test_pre_call_opening_is_the_session_opening(chat, monkeypatch):
+    async def pre_call(conversation_id, actor=None):
+        return "Hola, te llamo por el pre-call."
+
+    monkeypatch.setattr(chat.engine, "run_pre_call", pre_call)
+    r = start(chat)
+    assert r.status_code == 201 and r.json()["opening"] == "Hola, te llamo por el pre-call."
+
+
+def test_first_message_is_escaped_in_the_page(chat, admin):  # noqa: F811
+    definition = admin.get(f"{V1}/agents/{chat.agent['id']}").json()["definition"]
+    definition["first_message"] = "</script><b>Hola</b>"
+    assert admin.put(f"{V1}/agents/{chat.agent['id']}/definition",
+                     json={"definition": definition}).status_code == 200
+    r = chat.client.get(f"/chat/w/{chat.token}")
+    assert "</script><b>Hola</b>" not in r.text
+    assert "\\u003c/script\\u003e\\u003cb\\u003eHola\\u003c/b\\u003e" in r.text
 
 
 # ---------- sesion: origin, sitio y JWT ----------
@@ -254,7 +307,7 @@ def test_message_validation(chat):
 
 def test_message_in_flight_is_409(chat):
     async def run():
-        jwt, _ = await service.start_session(chat.engine, chat.token, "t", SITE, "", "1.2.3.4")
+        jwt, _, _ = await service.start_session(chat.engine, chat.token, "t", SITE, "", "1.2.3.4")
         conversation_id = security.decode_widget_session(jwt)["sub"]
         lock = service._lock_for(conversation_id)
         await lock.acquire()
@@ -339,7 +392,8 @@ def test_failed_turn_is_not_counted(chat, monkeypatch):
     row = _chat_row(chat, conversation_id)
     assert row.turns == 0
     with chat.sessions() as s:
-        assert s.get(ConversationRow, conversation_id).messages == []
+        assert [(m["role"], m["text"]) for m in s.get(ConversationRow, conversation_id).messages] == [
+            ("assistant", OPENING)]
 
 
 # ---------- cierre, finish y stream cortado ----------
@@ -350,7 +404,7 @@ def test_close_runs_finish_and_mark_ended(chat, monkeypatch):
     monkeypatch.setattr(service.workflows, "mark_ended", lambda sessions, cid: marked.append(cid))
 
     async def run():
-        jwt, _ = await service.start_session(chat.engine, chat.token, "t", SITE, "", "1.2.3.4")
+        jwt, _, _ = await service.start_session(chat.engine, chat.token, "t", SITE, "", "1.2.3.4")
         conversation_id = security.decode_widget_session(jwt)["sub"]
         with chat.sessions() as s:
             s.execute(update(WebChat).where(WebChat.conversation_id == conversation_id)
@@ -374,7 +428,7 @@ def test_closing_the_stream_keeps_the_turn(chat, monkeypatch):
     gate = asyncio.Event()
 
     async def run():
-        jwt, _ = await service.start_session(chat.engine, chat.token, "t", SITE, "", "1.2.3.4")
+        jwt, _, _ = await service.start_session(chat.engine, chat.token, "t", SITE, "", "1.2.3.4")
         conversation_id = security.decode_widget_session(jwt)["sub"]
         original = chat.llm.converse
 
@@ -399,7 +453,7 @@ def test_closing_the_stream_keeps_the_turn(chat, monkeypatch):
     conversation_id = asyncio.run(run())
     with chat.sessions() as s:
         messages = [m["text"] for m in s.get(ConversationRow, conversation_id).messages]
-        assert messages == ["hola", "Respuesta completa"]
+        assert messages == [OPENING, "hola", "Respuesta completa"]
         assert s.get(WebChat, conversation_id).turns == 1
 
 
@@ -487,7 +541,7 @@ def test_end_chats_waits_for_the_running_turn(chat, monkeypatch):
     monkeypatch.setattr(service.workflows, "mark_ended", lambda sessions, cid: marked.append(cid))
 
     async def run():
-        jwt, _ = await service.start_session(chat.engine, chat.token, "t", SITE, "", "1.2.3.4")
+        jwt, _, _ = await service.start_session(chat.engine, chat.token, "t", SITE, "", "1.2.3.4")
         conversation_id = security.decode_widget_session(jwt)["sub"]
         lock = service._lock_for(conversation_id)
         await lock.acquire()
