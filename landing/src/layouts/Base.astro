@@ -105,6 +105,8 @@ const jsonLd = [organization, ...schema].map((item) => JSON.stringify(item).repl
   <body>
     <slot />
     <div id="turnstile" class="fixed right-4 bottom-4 z-50"></div>
+    <!-- Chat web del agente de Atentina (burbuja abajo a la derecha); el loader lee su data-widget -->
+    <script is:inline src="https://chat.atentina.com.ar/widget.js" data-widget="iZwTgZYsb5J6" async></script>
     <script>
       import { initContactClicks } from "../scripts/analytics";
 

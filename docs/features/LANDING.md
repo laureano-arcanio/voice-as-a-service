@@ -62,6 +62,7 @@ Canónico `https://atentina.com.ar/`. `www.atentina.com.ar` (Render), `atentina.
 - No se usa el Card Payment Brick: para tarjetas en las que MP marca el código de seguridad como opcional
   (Mastercard, Mastercard Prepaid de MP, Naranja) el Brick no lo pide y la suscripción rechaza el token
   ("Card token was generated without cvv validation"). Los campos propios lo piden siempre.
+- Chat web: `Base.astro` carga el widget `iZwTgZYsb5J6` del agente de Atentina (`chat.atentina.com.ar/widget.js`, [`CHAT_WEB.md`](CHAT_WEB.md)) en todas las páginas; si se rota el widget, actualizar el token ahí.
 - La landing no tiene CSP en Render; si se agrega una, sumar los dominios de `MP_HOSTS` (`app/api/http.py`).
 
 ## Demo: API y flujo
