@@ -216,34 +216,41 @@ def _status(chat: WebChat, now: datetime.datetime) -> str:
     return "active" if chat.last_user_at >= now - web_chat_usage.ACTIVE_WINDOW else "idle"
 
 
-def _item(chat: WebChat, conversion: str | None, agent_name: str | None, client_name: str | None,
-          now: datetime.datetime) -> dict:
+def _has_analysis(workflow) -> bool:
+    """Mismo cálculo que el resumen de llamadas (app/services/reports.py)."""
+    return workflow is not None and workflow.analysis is not None and workflow.external is None
+
+
+def _item(chat: WebChat, conv: ConversationRow, agent_name: str | None, client_name: str | None,
+          workflow, now: datetime.datetime) -> dict:
     return {
         "id": chat.conversation_id, "client_id": chat.client_id, "client_name": client_name,
         "agent_id": chat.agent_id, "agent_name": agent_name, "site_host": chat.site_host,
         "started_at": iso(chat.created_at), "last_message_at": iso(chat.last_user_at),
         "turns": chat.turns,
         "duration_seconds": max(0, int((chat.last_user_at - chat.created_at).total_seconds())),
-        "status": _status(chat, now), "conversion": conversion,
+        "status": _status(chat, now), "conversion": conv.conversion,
+        "has_analysis": _has_analysis(workflow), "analysis_status": conv.analysis_status,
     }
 
 
 def _base_query():
-    return (select(WebChat, ConversationRow.conversion, Agent.name, Client.name)
+    return (select(WebChat, ConversationRow, Agent.name, Client.name)
             .join(ConversationRow, ConversationRow.id == WebChat.conversation_id)
             .outerjoin(Agent, Agent.id == WebChat.agent_id)
             .outerjoin(Client, Client.id == WebChat.client_id))
 
 
-def page(s: Session, flt: WebChatFilter, limit: int = 100, offset: int = 0) -> tuple[list[dict], int]:
+def page(s: Session, flt: WebChatFilter, definitions, limit: int = 100, offset: int = 0) -> tuple[list[dict], int]:
     """Los chats web del filtro, del más nuevo al más viejo, con agente y cliente en una sola consulta."""
     now = utcnow()
     conds = flt.where(now)
     total = s.scalar(select(func.count()).select_from(WebChat).where(*conds)) or 0
     rows = s.execute(_base_query().where(*conds).order_by(WebChat.created_at.desc())
                      .limit(limit).offset(offset)).all()
-    return [_item(chat, conversion, agent_name, client_name, now)
-            for chat, conversion, agent_name, client_name in rows], total
+    reports = Reports(s, definitions)
+    return [_item(chat, conv, agent_name, client_name, reports.analysis_workflow(conv), now)
+            for chat, conv, agent_name, client_name in rows], total
 
 
 def detail(s: Session, conversation_id: str, definitions) -> dict | None:
@@ -252,10 +259,7 @@ def detail(s: Session, conversation_id: str, definitions) -> dict | None:
     row = s.execute(_base_query().where(WebChat.conversation_id == conversation_id)).first()
     if row is None:
         return None
-    chat, conversion, agent_name, client_name = row
-    conv = s.get(ConversationRow, conversation_id)
-    if conv is None:
-        return None
+    chat, conv, agent_name, client_name = row
     reports = Reports(s, definitions)
     analysis = reports.analysis_workflow(conv)
     progress = Progress.model_validate(conv.progress or {})
@@ -266,7 +270,7 @@ def detail(s: Session, conversation_id: str, definitions) -> dict | None:
         fields = [{"name": n, "label": n, "description": n, "value": v} for n, v in (conv.fields or {}).items()]
     for f in fields:
         f["rejected"] = progress.rejected.get(f["name"])
-    item = _item(chat, conversion, agent_name, client_name, utcnow())
+    item = _item(chat, conv, agent_name, client_name, analysis, utcnow())
     item.update({
         "agent_version": conv.agent_version, "page_url": chat.page_url, "close_reason": chat.close_reason,
         "messages": conv.messages or [], "fields": fields, "outcome": reports.outcome(conv),

@@ -61,6 +61,28 @@ function mockApi(routes: Record<string, () => Response>) {
   return urls;
 }
 
+interface RequestLog {
+  method: string;
+  path: string;
+  body?: unknown;
+}
+
+function mockRequests(routes: Record<string, () => Response>) {
+  const reqs: RequestLog[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url);
+      const body = req.method === 'POST' ? await req.clone().json().catch(() => undefined) : undefined;
+      reqs.push({ method: req.method, path: url.pathname, body });
+      const route = routes[`${req.method} ${url.pathname}`] ?? routes[url.pathname];
+      return route ? route() : jsonResponse([]);
+    }),
+  );
+  return reqs;
+}
+
 afterEach(() => vi.unstubAllGlobals());
 
 describe('lista de Mensajes', () => {
@@ -126,6 +148,39 @@ describe('lista de Mensajes', () => {
     mockApi({ '/api/v1/messages': () => jsonResponse({ items: [], total: 0 }) });
     renderWithProviders(<MessagesPage />, { me: CLIENT_USER });
     expect(await screen.findByText(/Canales › WhatsApp/)).toBeInTheDocument();
+  });
+
+  it('admin: borra solo los chats, no los mensajes enviados', async () => {
+    const reqs = mockRequests({
+      '/api/v1/messages': () => jsonResponse({ items: [{ ...CHAT, status: 'closed' }, BASE], total: 2 }),
+      '/api/v1/clients': () => jsonResponse([]),
+      'POST /api/v1/calls/bulk-delete': () => jsonResponse({ deleted: 1 }),
+    });
+    renderWithProviders(<MessagesPage />, { me: ADMIN });
+
+    await screen.findByText('Aviso de derivación');
+    // Un solo botón: el de la fila del chat; el saliente no se borra como conversación.
+    expect(screen.getAllByRole('button', { name: 'Borrar chat' })).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Borrar chat' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Borrar chat' });
+    expect(within(dialog).getByText(/Se borra el chat con sus mensajes/)).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Borrar' }));
+    await waitFor(() =>
+      expect(reqs.some((r) => r.method === 'POST' && r.path === '/api/v1/calls/bulk-delete')).toBe(true),
+    );
+    expect(reqs.find((r) => r.method === 'POST')?.body).toEqual({ ids: ['cv-1'] });
+  });
+
+  it('con el chat activo, borrar queda deshabilitado; un Usuario no lo ve', async () => {
+    mockApi({ '/api/v1/messages': () => jsonResponse({ items: [CHAT], total: 1 }) });
+    const first = renderWithProviders(<MessagesPage />, { me: ADMIN });
+    expect(await screen.findByRole('button', { name: 'Borrar chat' })).toBeDisabled();
+    first.unmount();
+
+    mockApi({ '/api/v1/messages': () => jsonResponse({ items: [{ ...CHAT, status: 'closed' }], total: 1 }) });
+    renderWithProviders(<MessagesPage />, { me: { ...CLIENT_USER, client_role: 'user' } });
+    await screen.findByText('Laura Gómez');
+    expect(screen.queryByRole('button', { name: 'Borrar chat' })).not.toBeInTheDocument();
   });
 });
 

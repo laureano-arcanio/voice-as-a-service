@@ -19,7 +19,7 @@ router = APIRouter(tags=["web-chats"])
 
 @router.get("/web-chats", response_model=WebChatPage)
 def list_web_chats(
-        p: CurrentPrincipal, db: DB,
+        p: CurrentPrincipal, db: DB, definitions: Definitions,
         client_id: Annotated[str | None, Query(description="Admin: un cliente (vacío = todos). Cliente: el suyo")] = None,
         agent_id: Annotated[str | None, Query(description="Solo las conversaciones de ese agente")] = None,
         status: Annotated[Literal["active", "idle", "closed"] | None, Query(
@@ -34,7 +34,7 @@ def list_web_chats(
         raise Invalid(f"Zona horaria inexistente: {tz}") from None
     flt = WebChatFilter(client_id=scoped_client_id(p, client_id), agent_id=agent_id, status=status,
                         date_from=date_from, date_to=date_to, tz=zone)
-    items, total = service.page(db, flt, limit, offset)
+    items, total = service.page(db, flt, definitions, limit, offset)
     return WebChatPage(items=items, total=total)
 
 

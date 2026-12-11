@@ -7,11 +7,13 @@ import { Dash } from '@/components/Badges';
 import { PageHeader } from '@/components/PageHeader';
 import { ErrorAlert, QueryState } from '@/components/QueryState';
 import { useIsAdmin } from '@/features/auth/api';
+import { canReanalyze } from '@/features/calls/api';
 import { ChatView } from '@/features/calls/ChatView';
 import { Item } from '@/features/calls/CallDetailPage';
+import { ReanalyzeButton } from '@/features/calls/ReanalyzeButton';
 import { useAreaPath } from '@/features/support/paths';
 import { formatDateTimeLong, formatDuration, formatValue } from '@/lib/format';
-import { useWebChat } from './api';
+import { useWebChat, webChatKeys } from './api';
 import { CLOSE_REASON } from './labels';
 import { ConversionBadge, WebChatStatusBadge } from './WebChatsTable';
 
@@ -63,6 +65,11 @@ export function WebChatDetailPage() {
   const [showLlm, setShowLlm] = useState(false);
   // "Salida del LLM" es vocabulario interno: el cliente lo ve como detalle técnico.
   const llmTitle = isAdmin ? 'Salida del LLM' : 'Detalle técnico';
+  const c = query.data;
+  const canRerun =
+    !!c &&
+    c.status !== 'active' &&
+    canReanalyze({ has_analysis: c.has_analysis, status: c.status, analysis_status: c.analysis_status });
 
   const back = (
     <Button
@@ -96,6 +103,18 @@ export function WebChatDetailPage() {
             Chat web
             {query.data && <WebChatStatusBadge status={query.data.status} />}
           </Group>
+        }
+        actions={
+          canRerun && c ? (
+            <ReanalyzeButton
+              conversationId={c.id}
+              agentVersion={c.agent_version}
+              hasAnalysis={c.has_analysis}
+              callStatus={c.status}
+              analysisStatus={c.analysis_status}
+              extraKeys={[webChatKeys.all]}
+            />
+          ) : undefined
         }
       />
       <QueryState query={query}>

@@ -1,13 +1,19 @@
-import { Badge, Card, Group, Pagination, Table, Title, Tooltip } from '@mantine/core';
+import { ActionIcon, Badge, Card, Group, Pagination, Table, Title, Tooltip } from '@mantine/core';
+import { IconTrash } from '@tabler/icons-react';
 import type { ReactNode } from 'react';
 import { Dash } from '@/components/Badges';
+import { confirmAction } from '@/components/confirm';
 import { EmptyState, ErrorAlert } from '@/components/QueryState';
 import { RowLink } from '@/components/RowLink';
 import { useRowLink } from '@/components/useRowLink';
+import { useIsAdmin } from '@/features/auth/api';
+import { useIsClientAdmin } from '@/features/auth/useIsClientAdmin';
 import { PAGE_SIZE } from '@/features/calls/CallsTable';
+import { ReanalyzeButton } from '@/features/calls/ReanalyzeButton';
 import { useAreaPath } from '@/features/support/paths';
 import { formatDateTime, formatDuration, formatValue } from '@/lib/format';
-import type { WebChatItem } from './api';
+import { notifyError, notifySuccess } from '@/lib/notify';
+import { useDeleteWebChats, type WebChatItem, webChatKeys } from './api';
 import { CONVERSION, WEB_CHAT_STATUS } from './labels';
 
 export type WebChatRow = WebChatItem;
@@ -48,7 +54,27 @@ export function WebChatsTable({
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const areaPath = useAreaPath();
   const rowLink = useRowLink();
+  const isAdmin = useIsAdmin();
+  const isClientAdmin = useIsClientAdmin();
+  // Borrar es del admin de la plataforma; volver a correr el análisis, del Admin del cliente.
+  const showActions = isAdmin || isClientAdmin;
+  const del = useDeleteWebChats();
   const path = (id: string) => areaPath(`/chat-web/${id}`);
+
+  const remove = async (id: string) => {
+    const ok = await confirmAction({
+      title: 'Borrar chat',
+      message: 'Se borra el chat con sus mensajes. No se puede deshacer.',
+      confirmLabel: 'Borrar',
+      danger: true,
+    });
+    if (!ok) return;
+    del.mutate([id], {
+      onSuccess: (r) => notifySuccess(r.deleted === 1 ? 'Chat borrado.' : 'El chat ya no existía.'),
+      onError: (e) => notifyError(e),
+    });
+  };
+
   return (
     <Card>
       <Group justify="space-between" mb="sm" wrap="wrap">
@@ -62,7 +88,7 @@ export function WebChatsTable({
       ) : !loading && items.length === 0 ? (
         <EmptyState>{empty}</EmptyState>
       ) : (
-        <Table.ScrollContainer minWidth={860 + (showClient ? 130 : 0)}>
+        <Table.ScrollContainer minWidth={860 + (showClient ? 130 : 0) + (showActions ? 90 : 0)}>
           <Table highlightOnHover style={{ whiteSpace: 'nowrap' }}>
             <Table.Thead>
               <Table.Tr>
@@ -74,6 +100,7 @@ export function WebChatsTable({
                 <Table.Th>Duración</Table.Th>
                 <Table.Th>Estado</Table.Th>
                 <Table.Th>Datos</Table.Th>
+                {showActions && <Table.Th className="row-actions" />}
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
@@ -99,6 +126,37 @@ export function WebChatsTable({
                   <Table.Td>
                     <ConversionBadge conversion={c.conversion} />
                   </Table.Td>
+                  {showActions && (
+                    <Table.Td ta="right" className="row-actions" onClick={(e) => e.stopPropagation()}>
+                      <Group gap={4} justify="flex-end" wrap="nowrap">
+                        {c.status !== 'active' && (
+                          <ReanalyzeButton
+                            conversationId={c.id}
+                            agentVersion={null}
+                            hasAnalysis={c.has_analysis}
+                            callStatus={c.status}
+                            analysisStatus={c.analysis_status}
+                            extraKeys={[webChatKeys.all]}
+                            compact
+                          />
+                        )}
+                        {isAdmin && (
+                          <Tooltip label={c.status === 'active' ? 'El chat está en curso' : 'Borrar chat'}>
+                            <ActionIcon
+                              variant="subtle"
+                              color="red"
+                              disabled={c.status === 'active'}
+                              loading={del.isPending && del.variables?.includes(c.id)}
+                              onClick={() => void remove(c.id)}
+                              aria-label="Borrar chat"
+                            >
+                              <IconTrash size={16} />
+                            </ActionIcon>
+                          </Tooltip>
+                        )}
+                      </Group>
+                    </Table.Td>
+                  )}
                 </Table.Tr>
               ))}
             </Table.Tbody>

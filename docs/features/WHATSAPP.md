@@ -101,8 +101,10 @@ campaña) y `conversation_id` con `origin_kind` (`call` o `chat`) solo si esa co
 conversación borra sus `wa_messages`: sus avisos dejan de verse.
 
 Pantalla (`web/src/features/messages/`, [`GUIA_UI.md`](../GUIA_UI.md#mensajes-mensajes-del-cliente-y-adminmensajes)): menú
-debajo de Conversaciones, `/mensajes`, `/mensajes/:id` y `/admin/...`. Conversaciones ya no pide `mode=whatsapp`; Contactos y
-Campañas siguen mostrando los chats por `GET /calls`.
+debajo de Conversaciones, `/mensajes`, `/mensajes/:id` y `/admin/...`. En la fila de un chat, el admin de la plataforma lo
+borra con confirmación (`POST /calls/bulk-delete`, deshabilitado mientras está `active`): se va el hilo con sus mensajes.
+Los salientes no se borran por fila. Conversaciones ya no pide `mode=whatsapp`; Contactos y Campañas siguen mostrando los
+chats por `GET /calls`.
 
 Webhook (`app/whatsapp/webhook.py`, fuera de `/api/v1`):
 

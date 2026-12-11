@@ -68,7 +68,7 @@ cerrar `workflows.arm_text_end` + `engine.finish` + `workflows.mark_ended` (T4).
   propia (T8).
 - **Turnos por API:** `POST /conversations/{id}/turns` responde 409 `web_chat_conversation` ("La conversación es del chat
   web: los mensajes llegan por el chat"): el turno se cruzaría con el del visitante.
-- **Casos de prueba:** `agent_tests/runner._load_areas` devuelve `[]` para el canal, aunque el caso grabado tenga áreas.
+- **Casos de eval:** `agent_tests/runner._load_areas` devuelve `[]` para el canal, aunque el caso grabado tenga áreas.
 
 ## API del cliente y MCP
 
@@ -321,7 +321,7 @@ Safari, Firefox con bloqueo estricto y el cross-site real no se probaron en loca
 
 ## Panel: pestaña del agente
 
-La pestaña **Chat web** del agente (`?tab=chatweb`) usa `GET /agents/{id}/web-widget` (`webChat.ts`, calcado de
+La pestaña **Chat web** del agente (`/agents/:id/chatweb`) usa `GET /agents/{id}/web-widget` (`webChat.ts`, calcado de
 `callLink.ts`). Sin widget explica la función y crea con `POST`; si el plan no lo incluye, `PlanAlert
 feature="web_chat"` y el botón queda deshabilitado. Con widget:
 
@@ -337,7 +337,7 @@ feature="web_chat"` y el botón queda deshabilitado. Con widget:
   una página de prueba" (`test_url`, cuenta como uso real); y "Copiar instrucciones para mi desarrollador" (snippet,
   antes de `</body>`, dominios y `script-src`/`frame-src` del origen del chat para sitios con CSP).
 - **Apariencia y Vista previa:** campos de T3 (imagen con el uploader del link, color con el contraste que va a usar
-  el iframe, posición y privacidad). En lugar de la bienvenida hay un texto fijo con link a **Conversación > Primer
+  el iframe, posición y privacidad). En lugar de la bienvenida hay un texto fijo con link a **Prompt > Primer
   mensaje** ("Sin primer mensaje, arranca sin bienvenida").
   `WebChatPreview` es un `<iframe src="{page_url}?preview=1&v=<version>">` que manda `preview {draft}` con
   `targetOrigin` = origen de `page_url` al cargar, en cada cambio y al `ready`, sin repetir el mismo borrador. La
@@ -353,8 +353,9 @@ mismo alcance que Conversaciones: el cliente ve las suyas; el admin elige el cli
 (`{"items", "total"}`, paginado) filtra por `client_id` (solo admin), `agent_id`, `status` (`active`, `idle`,
 `closed`) y `date_from`/`date_to`/`tz` sobre `web_chats.created_at`. Cada ítem: `id` (la conversación), `client_name`,
 `agent_name`, `site_host`, `started_at`, `last_message_at`, `turns`, `duration_seconds` (último mensaje del visitante
-menos el inicio) y `status` (`active`: abierta con un mensaje en los últimos 5 min; `idle`: abierta; `closed`). El
-`conversion` (`complete`/`partial`/`empty`) es la columna **Datos**. Una consulta con joins, sin N+1.
+menos el inicio), `status` (`active`: abierta con un mensaje en los últimos 5 min; `idle`: abierta; `closed`), `conversion`
+(`complete`/`partial`/`empty`, la columna **Datos**), `has_analysis` y `analysis_status` (los de la conversación: si se
+puede volver a correr la extracción y el estado de la cola). Una consulta con joins, sin N+1.
 
 `GET /web-chats/{id}` (404 si no existe o no es del cliente, `p.can_access`) suma `agent_version`, `page_url`,
 `close_reason`, `fields` (con su etiqueta y `rejected`), `messages` (la transcripción completa, **con las trazas del
@@ -363,6 +364,12 @@ LLM** y las herramientas: es la vista privada; la pública de T4 nunca las trae)
 `web_chat`, plan con la función). En la UI, el detalle refresca cada 5 s mientras el chat está `active` y muestra la
 conversación con el switch de trazas del detalle de llamadas y un panel con los datos. La lista no está en
 Conversaciones ni en Reportes (ver "Motor y canal"); sin widgets muestra el estado vacío con el link a Mis agentes.
+
+La fila tiene **volver a correr el análisis** (`POST /calls/{id}/analyze`, compacto, solo Admin del cliente y con el chat
+fuera de `active`) y **borrar** (`POST /calls/bulk-delete`, solo admin de la plataforma, con confirmación y deshabilitado
+mientras está `active`). El detalle ofrece el mismo re-análisis completo si `has_analysis` y el chat no está `active`; no
+tiene borrar, igual que el detalle de Conversaciones. Borrar un chat en curso responde 409 `chat_in_progress`; en
+PostgreSQL la FK borra su fila de `web_chats`, y el servicio la borra explícita para SQLite.
 
 ## Uso en Plan
 

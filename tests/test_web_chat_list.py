@@ -54,7 +54,7 @@ def test_list_and_detail_are_scoped(chat, admin):
         "agent_id": api.agent["id"], "agent_name": "Ventas", "site_host": "shop.example",
         "started_at": item["started_at"], "last_message_at": item["last_message_at"],
         "turns": 0, "duration_seconds": item["duration_seconds"], "status": "active",
-        "conversion": "empty",
+        "conversion": "empty", "has_analysis": True, "analysis_status": None,
     }
     # Otro cliente ve solo lo suyo, ni el detalle ajeno; el admin ve todos o el que pida.
     assert [i["id"] for i in other_user.get(f"{V1}/web-chats").json()["items"]] == [other_id]
@@ -94,6 +94,35 @@ def test_detail_has_messages_with_traces_fields_and_post_call(chat):
     assert body["post_call_status"] == "done" and body["post_call_note"] == "Registrado"
     # No aparece por Conversaciones (T2): su detalle es solo la pestaña Chat web.
     assert api.user.get(f"{V1}/calls/{conversation_id}").status_code == 404
+
+
+def test_list_has_analysis_and_status_from_the_conversation(chat):
+    api = chat
+    conversation_id = _open(api)
+    with api.sessions() as s:
+        s.get(ConversationRow, conversation_id).analysis_status = "running"
+        s.commit()
+    item = api.user.get(f"{V1}/web-chats").json()["items"][0]
+    assert item["has_analysis"] is True and item["analysis_status"] == "running"
+
+
+def test_bulk_delete_web_chat_rejects_active_and_removes_the_row(chat, admin):
+    api = chat
+    conversation_id = _open(api)
+    # En curso: el visitante sigue la conversación.
+    r = admin.post(f"{V1}/calls/bulk-delete", json={"ids": [conversation_id]})
+    assert r.status_code == 409 and r.json()["code"] == "chat_in_progress"
+
+    with api.sessions() as s:
+        s.execute(update(WebChat).where(WebChat.conversation_id == conversation_id)
+                  .values(closed_at=utcnow(), close_reason="idle"))
+        s.commit()
+    r = admin.post(f"{V1}/calls/bulk-delete", json={"ids": [conversation_id]})
+    assert r.status_code == 200 and r.json() == {"deleted": 1}
+    with api.sessions() as s:
+        assert s.get(WebChat, conversation_id) is None
+        assert s.get(ConversationRow, conversation_id) is None
+    assert admin.get(f"{V1}/web-chats").json()["total"] == 0
 
 
 # ---------- filtros ----------

@@ -20,6 +20,7 @@ export interface MessageListParams {
 }
 
 export const messageKeys = {
+  all: ['messages'] as const,
   list: (p: MessageListParams) => ['messages', 'list', p] as const,
   detail: (id: string) => ['messages', 'detail', id] as const,
 };

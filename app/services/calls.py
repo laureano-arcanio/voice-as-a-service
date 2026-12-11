@@ -33,6 +33,7 @@ from ..models import (
     TeamMember,
     WaMessage,
     WaThread,
+    WebChat,
 )
 from . import (
     blocked_numbers,
@@ -44,6 +45,7 @@ from . import (
     quota,
     voices,
     wa_routing,
+    web_chat_usage,
 )
 from .campaigns import contact_vars
 from .contacts import is_opted_out
@@ -559,11 +561,11 @@ def call_remaining_seconds(s: Session, conversation_id: str) -> int | None:
 
 def delete_conversations(s: Session, ids: list[str]) -> int:
     """Borra conversaciones enteras: la llamada y su consumo del mes, el hilo y los
-    mensajes de WhatsApp, el registro de campana y los WAV de las grabaciones.
+    mensajes de WhatsApp, el chat web con sus mensajes, el registro de campana y los WAV de las grabaciones.
 
-    No borra las que tienen una llamada activa (el worker las recrearia). Devuelve
-    cuantas borro; los ids que no existen se ignoran (el que borra desde la UI puede
-    tener una lista vieja)."""
+    No borra las que tienen una llamada activa (el worker las recrearia) ni un chat web en curso
+    (el visitante perderia su conversacion). Devuelve cuantas borro; los ids que no existen se
+    ignoran (el que borra desde la UI puede tener una lista vieja)."""
     ids = list(dict.fromkeys(ids))
     found = list(s.scalars(select(ConversationRow.id).where(ConversationRow.id.in_(ids)))) if ids else []
     if not found:
@@ -573,6 +575,11 @@ def delete_conversations(s: Session, ids: list[str]) -> int:
     if active:
         raise Conflict("Hay conversaciones con una llamada en curso: esperá a que terminen y volvé a intentar",
                        "call_in_progress")
+    # Un chat web en curso se sigue usando: el visitante perderia su conversacion a mitad de turno.
+    active_chats = s.scalar(select(func.count()).select_from(WebChat).where(
+        WebChat.conversation_id.in_(found), *web_chat_usage.active_where())) or 0
+    if active_chats:
+        raise Conflict("Hay chats web en curso: esperá a que terminen y volvé a intentar", "chat_in_progress")
     # Explicitos y en orden: en SQLite de tests las foreign keys no aplican y el
     # ondelete=CASCADE de PostgreSQL no se ve desde el ORM (no hay relationships).
     s.execute(update(CampaignContact).where(CampaignContact.conversation_id.in_(found))
@@ -582,6 +589,7 @@ def delete_conversations(s: Session, ids: list[str]) -> int:
               .values(source_conversation_id=None))
     s.execute(delete(WaMessage).where(WaMessage.conversation_id.in_(found)))
     s.execute(delete(WaThread).where(WaThread.conversation_id.in_(found)))
+    s.execute(delete(WebChat).where(WebChat.conversation_id.in_(found)))
     s.execute(delete(CallRing).where(CallRing.conversation_id.in_(found)))
     s.execute(delete(CallRow).where(CallRow.conversation_id.in_(found)))
     s.execute(delete(ConversationRow).where(ConversationRow.id.in_(found)))

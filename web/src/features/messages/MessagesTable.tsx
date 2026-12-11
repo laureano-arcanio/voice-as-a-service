@@ -1,14 +1,18 @@
-import { Badge, Card, Group, Pagination, Select, Table, Text, Title, Tooltip } from '@mantine/core';
-import { IconArrowDownLeft, IconArrowUpRight } from '@tabler/icons-react';
+import { ActionIcon, Badge, Card, Group, Pagination, Select, Table, Text, Title, Tooltip } from '@mantine/core';
+import { IconArrowDownLeft, IconArrowUpRight, IconTrash } from '@tabler/icons-react';
 import { Dash } from '@/components/Badges';
+import { confirmAction } from '@/components/confirm';
 import { EmptyState, ErrorAlert } from '@/components/QueryState';
 import { RowLink } from '@/components/RowLink';
 import { useRowLink } from '@/components/useRowLink';
+import { useIsAdmin } from '@/features/auth/api';
+import { useDeleteConversations } from '@/features/calls/api';
 import { PAGE_SIZE } from '@/features/calls/CallsTable';
 import { waErrorText } from '@/features/calls/CallDetailPage';
 import { useAreaPath } from '@/features/support/paths';
 import { formatDateTime, formatValue } from '@/lib/format';
-import type { MessageItem } from './api';
+import { notifyError, notifySuccess } from '@/lib/notify';
+import { type MessageItem, messageKeys } from './api';
 import { STATUS, TYPE, errorText, kindLabel, phoneText } from './labels';
 
 const DIRECTIONS = [
@@ -99,6 +103,24 @@ export function MessagesTable({
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const areaPath = useAreaPath();
   const rowLink = useRowLink();
+  const isAdmin = useIsAdmin();
+  // Un chat de WhatsApp es una conversación: se borra con su hilo; los salientes no.
+  const del = useDeleteConversations([messageKeys.all]);
+
+  const remove = async (id: string) => {
+    const ok = await confirmAction({
+      title: 'Borrar chat',
+      message: 'Se borra el chat con sus mensajes. No se puede deshacer.',
+      confirmLabel: 'Borrar',
+      danger: true,
+    });
+    if (!ok) return;
+    del.mutate([id], {
+      onSuccess: (r) => notifySuccess(r.deleted === 1 ? 'Chat borrado.' : 'El chat ya no existía.'),
+      onError: (e) => notifyError(e),
+    });
+  };
+
   return (
     <Card>
       <Group justify="space-between" mb="sm" wrap="wrap">
@@ -144,7 +166,7 @@ export function MessagesTable({
           WhatsApp aparecen acá; conectá un número en Canales › WhatsApp.
         </EmptyState>
       ) : (
-        <Table.ScrollContainer minWidth={900 + (showClient ? 130 : 0)}>
+        <Table.ScrollContainer minWidth={900 + (showClient ? 130 : 0) + (isAdmin ? 70 : 0)}>
           <Table highlightOnHover style={{ whiteSpace: 'nowrap' }}>
             <Table.Thead>
               <Table.Tr>
@@ -156,6 +178,7 @@ export function MessagesTable({
                 <Table.Th>Número</Table.Th>
                 <Table.Th>Línea</Table.Th>
                 <Table.Th>Estado</Table.Th>
+                {isAdmin && <Table.Th className="row-actions" />}
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
@@ -196,6 +219,24 @@ export function MessagesTable({
                   <Table.Td>
                     <StatusBadge status={m.status} error={m.error} />
                   </Table.Td>
+                  {isAdmin && (
+                    <Table.Td ta="right" className="row-actions" onClick={(e) => e.stopPropagation()}>
+                      {m.kind === 'chat' && (
+                        <Tooltip label={m.status === 'active' ? 'El chat está en curso' : 'Borrar chat'}>
+                          <ActionIcon
+                            variant="subtle"
+                            color="red"
+                            disabled={m.status === 'active'}
+                            loading={del.isPending && del.variables?.includes(m.id)}
+                            onClick={() => void remove(m.id)}
+                            aria-label="Borrar chat"
+                          >
+                            <IconTrash size={16} />
+                          </ActionIcon>
+                        </Tooltip>
+                      )}
+                    </Table.Td>
+                  )}
                 </Table.Tr>
               ))}
             </Table.Tbody>

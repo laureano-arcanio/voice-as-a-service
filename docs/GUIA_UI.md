@@ -491,6 +491,8 @@ alcanza. En la navegación, arriba de todo.
   número, línea, tipo, área, fecha, estado y error (código de Meta, o el motivo en español si no llegó a Meta), el link a
   la conversación de origen o a la campaña, y su texto en una burbuja (plantilla con un renglón `nombre: valor` por
   parámetro).
+- Solo el admin de la plataforma tiene el borrar por fila, únicamente en los chats: confirmación y deshabilitado mientras
+  el chat está **Activa**. Se borra el chat con sus mensajes; un saliente no se borra por fila.
 
 ### Chat web (`/chat-web` del cliente y `/admin/chat-web`)
 
@@ -504,6 +506,9 @@ alcanza. En la navegación, arriba de todo.
   (sin mensajes, tope del plan, tope de mensajes o el widget se pausó/borró). La conversación se ve con el mismo
   `ChatView` del detalle de llamadas, con el switch de trazas ("Detalle técnico" para el cliente, "Salida del LLM" para
   el admin), y un panel con los datos tomados y el post-call. Mientras el chat está en curso se refresca cada 5 s.
+- La columna de acciones de la fila: volver a correr el análisis (Admin del cliente, con el chat fuera de **En curso**)
+  y, para el admin de la plataforma, borrar el chat con confirmación (deshabilitado mientras está **En curso**). El
+  detalle tiene el mismo re-análisis completo; no tiene borrar.
 - Sin conversaciones: estado vacío con el link a Mis agentes para crear el chat y pegar la burbuja en el sitio.
 
 ### Conversaciones (`/calls` del cliente y `/admin/calls`)
