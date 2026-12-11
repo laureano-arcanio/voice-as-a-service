@@ -1,6 +1,7 @@
 import { Alert, Anchor, Card, Group, Select, Stack, Text, Title } from '@mantine/core';
 import { IconAlertTriangle, IconCircleCheck } from '@tabler/icons-react';
 import { Link } from 'react-router';
+import { PlanAlert } from '@/components/PlanGate';
 import { ErrorAlert } from '@/components/QueryState';
 import { useIsAdmin } from '@/features/auth/api';
 import { useInferenceUsage } from '@/features/developers/api';
@@ -91,9 +92,10 @@ export function ClientUsage({
       ) : usage.data ? (
         <>
           <UsageStatusAlert status={usageStatus(usage.data, api.data)} limitsName={limitsName} />
+          <PlanAlert feature="web_chat" what="el chat web en tu sitio" mb="md" />
           <Card>
             <Title order={5} mb="md">
-              Llamadas y minutos
+              Llamadas, minutos y chat web
             </Title>
             <UsageMeters usage={usage.data} limitsName={limitsName} />
           </Card>

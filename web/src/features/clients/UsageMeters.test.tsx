@@ -8,6 +8,14 @@ import { UsageMeter, UsageMeters } from './UsageMeters';
 
 const wrap = (ui: React.ReactElement) => render(<MantineProvider theme={theme}>{ui}</MantineProvider>);
 
+/** Chat web fuera del plan: el bloque no se muestra. */
+const CHAT_OFF: Usage['web_chat'] = {
+  widgets: { used: 0, limit: 0 },
+  conversations: { used: 0, limit: 0 },
+  turns: { used: 0, limit: 0 },
+  active: { used: 0, limit: 0 },
+};
+
 describe('UsageMeter', () => {
   it('sin límite muestra Ilimitado y no porcentaje', () => {
     wrap(<UsageMeter label="Minutos entrantes" used={12.5} limit={null} unit=" min" />);
@@ -36,6 +44,7 @@ describe('UsageMeter', () => {
       calls_hour: { used: 0, limit: null },
       calls_day: { used: 0, limit: null },
       calls_month: { used: 0, limit: null },
+      web_chat: CHAT_OFF,
     };
     wrap(<UsageMeters usage={usage} />);
     expect(screen.getByText('Llamadas simultáneas')).toBeInTheDocument();
@@ -69,6 +78,7 @@ describe('UsageMeter', () => {
       calls_hour: { used: 0, limit: null },
       calls_day: { used: 0, limit: null },
       calls_month: { used: 0, limit: null },
+      web_chat: CHAT_OFF,
     };
     wrap(<UsageMeters usage={usage} />);
     expect(screen.getByRole('progressbar', { name: 'Minutos del plan: 40% usado' })).toBeInTheDocument();
@@ -91,6 +101,7 @@ describe('UsageMeter', () => {
       calls_hour: { used: 15, limit: 20 },
       calls_day: { used: 20, limit: 20 },
       calls_month: { used: 40, limit: null },
+      web_chat: CHAT_OFF,
     };
     wrap(<UsageMeters usage={usage} />);
     expect(screen.getByRole('progressbar', { name: 'Llamadas esta hora: 75% usado' })).toBeInTheDocument();
@@ -112,6 +123,7 @@ describe('UsageMeter', () => {
       calls_hour: { used: 1, limit: 20 },
       calls_day: { used: 1, limit: 20 },
       calls_month: { used: 30, limit: 100 },
+      web_chat: CHAT_OFF,
     };
     wrap(<UsageMeters usage={usage} />);
     expect(screen.queryByText('Llamadas esta hora')).not.toBeInTheDocument();
@@ -144,6 +156,7 @@ describe('UsageMeter', () => {
       calls_hour: { used: 0, limit: null },
       calls_day: { used: 0, limit: null },
       calls_month: { used: 0, limit: null },
+      web_chat: CHAT_OFF,
     };
     wrap(<UsageMeters usage={usage} limitsName="plan" />);
     expect(
@@ -154,5 +167,42 @@ describe('UsageMeter', () => {
     expect(
       screen.getByText('Sin límite en el plan. Al ritmo actual: 30 min a fin de mes.'),
     ).toBeInTheDocument();
+  });
+
+  it('muestra el chat web junto a los minutos y lo oculta si el plan no lo incluye', () => {
+    const base: Usage = {
+      month: recentMonths(1)[0],
+      period_start: '2026-10-01T03:00:00Z',
+      period_end: '2026-11-01T03:00:00Z',
+      active_calls: 0,
+      max_concurrent_calls: null,
+      inbound: { used_seconds: 0, used_minutes: 0, limit_minutes: null, remaining_minutes: null },
+      outbound: { used_seconds: 0, used_minutes: 0, limit_minutes: null, remaining_minutes: null },
+      phone_numbers: { used: 0, limit: null },
+      calls_hour: { used: 0, limit: null },
+      calls_day: { used: 0, limit: null },
+      calls_month: { used: 0, limit: null },
+      web_chat: {
+        widgets: { used: 1, limit: 2 },
+        conversations: { used: 75, limit: 100 },
+        turns: { used: 30, limit: 150 },
+        active: { used: 2, limit: 2 },
+      },
+    };
+    const view = wrap(<UsageMeters usage={base} limitsName="plan" />);
+    expect(screen.getByRole('progressbar', { name: 'Widgets del chat web: 50% usado' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('progressbar', { name: 'Conversaciones del chat web: 75% usado' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Quedan 25 este mes.')).toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: 'Turnos del chat web: 20% usado' })).toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: 'Chats web a la vez: 100% usado' })).toBeInTheDocument();
+    expect(screen.getByText('Quedan 1 por crear.')).toBeInTheDocument();
+
+    // Con tope 0 el plan no lo incluye: no aparece ningún medidor del chat web.
+    view.unmount();
+    wrap(<UsageMeters usage={{ ...base, web_chat: CHAT_OFF }} />);
+    expect(screen.queryByText('Widgets del chat web')).not.toBeInTheDocument();
+    expect(screen.queryByText('Conversaciones del chat web')).not.toBeInTheDocument();
   });
 });

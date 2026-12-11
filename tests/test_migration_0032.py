@@ -27,7 +27,10 @@ def test_0032_upgrade_downgrade_upgrade(tmp_path):
             and "'white_label'" not in repr(d) and "'advanced_reports'" not in repr(d)
             and "'internal'" not in repr(d) and "'direct_calls'" not in repr(d)
             and "'call_minutes'" not in repr(d) and "'unified_minutes'" not in repr(d)
-            and "'definition_legacy'" not in repr(d)] == []   # 0034, 0036, 0037, 0039, 0057 y 0062
+            and "'max_web_widgets'" not in repr(d) and "'web_chat_conversations_month'" not in repr(d)
+            and "'web_chat_max_concurrent'" not in repr(d) and "'web_chat_turns_month'" not in repr(d)
+            and "ck_tiers_web_" not in repr(d)
+            and "'definition_legacy'" not in repr(d)] == []   # 0034, 0036, 0037, 0039, 0057, 0062 y 0071
     assert rows == {"Free": (0, 0), "Mostrador": (0, 0), "Sucursal": (10, 0), "Central": (None, 1), "Interno": (None, 1)}
     _run(engine, command.downgrade, "0031")
     inspector = sa.inspect(engine)

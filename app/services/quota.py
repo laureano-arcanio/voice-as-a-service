@@ -257,6 +257,19 @@ def remaining_seconds(s: Session, client: Client, mode: str, now: datetime.datet
     return limit - used_for_limit(s, client.id, mode, start, end, now, limits, running_exact)
 
 
+def lock_client(s: Session, client_id: str) -> Client:
+    """Toma el lock de la fila del cliente (FOR NO KEY UPDATE) y lo devuelve; QuotaExceeded client_inactive si no
+    existe o esta inactivo. Serializa las admisiones del mismo cliente hasta el commit: quien llama tiene que crear
+    lo suyo (la CallRow activa, la conversacion y su fila de chat web) en la misma sesion y hacer commit."""
+    # key_share: serializa las admisiones del cliente pero no bloquea los FOR KEY SHARE de
+    # las foreign keys (insertar la conversacion en otra sesion mientras se tiene el lock,
+    # services/calls.py). Con FOR UPDATE se trababa.
+    client = s.scalar(select(Client).where(Client.id == client_id).with_for_update(key_share=True, of=Client))
+    if client is None or not client.active:
+        raise QuotaExceeded("El cliente esta inactivo", "client_inactive")
+    return client
+
+
 def admit(s: Session, client_id: str, mode: str) -> int | None:
     """Toma el lock del cliente y verifica que pueda empezar una llamada de `mode`.
     Devuelve los segundos que le quedan (None: sin tope) o levanta QuotaExceeded.
@@ -264,12 +277,7 @@ def admit(s: Session, client_id: str, mode: str) -> int | None:
     El lock (sobre la fila del cliente) serializa las admisiones del
     mismo cliente hasta el commit: quien llama tiene que crear la CallRow activa en
     la misma sesion y hacer commit, asi la siguiente admision la cuenta."""
-    # FOR NO KEY UPDATE (key_share): serializa las admisiones del cliente pero no
-    # bloquea los FOR KEY SHARE de las foreign keys (insertar la conversacion en otra
-    # sesion mientras se tiene el lock, services/calls.py). Con FOR UPDATE se trababa.
-    client = s.scalar(select(Client).where(Client.id == client_id).with_for_update(key_share=True, of=Client))
-    if client is None or not client.active:
-        raise QuotaExceeded("El cliente esta inactivo", "client_inactive")
+    client = lock_client(s, client_id)
     now = utcnow()
     limits = limits_service.effective_limits(s, client, now)
     if limits.max_concurrent_calls is not None and active_calls(s, client.id, now) >= limits.max_concurrent_calls:

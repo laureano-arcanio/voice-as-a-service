@@ -5,6 +5,7 @@ import uuid
 import pytest
 from sqlalchemy import select
 
+from app.conversation.models import WEB_CHAT_CHANNEL
 from app.models import (
     BillingPayment,
     CallRow,
@@ -216,6 +217,32 @@ def test_scope_by_client(api, data):
     # El admin sin cliente ve todos.
     out = report(data["admin"], "summary")
     assert out["kpis"]["conversations"] == 8
+
+
+def test_a_web_chat_conversation_is_not_in_calls_or_reports(api, data):
+    """Sin CallRow, el chat web caería como voice_in en Reportes (aun con include_tests) y como modo api en
+    /calls: se excluye por canal."""
+    user = data["admin"]
+    before_calls = user.get(f"{V1}/calls", params={"client_id": data["acme"]}).json()
+    before_summary = report(user, "summary", client_id=data["acme"], include_tests=True)
+    before_outcomes = report(user, "outcomes", client_id=data["acme"], include_tests=True)
+    with api.sessions() as s:
+        cid = conv(s, data["acme"], data["agent_a"], T(7, 12), channel=WEB_CHAT_CHANNEL, mode=None,
+                   conversion="complete", messages=[{"role": "user", "text": "Hola"}])
+        s.commit()
+    calls = user.get(f"{V1}/calls", params={"client_id": data["acme"]}).json()
+    assert calls["total"] == before_calls["total"]
+    assert cid not in {i["id"] for i in calls["items"]}
+    api_mode = user.get(f"{V1}/calls", params={"client_id": data["acme"], "mode": "api"}).json()
+    assert cid not in {i["id"] for i in api_mode["items"]}
+    # El detalle por id tampoco: su detalle es el de la pestaña Chat web.
+    assert user.get(f"{V1}/calls/{cid}").status_code == 404
+    # Reportes: ni las conversaciones ni los canales del resumen cambian.
+    summary = report(user, "summary", client_id=data["acme"], include_tests=True)
+    assert summary["kpis"]["conversations"] == before_summary["kpis"]["conversations"]
+    assert summary["daily"] == before_summary["daily"]
+    assert report(user, "outcomes", client_id=data["acme"], include_tests=True)["funnel"] == \
+        before_outcomes["funnel"]
 
 
 def test_calls_report(api, data):

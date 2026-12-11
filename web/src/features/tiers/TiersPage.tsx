@@ -93,6 +93,10 @@ function TierModal({ tier, onClose }: { tier: Tier | null; onClose: () => void }
     max_call_links: Limit;
     max_team_members: Limit;
     max_tools: Limit;
+    max_web_widgets: Limit;
+    web_chat_conversations_month: Limit;
+    web_chat_max_concurrent: Limit;
+    web_chat_turns_month: Limit;
     code_tools: boolean;
     campaign_followup: boolean;
     whatsapp: boolean;
@@ -133,6 +137,11 @@ function TierModal({ tier, onClose }: { tier: Tier | null; onClose: () => void }
       max_team_members: tier?.max_team_members ?? '',
       // Un tier nuevo no incluye herramientas (como en la API).
       max_tools: tier ? (tier.max_tools ?? '') : 0,
+      // Un tier nuevo no incluye chat web (como en la API).
+      max_web_widgets: tier ? (tier.max_web_widgets ?? '') : 0,
+      web_chat_conversations_month: tier?.web_chat_conversations_month ?? '',
+      web_chat_max_concurrent: tier?.web_chat_max_concurrent ?? '',
+      web_chat_turns_month: tier?.web_chat_turns_month ?? '',
       code_tools: tier?.code_tools ?? false,
       campaign_followup: tier?.campaign_followup ?? false,
       whatsapp: tier?.whatsapp ?? true,
@@ -184,6 +193,10 @@ function TierModal({ tier, onClose }: { tier: Tier | null; onClose: () => void }
                 max_call_links: toLimit(v.max_call_links),
                 max_team_members: toLimit(v.max_team_members),
                 max_tools: toLimit(v.max_tools),
+                max_web_widgets: toLimit(v.max_web_widgets),
+                web_chat_conversations_month: toLimit(v.web_chat_conversations_month),
+                web_chat_max_concurrent: toLimit(v.web_chat_max_concurrent),
+                web_chat_turns_month: toLimit(v.web_chat_turns_month),
                 code_tools: v.code_tools,
                 campaign_followup: v.campaign_followup,
                 whatsapp: v.whatsapp,
@@ -332,6 +345,19 @@ function TierModal({ tier, onClose }: { tier: Tier | null; onClose: () => void }
               mt="md"
               {...form.getInputProps('code_tools', { type: 'checkbox' })}
             />
+          </Section>
+          <Section title="Chat web" cols={4}>
+            <LimitInput
+              label="Widgets"
+              description="Uno por agente. 0: no incluye el chat web."
+              {...form.getInputProps('max_web_widgets')}
+            />
+            <LimitInput
+              label="Conversaciones por mes"
+              {...form.getInputProps('web_chat_conversations_month')}
+            />
+            <LimitInput label="Chats a la vez" {...form.getInputProps('web_chat_max_concurrent')} />
+            <LimitInput label="Turnos por mes" {...form.getInputProps('web_chat_turns_month')} />
           </Section>
           <Section title="Venta por el dashboard" cols={3}>
             <NumberInput

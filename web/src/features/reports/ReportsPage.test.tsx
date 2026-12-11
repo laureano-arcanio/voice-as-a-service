@@ -627,7 +627,7 @@ describe('ReportsPage: Consumo', () => {
     expect(await screen.findByText('Cerca de un tope')).toBeInTheDocument();
     expect(screen.getByText(/Minutos entrantes \(80%\)/)).toBeInTheDocument();
     expect(screen.getByText(/vas a pasar los minutos entrantes del mes/)).toBeInTheDocument();
-    expect(screen.getByText('Llamadas y minutos')).toBeInTheDocument();
+    expect(screen.getByText('Llamadas, minutos y chat web')).toBeInTheDocument();
     expect(screen.getByText('Números')).toBeInTheDocument();
     expect(await screen.findByText('LLM · tokens de entrada')).toBeInTheDocument();
     expect(screen.getByText('Síntesis (TTS)')).toBeInTheDocument();

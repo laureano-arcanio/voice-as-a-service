@@ -11,7 +11,7 @@ from cryptography.fernet import Fernet
 from app.agent_tests import runner, runs
 from app.config import settings
 from app.conversation.engine import ConversationEngine
-from app.conversation.models import AgentTurn, Workflow
+from app.conversation.models import WEB_CHAT_CHANNEL, AgentTurn, Workflow
 from app.llm.resolver import LLMResolver
 from app.models import AgentTestCase, AgentTestRun, HandoffArea, ToolRun
 from app.llm.prompt import TRUNCATED  # noqa: F401  (documenta el recorte que se corrige con la traza)
@@ -155,6 +155,25 @@ async def test_area_cerrada_a_la_hora_del_mensaje_aunque_ahora_este_abierta(api,
     await run_cases(api, agent_data(c, defn), caso, llm=llm_with(script))
     transfer = next(t for t in script.requests[0]["tools"] if t["function"]["name"] == "transfer_call")
     assert "cerrada ahora" in transfer["function"]["description"]
+
+
+async def test_a_web_chat_case_does_not_load_handoff_areas(api, admin):
+    """Un caso copiado de un chat web no ofrece áreas de derivación: el chat de texto no deriva."""
+    c = make_client(admin)
+    with api.sessions() as s:
+        area = HandoffArea(client_id=c["id"], name="Operaciones", description="")
+        s.add(area)
+        s.commit()
+        area_id = area.id
+    defn = definition(handoff_cfg={"areas": [{"area_id": area_id, "when": "consultas"}]})
+    # En voz, el área se ofrece como transfer_call.
+    voice = Script(("Hola.", []))
+    await run_cases(api, agent_data(c, defn), case_data(snapshot={"handoff": True}), llm=llm_with(voice))
+    assert "transfer_call" in [t["function"]["name"] for t in voice.requests[0]["tools"]]
+    chat = Script(("Hola.", []))
+    await run_cases(api, agent_data(c, defn),
+                    case_data(snapshot={"channel": WEB_CHAT_CHANNEL, "handoff": True}), llm=llm_with(chat))
+    assert "transfer_call" not in [t["function"]["name"] for t in chat.requests[0]["tools"]]
 
 
 async def test_el_prompt_usa_la_hora_grabada(api, admin):

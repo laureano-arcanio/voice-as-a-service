@@ -12,14 +12,12 @@
 """
 import asyncio
 import datetime
-import io
 import logging
 import secrets
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
-from PIL import Image, ImageOps, UnidentifiedImageError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -38,7 +36,8 @@ from ..models import (
 from . import calls, livekit, quota
 from . import demo as demo_service
 from . import limits as limits_service
-from .errors import Conflict, Forbidden, Invalid, NotFound, QuotaExceeded, ServiceError
+from .errors import Conflict, Forbidden, NotFound, QuotaExceeded, ServiceError
+from .images import IMAGE_MAX_BYTES, IMAGE_TYPES, encode_square
 from .ratelimit import Limit, RateLimiter, client_key
 from .security import Principal
 
@@ -52,12 +51,6 @@ EDITABLE = ("display_name", "company_name", "subtitle", "max_call_seconds", "max
             "paused")
 # Codigos de QuotaExceeded que se le dicen a quien llama como "ocupado" (el resto, "no disponible").
 BUSY_CODES = {"concurrency_limit", "link_concurrency_limit", "link_global_limit"}
-# Imagen: lo que se acepta y como se guarda.
-IMAGE_MAX_BYTES = 5 * 1024 * 1024    # el mismo de app/api/http.py (BodyLimitMiddleware)
-IMAGE_MAX_PIXELS = 40_000_000     # antes de decodificar: corta las "bombas" de descompresion
-IMAGE_FORMATS = {"PNG", "JPEG", "WEBP"}
-IMAGE_SIZE = 512
-IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg"}
 
 limiter = RateLimiter()
 
@@ -194,30 +187,6 @@ def revoke(s: Session, link: CallLink) -> None:
 
 # ---------- imagen ----------
 
-def _encode_image(data: bytes) -> tuple[bytes, str]:
-    """Recorte cuadrado al centro, hasta IMAGE_SIZE px, recodificada (no queda nada del archivo original)."""
-    if len(data) > IMAGE_MAX_BYTES:
-        raise Invalid("La imagen pasa de 5 MB", "image_too_large")
-    try:
-        with Image.open(io.BytesIO(data)) as img:
-            if img.format not in IMAGE_FORMATS:
-                raise Invalid("La imagen tiene que ser PNG, JPG o WebP", "image_format")
-            if img.width * img.height > IMAGE_MAX_PIXELS:
-                raise Invalid("La imagen es demasiado grande", "image_too_large")
-            img = ImageOps.exif_transpose(img)
-            side = min(IMAGE_SIZE, img.width, img.height)
-            alpha = img.mode in ("RGBA", "LA", "PA") or "transparency" in img.info
-            img = ImageOps.fit(img.convert("RGBA" if alpha else "RGB"), (side, side), Image.Resampling.LANCZOS)
-            out = io.BytesIO()
-            if alpha:
-                img.save(out, "PNG", optimize=True)
-                return out.getvalue(), ".png"
-            img.save(out, "JPEG", quality=88, progressive=True)
-            return out.getvalue(), ".jpg"
-    except (UnidentifiedImageError, OSError, Image.DecompressionBombError, ValueError):
-        raise Invalid("No pudimos leer la imagen. Probá con un PNG o JPG.", "image_invalid") from None
-
-
 def image_path(link: CallLink) -> Path | None:
     if not link.image:
         return None
@@ -236,7 +205,7 @@ def _drop_image(s: Session, name: str | None) -> None:
 
 
 def set_image(s: Session, link: CallLink, data: bytes) -> CallLink:
-    content, ext = _encode_image(data)
+    content, ext = encode_square(data)
     name = f"{secrets.token_hex(16)}{ext}"
     settings.call_link_images_dir.mkdir(parents=True, exist_ok=True)
     (settings.call_link_images_dir / name).write_bytes(content)

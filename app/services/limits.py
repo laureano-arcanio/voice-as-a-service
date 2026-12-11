@@ -54,6 +54,10 @@ LIMIT_FIELDS = (
     "max_call_links",
     "max_team_members",
     "max_tools",
+    "max_web_widgets",
+    "web_chat_conversations_month",
+    "web_chat_max_concurrent",
+    "web_chat_turns_month",
 )
 MODES = ("add", "set")
 
@@ -87,6 +91,11 @@ class Limits:
     max_team_members: int | None = None
     # Herramientas del cliente (docs/features/HERRAMIENTAS.md). None = ilimitado, 0 = no incluido.
     max_tools: int | None = None
+    # Chat web embebible (docs/features/CHAT_WEB.md). None = ilimitado, 0 = no incluido.
+    max_web_widgets: int | None = None
+    web_chat_conversations_month: int | None = None
+    web_chat_max_concurrent: int | None = None
+    web_chat_turns_month: int | None = None
     # No son numericos, asi que no se ajustan por cliente: salen del tier.
     campaign_channels: tuple[str, ...] = ()
     campaign_followup: bool = False

@@ -79,7 +79,7 @@ Los de `path` son siempre obligatorios; los de query, con `"required": true`; lo
 | `{{secrets.NOMBRE}}` | secreto del cliente o del agente |
 | `{{call.id}}`, `{{call.channel}}`, `{{call.mode}}`, `{{call.direction}}`, `{{call.from}}`, `{{call.to}}`, `{{call.phone}}` | conversación, canal, modo (`entrante`, `saliente`, `web`, `prueba`, `whatsapp`, `api`...), `inbound`/`outbound`, números E.164; `phone` es siempre la otra punta. Los fija quien crea la conversación (`progress.call`) |
 | `{{call.summary}}` | resumen del análisis (`progress.summary`; vacío si no hay) |
-| `{{channel}}` | `voice` o `whatsapp` |
+| `{{channel}}` | `voice`, `whatsapp` o `webchat` |
 | `{{agent.slug}}`, `{{agent.version}}` | agente |
 | `{{now}}`, `{{today}}` | fecha y hora en `AGENT_TIMEZONE`, al ejecutar |
 | `{{fields.x}}` | dato del análisis |

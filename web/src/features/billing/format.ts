@@ -85,6 +85,18 @@ export function planFeatures(p: Plan & PlanInference): string[] {
       ),
     );
   if (p.api_rate_limit !== 0) out.push('Acceso a la API');
+  // Chat web: 0 o ausente = no incluido, no se lista.
+  if (p.max_web_widgets !== undefined && p.max_web_widgets !== 0) {
+    const sites =
+      p.max_web_widgets == null
+        ? 'Chat web sin límite de sitios'
+        : `Chat web en ${formatNumber(p.max_web_widgets, 0)} ${p.max_web_widgets === 1 ? 'sitio' : 'sitios'}`;
+    out.push(
+      p.web_chat_conversations_month == null
+        ? sites
+        : `${sites}, ${formatNumber(p.web_chat_conversations_month, 0)} conversaciones por mes`,
+    );
+  }
   const channels = p.campaign_channels ?? [];
   if (channels.length && p.max_campaigns_per_month !== 0) {
     const names = channels.map((c) => (c === 'whatsapp' ? 'WhatsApp' : 'llamadas')).join(' y ');

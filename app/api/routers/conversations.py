@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends
 
 from ...config import settings
 from ...conversation import variables, workflows
+from ...conversation.models import WEB_CHAT_CHANNEL
 from ...models import Agent
 from ...services import calls
 from ...services.errors import Conflict, Invalid, NotFound, Upstream
@@ -83,6 +84,9 @@ async def turn(conversation_id: str, body: TurnIn, p: CurrentPrincipal, engine: 
     if state.channel == "whatsapp":
         # La respuesta no le llegaria al contacto, y el turno se cruzaria con el de WhatsApp (su lock).
         raise Conflict("La conversación es de WhatsApp: los turnos llegan por WhatsApp", "whatsapp_conversation")
+    if state.channel == WEB_CHAT_CHANNEL:
+        # El turno se cruzaría con el que escribe el visitante desde el chat.
+        raise Conflict("La conversación es del chat web: los mensajes llegan por el chat", "web_chat_conversation")
     testing = state.progress.test_workflows
     if testing:
         await asyncio.to_thread(workflows.touch_text_test, engine.store.sessions, conversation_id)

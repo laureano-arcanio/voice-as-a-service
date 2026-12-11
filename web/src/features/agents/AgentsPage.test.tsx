@@ -98,30 +98,29 @@ describe('AgentsPage', () => {
     expect(within(dialog).queryByText('Motor')).not.toBeInTheDocument();
   });
 
-  it('Probar y el link van en columnas aparte: la URL con copiar, o Crear link', async () => {
-    const withLink = { ...AGENT, id: 'ag-2', name: 'Ventas', call_link_url: 'https://llamar.x/abc' };
-    const calls = mockApi({
-      'GET /api/v1/agents': () => jsonResponse([AGENT, withLink]),
-      'POST /api/v1/agents/ag-1/call-link': () => jsonResponse({ url: 'https://llamar.x/new' }, 201),
-    });
+  it('la columna Publicado en muestra los íconos de número, WhatsApp, link y chat web', async () => {
+    const published = {
+      phone_numbers: ['+5493511234567'],
+      whatsapp_numbers: ['+5493517654321'],
+      call_link_url: 'https://llamar.x/abc',
+      web_chat: true,
+    };
+    const withAll = { ...AGENT, id: 'ag-2', name: 'Ventas', published };
+    mockApi({ 'GET /api/v1/agents': () => jsonResponse([AGENT, withAll]) });
     renderWithProviders(<AgentsPage />, { me: CLIENT_USER });
     const row = (name: string) => screen.getByRole('link', { name }).closest('tr') as HTMLElement;
     await screen.findByRole('link', { name: 'Recepción' });
 
-    expect(within(row('Recepción')).getByRole('link', { name: 'Probar' })).toHaveAttribute(
-      'href',
-      '/agents/ag-1?tab=probar',
-    );
-    expect(screen.getByRole('columnheader', { name: 'Link para llamar' })).toBeInTheDocument();
-    expect(within(row('Ventas')).getByRole('link', { name: /llamar\.x\/\s*abc/ })).toHaveAttribute(
+    expect(screen.getByRole('columnheader', { name: 'Publicado en' })).toBeInTheDocument();
+    expect(within(row('Ventas')).getByLabelText(/Teléfono: /)).toBeInTheDocument();
+    expect(within(row('Ventas')).getByLabelText(/WhatsApp: /)).toBeInTheDocument();
+    expect(within(row('Ventas')).getByRole('link', { name: 'Link para llamar' })).toHaveAttribute(
       'href',
       'https://llamar.x/abc',
     );
-    expect(within(row('Ventas')).getByRole('button', { name: 'Copiar link' })).toBeInTheDocument();
-    expect(within(row('Ventas')).queryByRole('button', { name: 'Crear link' })).not.toBeInTheDocument();
-    await userEvent.click(within(row('Recepción')).getByRole('button', { name: 'Crear link' }));
-    await waitFor(() =>
-      expect(calls.some((c) => c.method === 'POST' && c.path === '/api/v1/agents/ag-1/call-link')).toBe(true),
-    );
+    expect(within(row('Ventas')).getByLabelText('Chat web')).toBeInTheDocument();
+    // Sin nada publicado, la columna queda vacía.
+    expect(within(row('Recepción')).queryByLabelText(/Teléfono: /)).not.toBeInTheDocument();
+    expect(within(row('Recepción')).getByText('–')).toBeInTheDocument();
   });
 });

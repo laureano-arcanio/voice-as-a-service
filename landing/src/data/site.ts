@@ -140,6 +140,7 @@ export const plans: Plan[] = [
       "1 llamada a la vez",
       "1 número",
       "WhatsApp",
+      "Chat web: 300 conversaciones",
       "500 contactos",
       "Derivación a 1 persona",
       "Teléfono del equipo: llamar y atender desde el panel",
@@ -160,6 +161,7 @@ export const plans: Plan[] = [
       "3 llamadas a la vez",
       "3 números",
       "WhatsApp",
+      "Chat web: 1.200 conversaciones",
       "Campañas de llamadas y de WhatsApp",
       "5.000 contactos",
       "Derivación a 2 personas",
@@ -179,6 +181,7 @@ export const plans: Plan[] = [
       "Las llamadas a la vez que necesites",
       "Los números que necesites",
       "Campañas de llamadas y de WhatsApp",
+      "Chat web: A medida",
       "Contactos y equipo sin tope",
       "Teléfono del equipo: llamar y atender desde el panel",
       "Reportes completos: resultados, conversiones, transferencias, WhatsApp y campañas, con CSV",
@@ -371,7 +374,7 @@ export const freePlan: Plan = {
   price: "$ 0",
   per: "por mes",
   usd: "Sin costo",
-  items: ["<b>20 minutos</b> por mes", "Llamadas web", "Acceso plataforma web", "Acceso a la API", "Reportes básicos: consultas, llamadas y consumo"],
+  items: ["<b>20 minutos</b> por mes", "Llamadas web", "Chat web: 1 sitio, 30 conversaciones", "Acceso plataforma web", "Acceso a la API", "Reportes básicos: consultas, llamadas y consumo"],
   cta: "Empezar gratis",
 };
 

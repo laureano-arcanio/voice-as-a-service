@@ -2,7 +2,8 @@
 indicadores y la serie diaria. Filtrable por cliente, agente y fechas.
 
 Las conversaciones de WhatsApp (channel="whatsapp") no tienen CallRow: su origen es
-"whatsapp", el telefono es el wa_id del hilo y no cuentan como llamadas."""
+"whatsapp", el telefono es el wa_id del hilo y no cuentan como llamadas. Las del chat web
+(channel="webchat") quedan fuera de Conversaciones y Reportes hasta su pestaña propia."""
 import datetime
 from dataclasses import dataclass, field
 from zoneinfo import ZoneInfo
@@ -14,7 +15,7 @@ from ..agents.definitions import DefinitionSource
 from ..agents.templates import load_reference
 from ..config import settings
 from ..conversation import variables
-from ..conversation.models import ConversationState, Progress, Workflow
+from ..conversation.models import WEB_CHAT_CHANNEL, ConversationState, Progress, Workflow
 from ..conversation.recordings import full_recording_path
 from ..conversation.workflow import PLATFORM_OUTCOMES
 from ..models import (
@@ -87,6 +88,8 @@ class CallFilter:
 
     def where(self) -> list:
         conds = []
+        # El chat web tiene su propia pestaña (no aparece en Conversaciones ni en Reportes todavía).
+        conds.append(ConversationRow.channel != WEB_CHAT_CHANNEL)
         if self.client_id:
             conds.append(ConversationRow.client_id == self.client_id)
         if self.agent_id:
@@ -255,7 +258,9 @@ class Reports:
         return {(c.client_id, c.phone): c for c in rows if (c.client_id, c.phone) in pairs}
 
     def detail(self, conversation_id: str) -> dict | None:
-        row = self.s.execute(_base_query().where(ConversationRow.id == conversation_id)).first()
+        # El chat web no se ve por /calls, ni siquiera por id: su detalle es el de la pestaña Chat web (T8).
+        row = self.s.execute(_base_query().where(ConversationRow.id == conversation_id,
+                                                 ConversationRow.channel != WEB_CHAT_CHANNEL)).first()
         if row is None:
             return None
         conv, call, agent_name, client_name, thread, business_number = row

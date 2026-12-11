@@ -47,7 +47,7 @@ SYSTEM_VARIABLES: list[dict] = [
     {"name": "call.mode", "description": "Tipo de conversación: entrante, saliente, web, whatsapp…",
      "example": "saliente", "applies_to": _ALL},
     {"name": "call.id", "description": "Id de la conversación", "example": "6f1c…", "applies_to": _ALL},
-    {"name": "channel", "description": "Canal: voice o whatsapp", "example": "voice", "applies_to": _ALL},
+    {"name": "channel", "description": "Canal: voice, whatsapp o webchat", "example": "voice", "applies_to": _ALL},
     {"name": "today", "description": "Fecha de inicio de la conversación (AGENT_TIMEZONE)",
      "example": "jueves 2026-11-12", "applies_to": _ALL},
     {"name": "now", "description": "Fecha y hora de inicio de la conversación (AGENT_TIMEZONE)",

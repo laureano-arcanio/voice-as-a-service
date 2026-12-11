@@ -4,6 +4,13 @@ import { recentMonths } from '@/lib/format';
 import { usageStatus } from './usageStatus';
 
 const none = { used: 0, limit: null };
+/** Chat web fuera del plan: no se vigila. */
+const CHAT_OFF: Usage['web_chat'] = {
+  widgets: { used: 0, limit: 0 },
+  conversations: { used: 0, limit: 0 },
+  turns: { used: 0, limit: 0 },
+  active: { used: 0, limit: 0 },
+};
 const USAGE: Usage = {
   month: recentMonths(1)[0],
   period_start: '2026-10-01T03:00:00Z',
@@ -28,6 +35,7 @@ const USAGE: Usage = {
   calls_hour: none,
   calls_day: none,
   calls_month: none,
+  web_chat: CHAT_OFF,
 };
 const API: InferenceUsage = {
   month: USAGE.month,
@@ -94,5 +102,27 @@ describe('usageStatus', () => {
   it('en un mes pasado no mira la hora ni el día en curso', () => {
     const past = { ...USAGE, month: '2020-01', calls_hour: { used: 5, limit: 5 } };
     expect(usageStatus(past, API).level).toBe('ok');
+  });
+
+  it('vigila las conversaciones y los turnos del chat web del mes', () => {
+    const near = usageStatus({
+      ...USAGE,
+      web_chat: { ...CHAT_OFF, conversations: { used: 8, limit: 10 }, turns: { used: 40, limit: 100 } },
+    });
+    expect(near.level).toBe('near');
+    expect(near.near).toEqual([{ label: 'Conversaciones del chat web', pct: 80 }]);
+    const full = usageStatus({
+      ...USAGE,
+      web_chat: { ...CHAT_OFF, conversations: { used: 10, limit: 10 }, turns: { used: 100, limit: 100 } },
+    });
+    expect(full.level).toBe('full');
+    expect(full.full).toEqual(['Conversaciones del chat web', 'Turnos del chat web']);
+    // Sin tope o fuera del plan no se vigila.
+    expect(
+      usageStatus({
+        ...USAGE,
+        web_chat: { ...CHAT_OFF, conversations: { used: 99, limit: null }, turns: { used: 99, limit: 0 } },
+      }).level,
+    ).toBe('ok');
   });
 });

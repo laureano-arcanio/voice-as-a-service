@@ -34,7 +34,7 @@ const STATUS: Record<LimitAdjustment['status'], { label: string; color: string }
   expired: { label: 'Vencido', color: 'gray' },
 };
 
-const FIELD_OPTIONS = ['Llamadas', 'Minutos y números', 'API de inferencia', 'Campañas y agenda'].map(
+const FIELD_OPTIONS = ['Llamadas', 'Minutos y números', 'API de inferencia', 'Campañas y agenda', 'Chat web'].map(
   (group) => ({
     group,
     items: LIMIT_FIELDS.filter((f) => LIMIT_META[f].group === group).map((f) => ({

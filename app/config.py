@@ -189,6 +189,18 @@ class Settings(BaseSettings):
     # Sin medir (como CALL_CAMPAIGN_MAX_CONCURRENT): no subirlo sin un CAP.
     call_link_max_concurrent: int = 8
 
+    # --- Chat web embebible (docs/features/CHAT_WEB.md) ---
+    # Base de las URLs (https://chat.atentina.com.ar): con ese Host, app sirve solo el widget y su API.
+    # Vacio: la pagina queda en <host del panel>/chat/<token>.
+    web_chat_base_url: str = ""
+    # Conversaciones activas (con mensaje en 5 min) a la vez entre todos los clientes. Sin medir: no
+    # subirlo sin un CAP.
+    web_chat_max_concurrent: int = 10
+    # Sesiones y mensajes por IP (el visitante de un mismo lugar): freno de costo.
+    web_chat_ip_sessions_per_hour: int = 10
+    web_chat_ip_sessions_per_day: int = 30
+    web_chat_ip_messages_per_minute: int = 20
+
     # --- Formulario de contacto de la landing (POST /api/v1/demo/contact) ---
     # Aviso por mail con Resend (dominio atentina.com.ar verificado). Sin clave o sin destino,
     # el pedido igual se guarda en contact_requests.

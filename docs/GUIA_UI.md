@@ -11,14 +11,14 @@ Hay dos roles, y cada uno trabaja en su área ([`ARQUITECTURA.md`](ARQUITECTURA.
   accesos y los cobros; **Usuario** atiende y usa las funciones, y no ve en el menú Plan, API keys, Modelos,
   Secretos, WhatsApp ni Números (esas URL lo llevan a Inicio). Su panel (`/`) tiene este menú (los grupos se
   despliegan con un click; arranca abierto el de la pantalla actual):
-  - Reportes, Conversaciones y Mensajes, sueltos. Al entrar a `/` se abre Reportes.
+  - Reportes, Conversaciones, Mensajes y Chat web, sueltos. Al entrar a `/` se abre Reportes.
   - **Agentes:** Mis agentes, Herramientas, Secretos, Modelos y Voces.
   - **Canales:** WhatsApp, Llamadas del agente, Teléfono del equipo y Campañas.
   - **Tus clientes** y **Tu equipo**, sueltos, después de Canales.
   - **Developers:** API keys y Uso de la API.
   - **Cuenta:** Números (`/account`) y Plan.
 - **Admin:** administra la plataforma en `/admin/*` (al iniciar sesión va siempre ahí). Su menú:
-  Reportes, Conversaciones, Mensajes, Agentes (solo lectura, de todos los clientes), Uso de la API, Clientes, Números,
+  Reportes, Conversaciones, Mensajes, Chat web, Agentes (solo lectura, de todos los clientes), Uso de la API, Clientes, Números,
   Tiers, Cobros, Usuarios, Legales (cada versión de las condiciones y de la privacidad, con su texto, huella y
   aceptaciones) y Sistema. Lo demás (agentes, herramientas, WhatsApp, contactos, campañas, equipo...) no está
   en su menú: para operarlo **entra como el cliente** y ve su panel tal cual (ver [Entrar como un cliente
@@ -255,10 +255,13 @@ y fecha, con filtros por cliente y archivados); **Abrir como el cliente** lo abr
     tiempo y resultado).
   - El link para llamar tiene su pestaña (**Link para llamar**: nombre, imagen, límites, pausar, regenerar) y no
     lleva número simulado.
+  - El chat web tiene la suya (**Chat web**: dominios permitidos con su validación, código para pegar y
+    "Copiar instrucciones para mi desarrollador", apariencia con vista previa en vivo, pausar, regenerar el código,
+    borrar, y el uso del mes y el último sitio que lo vio).
 
 En la lista de Agentes, la columna **Probar** abre esta pestaña del agente (`/probar?agent=<id>` y `/probar`
-redirigen a la pestaña Probar y a la lista), y la columna **Link para llamar** muestra la URL del link con el botón para copiarla, o
-**Crear link** si el agente todavía no tiene.
+redirigen a la pestaña Probar y a la lista), y la columna **Publicado en** muestra con íconos y tooltip dónde atiende
+el agente (número, WhatsApp, link para llamar y chat web).
 
 Arriba, **Editar** (nombre y descripción), **Archivar/Desarchivar** y **Borrar**:
 - Un agente archivado no se puede usar en llamadas nuevas y queda en el historial.
@@ -441,9 +444,11 @@ alcanza. En la navegación, arriba de todo.
   - **Consumo** (todos los planes): el estado de la cuenta en un solo lugar, del **mes de facturación** (con selector
     de mes; no depende de los filtros de período, y el admin elige un cliente). Arriba, una línea de estado:
     *Todo en orden*, *Cerca de un tope* (desde el 70 %) o *Llegaste a un tope*, y si los minutos van a pasar el
-    tope al ritmo actual. Abajo, las barras de **Llamadas y minutos** (con la bolsa unificada, una barra de **Minutos del plan**
-    con el desglose de entrantes y salientes, y la proyección a fin de mes; en el modo separado, las dos barras;
-    además, llamadas simultáneas, por hora, por día y por mes, y números) y, en una tarjeta aparte,
+    tope al ritmo actual. Abajo, las barras de **Llamadas, minutos y chat web** (con la bolsa unificada, una barra de
+    **Minutos del plan** con el desglose de entrantes y salientes, y la proyección a fin de mes; en el modo separado, las
+    dos barras; además, llamadas simultáneas, por hora, por día y por mes, y números; y, si el plan incluye el chat web,
+    sus widgets, conversaciones y turnos del mes y los chats a la vez: conversaciones y turnos cuentan para el aviso de
+    cerca del tope; sin la función, el bloque no se muestra y aparece el aviso de plan) y, en una tarjeta aparte,
     **Síntesis, transcripción y LLM** (tokens de entrada y salida del LLM, minutos de transcripción y de síntesis
     de la API y del Estudio, pedidos por minuto, y el desglose por API key con la fila *Estudio* al final). No cuenta
     lo que consumen los agentes integrados (llamadas y WhatsApp).
@@ -487,6 +492,20 @@ alcanza. En la navegación, arriba de todo.
   número, línea, tipo, área, fecha, estado y error (código de Meta, o el motivo en español si no llegó a Meta), el link a
   la conversación de origen o a la campaña, y su texto en una burbuja (plantilla con un renglón `nombre: valor` por
   parámetro).
+
+### Chat web (`/chat-web` del cliente y `/admin/chat-web`)
+
+- Las conversaciones del chat embebible del sitio del cliente, de la más nueva a la más vieja, con los mismos roles que
+  Conversaciones: el cliente ve las suyas; el admin ve todas o filtra por **Cliente**. Filtros de arriba, en la URL:
+  **Agente**, **Estado** (En curso, Inactiva, Cerrada) y **Período**.
+- Columnas: **Inicio**, **Cliente** (solo admin sin filtro), **Agente**, **Sitio** (el host donde se abrió), **Turnos**,
+  **Duración**, **Estado** (verde En curso: abierta con un mensaje en los últimos 5 min; amarillo Inactiva: abierta;
+  gris Cerrada) y **Datos** (Completos, Parciales o Vacíos: cuántos tomó el agente).
+- La fila abre el detalle: agente y versión, sitio y página, inicio, último mensaje, turnos, duración, datos y cierre
+  (sin mensajes, tope del plan, tope de mensajes o el widget se pausó/borró). La conversación se ve con el mismo
+  `ChatView` del detalle de llamadas, con el switch de trazas ("Detalle técnico" para el cliente, "Salida del LLM" para
+  el admin), y un panel con los datos tomados y el post-call. Mientras el chat está en curso se refresca cada 5 s.
+- Sin conversaciones: estado vacío con el link a Mis agentes para crear el chat y pegar la burbuja en el sitio.
 
 ### Conversaciones (`/calls` del cliente y `/admin/calls`)
 
@@ -1102,7 +1121,8 @@ Registro y cobro por transferencia ([`COBROS.md`](features/COBROS.md)):
 - **Tiers que se venden:** en el formulario del tier, "Precio por mes" y "Público". Vacío = no se vende
   por el dashboard; 0 = gratis.
 - **Plan (`/plan`, cliente):** datos para la factura y planes con precio; cada plan lista, después de lo de llamadas, sus minutos de texto
-  a voz y de transcripción por mes (sin límite si no tiene tope; no se listan si valen 0). Entrando como el cliente es de solo lectura. Se pagan con **tarjeta**
+  a voz y de transcripción por mes (sin límite si no tiene tope; no se listan si valen 0) y su chat web ("Chat web en 1 sitio,
+  30 conversaciones por mes" o "sin límite"; no se lista si el plan no lo incluye). Entrando como el cliente es de solo lectura. Se pagan con **tarjeta**
   (débito automático de Mercado Pago, se activa en el momento; con uno activo, cambiar de plan no pide la
   tarjeta) o por **transferencia** (ve los datos bancarios y manda el comprobante por email).
 - **Lo que el plan no incluye** ([`ARQUITECTURA.md`](ARQUITECTURA.md#funciones-por-plan)): el cliente ve

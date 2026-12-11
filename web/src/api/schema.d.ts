@@ -4623,6 +4623,201 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{agent_id}/web-widget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Widget
+         * @description El chat web del agente (o null), lo que permite el plan y el uso del mes.
+         */
+        get: operations["read_widget_api_v1_agents__agent_id__web_widget_get"];
+        put?: never;
+        /** Create Widget */
+        post: operations["create_widget_api_v1_agents__agent_id__web_widget_post"];
+        /**
+         * Delete Widget
+         * @description Revoca el widget; sus conversaciones abiertas se cierran (`widget_off`).
+         */
+        delete: operations["delete_widget_api_v1_agents__agent_id__web_widget_delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Widget
+         * @description Apariencia, dominios permitidos y pausa; pausar cierra las conversaciones abiertas (`widget_off`).
+         */
+        patch: operations["update_widget_api_v1_agents__agent_id__web_widget_patch"];
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/web-widget/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate Widget
+         * @description Crea un widget nuevo con la misma configuracion; el token actual deja de funcionar y sus conversaciones
+         *     abiertas se cierran (`widget_off`).
+         */
+        post: operations["rotate_widget_api_v1_agents__agent_id__web_widget_rotate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/web-widget/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Image
+         * @description Imagen redonda del encabezado: se recorta al cuadrado y se achica a 512 px.
+         */
+        put: operations["put_image_api_v1_agents__agent_id__web_widget_image_put"];
+        post?: never;
+        /**
+         * Delete Image
+         * @description Vuelve al titulo sin imagen.
+         */
+        delete: operations["delete_image_api_v1_agents__agent_id__web_widget_image_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/web-widgets/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Public Widget
+         * @description Lo que muestra la pagina publica del chat.
+         */
+        get: operations["public_widget_api_v1_public_web_widgets__token__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/web-widgets/{token}/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Public Widget Image */
+        get: operations["public_widget_image_api_v1_public_web_widgets__token__image_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/web-widgets/{token}/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Public Session
+         * @description Turnstile -> sesion corta del visitante. El sitio del pedido tiene que ser uno permitido por el widget.
+         */
+        post: operations["public_session_api_v1_public_web_widgets__token__sessions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/web-widgets/{token}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Public Transcript
+         * @description La conversacion para retomarla al recargar: role, text y at, sin trazas ni datos extraidos.
+         */
+        get: operations["public_transcript_api_v1_public_web_widgets__token__messages_get"];
+        put?: never;
+        /**
+         * Public Message
+         * @description Manda un mensaje y devuelve el turno por SSE (`delta`, `done`, `error` y `: ping`).
+         */
+        post: operations["public_message_api_v1_public_web_widgets__token__messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/web-chats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Web Chats
+         * @description Las conversaciones del chat web, de la más nueva a la más vieja.
+         */
+        get: operations["list_web_chats_api_v1_web_chats_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/web-chats/{conversation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Web Chat
+         * @description Un chat web con su transcripción (con las trazas), los datos y el post-call.
+         */
+        get: operations["get_web_chat_api_v1_web_chats__conversation_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/oauth/authorize": {
         parameters: {
             query?: never;
@@ -4772,6 +4967,7 @@ export interface components {
             objective?: string;
             /** Call Link Url */
             call_link_url?: string | null;
+            published?: components["schemas"]["AgentPublished"] | null;
             /**
              * Created At
              * Format: date-time
@@ -4825,6 +5021,7 @@ export interface components {
             objective?: string;
             /** Call Link Url */
             call_link_url?: string | null;
+            published?: components["schemas"]["AgentPublished"] | null;
             /**
              * Created At
              * Format: date-time
@@ -4835,6 +5032,29 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /**
+         * AgentPublished
+         * @description Donde esta publicado el agente: numeros, link para llamar y chat web (columna "Publicado en").
+         */
+        AgentPublished: {
+            /**
+             * Phone Numbers
+             * @description Numeros que lo atienden (E.164)
+             */
+            phone_numbers?: string[];
+            /**
+             * Whatsapp Numbers
+             * @description Numeros de WhatsApp
+             */
+            whatsapp_numbers?: string[];
+            /** Call Link Url */
+            call_link_url?: string | null;
+            /**
+             * Web Chat
+             * @default false
+             */
+            web_chat?: boolean;
         };
         /** AgentSecretIn */
         AgentSecretIn: {
@@ -5268,6 +5488,15 @@ export interface components {
         };
         /** Body_put_image_api_v1_agents__agent_id__call_link_image_put */
         Body_put_image_api_v1_agents__agent_id__call_link_image_put: {
+            /**
+             * File
+             * Format: binary
+             * @description PNG, JPG o WebP, hasta 5 MB
+             */
+            file: string;
+        };
+        /** Body_put_image_api_v1_agents__agent_id__web_widget_image_put */
+        Body_put_image_api_v1_agents__agent_id__web_widget_image_put: {
             /**
              * File
              * Format: binary
@@ -8364,7 +8593,7 @@ export interface components {
              * Field
              * @enum {string}
              */
-            field: "max_concurrent_calls" | "max_calls_per_hour" | "max_calls_per_day" | "max_calls_per_month" | "call_minutes" | "inbound_minutes" | "outbound_minutes" | "max_phone_numbers" | "api_llm_input_tokens" | "api_llm_output_tokens" | "api_tts_minutes" | "api_stt_minutes" | "api_rate_limit" | "max_campaigns_per_month" | "max_campaign_contacts" | "max_campaign_concurrency" | "max_contacts" | "max_call_links" | "max_team_members" | "max_tools";
+            field: "max_concurrent_calls" | "max_calls_per_hour" | "max_calls_per_day" | "max_calls_per_month" | "call_minutes" | "inbound_minutes" | "outbound_minutes" | "max_phone_numbers" | "api_llm_input_tokens" | "api_llm_output_tokens" | "api_tts_minutes" | "api_stt_minutes" | "api_rate_limit" | "max_campaigns_per_month" | "max_campaign_contacts" | "max_campaign_concurrency" | "max_contacts" | "max_call_links" | "max_team_members" | "max_tools" | "max_web_widgets" | "web_chat_conversations_month" | "web_chat_max_concurrent" | "web_chat_turns_month";
             /**
              * Mode
              * @enum {string}
@@ -8394,7 +8623,7 @@ export interface components {
              * Field
              * @enum {string}
              */
-            field: "max_concurrent_calls" | "max_calls_per_hour" | "max_calls_per_day" | "max_calls_per_month" | "call_minutes" | "inbound_minutes" | "outbound_minutes" | "max_phone_numbers" | "api_llm_input_tokens" | "api_llm_output_tokens" | "api_tts_minutes" | "api_stt_minutes" | "api_rate_limit" | "max_campaigns_per_month" | "max_campaign_contacts" | "max_campaign_concurrency" | "max_contacts" | "max_call_links" | "max_team_members" | "max_tools";
+            field: "max_concurrent_calls" | "max_calls_per_hour" | "max_calls_per_day" | "max_calls_per_month" | "call_minutes" | "inbound_minutes" | "outbound_minutes" | "max_phone_numbers" | "api_llm_input_tokens" | "api_llm_output_tokens" | "api_tts_minutes" | "api_stt_minutes" | "api_rate_limit" | "max_campaigns_per_month" | "max_campaign_contacts" | "max_campaign_concurrency" | "max_contacts" | "max_call_links" | "max_team_members" | "max_tools" | "max_web_widgets" | "web_chat_conversations_month" | "web_chat_max_concurrent" | "web_chat_turns_month";
             /**
              * Mode
              * @enum {string}
@@ -8427,7 +8656,7 @@ export interface components {
              * Field
              * @enum {string}
              */
-            field: "max_concurrent_calls" | "max_calls_per_hour" | "max_calls_per_day" | "max_calls_per_month" | "call_minutes" | "inbound_minutes" | "outbound_minutes" | "max_phone_numbers" | "api_llm_input_tokens" | "api_llm_output_tokens" | "api_tts_minutes" | "api_stt_minutes" | "api_rate_limit" | "max_campaigns_per_month" | "max_campaign_contacts" | "max_campaign_concurrency" | "max_contacts" | "max_call_links" | "max_team_members" | "max_tools";
+            field: "max_concurrent_calls" | "max_calls_per_hour" | "max_calls_per_day" | "max_calls_per_month" | "call_minutes" | "inbound_minutes" | "outbound_minutes" | "max_phone_numbers" | "api_llm_input_tokens" | "api_llm_output_tokens" | "api_tts_minutes" | "api_stt_minutes" | "api_rate_limit" | "max_campaigns_per_month" | "max_campaign_contacts" | "max_campaign_concurrency" | "max_contacts" | "max_call_links" | "max_team_members" | "max_tools" | "max_web_widgets" | "web_chat_conversations_month" | "web_chat_max_concurrent" | "web_chat_turns_month";
             /**
              * Tier
              * @description Valor del tier (null = ilimitado)
@@ -9628,6 +9857,14 @@ export interface components {
              * @default false
              */
             campaign_followup?: boolean;
+            /** Max Web Widgets */
+            max_web_widgets?: number | null;
+            /** Web Chat Conversations Month */
+            web_chat_conversations_month?: number | null;
+            /** Web Chat Max Concurrent */
+            web_chat_max_concurrent?: number | null;
+            /** Web Chat Turns Month */
+            web_chat_turns_month?: number | null;
         };
         /** PresenceIn */
         PresenceIn: {
@@ -9717,6 +9954,32 @@ export interface components {
             mp_public_key: string | null;
             /** Plans */
             plans: components["schemas"]["PublicPlanOut"][];
+        };
+        /**
+         * PublicWebWidgetOut
+         * @description Lo que muestra la pagina publica del chat (sin la sesion del visitante).
+         */
+        PublicWebWidgetOut: {
+            /** Title */
+            title: string;
+            /** Subtitle */
+            subtitle: string;
+            /** Image Url */
+            image_url: string | null;
+            /** Color */
+            color: string;
+            /** Position */
+            position: string;
+            /** Welcome Text */
+            welcome_text: string;
+            /** Privacy Url */
+            privacy_url: string;
+            /** Hide Branding */
+            hide_branding: boolean;
+            /** Allowed Origins */
+            allowed_origins: string[];
+            /** Available */
+            available: boolean;
         };
         /** ReportAccountOut */
         ReportAccountOut: {
@@ -12040,6 +12303,27 @@ export interface components {
              */
             code_tools?: boolean;
             /**
+             * Max Web Widgets
+             * @description Widgets del chat web (uno por agente)
+             * @default 0
+             */
+            max_web_widgets?: number | null;
+            /**
+             * Web Chat Conversations Month
+             * @description Conversaciones del chat web por mes
+             */
+            web_chat_conversations_month?: number | null;
+            /**
+             * Web Chat Max Concurrent
+             * @description Chats web a la vez
+             */
+            web_chat_max_concurrent?: number | null;
+            /**
+             * Web Chat Turns Month
+             * @description Turnos del chat web por mes
+             */
+            web_chat_turns_month?: number | null;
+            /**
              * White Label
              * @description Marca blanca: el panel con el logo y los colores del cliente
              * @default false
@@ -12141,6 +12425,14 @@ export interface components {
             max_tools: number | null;
             /** Code Tools */
             code_tools: boolean;
+            /** Max Web Widgets */
+            max_web_widgets: number | null;
+            /** Web Chat Conversations Month */
+            web_chat_conversations_month: number | null;
+            /** Web Chat Max Concurrent */
+            web_chat_max_concurrent: number | null;
+            /** Web Chat Turns Month */
+            web_chat_turns_month: number | null;
             /** White Label */
             white_label: boolean;
             /** Advanced Reports */
@@ -12224,6 +12516,14 @@ export interface components {
             max_tools?: number | null;
             /** Code Tools */
             code_tools?: boolean | null;
+            /** Max Web Widgets */
+            max_web_widgets?: number | null;
+            /** Web Chat Conversations Month */
+            web_chat_conversations_month?: number | null;
+            /** Web Chat Max Concurrent */
+            web_chat_max_concurrent?: number | null;
+            /** Web Chat Turns Month */
+            web_chat_turns_month?: number | null;
             /** White Label */
             white_label?: boolean | null;
             /** Advanced Reports */
@@ -12561,6 +12861,8 @@ export interface components {
             calls_day: components["schemas"]["CallsUsageOut"];
             /** @description Llamadas del mes pedido */
             calls_month: components["schemas"]["CallsUsageOut"];
+            /** @description Consumo del chat web */
+            web_chat: components["schemas"]["WebChatUsageOut"];
         };
         /** UserIn */
         UserIn: {
@@ -13447,6 +13749,361 @@ export interface components {
             components?: {
                 [key: string]: unknown;
             }[];
+        };
+        /** WebChatDetail */
+        WebChatDetail: {
+            /**
+             * Id
+             * @description ID de la conversación
+             */
+            id: string;
+            /** Client Id */
+            client_id: string | null;
+            /** Client Name */
+            client_name: string | null;
+            /** Agent Id */
+            agent_id: string | null;
+            /** Agent Name */
+            agent_name: string | null;
+            /**
+             * Site Host
+             * @description Sitio del cliente donde se abrió
+             */
+            site_host: string | null;
+            /** Started At */
+            started_at: string | null;
+            /**
+             * Last Message At
+             * @description Último mensaje del visitante
+             */
+            last_message_at: string | null;
+            /** Turns */
+            turns: number;
+            /**
+             * Duration Seconds
+             * @description Del inicio al último mensaje del visitante
+             */
+            duration_seconds: number;
+            /**
+             * Status
+             * @description active: en curso (mensaje en 5 min); idle: abierta sin mensajes; closed: cerrada
+             * @enum {string}
+             */
+            status: "active" | "idle" | "closed";
+            /**
+             * Conversion
+             * @description complete, partial o empty (los datos que tomó el agente)
+             */
+            conversion: string | null;
+            /** Agent Version */
+            agent_version: number | null;
+            /** Page Url */
+            page_url: string;
+            /**
+             * Close Reason
+             * @description idle, limit o widget_off
+             */
+            close_reason: string | null;
+            /**
+             * Messages
+             * @description Con las trazas del LLM; es la vista privada
+             */
+            messages: components["schemas"]["MessageOut"][];
+            /** Fields */
+            fields: components["schemas"]["FieldValue"][];
+            /** Outcome */
+            outcome?: string | null;
+            /** Summary */
+            summary?: string | null;
+            /**
+             * Post Call Status
+             * @description Post-call del agente; null si no corresponde
+             */
+            post_call_status?: ("armed" | "pending" | "running" | "done" | "failed") | null;
+            /** Post Call Note */
+            post_call_note?: string | null;
+        };
+        /**
+         * WebChatItem
+         * @description Una conversación del chat web en el panel (docs/features/CHAT_WEB.md, "Panel: Chat web").
+         */
+        WebChatItem: {
+            /**
+             * Id
+             * @description ID de la conversación
+             */
+            id: string;
+            /** Client Id */
+            client_id: string | null;
+            /** Client Name */
+            client_name: string | null;
+            /** Agent Id */
+            agent_id: string | null;
+            /** Agent Name */
+            agent_name: string | null;
+            /**
+             * Site Host
+             * @description Sitio del cliente donde se abrió
+             */
+            site_host: string | null;
+            /** Started At */
+            started_at: string | null;
+            /**
+             * Last Message At
+             * @description Último mensaje del visitante
+             */
+            last_message_at: string | null;
+            /** Turns */
+            turns: number;
+            /**
+             * Duration Seconds
+             * @description Del inicio al último mensaje del visitante
+             */
+            duration_seconds: number;
+            /**
+             * Status
+             * @description active: en curso (mensaje en 5 min); idle: abierta sin mensajes; closed: cerrada
+             * @enum {string}
+             */
+            status: "active" | "idle" | "closed";
+            /**
+             * Conversion
+             * @description complete, partial o empty (los datos que tomó el agente)
+             */
+            conversion: string | null;
+        };
+        /** WebChatMessageIn */
+        WebChatMessageIn: {
+            /**
+             * Text
+             * @description Hasta 1000 caracteres (lo valida el servicio)
+             */
+            text: string;
+        };
+        /** WebChatMessageOut */
+        WebChatMessageOut: {
+            /** Role */
+            role: string;
+            /** Text */
+            text: string;
+            /** At */
+            at: string | null;
+        };
+        /** WebChatPage */
+        WebChatPage: {
+            /** Items */
+            items: components["schemas"]["WebChatItem"][];
+            /** Total */
+            total: number;
+        };
+        /** WebChatSessionIn */
+        WebChatSessionIn: {
+            /** Turnstile Token */
+            turnstile_token: string;
+            /**
+             * Site
+             * @description Origen del sitio donde esta embebido el widget
+             * @default
+             */
+            site?: string;
+            /**
+             * Page Url
+             * @description Pagina donde se abrio (sin query ni hash)
+             * @default
+             */
+            page_url?: string;
+        };
+        /** WebChatSessionOut */
+        WebChatSessionOut: {
+            /**
+             * Session Token
+             * @description JWT del visitante (Authorization: Bearer)
+             */
+            session_token: string;
+            /**
+             * Expires In
+             * @description Segundos de validez de la sesion
+             */
+            expires_in: number;
+        };
+        /** WebChatTranscriptOut */
+        WebChatTranscriptOut: {
+            /** Messages */
+            messages: components["schemas"]["WebChatMessageOut"][];
+            /** Closed */
+            closed: boolean;
+            /** Busy */
+            busy: boolean;
+        };
+        /** WebChatUsageItem */
+        WebChatUsageItem: {
+            /** Used */
+            used: number;
+            /**
+             * Limit
+             * @description Tope efectivo (null: sin tope; 0: no incluido)
+             */
+            limit: number | null;
+        };
+        /**
+         * WebChatUsageOut
+         * @description Consumo del chat web del cliente (services/web_chat_usage.py).
+         */
+        WebChatUsageOut: {
+            widgets: components["schemas"]["WebChatUsageItem"];
+            conversations: components["schemas"]["WebChatUsageItem"];
+            turns: components["schemas"]["WebChatUsageItem"];
+            active: components["schemas"]["WebChatUsageItem"];
+        };
+        /**
+         * WebWidgetIn
+         * @description Vacio: titulo por defecto el nombre del agente y colores del panel.
+         */
+        WebWidgetIn: {
+            /**
+             * Title
+             * @description Titulo del encabezado
+             * @default
+             */
+            title?: string;
+            /**
+             * Subtitle
+             * @default
+             */
+            subtitle?: string;
+            /**
+             * Color
+             * @description #rrggbb o vacio (el del panel)
+             * @default
+             */
+            color?: string;
+            /**
+             * Position
+             * @description Lado de la burbuja
+             * @default right
+             */
+            position?: string;
+            /**
+             * Welcome Text
+             * @description Primer mensaje; sin variables {{...}}
+             * @default
+             */
+            welcome_text?: string;
+            /**
+             * Privacy Url
+             * @default
+             */
+            privacy_url?: string;
+            /**
+             * Hide Branding
+             * @default false
+             */
+            hide_branding?: boolean;
+            /**
+             * Paused
+             * @default false
+             */
+            paused?: boolean;
+            /**
+             * Allowed Origins
+             * @description Dominios donde se puede mostrar (hasta 20)
+             */
+            allowed_origins?: string[];
+        };
+        /** WebWidgetOut */
+        WebWidgetOut: {
+            /** Id */
+            id: string;
+            /** Agent Id */
+            agent_id: string;
+            /** Token */
+            token: string;
+            /**
+             * Script Url
+             * @description El <script> que se pega en el sitio
+             */
+            script_url: string;
+            /** Snippet */
+            snippet: string;
+            /** Page Url */
+            page_url: string;
+            /** Test Url */
+            test_url: string;
+            /** Image Url */
+            image_url: string | null;
+            /** Title */
+            title: string;
+            /** Subtitle */
+            subtitle: string;
+            /** Color */
+            color: string;
+            /** Position */
+            position: string;
+            /** Welcome Text */
+            welcome_text: string;
+            /** Privacy Url */
+            privacy_url: string;
+            /** Hide Branding */
+            hide_branding: boolean;
+            /** Paused */
+            paused: boolean;
+            /** Allowed Origins */
+            allowed_origins: string[];
+            /** Last Seen Host */
+            last_seen_host: string | null;
+            /** Last Seen At */
+            last_seen_at: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** WebWidgetPatch */
+        WebWidgetPatch: {
+            /** Title */
+            title?: string | null;
+            /** Subtitle */
+            subtitle?: string | null;
+            /** Color */
+            color?: string | null;
+            /** Position */
+            position?: string | null;
+            /** Welcome Text */
+            welcome_text?: string | null;
+            /** Privacy Url */
+            privacy_url?: string | null;
+            /** Hide Branding */
+            hide_branding?: boolean | null;
+            /** Paused */
+            paused?: boolean | null;
+            /** Allowed Origins */
+            allowed_origins?: string[] | null;
+        };
+        /**
+         * WebWidgetStateOut
+         * @description El widget del agente (null si no tiene) y lo que permite el plan.
+         */
+        WebWidgetStateOut: {
+            widget: components["schemas"]["WebWidgetOut"] | null;
+            /**
+             * Plan Max
+             * @description Widgets que incluye el plan (null: sin tope; 0: no incluido)
+             */
+            plan_max: number | null;
+            /**
+             * Plan Used
+             * @description Widgets activos del cliente
+             */
+            plan_used: number;
+            /**
+             * Enabled
+             * @description El servidor tiene Turnstile configurado
+             */
+            enabled: boolean;
+            /** Default Title */
+            default_title: string;
+            usage: components["schemas"]["WebChatUsageOut"];
         };
         /**
          * WhatsAppInfo
@@ -23241,6 +23898,576 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VariableCatalogOut"];
+                };
+            };
+        };
+    };
+    read_widget_api_v1_agents__agent_id__web_widget_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebWidgetStateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_widget_api_v1_agents__agent_id__web_widget_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebWidgetIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebWidgetOut"];
+                };
+            };
+            /** @description El agente ya tiene chat web */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description web_chat_not_in_plan o web_widgets_limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_widget_api_v1_agents__agent_id__web_widget_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_widget_api_v1_agents__agent_id__web_widget_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebWidgetPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebWidgetOut"];
+                };
+            };
+            /** @description invalid_origin, invalid_color, invalid_privacy_url o invalid_welcome_text */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    rotate_widget_api_v1_agents__agent_id__web_widget_rotate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebWidgetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_image_api_v1_agents__agent_id__web_widget_image_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_put_image_api_v1_agents__agent_id__web_widget_image_put"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebWidgetOut"];
+                };
+            };
+            /** @description image_format, image_too_large o image_invalid */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_image_api_v1_agents__agent_id__web_widget_image_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebWidgetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    public_widget_api_v1_public_web_widgets__token__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicWebWidgetOut"];
+                };
+            };
+            /** @description widget_not_found o image_not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    public_widget_image_api_v1_public_web_widgets__token__image_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description widget_not_found o image_not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    public_session_api_v1_public_web_widgets__token__sessions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebChatSessionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebChatSessionOut"];
+                };
+            };
+            /** @description captcha_failed u origin_not_allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description widget_not_found o image_not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description turn_in_progress: ya se está respondiendo el mensaje anterior */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description chat_closed: la conversación terminó */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description message_empty o message_too_long */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description busy (chats a la vez) o rate_limited (sesiones o mensajes por IP) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description unavailable (pausado, plan sin chat, sin cupo o sin configurar) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    public_transcript_api_v1_public_web_widgets__token__messages_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebChatTranscriptOut"];
+                };
+            };
+            /** @description session_invalid */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    public_message_api_v1_public_web_widgets__token__messages_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebChatMessageIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description session_invalid */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description captcha_failed u origin_not_allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description turn_in_progress: ya se está respondiendo el mensaje anterior */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description chat_closed: la conversación terminó */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description message_empty o message_too_long */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description busy (chats a la vez) o rate_limited (sesiones o mensajes por IP) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description unavailable (pausado, plan sin chat, sin cupo o sin configurar) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_web_chats_api_v1_web_chats_get: {
+        parameters: {
+            query?: {
+                /** @description Admin: un cliente (vacío = todos). Cliente: el suyo */
+                client_id?: string | null;
+                /** @description Solo las conversaciones de ese agente */
+                agent_id?: string | null;
+                /** @description active: en curso (mensaje en 5 min); idle: abierta sin mensajes; closed: cerrada */
+                status?: ("active" | "idle" | "closed") | null;
+                date_from?: string | null;
+                date_to?: string | null;
+                /** @description Zona IANA de las fechas; default BILLING_TIMEZONE */
+                tz?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebChatPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_web_chat_api_v1_web_chats__conversation_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebChatDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

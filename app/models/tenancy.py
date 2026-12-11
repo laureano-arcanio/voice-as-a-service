@@ -51,6 +51,12 @@ class Tier(IdMixin, TimestampMixin, Base):
         CheckConstraint("max_call_links IS NULL OR max_call_links >= 0", name="ck_tiers_call_links"),
         CheckConstraint("max_team_members IS NULL OR max_team_members >= 0", name="ck_tiers_team_members"),
         CheckConstraint("max_tools IS NULL OR max_tools >= 0", name="ck_tiers_tools"),
+        CheckConstraint("max_web_widgets IS NULL OR max_web_widgets >= 0", name="ck_tiers_web_widgets"),
+        CheckConstraint("web_chat_conversations_month IS NULL OR web_chat_conversations_month >= 0",
+                        name="ck_tiers_web_chat_conversations"),
+        CheckConstraint("web_chat_max_concurrent IS NULL OR web_chat_max_concurrent >= 0",
+                        name="ck_tiers_web_chat_concurrent"),
+        CheckConstraint("web_chat_turns_month IS NULL OR web_chat_turns_month >= 0", name="ck_tiers_web_chat_turns"),
     )
     name: Mapped[str] = mapped_column(String(64), unique=True)
     description: Mapped[str] = mapped_column(Text, default="")
@@ -101,6 +107,12 @@ class Tier(IdMixin, TimestampMixin, Base):
     # incluido) y si pueden ser codigo (JavaScript en el sandbox).
     max_tools: Mapped[int | None] = mapped_column(Integer, nullable=True)
     code_tools: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # Chat web embebible (docs/features/CHAT_WEB.md): cuantos widgets puede tener (NULL = sin tope,
+    # 0 = no incluido), conversaciones y turnos por mes y chats a la vez.
+    max_web_widgets: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    web_chat_conversations_month: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    web_chat_max_concurrent: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    web_chat_turns_month: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Marca blanca del panel: logo y colores del cliente en vez de los de Atentina (docs/ARQUITECTURA.md).
     white_label: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # Reportes completos (docs/features/REPORTES.md): Resultados, Mensajes, Transferencias, Reparto y Campañas. Sin

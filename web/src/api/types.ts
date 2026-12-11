@@ -40,6 +40,12 @@ export type CallLink = S['CallLinkOut'];
 export type CallLinkState = S['CallLinkStateOut'];
 export type CallLinkIn = S['CallLinkIn'];
 export type CallLinkPatch = S['CallLinkPatch'];
+// Chat web embebible (docs/features/CHAT_WEB.md).
+export type WebWidget = S['WebWidgetOut'];
+export type WebWidgetState = S['WebWidgetStateOut'];
+export type WebWidgetIn = S['WebWidgetIn'];
+export type WebWidgetPatch = S['WebWidgetPatch'];
+export type WebChatUsage = S['WebChatUsageOut'];
 export type AgentCreate = S['AgentCreate'];
 export type AgentUpdate = S['AgentUpdate'];
 export type AgentVersion = S['AgentVersionOut'];

@@ -480,7 +480,9 @@ class Progress(BaseModel):
 
 
 # Por donde se conversa: cambia las reglas del prompt (app/llm/prompt.py), no el agente.
-Channel = Literal["voice", "whatsapp"]
+# `web` es el link para llamar (una llamada de voz por navegador); `webchat` es el chat de texto embebible.
+WEB_CHAT_CHANNEL = "webchat"
+Channel = Literal["voice", "whatsapp", "webchat"]
 
 
 class ConversationState(BaseModel):

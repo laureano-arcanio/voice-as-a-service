@@ -16,7 +16,14 @@ import time
 
 from ..config import settings
 from ..conversation.engine import _use_last_reply
-from ..conversation.models import ConversationState, Message, Progress, ToolSettings, Workflow
+from ..conversation.models import (
+    WEB_CHAT_CHANNEL,
+    ConversationState,
+    Message,
+    Progress,
+    ToolSettings,
+    Workflow,
+)
 from ..llm.params import PROVIDER_LABELS
 from ..llm.resolver import ATENTINA, LLMResolver
 from ..services import handoff as handoff_service
@@ -88,6 +95,9 @@ def _load_specs(sessions, client_id: str | None, workflow: Workflow) -> tuple[li
 
 
 def _load_areas(sessions, client_id: str | None, workflow: Workflow, channel: str) -> list[dict]:
+    # El chat web de texto no deriva: no carga áreas aunque el caso se haya grabado con ellas.
+    if channel == WEB_CHAT_CHANNEL:
+        return []
     if workflow.handoff is None or not workflow.handoff.areas:
         return []
     with sessions() as s:

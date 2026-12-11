@@ -56,7 +56,9 @@ app/
     schemas.py       contratos pydantic (fuente del OpenAPI y de los tipos de la UI)
     errors.py        ServiceError -> JSON {detail, code, errors}; 500 sin detalles internos
     oauth.py         OAuth 2.1 del MCP: metadata .well-known, /oauth/authorize|register|token|revoke, grants
-    call_link_host.py, phone_app_host.py   páginas públicas de llamar.<dominio>/<token> y telefono.<dominio>
+    call_link_host.py   página pública de llamar.<dominio>/<token>
+    phone_app_host.py   teléfono del equipo en telefono.<dominio>
+    web_chat_host.py    chat web embebible: loader, iframe con CSP por widget (host chat.) y página de prueba
     internal_metrics.py  /internal/metrics para Prometheus
     routers/         un archivo por recurso (ver "API")
   services/          negocio sin HTTP (lo usan la API, el MCP y el worker)
@@ -72,6 +74,9 @@ app/
     handoff.py, events.py            equipo, áreas, horario; registro de eventos
     direct_calls.py  llamadas directas: saliente, presencia, timbre del panel, respaldo al agente
     call_links.py    link público para llamar
+    web_widgets.py   chat web embebible: widget del agente, dominios permitidos y vista pública
+    web_chats.py     sesiones y mensajes del visitante (admisión, SSE con un worker, cierre y barrido) y la lista y el detalle del panel
+    images.py        imágenes de los activos públicos (recorte y recodificación del link y del chat)
     tools.py         herramientas, secretos y credenciales del cliente
     llm_connections.py  conexiones de LLM del cliente (BYOK)
     inference_catalog.py  catalogo de inferencia de Atentina: servidores, modelos, clientes habilitados y sus reglas (admin)
@@ -86,7 +91,7 @@ app/
     tts.py, voices.py, demo.py, contact.py  prueba de voz, catálogo, demo y formulario de la landing
     errors.py        NotFound, Forbidden, Conflict, Invalid, QuotaExceeded, Upstream
   models/            ORM SQLAlchemy 2: tenancy, agents, conversations, calls, campaigns, handoff, whatsapp, tools,
-                     llm, inference, oauth, billing, legal, call_links, contact
+                     llm, inference, oauth, billing, legal, call_links, web_chat, contact
   conversation/      el motor: engine, models (Workflow = definición), workflow (validación y resultado), store,
                      variables ({{x}} de la conversación), legacy (conversión de definiciones viejas), opening_audio,
                      recordings, workflows (post-call durable)
@@ -167,7 +172,7 @@ incluido.
 
 | Tabla | Claves y reglas |
 |---|---|
-| `tiers` | Límites de llamadas: `max_concurrent_calls`, `max_calls_per_hour`/`_day`/`_month`, `call_minutes` (bolsa unificada, `unified_minutes=true`) o `inbound_minutes`/`outbound_minutes` (`unified_minutes=false`), `max_phone_numbers`. Campañas y agenda: `campaign_channels` (`[]`, `whatsapp`, `voice`), `max_campaigns_per_month`, `max_campaign_contacts`, `max_campaign_concurrency`, `max_contacts`, `campaign_followup`. Inferencia: `api_llm_input_tokens`, `api_llm_output_tokens`, `api_tts_minutes`, `api_stt_minutes`, `api_rate_limit`. Funciones: `max_call_links`, `max_team_members`, `max_tools`, `code_tools`, `whatsapp`, `external_agent`, `white_label`, `advanced_reports`, `direct_calls`. Venta: `price_ars` (NULL = no se vende por el dashboard, 0 = el gratis del registro), `public` (se ofrece en el registro y en Plan), `sort`. `internal`: el tier de Atentina, no se ofrece ni cuenta en las estadísticas. Ver "Funciones por plan". |
+| `tiers` | Límites de llamadas: `max_concurrent_calls`, `max_calls_per_hour`/`_day`/`_month`, `call_minutes` (bolsa unificada, `unified_minutes=true`) o `inbound_minutes`/`outbound_minutes` (`unified_minutes=false`), `max_phone_numbers`. Campañas y agenda: `campaign_channels` (`[]`, `whatsapp`, `voice`), `max_campaigns_per_month`, `max_campaign_contacts`, `max_campaign_concurrency`, `max_contacts`, `campaign_followup`. Inferencia: `api_llm_input_tokens`, `api_llm_output_tokens`, `api_tts_minutes`, `api_stt_minutes`, `api_rate_limit`. Funciones: `max_call_links`, `max_team_members`, `max_tools`, `code_tools`, `whatsapp`, `external_agent`, `white_label`, `advanced_reports`, `direct_calls`. Chat web: `max_web_widgets`, `web_chat_conversations_month`, `web_chat_max_concurrent`, `web_chat_turns_month`. Venta: `price_ars` (NULL = no se vende por el dashboard, 0 = el gratis del registro), `public` (se ofrece en el registro y en Plan), `sort`. `internal`: el tier de Atentina, no se ofrece ni cuenta en las estadísticas. Ver "Funciones por plan". |
 | `clients` | `slug` único, `tier_id` (RESTRICT), `active`, `created_via`, datos fiscales (`legal_name`, `tax_id`, `tax_condition`), `call_emails` y `call_emails_to` (sin uso desde 0064), `direct_recording_notice`, `industry` y `website` (asistente de primera vez, [`features/PRIMERA_VEZ.md`](features/PRIMERA_VEZ.md)), contenido de la API (`store_api_content`, `true`; `api_content_retention_days`, 30, NULL = indefinido). |
 | `client_limit_adjustments` | Ajuste de un límite numérico del tier para un cliente: `field`, `mode` (`add`/`set`), `value`, `starts_on`/`ends_on` (inclusive, `BILLING_TIMEZONE`), `note`, `created_by`. Ver "Límites por tier". |
 | `client_branding` | 1:1 con el cliente (PK `client_id`): `enabled`, `logo`, `logo_ratio`, `color_primary`, `color_header`, `color_accent`, `powered_by`, `updated_by`. Ver "Marca blanca". |
@@ -187,10 +192,12 @@ incluido.
 | `agent_versions` | `(agent_id, version)`; inmutables, con `created_by` y `definition_legacy`. |
 | `agent_test_cases` | Caso de prueba: copia de la conversación (`snapshot` con mensajes, turno del usuario y variables sin las `tool:*`), resultados de herramienta grabados (`tool_results`), `checks`, `known_failure`, origen (`source_conversation_id`, SET NULL al borrar la llamada) y versión de origen. Por cliente y agente ([`features/CASOS_DE_PRUEBA.md`](features/CASOS_DE_PRUEBA.md)). |
 | `agent_test_runs` | Corrida: `status` (queued/running/done/failed/cancelled), `repetitions`, `variants` (publicada y, con cambios, borrador), copia de nombre y chequeos de cada caso, `results`, `summary` (el `pasa X/N` y los `models` por variante, para lista e historial sin bajar `results`), `done/total`, tokens, `tool_revisions`, error, fechas y `cancel_requested_at` (pedido de cancelación de una en curso). Índice único parcial: una sola queued/running por agente. |
-| `conversations` | Estado del motor (`fields`, `messages`, `progress`; un mensaje con `dtmf` son teclas marcadas, texto `Marcó 123`: [EQUIPO_TELEFONIA](features/EQUIPO_TELEFONIA.md#teclas-marcadas)), `client_id`, `agent_id` + `agent_version` (RESTRICT; `agent_id` nulo en las directas), `channel` (`voice` o `whatsapp`, fijo al crearla), `status`. Al terminar: `outcome` (solo plataforma: `fuera_de_tema`; `goal`, congelada con sus valores históricos, ya no se escribe), `conversion` (`complete`, `partial`, `empty`), `llm_input_tokens`/`llm_output_tokens`. Post-call del agente: `post_call_status` (`armed`, `pending`, `running`, `done`, `failed`), `post_call_attempts`, `post_call_next_at` y `post_call_note` (solo el mensaje para el operador). Extracción final de una llamada de voz en la cola de la app: `analysis_status` (`armed`, `pending`, `running`, `done`, `failed`; NULL si no corresponde: WhatsApp, texto, sin `analysis`, tu propio agente o anterior), `analysis_attempts` y `analysis_next_at`; con `armed`, `pending` o `running` el post-call espera. `legacy_workflow_id` para las anteriores a los agentes. |
+| `conversations` | Estado del motor (`fields`, `messages`, `progress`; un mensaje con `dtmf` son teclas marcadas, texto `Marcó 123`: [EQUIPO_TELEFONIA](features/EQUIPO_TELEFONIA.md#teclas-marcadas)), `client_id`, `agent_id` + `agent_version` (RESTRICT; `agent_id` nulo en las directas), `channel` (`voice`, `whatsapp` o `webchat`, fijo al crearla), `status`. Al terminar: `outcome` (solo plataforma: `fuera_de_tema`; `goal`, congelada con sus valores históricos, ya no se escribe), `conversion` (`complete`, `partial`, `empty`), `llm_input_tokens`/`llm_output_tokens`. Post-call del agente: `post_call_status` (`armed`, `pending`, `running`, `done`, `failed`), `post_call_attempts`, `post_call_next_at` y `post_call_note` (solo el mensaje para el operador). Extracción final de una llamada de voz en la cola de la app: `analysis_status` (`armed`, `pending`, `running`, `done`, `failed`; NULL si no corresponde: WhatsApp, texto, sin `analysis`, tu propio agente o anterior), `analysis_attempts` y `analysis_next_at`; con `armed`, `pending` o `running` el post-call espera. `legacy_workflow_id` para las anteriores a los agentes. |
 | `call_logs` | Una por conversación de voz: `mode` (`saliente`, `entrante`, `prueba`, `web`, `loadtest`, `directa`, `celular`: de prueba al celular verificado, sin minutos), `status` (`pendiente`, `sonando`, `en_curso`, `finalizada`, `fallida`, `rechazada`, `cancelada`), `phone`, `phone_number_id`, inicio, fin, `duration_seconds`, `latency`, `ended_reason`, `sip_status`, `room` (para cortar), `campaign_contact_id`, `call_link_id`, `from_landing` (prueba de la demo de la landing, no del panel), `summary_email`, `user_id` y `answered_by` (`agent`/`team`), `opted_out_confirmed`, `line_id` (entrante: `UNIQUEID` del canal de Asterisk, nombre de su grabación completa), `split_arm`/`split_reason`/`split_percent`/`split_experiment` (reparto agente/equipo de la entrante: brazo, motivo, porcentaje y experimento; NULL sin reparto). Base del consumo. |
 | `phone_numbers` | `e164` único; `client_id` NULL = libre; `agent_id` solo con cliente (CHECK); `label`, `provider`, `assigned_at`, `suspended_at`. Quién atiende: `answer_mode` (`agent`, el default, o `team`), `strategy` (`sequential`/`round_robin`, con `last_member_id`: la última que atendió en su celular), `ring_first`, `ring_seconds`, `schedule`, `team_fallback` (`agent`, `member`, `voicemail`, `hangup`), `team_fallback_member_id` (la persona de `member`; SET NULL), `team_fallback_message`, `team_connect_on_answer` (conecta apenas atiende el teléfono), `team_hold_music`, `team_retry_seconds`/`team_retry_interval_seconds`/`team_retry_message` (reintentos antes del respaldo), `team_busy_message`/`team_no_answer_message` (aviso apenas una persona da ocupado o no atiende, una vez por motivo), `record_full_call` (graba la llamada completa; marcador del spool en `app/services/line_spool.py`), y el reparto agente/equipo ([EQUIPO_TELEFONIA](features/EQUIPO_TELEFONIA.md#reparto-agenteequipo-ab)): `agent_percent` (0-100, con `team`), `split_experiment`/`split_started_at` y `split_max_agent_calls` (tope de activas del brazo agente); personas en `phone_number_members`. |
 | `call_links` | Un link por agente: `token`, textos de la página, `image`, `max_call_seconds`, `max_concurrent`, `daily_minutes`, `paused`, `revoked_at` ([`features/LINK_LLAMADA.md`](features/LINK_LLAMADA.md)). |
+| `web_widgets` | Un chat web por agente: `token`, `allowed_origins` (frame-ancestors), apariencia (`title`, `subtitle`, `image`, `color`, `position`, `welcome_text`, `privacy_url`, `hide_branding`), `paused`, `revoked_at`, `last_seen_host`/`last_seen_at`. Un widget activo por agente ([`features/CHAT_WEB.md`](features/CHAT_WEB.md)). |
+| `web_chats` | Una por conversación del chat web: `conversation_id` (PK), `widget_id`, `client_id`, `agent_id`, `site_host`, `page_url`, `turns`, `last_user_at`, `closed_at`, `close_reason` (`idle`, `limit`, `widget_off`). Sin IP. El texto va en `conversations.messages` (canal `webchat`). Cuenta para los límites del mes de facturación en que empezó (`services/web_chat_usage.py`): conversaciones y `SUM(turns)`; a la vez, abierta con un mensaje del visitante en 5 min. `GET /clients/{id}/usage` lo devuelve en `web_chat`. |
 | `blocked_numbers` | `(client_id, phone)` con `note`: sus entrantes (línea o WhatsApp) se cortan sin atender. API `/blocked-numbers`. |
 | `contact_requests` | Formulario de contacto de la landing, con `email_status`. |
 
@@ -358,7 +365,7 @@ La definición es un JSON (`app/conversation/models.py`, clase `Workflow`; JSON 
 
 ## Motor conversacional
 
-Uno solo (`app/conversation/engine.py`, `ConversationEngine`), igual para voz, WhatsApp y texto.
+Uno solo (`app/conversation/engine.py`, `ConversationEngine`), igual para voz, WhatsApp, chat web y texto.
 
 - **Turno:** el prompt de sistema es la línea del canal (`CHANNEL` en `app/llm/prompt.py`) y el `prompt` del agente
   con sus variables, sin frases de comportamiento en el código. Se renderiza una vez, en el primer turno (ya corrió
@@ -422,6 +429,18 @@ Uno solo (`app/conversation/engine.py`, `ConversationEngine`), igual para voz, W
   (`VOICE_MIN_ENDPOINTING_DELAY`, `VOICE_MAX_ENDPOINTING_DELAY`).
 - **WhatsApp:** junta los mensajes seguidos en un turno (`WA_DEBOUNCE_SECONDS`, el equivalente de la ventana de
   continuación).
+- **Chat web (`webchat`):** `POST /public/web-widgets/{token}/sessions` valida Turnstile y el sitio, y crea la
+  conversación y su fila de `web_chats` en la misma transacción que el lock del cliente
+  (`quota.lock_client`, el mismo de la admisión de llamadas): plan, conversaciones del mes, chats a la vez del
+  cliente y el global (`WEB_CHAT_MAX_CONCURRENT`). Cada `POST .../messages` verifica `wid` del JWT, marca
+  `last_user_at` con `UPDATE ... WHERE closed_at IS NULL` (si el chat se cerró, 410), cuenta el turno al terminar
+  bien (`turns + 1`) y lo corre en una tarea aparte que empuja a una cola; el `StreamingResponse` solo lee la cola
+  (`delta`, `done`, `error`, `: ping` cada 15 s), así el visitante que cierra la pestaña no corta el turno. El
+  pedido con stream no retiene una sesión de `get_db`: cada consulta abre la suya con `get_sessionmaker` en
+  `asyncio.to_thread`. Sin mensajes en 30 min, el barrido de `app` cierra el chat (`UPDATE ... WHERE last_user_at <
+  corte`) y hace `engine.finish`; los turnos del mes lo cierran en el pedido. Pausar, regenerar o borrar el widget
+  cierra sus chats abiertos con `widget_off` (antes del cambio, en la misma transacción; `end_chats` agenda el fin en
+  `BackgroundTasks`). La transcripción pública devuelve solo `role`, `text` y `at`.
 - **Agentes de referencia** (`app/agents/reference/*.json`, para seed, evals y tests; no se ofrecen en la UI):
   `atentina_comercial` (la home, la línea y el WhatsApp de Atentina), `demo_booking` (agenda una demo; atiende el número
   de Anura y lo usa el test de capacidad),
@@ -585,7 +604,7 @@ Qué incluye un plan sale de los campos del tier, nunca del nombre.
 
 - **`TIER_HAS`** (`app/services/features.py`): una clave por función (`outbound_calls`, `campaigns_voice`,
   `campaigns_whatsapp`, `whatsapp`, `contacts`, `team`, `call_links`, `external_agent`, `custom_tools`,
-  `code_tools`, `white_label`, `advanced_reports`, `direct_calls`) con la condición sobre el tier. `plan_features`
+  `code_tools`, `white_label`, `advanced_reports`, `direct_calls`, `web_chat`) con la condición sobre el tier. `plan_features`
   aplica lo mismo a los límites efectivos del cliente; `outbound_calls` pide además un número asignado.
 - **`GET /api/v1/plan/features`:** `{tier_name, free, features: {clave: {enabled, reason}}}`; `reason` dice en qué
   planes está ("Disponible en los planes Mostrador y Sucursal", de los tiers no internos y no gratis).
@@ -595,7 +614,8 @@ Qué incluye un plan sale de los campos del tier, nunca del nombre.
 - **Corte real:** en cada servicio, con 429 `QuotaExceeded`: `whatsapp_not_in_plan` (alta de cuentas; los mensajes
   quedan `ignored` y la llamada de WhatsApp se rechaza), `direct_calls_not_in_plan`, `external_agent_not_in_plan`,
   `campaign_channel_not_in_plan`, `campaign_followup_not_in_plan`, `campaign_concurrency`, `tools_not_in_plan`,
-  `code_tools_not_in_plan`, `contacts_limit`, `team_members_limit`, `call_links_limit`. Reportes completos: 403
+  `code_tools_not_in_plan`, `contacts_limit`, `team_members_limit`, `call_links_limit`, `web_chat_not_in_plan`,
+  `web_widgets_limit`. Reportes completos: 403
   `advanced_reports_not_in_plan`. La marca blanca no corta: sin `white_label` no se aplica (`branding.available`).
 - Una saliente sin número propio no se corta en la API (las campañas y los tests marcan con `ANURA_DID`); solo la
   UI la bloquea.
@@ -611,6 +631,7 @@ Qué incluye un plan sale de los campos del tier, nunca del nombre.
 | WhatsApp | No | Sí | Sí | Sí |
 | Campañas | No | WhatsApp y voz (3/mes, 50 contactos; concurrencia de voz 0) | WhatsApp y voz (concurrencia 1) | sin tope |
 | Contactos / equipo / links | 0 / 0 / 1 | 500 / 2 / sin tope | 5.000 / 2 / sin tope | sin tope |
+| Chat web (widgets / conversaciones por mes / a la vez / turnos por mes) | 1 / 30 / 1 / 150 | sin tope / 300 / 2 / 3.000 | sin tope / 1.200 / 5 / 12.000 | sin tope |
 | Herramientas (código) | 0 | 3 (sí) | 10 (sí) | sin tope (sí) |
 | Agente propio | No | No | Sí | Sí |
 | Marca blanca | No | No | Sí | Sí |
@@ -697,13 +718,17 @@ esta sección es lo que lo protege. Código en `app/api/http.py` y `app/api/deps
 
 - **Headers:** HSTS (`max-age=31536000; includeSubDomains`) solo por HTTPS; CSP con el hash de cada `<script>`
   inline de `web/dist/index.html` y el SDK de Facebook (`connect.facebook.net`, `*.facebook.com`),
-  `frame-ancestors 'none'` (`CSP_REPORT_ONLY=true` la manda como Report-Only);
+  `frame-ancestors 'none'` y `frame-src` con `'self'` y el origen de `WEB_CHAT_BASE_URL` (la vista previa del
+  panel es un iframe) (`CSP_REPORT_ONLY=true` la manda como Report-Only);
   `Cross-Origin-Opener-Policy: same-origin-allow-popups` (con `same-origin` se rompe el popup de Meta),
   `Referrer-Policy`, `Permissions-Policy`, `X-Content-Type-Options`, `X-Frame-Options: DENY`; sin header `server`.
+  `X-Frame-Options` se omite cuando la respuesta trae una CSP con `frame-ancestors` distinto de `'none'`
+  (solo la página del chat web embebible): el navegador prioriza `frame-ancestors`.
 - **Errores sin detalle interno:** los 500 y 502 no traen el error de abajo (queda en el log) y los 422 de
   validación salen sin `input`.
 - **Públicos:** `/api/v1/demo/*` (Turnstile, CORS de `DEMO_ALLOWED_ORIGINS`), `/api/v1/public/*` (link para
-  llamar y marca del login), los webhooks y el OAuth.
+  llamar, chat web y marca del login), las páginas `/llamar/{token}`, `/chat/w/{token}` y `/chat/prueba/{token}`,
+  los webhooks y el OAuth.
 
 ## Soporte del admin
 
@@ -790,6 +815,8 @@ configura el admin en la ficha del cliente, pestaña "Marca blanca" (`app/servic
 | `handoff.py` | `/team`, `/handoff-areas` (y `defaults`, con los mensajes de antes de aceptar y sus variables), `/hold-music`, `/events` | ídem |
 | `direct_calls.py` | `/direct-calls` (`join`, `answer`, `decline`), `/me/presence`, `/me/ringing`, `/team/presence`, `/clients/{id}/direct-call-settings` | ídem |
 | `call_links.py` | `/agents/{id}/call-link*`, `/public/call-links/{token}*` | [`LINK_LLAMADA.md`](features/LINK_LLAMADA.md) |
+| `web_widgets.py` | `/agents/{id}/web-widget*` (y `/public/web-widgets/{token}*`: sesión, mensajes SSE y transcripción) | [`CHAT_WEB.md`](features/CHAT_WEB.md) |
+| `web_chats.py` | `GET /web-chats` (filtros `client_id`, `agent_id`, `status`, fechas; `{items, total}`) y `GET /web-chats/{id}` | [`CHAT_WEB.md`](features/CHAT_WEB.md), "Panel: Chat web" |
 | `contacts.py`, `campaigns.py`, `wa_campaigns.py` | `/contacts` (y `optouts`, `import`, `archive`), `/campaigns` (y `plan`, `contacts`, `stats`, `report.csv`, `start|resume|pause|cancel`); `/whatsapp/campaigns` y `/whatsapp/optouts` son alias de lo mismo | [`CAMPANAS.md`](features/CAMPANAS.md) |
 | `whatsapp.py` | `/whatsapp`: `config`, `accounts` (alta, `own-app`, `routes`, `register`, `refresh`, `deactivate`, `templates`), `signup`, `threads/{id}/close` (también corta el reenvío al operador) | [`WHATSAPP.md`](features/WHATSAPP.md) |
 | `tools.py` | `/tools/schema`, `/tools/code-template`, `/clients/{id}/tools*` (prueba, versiones), `/clients/{id}/secrets`, `/clients/{id}/credentials`, `/agents/{id}/secrets` | [`HERRAMIENTAS.md`](features/HERRAMIENTAS.md) |
@@ -823,6 +850,7 @@ nada (`disabled`). Variables `MAIL_FROM`, `APP_URL`, `SITE_URL`, `SUPPORT_EMAIL`
 |---|---|---|---|
 | `index.html` | `src/main.tsx`, `src/router.tsx` | El panel: `/admin/*` y el del cliente en `/` | `app`, cualquier ruta que no sea de la API |
 | `llamar.html` | `src/llamar/` (sin React) | Página del link para llamar | `app/api/call_link_host.py` (`/llamar/{token}`, host `llamar.`) |
+| `chat.html` | `src/chat/` | Iframe del chat web embebible (bootstrap; la UI se importa al abrir) | `app/api/web_chat_host.py` (`/chat/w/{token}`, host `chat.`) |
 | `telefono.html` | `src/telefono/` | Teléfono del equipo tipo app de Android | `app/api/phone_app_host.py` (`/movil`, host `telefono.`) |
 | `crm.html` | `src/crm/` | UI del CRM | servicio `crm` |
 

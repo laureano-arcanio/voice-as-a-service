@@ -149,6 +149,31 @@ def decode_switch_token(token: str, host: str) -> dict | None:
         return None
 
 
+WIDGET_AUDIENCE = "atentina-widget"
+WIDGET_SESSION_HOURS = 2
+
+
+def _widget_key() -> bytes:
+    # Clave propia para la sesión del visitante del chat web: no vale como sesión del panel ni al revés.
+    return hashlib.sha256(f"{settings.auth_secret}|web-widget".encode()).digest()
+
+
+def create_widget_session(conversation_id: str, widget_id: str) -> tuple[str, datetime.datetime]:
+    """Sesión del visitante de un chat web: `sub` = conversación, `wid` = widget, 2 h."""
+    now = datetime.datetime.now(datetime.UTC)
+    expires = now + datetime.timedelta(hours=WIDGET_SESSION_HOURS)
+    payload = {"sub": conversation_id, "wid": widget_id, "aud": WIDGET_AUDIENCE, "iat": now, "exp": expires}
+    return jwt.encode(payload, _widget_key(), algorithm="HS256"), expires
+
+
+def decode_widget_session(token: str) -> dict | None:
+    try:
+        return jwt.decode(token, _widget_key(), algorithms=["HS256"], audience=WIDGET_AUDIENCE,
+                          options={"require": ["sub", "wid", "exp", "aud"]})
+    except jwt.PyJWTError:
+        return None
+
+
 def _account_code_key() -> bytes:
     return hashlib.sha256(f"{settings.auth_secret}|account-code".encode()).digest()
 

@@ -17178,6 +17178,828 @@
     ]
    }
   },
+  "/api/v1/agents/{agent_id}/web-widget": {
+   "get": {
+    "tags": [
+     "web-widgets"
+    ],
+    "summary": "Read Widget",
+    "description": "El chat web del agente (o null), lo que permite el plan y el uso del mes.",
+    "operationId": "read_widget_api_v1_agents__agent_id__web_widget_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "agent_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Agent Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WebWidgetStateOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "web-widgets"
+    ],
+    "summary": "Create Widget",
+    "operationId": "create_widget_api_v1_agents__agent_id__web_widget_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "agent_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Agent Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/WebWidgetIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WebWidgetOut"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "El agente ya tiene chat web"
+     },
+     "429": {
+      "description": "web_chat_not_in_plan o web_widgets_limit"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "patch": {
+    "tags": [
+     "web-widgets"
+    ],
+    "summary": "Update Widget",
+    "description": "Apariencia, dominios permitidos y pausa; pausar cierra las conversaciones abiertas (`widget_off`).",
+    "operationId": "update_widget_api_v1_agents__agent_id__web_widget_patch",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "agent_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Agent Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/WebWidgetPatch"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WebWidgetOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "invalid_origin, invalid_color, invalid_privacy_url o invalid_welcome_text"
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "web-widgets"
+    ],
+    "summary": "Delete Widget",
+    "description": "Revoca el widget; sus conversaciones abiertas se cierran (`widget_off`).",
+    "operationId": "delete_widget_api_v1_agents__agent_id__web_widget_delete",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "agent_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Agent Id"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/agents/{agent_id}/web-widget/rotate": {
+   "post": {
+    "tags": [
+     "web-widgets"
+    ],
+    "summary": "Rotate Widget",
+    "description": "Crea un widget nuevo con la misma configuracion; el token actual deja de funcionar y sus conversaciones\nabiertas se cierran (`widget_off`).",
+    "operationId": "rotate_widget_api_v1_agents__agent_id__web_widget_rotate_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "agent_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Agent Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WebWidgetOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/agents/{agent_id}/web-widget/image": {
+   "put": {
+    "tags": [
+     "web-widgets"
+    ],
+    "summary": "Put Image",
+    "description": "Imagen redonda del encabezado: se recorta al cuadrado y se achica a 512 px.",
+    "operationId": "put_image_api_v1_agents__agent_id__web_widget_image_put",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "agent_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Agent Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "multipart/form-data": {
+       "schema": {
+        "$ref": "#/components/schemas/Body_put_image_api_v1_agents__agent_id__web_widget_image_put"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WebWidgetOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "image_format, image_too_large o image_invalid"
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "web-widgets"
+    ],
+    "summary": "Delete Image",
+    "description": "Vuelve al titulo sin imagen.",
+    "operationId": "delete_image_api_v1_agents__agent_id__web_widget_image_delete",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "agent_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Agent Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WebWidgetOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/public/web-widgets/{token}": {
+   "get": {
+    "tags": [
+     "web-widgets"
+    ],
+    "summary": "Public Widget",
+    "description": "Lo que muestra la pagina publica del chat.",
+    "operationId": "public_widget_api_v1_public_web_widgets__token__get",
+    "parameters": [
+     {
+      "name": "token",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Token"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PublicWebWidgetOut"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "widget_not_found o image_not_found"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/public/web-widgets/{token}/image": {
+   "get": {
+    "tags": [
+     "web-widgets"
+    ],
+    "summary": "Public Widget Image",
+    "operationId": "public_widget_image_api_v1_public_web_widgets__token__image_get",
+    "parameters": [
+     {
+      "name": "token",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Token"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "404": {
+      "description": "widget_not_found o image_not_found"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/public/web-widgets/{token}/sessions": {
+   "post": {
+    "tags": [
+     "web-widgets"
+    ],
+    "summary": "Public Session",
+    "description": "Turnstile -> sesion corta del visitante. El sitio del pedido tiene que ser uno permitido por el widget.",
+    "operationId": "public_session_api_v1_public_web_widgets__token__sessions_post",
+    "parameters": [
+     {
+      "name": "token",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Token"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/WebChatSessionIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WebChatSessionOut"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "widget_not_found o image_not_found"
+     },
+     "403": {
+      "description": "captcha_failed u origin_not_allowed"
+     },
+     "409": {
+      "description": "turn_in_progress: ya se está respondiendo el mensaje anterior"
+     },
+     "410": {
+      "description": "chat_closed: la conversación terminó"
+     },
+     "422": {
+      "description": "message_empty o message_too_long"
+     },
+     "429": {
+      "description": "busy (chats a la vez) o rate_limited (sesiones o mensajes por IP)"
+     },
+     "503": {
+      "description": "unavailable (pausado, plan sin chat, sin cupo o sin configurar)"
+     }
+    }
+   }
+  },
+  "/api/v1/public/web-widgets/{token}/messages": {
+   "post": {
+    "tags": [
+     "web-widgets"
+    ],
+    "summary": "Public Message",
+    "description": "Manda un mensaje y devuelve el turno por SSE (`delta`, `done`, `error` y `: ping`).",
+    "operationId": "public_message_api_v1_public_web_widgets__token__messages_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "token",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Token"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/WebChatMessageIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "401": {
+      "description": "session_invalid"
+     },
+     "403": {
+      "description": "captcha_failed u origin_not_allowed"
+     },
+     "409": {
+      "description": "turn_in_progress: ya se está respondiendo el mensaje anterior"
+     },
+     "410": {
+      "description": "chat_closed: la conversación terminó"
+     },
+     "422": {
+      "description": "message_empty o message_too_long"
+     },
+     "429": {
+      "description": "busy (chats a la vez) o rate_limited (sesiones o mensajes por IP)"
+     },
+     "503": {
+      "description": "unavailable (pausado, plan sin chat, sin cupo o sin configurar)"
+     }
+    }
+   },
+   "get": {
+    "tags": [
+     "web-widgets"
+    ],
+    "summary": "Public Transcript",
+    "description": "La conversacion para retomarla al recargar: role, text y at, sin trazas ni datos extraidos.",
+    "operationId": "public_transcript_api_v1_public_web_widgets__token__messages_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "token",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Token"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WebChatTranscriptOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "session_invalid"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/web-chats": {
+   "get": {
+    "tags": [
+     "web-chats"
+    ],
+    "summary": "List Web Chats",
+    "description": "Las conversaciones del chat web, de la más nueva a la más vieja.",
+    "operationId": "list_web_chats_api_v1_web_chats_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "client_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "Admin: un cliente (vacío = todos). Cliente: el suyo",
+       "title": "Client Id"
+      },
+      "description": "Admin: un cliente (vacío = todos). Cliente: el suyo"
+     },
+     {
+      "name": "agent_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "Solo las conversaciones de ese agente",
+       "title": "Agent Id"
+      },
+      "description": "Solo las conversaciones de ese agente"
+     },
+     {
+      "name": "status",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "active",
+          "idle",
+          "closed"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "active: en curso (mensaje en 5 min); idle: abierta sin mensajes; closed: cerrada",
+       "title": "Status"
+      },
+      "description": "active: en curso (mensaje en 5 min); idle: abierta sin mensajes; closed: cerrada"
+     },
+     {
+      "name": "date_from",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "date"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Date From"
+      }
+     },
+     {
+      "name": "date_to",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "date"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Date To"
+      }
+     },
+     {
+      "name": "tz",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "Zona IANA de las fechas; default BILLING_TIMEZONE",
+       "title": "Tz"
+      },
+      "description": "Zona IANA de las fechas; default BILLING_TIMEZONE"
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 500,
+       "minimum": 1,
+       "default": 100,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 0,
+       "default": 0,
+       "title": "Offset"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WebChatPage"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/web-chats/{conversation_id}": {
+   "get": {
+    "tags": [
+     "web-chats"
+    ],
+    "summary": "Get Web Chat",
+    "description": "Un chat web con su transcripción (con las trazas), los datos y el post-call.",
+    "operationId": "get_web_chat_api_v1_web_chats__conversation_id__get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "conversation_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Conversation Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WebChatDetail"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/oauth/authorize": {
    "get": {
     "tags": [
@@ -17542,6 +18364,16 @@
       ],
       "title": "Call Link Url"
      },
+     "published": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/AgentPublished"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "created_at": {
       "type": "string",
       "format": "date-time",
@@ -17646,6 +18478,16 @@
       ],
       "title": "Call Link Url"
      },
+     "published": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/AgentPublished"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "created_at": {
       "type": "string",
       "format": "date-time",
@@ -17671,6 +18513,45 @@
      "updated_at"
     ],
     "title": "AgentOut"
+   },
+   "AgentPublished": {
+    "properties": {
+     "phone_numbers": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Phone Numbers",
+      "description": "Numeros que lo atienden (E.164)"
+     },
+     "whatsapp_numbers": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Whatsapp Numbers",
+      "description": "Numeros de WhatsApp"
+     },
+     "call_link_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Call Link Url"
+     },
+     "web_chat": {
+      "type": "boolean",
+      "title": "Web Chat",
+      "default": false
+     }
+    },
+    "type": "object",
+    "title": "AgentPublished",
+    "description": "Donde esta publicado el agente: numeros, link para llamar y chat web (columna \"Publicado en\")."
    },
    "AgentSecretIn": {
     "properties": {
@@ -18820,6 +19701,21 @@
      "file"
     ],
     "title": "Body_put_image_api_v1_agents__agent_id__call_link_image_put"
+   },
+   "Body_put_image_api_v1_agents__agent_id__web_widget_image_put": {
+    "properties": {
+     "file": {
+      "type": "string",
+      "format": "binary",
+      "title": "File",
+      "description": "PNG, JPG o WebP, hasta 5 MB"
+     }
+    },
+    "type": "object",
+    "required": [
+     "file"
+    ],
+    "title": "Body_put_image_api_v1_agents__agent_id__web_widget_image_put"
    },
    "Body_put_logo_api_v1_clients__client_id__branding_logo_put": {
     "properties": {
@@ -26392,7 +27288,11 @@
        "max_contacts",
        "max_call_links",
        "max_team_members",
-       "max_tools"
+       "max_tools",
+       "max_web_widgets",
+       "web_chat_conversations_month",
+       "web_chat_max_concurrent",
+       "web_chat_turns_month"
       ],
       "title": "Field"
      },
@@ -26485,7 +27385,11 @@
        "max_contacts",
        "max_call_links",
        "max_team_members",
-       "max_tools"
+       "max_tools",
+       "max_web_widgets",
+       "web_chat_conversations_month",
+       "web_chat_max_concurrent",
+       "web_chat_turns_month"
       ],
       "title": "Field"
      },
@@ -26600,7 +27504,11 @@
        "max_contacts",
        "max_call_links",
        "max_team_members",
-       "max_tools"
+       "max_tools",
+       "max_web_widgets",
+       "web_chat_conversations_month",
+       "web_chat_max_concurrent",
+       "web_chat_turns_month"
       ],
       "title": "Field"
      },
@@ -29602,7 +30510,8 @@
         "code_tools",
         "white_label",
         "advanced_reports",
-        "direct_calls"
+        "direct_calls",
+        "web_chat"
        ]
       },
       "type": "object",
@@ -29828,6 +30737,50 @@
       "type": "boolean",
       "title": "Campaign Followup",
       "default": false
+     },
+     "max_web_widgets": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Max Web Widgets"
+     },
+     "web_chat_conversations_month": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Web Chat Conversations Month"
+     },
+     "web_chat_max_concurrent": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Web Chat Max Concurrent"
+     },
+     "web_chat_turns_month": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Web Chat Turns Month"
      }
     },
     "type": "object",
@@ -30074,6 +31027,75 @@
     ],
     "title": "PublicPlansOut",
     "description": "Planes con precio que se contratan en el registro. `mp_public_key`: si viene, los pagos se pagan con\ntarjeta en el registro (campos seguros de Mercado Pago)."
+   },
+   "PublicWebWidgetOut": {
+    "properties": {
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "subtitle": {
+      "type": "string",
+      "title": "Subtitle"
+     },
+     "image_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Image Url"
+     },
+     "color": {
+      "type": "string",
+      "title": "Color"
+     },
+     "position": {
+      "type": "string",
+      "title": "Position"
+     },
+     "welcome_text": {
+      "type": "string",
+      "title": "Welcome Text"
+     },
+     "privacy_url": {
+      "type": "string",
+      "title": "Privacy Url"
+     },
+     "hide_branding": {
+      "type": "boolean",
+      "title": "Hide Branding"
+     },
+     "allowed_origins": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Allowed Origins"
+     },
+     "available": {
+      "type": "boolean",
+      "title": "Available"
+     }
+    },
+    "type": "object",
+    "required": [
+     "title",
+     "subtitle",
+     "image_url",
+     "color",
+     "position",
+     "welcome_text",
+     "privacy_url",
+     "hide_branding",
+     "allowed_origins",
+     "available"
+    ],
+    "title": "PublicWebWidgetOut",
+    "description": "Lo que muestra la pagina publica del chat (sin la sesion del visitante)."
    },
    "ReportAccountOut": {
     "properties": {
@@ -36428,6 +37450,59 @@
       "description": "Las herramientas pueden ser codigo (JavaScript)",
       "default": false
      },
+     "max_web_widgets": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Max Web Widgets",
+      "description": "Widgets del chat web (uno por agente)",
+      "default": 0
+     },
+     "web_chat_conversations_month": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Web Chat Conversations Month",
+      "description": "Conversaciones del chat web por mes"
+     },
+     "web_chat_max_concurrent": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Web Chat Max Concurrent",
+      "description": "Chats web a la vez"
+     },
+     "web_chat_turns_month": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Web Chat Turns Month",
+      "description": "Turnos del chat web por mes"
+     },
      "white_label": {
       "type": "boolean",
       "title": "White Label",
@@ -36749,6 +37824,50 @@
       "type": "boolean",
       "title": "Code Tools"
      },
+     "max_web_widgets": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Max Web Widgets"
+     },
+     "web_chat_conversations_month": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Web Chat Conversations Month"
+     },
+     "web_chat_max_concurrent": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Web Chat Max Concurrent"
+     },
+     "web_chat_turns_month": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Web Chat Turns Month"
+     },
      "white_label": {
       "type": "boolean",
       "title": "White Label"
@@ -36826,6 +37945,10 @@
      "external_agent",
      "max_tools",
      "code_tools",
+     "max_web_widgets",
+     "web_chat_conversations_month",
+     "web_chat_max_concurrent",
+     "web_chat_turns_month",
      "white_label",
      "advanced_reports",
      "internal",
@@ -37175,6 +38298,54 @@
        }
       ],
       "title": "Code Tools"
+     },
+     "max_web_widgets": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Max Web Widgets"
+     },
+     "web_chat_conversations_month": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Web Chat Conversations Month"
+     },
+     "web_chat_max_concurrent": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Web Chat Max Concurrent"
+     },
+     "web_chat_turns_month": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Web Chat Turns Month"
      },
      "white_label": {
       "anyOf": [
@@ -37908,6 +39079,10 @@
      "calls_month": {
       "$ref": "#/components/schemas/CallsUsageOut",
       "description": "Llamadas del mes pedido"
+     },
+     "web_chat": {
+      "$ref": "#/components/schemas/WebChatUsageOut",
+      "description": "Consumo del chat web"
      }
     },
     "type": "object",
@@ -37922,7 +39097,8 @@
      "phone_numbers",
      "calls_hour",
      "calls_day",
-     "calls_month"
+     "calls_month",
+     "web_chat"
     ],
     "title": "UsageOut"
    },
@@ -40096,6 +41272,934 @@
      "status"
     ],
     "title": "WaTemplateOut"
+   },
+   "WebChatDetail": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id",
+      "description": "ID de la conversación"
+     },
+     "client_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Client Id"
+     },
+     "client_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Client Name"
+     },
+     "agent_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Agent Id"
+     },
+     "agent_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Agent Name"
+     },
+     "site_host": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Site Host",
+      "description": "Sitio del cliente donde se abrió"
+     },
+     "started_at": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Started At"
+     },
+     "last_message_at": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Message At",
+      "description": "Último mensaje del visitante"
+     },
+     "turns": {
+      "type": "integer",
+      "title": "Turns"
+     },
+     "duration_seconds": {
+      "type": "integer",
+      "title": "Duration Seconds",
+      "description": "Del inicio al último mensaje del visitante"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "active",
+       "idle",
+       "closed"
+      ],
+      "title": "Status",
+      "description": "active: en curso (mensaje en 5 min); idle: abierta sin mensajes; closed: cerrada"
+     },
+     "conversion": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Conversion",
+      "description": "complete, partial o empty (los datos que tomó el agente)"
+     },
+     "agent_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Agent Version"
+     },
+     "page_url": {
+      "type": "string",
+      "title": "Page Url"
+     },
+     "close_reason": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Close Reason",
+      "description": "idle, limit o widget_off"
+     },
+     "messages": {
+      "items": {
+       "$ref": "#/components/schemas/MessageOut"
+      },
+      "type": "array",
+      "title": "Messages",
+      "description": "Con las trazas del LLM; es la vista privada"
+     },
+     "fields": {
+      "items": {
+       "$ref": "#/components/schemas/FieldValue"
+      },
+      "type": "array",
+      "title": "Fields"
+     },
+     "outcome": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Outcome"
+     },
+     "summary": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Summary"
+     },
+     "post_call_status": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "armed",
+         "pending",
+         "running",
+         "done",
+         "failed"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Post Call Status",
+      "description": "Post-call del agente; null si no corresponde"
+     },
+     "post_call_note": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Post Call Note"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "client_id",
+     "client_name",
+     "agent_id",
+     "agent_name",
+     "site_host",
+     "started_at",
+     "last_message_at",
+     "turns",
+     "duration_seconds",
+     "status",
+     "conversion",
+     "agent_version",
+     "page_url",
+     "close_reason",
+     "messages",
+     "fields"
+    ],
+    "title": "WebChatDetail"
+   },
+   "WebChatItem": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id",
+      "description": "ID de la conversación"
+     },
+     "client_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Client Id"
+     },
+     "client_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Client Name"
+     },
+     "agent_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Agent Id"
+     },
+     "agent_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Agent Name"
+     },
+     "site_host": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Site Host",
+      "description": "Sitio del cliente donde se abrió"
+     },
+     "started_at": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Started At"
+     },
+     "last_message_at": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Message At",
+      "description": "Último mensaje del visitante"
+     },
+     "turns": {
+      "type": "integer",
+      "title": "Turns"
+     },
+     "duration_seconds": {
+      "type": "integer",
+      "title": "Duration Seconds",
+      "description": "Del inicio al último mensaje del visitante"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "active",
+       "idle",
+       "closed"
+      ],
+      "title": "Status",
+      "description": "active: en curso (mensaje en 5 min); idle: abierta sin mensajes; closed: cerrada"
+     },
+     "conversion": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Conversion",
+      "description": "complete, partial o empty (los datos que tomó el agente)"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "client_id",
+     "client_name",
+     "agent_id",
+     "agent_name",
+     "site_host",
+     "started_at",
+     "last_message_at",
+     "turns",
+     "duration_seconds",
+     "status",
+     "conversion"
+    ],
+    "title": "WebChatItem",
+    "description": "Una conversación del chat web en el panel (docs/features/CHAT_WEB.md, \"Panel: Chat web\")."
+   },
+   "WebChatMessageIn": {
+    "properties": {
+     "text": {
+      "type": "string",
+      "maxLength": 10000,
+      "title": "Text",
+      "description": "Hasta 1000 caracteres (lo valida el servicio)"
+     }
+    },
+    "type": "object",
+    "required": [
+     "text"
+    ],
+    "title": "WebChatMessageIn"
+   },
+   "WebChatMessageOut": {
+    "properties": {
+     "role": {
+      "type": "string",
+      "title": "Role"
+     },
+     "text": {
+      "type": "string",
+      "title": "Text"
+     },
+     "at": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "role",
+     "text",
+     "at"
+    ],
+    "title": "WebChatMessageOut"
+   },
+   "WebChatPage": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/WebChatItem"
+      },
+      "type": "array",
+      "title": "Items"
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     }
+    },
+    "type": "object",
+    "required": [
+     "items",
+     "total"
+    ],
+    "title": "WebChatPage"
+   },
+   "WebChatSessionIn": {
+    "properties": {
+     "turnstile_token": {
+      "type": "string",
+      "maxLength": 2048,
+      "minLength": 1,
+      "title": "Turnstile Token"
+     },
+     "site": {
+      "type": "string",
+      "maxLength": 500,
+      "title": "Site",
+      "description": "Origen del sitio donde esta embebido el widget",
+      "default": ""
+     },
+     "page_url": {
+      "type": "string",
+      "maxLength": 500,
+      "title": "Page Url",
+      "description": "Pagina donde se abrio (sin query ni hash)",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "turnstile_token"
+    ],
+    "title": "WebChatSessionIn"
+   },
+   "WebChatSessionOut": {
+    "properties": {
+     "session_token": {
+      "type": "string",
+      "title": "Session Token",
+      "description": "JWT del visitante (Authorization: Bearer)"
+     },
+     "expires_in": {
+      "type": "integer",
+      "title": "Expires In",
+      "description": "Segundos de validez de la sesion"
+     }
+    },
+    "type": "object",
+    "required": [
+     "session_token",
+     "expires_in"
+    ],
+    "title": "WebChatSessionOut"
+   },
+   "WebChatTranscriptOut": {
+    "properties": {
+     "messages": {
+      "items": {
+       "$ref": "#/components/schemas/WebChatMessageOut"
+      },
+      "type": "array",
+      "title": "Messages"
+     },
+     "closed": {
+      "type": "boolean",
+      "title": "Closed"
+     },
+     "busy": {
+      "type": "boolean",
+      "title": "Busy"
+     }
+    },
+    "type": "object",
+    "required": [
+     "messages",
+     "closed",
+     "busy"
+    ],
+    "title": "WebChatTranscriptOut"
+   },
+   "WebChatUsageItem": {
+    "properties": {
+     "used": {
+      "type": "integer",
+      "title": "Used"
+     },
+     "limit": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Limit",
+      "description": "Tope efectivo (null: sin tope; 0: no incluido)"
+     }
+    },
+    "type": "object",
+    "required": [
+     "used",
+     "limit"
+    ],
+    "title": "WebChatUsageItem"
+   },
+   "WebChatUsageOut": {
+    "properties": {
+     "widgets": {
+      "$ref": "#/components/schemas/WebChatUsageItem"
+     },
+     "conversations": {
+      "$ref": "#/components/schemas/WebChatUsageItem"
+     },
+     "turns": {
+      "$ref": "#/components/schemas/WebChatUsageItem"
+     },
+     "active": {
+      "$ref": "#/components/schemas/WebChatUsageItem"
+     }
+    },
+    "type": "object",
+    "required": [
+     "widgets",
+     "conversations",
+     "turns",
+     "active"
+    ],
+    "title": "WebChatUsageOut",
+    "description": "Consumo del chat web del cliente (services/web_chat_usage.py)."
+   },
+   "WebWidgetIn": {
+    "properties": {
+     "title": {
+      "type": "string",
+      "maxLength": 64,
+      "title": "Title",
+      "description": "Titulo del encabezado",
+      "default": ""
+     },
+     "subtitle": {
+      "type": "string",
+      "maxLength": 120,
+      "title": "Subtitle",
+      "default": ""
+     },
+     "color": {
+      "type": "string",
+      "title": "Color",
+      "description": "#rrggbb o vacio (el del panel)",
+      "default": ""
+     },
+     "position": {
+      "type": "string",
+      "pattern": "^(right|left)$",
+      "title": "Position",
+      "description": "Lado de la burbuja",
+      "default": "right"
+     },
+     "welcome_text": {
+      "type": "string",
+      "maxLength": 500,
+      "title": "Welcome Text",
+      "description": "Primer mensaje; sin variables {{...}}",
+      "default": ""
+     },
+     "privacy_url": {
+      "type": "string",
+      "maxLength": 500,
+      "title": "Privacy Url",
+      "default": ""
+     },
+     "hide_branding": {
+      "type": "boolean",
+      "title": "Hide Branding",
+      "default": false
+     },
+     "paused": {
+      "type": "boolean",
+      "title": "Paused",
+      "default": false
+     },
+     "allowed_origins": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Allowed Origins",
+      "description": "Dominios donde se puede mostrar (hasta 20)"
+     }
+    },
+    "type": "object",
+    "title": "WebWidgetIn",
+    "description": "Vacio: titulo por defecto el nombre del agente y colores del panel."
+   },
+   "WebWidgetOut": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "agent_id": {
+      "type": "string",
+      "title": "Agent Id"
+     },
+     "token": {
+      "type": "string",
+      "title": "Token"
+     },
+     "script_url": {
+      "type": "string",
+      "title": "Script Url",
+      "description": "El <script> que se pega en el sitio"
+     },
+     "snippet": {
+      "type": "string",
+      "title": "Snippet"
+     },
+     "page_url": {
+      "type": "string",
+      "title": "Page Url"
+     },
+     "test_url": {
+      "type": "string",
+      "title": "Test Url"
+     },
+     "image_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Image Url"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "subtitle": {
+      "type": "string",
+      "title": "Subtitle"
+     },
+     "color": {
+      "type": "string",
+      "title": "Color"
+     },
+     "position": {
+      "type": "string",
+      "title": "Position"
+     },
+     "welcome_text": {
+      "type": "string",
+      "title": "Welcome Text"
+     },
+     "privacy_url": {
+      "type": "string",
+      "title": "Privacy Url"
+     },
+     "hide_branding": {
+      "type": "boolean",
+      "title": "Hide Branding"
+     },
+     "paused": {
+      "type": "boolean",
+      "title": "Paused"
+     },
+     "allowed_origins": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Allowed Origins"
+     },
+     "last_seen_host": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Seen Host"
+     },
+     "last_seen_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Seen At"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "agent_id",
+     "token",
+     "script_url",
+     "snippet",
+     "page_url",
+     "test_url",
+     "image_url",
+     "title",
+     "subtitle",
+     "color",
+     "position",
+     "welcome_text",
+     "privacy_url",
+     "hide_branding",
+     "paused",
+     "allowed_origins",
+     "last_seen_host",
+     "last_seen_at",
+     "created_at"
+    ],
+    "title": "WebWidgetOut"
+   },
+   "WebWidgetPatch": {
+    "properties": {
+     "title": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 64
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Title"
+     },
+     "subtitle": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 120
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Subtitle"
+     },
+     "color": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Color"
+     },
+     "position": {
+      "anyOf": [
+       {
+        "type": "string",
+        "pattern": "^(right|left)$"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Position"
+     },
+     "welcome_text": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 500
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Welcome Text"
+     },
+     "privacy_url": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 500
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Privacy Url"
+     },
+     "hide_branding": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Hide Branding"
+     },
+     "paused": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Paused"
+     },
+     "allowed_origins": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Allowed Origins"
+     }
+    },
+    "type": "object",
+    "title": "WebWidgetPatch"
+   },
+   "WebWidgetStateOut": {
+    "properties": {
+     "widget": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/WebWidgetOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "plan_max": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Plan Max",
+      "description": "Widgets que incluye el plan (null: sin tope; 0: no incluido)"
+     },
+     "plan_used": {
+      "type": "integer",
+      "title": "Plan Used",
+      "description": "Widgets activos del cliente"
+     },
+     "enabled": {
+      "type": "boolean",
+      "title": "Enabled",
+      "description": "El servidor tiene Turnstile configurado"
+     },
+     "default_title": {
+      "type": "string",
+      "title": "Default Title"
+     },
+     "usage": {
+      "$ref": "#/components/schemas/WebChatUsageOut"
+     }
+    },
+    "type": "object",
+    "required": [
+     "widget",
+     "plan_max",
+     "plan_used",
+     "enabled",
+     "default_title",
+     "usage"
+    ],
+    "title": "WebWidgetStateOut",
+    "description": "El widget del agente (null si no tiene) y lo que permite el plan."
    },
    "WhatsAppInfo": {
     "properties": {

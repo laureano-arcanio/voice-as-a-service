@@ -9,7 +9,7 @@ import json
 import yaml
 
 from app.conversation import variables
-from app.conversation.models import ConversationState, Message, Workflow
+from app.conversation.models import WEB_CHAT_CHANNEL, ConversationState, Message, Workflow
 
 DEFAULT_ANALYSIS_PROMPT = """Sos el extractor de datos de {where}. No hablás con nadie: leés la conversación entre el agente y el usuario y devolvés, para cada campo, el valor que dio el usuario, o null si no lo dio. Cada campo con su tipo y su descripción. KNOWN FIELDS son los datos ya guardados."""
 # Se suma si el agente pide resumen (analysis.summary).
@@ -26,11 +26,17 @@ CHANNEL = {
                  "WhatsApp: *negrita* con un asterisco, sin otro markdown) o, si la persona mandó un audio, "
                  "como nota de voz. Los audios de la persona te llegan transcriptos y marcados "
                  f"{VOICE_NOTE_TAG}. No recibís imágenes."),
+    WEB_CHAT_CHANNEL: ("Estás conversando por el chat de un sitio web. Tu respuesta se muestra como mensaje de "
+                       "texto plano, sin markdown."),
 }
 
 
 def where_text(channel: str) -> str:
-    return "una conversación por WhatsApp" if channel == "whatsapp" else "una llamada telefónica"
+    if channel == "whatsapp":
+        return "una conversación por WhatsApp"
+    if channel == WEB_CHAT_CHANNEL:
+        return "una conversación por el chat de un sitio web"
+    return "una llamada telefónica"
 
 
 def analysis_system_prompt(workflow: Workflow, state: ConversationState) -> str:

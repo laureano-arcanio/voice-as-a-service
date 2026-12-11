@@ -39,6 +39,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
 from ..config import settings
+from ..conversation.models import WEB_CHAT_CHANNEL
 from ..db import utcnow
 from ..models import (
     Agent,
@@ -219,7 +220,8 @@ CONVERSION = func.coalesce(ConversationRow.conversion, "empty")
 
 def _conv_where(flt: ReportFilter, dates: bool = True) -> list:
     """Las conversaciones del filtro. Pide el outer join con call_logs (_convs)."""
-    conds = [ConversationRow.client_id.is_not(None)]
+    # El chat web no es una consulta de Reportes: queda fuera siempre, también con include_tests.
+    conds = [ConversationRow.channel != WEB_CHAT_CHANNEL, ConversationRow.client_id.is_not(None)]
     if flt.client_id:
         conds.append(ConversationRow.client_id == flt.client_id)
     if flt.agent_id:

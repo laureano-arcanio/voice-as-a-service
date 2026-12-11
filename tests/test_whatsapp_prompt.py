@@ -3,7 +3,7 @@ del medio (CHANNEL) y las marcas de las notas de voz."""
 from types import SimpleNamespace
 
 from app.agents.templates import load_reference
-from app.conversation.models import ConversationState, Message, TurnMedia
+from app.conversation.models import WEB_CHAT_CHANNEL, ConversationState, Message, TurnMedia
 from app.llm.client import LLMClient
 from app.llm.spec import env_spec
 from app.llm.prompt import (
@@ -15,6 +15,7 @@ from app.llm.prompt import (
     build_extraction_prompt,
     classic_history,
     render_conversation,
+    where_text,
 )
 
 from .test_workflow import state_with
@@ -25,6 +26,10 @@ def on_whatsapp(state: ConversationState) -> ConversationState:
     return state.model_copy(update={"channel": "whatsapp"})
 
 
+def on_web_chat(state: ConversationState) -> ConversationState:
+    return state.model_copy(update={"channel": WEB_CHAT_CHANNEL})
+
+
 def test_voice_prompt_says_the_channel_and_nothing_else():
     wf = load_reference("berlin_signup")
     system = build_system_prompt(wf)
@@ -32,6 +37,34 @@ def test_voice_prompt_says_the_channel_and_nothing_else():
     assert "APERTURA" not in system
     assert "llamada telefónica" in analysis_system_prompt(wf, state_with(wf)) and \
         "OBJETIVO:" not in build_extraction_prompt(wf, state_with(wf))
+
+
+def test_web_chat_prompt_says_the_channel():
+    """El chat web solo cambia la línea del canal y el `{where}` del extractor: nada de la página entra al prompt."""
+    wf = load_reference("berlin_signup")
+    state = on_web_chat(state_with(wf))
+    system = build_system_prompt(wf, WEB_CHAT_CHANNEL, state)
+    assert CHANNEL[WEB_CHAT_CHANNEL] in system and CHANNEL["voice"] not in system
+    assert "chat de un sitio web" in system and "texto plano, sin markdown" in system
+    assert "chat de un sitio web" in analysis_system_prompt(wf, state)
+    assert "telefónica" not in analysis_system_prompt(wf, state) and "WhatsApp" not in analysis_system_prompt(wf, state)
+    assert where_text(WEB_CHAT_CHANNEL) == "una conversación por el chat de un sitio web"
+    # El turno va como texto: sin notas de voz ni marcas de WhatsApp.
+    messages = build_turn_messages(wf, state, "Hola.")
+    assert messages[0]["content"].startswith(CHANNEL[WEB_CHAT_CHANNEL])
+    assert messages[-1] == {"role": "user", "content": "Hola."}
+
+
+def test_voice_and_whatsapp_prompts_are_unchanged():
+    """La línea de cada canal y el `{where}` del extractor siguen carácter por carácter."""
+    assert CHANNEL["voice"] == "Estás en una llamada telefónica. Tu respuesta se dice en voz alta."
+    assert CHANNEL["whatsapp"] == (
+        "Estás conversando por WhatsApp. Tu respuesta se manda como mensaje de texto (formato de "
+        "WhatsApp: *negrita* con un asterisco, sin otro markdown) o, si la persona mandó un audio, "
+        "como nota de voz. Los audios de la persona te llegan transcriptos y marcados "
+        f"{VOICE_NOTE_TAG}. No recibís imágenes.")
+    assert where_text("voice") == "una llamada telefónica"
+    assert where_text("whatsapp") == "una conversación por WhatsApp"
 
 
 def test_whatsapp_extractor_names_the_channel():

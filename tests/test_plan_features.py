@@ -110,3 +110,19 @@ def test_advanced_reports_by_plan(api, admin):
     r = admin.patch(f"{V1}/tiers/{paid['id']}", json={"advanced_reports": False})
     assert r.status_code == 200 and r.json()["advanced_reports"] is False
     assert not features(admin, client_id=c["id"])["features"]["advanced_reports"]["enabled"]
+
+
+def test_web_chat_by_plan(api, admin):
+    """Chat web (docs/features/CHAT_WEB.md): sin widgets no se incluye; con `max_web_widgets != 0`, si."""
+    c = make_client(admin, tier=make_tier(admin, **FREE))
+    make_tier(admin, name="Mostrador", price_ars=29000, public=True, sort=1, max_web_widgets=None)
+    f = features(admin, client_id=c["id"])["features"]["web_chat"]
+    assert f == {"enabled": False, "reason": "Disponible en el plan Mostrador."}
+    paid = make_tier(admin, name="Sucursal", price_ars=99000, max_web_widgets=None)
+    assert paid["max_web_widgets"] is None
+    c2 = make_client(admin, slug="pago", tier=paid)
+    assert features(admin, client_id=c2["id"])["features"]["web_chat"]["enabled"]
+    r = admin.patch(f"{V1}/tiers/{paid['id']}", json={"max_web_widgets": 0})
+    assert r.status_code == 200 and r.json()["max_web_widgets"] == 0
+    assert not features(admin, client_id=c2["id"])["features"]["web_chat"]["enabled"]
+

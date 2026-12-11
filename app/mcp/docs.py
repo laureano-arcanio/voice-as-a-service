@@ -34,6 +34,8 @@ FEATURES: dict[str, tuple[str, dict[str, str]]] = {
                          {"Mostrador": "", "Sucursal": "", "Red": ""}),
     "direct_calls": ("Llamadas directas: tu equipo llama y atiende desde el panel, sin el agente",
                      {"Mostrador": "", "Sucursal": "", "Red": ""}),
+    "web_chat": ("Chat web en tu sitio", {"Free": "1 sitio, 30 conversaciones", "Mostrador": "300 conversaciones",
+                                          "Sucursal": "1.200 conversaciones", "Red": "a medida"}),
 }
 
 

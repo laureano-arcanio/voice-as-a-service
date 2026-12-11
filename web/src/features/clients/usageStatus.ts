@@ -30,6 +30,15 @@ export function usageStatus(usage: Usage, api?: InferenceUsage): UsageStatus {
     ['Llamadas del mes', usagePercent(usage.calls_month.used, usage.calls_month.limit)],
     ['Números', usagePercent(usage.phone_numbers.used, usage.phone_numbers.limit)],
   ];
+  // Chat web: solo sus consumos del mes; un tope 0 o nulo (fuera del plan o sin límite) no se vigila.
+  if (usage.web_chat) {
+    for (const [label, m] of [
+      ['Conversaciones del chat web', usage.web_chat.conversations],
+      ['Turnos del chat web', usage.web_chat.turns],
+    ] as const) {
+      if (m.limit) meters.push([label, usagePercent(m.used, m.limit)]);
+    }
+  }
   if (current) {
     meters.push(
       ['Llamadas esta hora', usagePercent(usage.calls_hour.used, usage.calls_hour.limit)],

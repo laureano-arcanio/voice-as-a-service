@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="es-AR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#ffffff" />
+    <link rel="icon" type="image/svg+xml" href="/atentina-mark.svg" />
+    <!-- Pagina del iframe del chat web (docs/features/CHAT_WEB.md). app completa el titulo y los datos
+         del widget (app/api/web_chat_host.py); la CSP con frame-ancestors decide en que sitios se puede
+         mostrar. Solo el bootstrap: React/assistant-ui se cargan con import() al abrirse. -->
+    <!--CHAT_HEAD-->
+  </head>
+  <body>
+    <main id="chat-root"></main>
+    <!--CHAT_DATA-->
+    <script type="module" src="/src/chat/main.ts"></script>
+  </body>
+</html>

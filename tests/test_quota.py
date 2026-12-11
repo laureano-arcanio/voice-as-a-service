@@ -223,6 +223,18 @@ def test_stale_active_calls_do_not_block(sessions):
         assert quota.active_calls(s, c.id) == 1
 
 
+def test_lock_client_returns_the_client_and_rejects_inactive(sessions):
+    """El lock de admision (compartido por la voz y el chat web) devuelve el cliente o QuotaExceeded client_inactive."""
+    with sessions() as s:
+        c = _client(s)
+        assert quota.lock_client(s, c.id).id == c.id
+        c.active = False
+        s.flush()
+        with pytest.raises(QuotaExceeded) as e:
+            quota.lock_client(s, c.id)
+        assert e.value.code == "client_inactive"
+
+
 def test_period_start_in_billing_timezone():
     # 15-oct 15:45 UTC = 12:45 en Buenos Aires (UTC-3).
     now = naive_utc(2026, 10, 15, 15, 45)

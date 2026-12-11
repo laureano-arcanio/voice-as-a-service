@@ -22,7 +22,8 @@ from ...models import (
     WaAccount,
     WaThread,
 )
-from ...services import api_content, api_usage, branding, handoff, limits, phone_numbers, quota
+from ...db import utcnow
+from ...services import api_content, api_usage, branding, handoff, limits, phone_numbers, quota, web_chat_usage
 from ...services.errors import Conflict, Invalid, NotFound
 from ...services.security import unusable_password_hash
 from ..deps import DB, AdminPrincipal, CurrentPrincipal, SessionPrincipal, require_client_admin
@@ -43,6 +44,8 @@ from ..schemas import (
     MinutesUsageOut,
     NumbersUsageOut,
     UsageOut,
+    WebChatUsageItem,
+    WebChatUsageOut,
 )
 
 router = APIRouter(prefix="/clients", tags=["clients"])
@@ -218,6 +221,14 @@ def _minutes(m: quota.MinutesUsage) -> MinutesUsageOut:
                            remaining_minutes=remaining, projected_minutes=projected)
 
 
+def _web_chat(u: web_chat_usage.WebChatUsage) -> WebChatUsageOut:
+    def item(m: web_chat_usage.Usage) -> WebChatUsageItem:
+        return WebChatUsageItem(used=m.used, limit=m.limit)
+
+    return WebChatUsageOut(widgets=item(u.widgets), conversations=item(u.conversations),
+                           turns=item(u.turns), active=item(u.active))
+
+
 @router.get("/{client_id}/usage", response_model=UsageOut)
 def client_usage(client_id: str, p: CurrentPrincipal, db: DB,
                  month: str | None = Query(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$",
@@ -225,6 +236,16 @@ def client_usage(client_id: str, p: CurrentPrincipal, db: DB,
     """Consumo del mes contra los limites del tier."""
     client = get_client(db, p, client_id)
     u = quota.usage(db, client, month)
+    chat = web_chat_usage.usage(db, client)
+    # Conversaciones y turnos del mes pedido; widgets y a la vez, de ahora (como las llamadas activas).
+    now = utcnow()
+    if not u.period_start <= now < u.period_end:
+        chat = web_chat_usage.WebChatUsage(
+            widgets=chat.widgets,
+            conversations=web_chat_usage.Usage(
+                web_chat_usage.month_conversations(db, client.id, u.period_start), chat.conversations.limit),
+            turns=web_chat_usage.Usage(web_chat_usage.month_turns(db, client.id, u.period_start), chat.turns.limit),
+            active=chat.active)
     return UsageOut(month=u.month, period_start=u.period_start, period_end=u.period_end,
                     active_calls=u.active_calls, max_concurrent_calls=u.max_concurrent_calls,
                     unified_minutes=u.unified_minutes,
@@ -234,7 +255,8 @@ def client_usage(client_id: str, p: CurrentPrincipal, db: DB,
                                                   limit=limits.effective_limits(db, client).max_phone_numbers),
                     calls_hour=CallsUsageOut(used=u.calls_hour.used, limit=u.calls_hour.limit),
                     calls_day=CallsUsageOut(used=u.calls_day.used, limit=u.calls_day.limit),
-                    calls_month=CallsUsageOut(used=u.calls_month.used, limit=u.calls_month.limit))
+                    calls_month=CallsUsageOut(used=u.calls_month.used, limit=u.calls_month.limit),
+                    web_chat=_web_chat(chat))
 
 
 @router.get("/{client_id}/inference-usage", response_model=InferenceUsageOut)

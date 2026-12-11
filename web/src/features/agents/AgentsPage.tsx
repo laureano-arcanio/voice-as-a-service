@@ -6,7 +6,7 @@ import { PageHeader } from '@/components/PageHeader';
 import { EmptyState, QueryState } from '@/components/QueryState';
 import { formatDateTime } from '@/lib/format';
 import { useAgents } from './api';
-import { CallLinkCell } from './CallLinkCell';
+import { PublishedCell } from './PublishedCell';
 import { NewAgentModal } from './NewAgentModal';
 
 export function AgentsPage() {
@@ -70,7 +70,7 @@ export function AgentsPage() {
                       <Table.Th>Estado</Table.Th>
                       <Table.Th>Actualizado</Table.Th>
                       <Table.Th>Probar</Table.Th>
-                      <Table.Th>Link para llamar</Table.Th>
+                      <Table.Th>Publicado en</Table.Th>
                     </Table.Tr>
                   </Table.Thead>
                   <Table.Tbody>
@@ -118,7 +118,7 @@ export function AgentsPage() {
                           </Button>
                         </Table.Td>
                         <Table.Td>
-                          <CallLinkCell agent={a} />
+                          <PublishedCell agent={a} />
                         </Table.Td>
                       </Table.Tr>
                     ))}

@@ -147,4 +147,23 @@ describe('TiersPage', () => {
       campaign_followup: true,
     });
   });
+
+  it('chat web: apagado en un tier nuevo y se guardan sus límites', async () => {
+    const created = mockApi();
+    renderWithProviders(<TiersPage />, { me: ADMIN });
+    await userEvent.click(await screen.findByRole('button', { name: /Nuevo tier/ }));
+    await userEvent.type(screen.getByLabelText(/Nombre/), 'Pro');
+    await userEvent.type(screen.getByLabelText('Widgets'), '2');
+    await userEvent.type(screen.getByLabelText('Conversaciones por mes'), '300');
+    await userEvent.type(screen.getByLabelText('Chats a la vez'), '3');
+    await userEvent.type(screen.getByLabelText('Turnos por mes'), '3000');
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+    await waitFor(() => expect(created).toHaveLength(1));
+    expect(created[0]).toMatchObject({
+      max_web_widgets: 2,
+      web_chat_conversations_month: 300,
+      web_chat_max_concurrent: 3,
+      web_chat_turns_month: 3000,
+    });
+  });
 });

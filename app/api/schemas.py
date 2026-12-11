@@ -199,6 +199,11 @@ class TierIn(BaseModel):
     max_tools: int | None = Field(default=0, ge=0, description="Herramientas del cliente (APIs y codigo). "
                                                                "null: sin tope; 0: no incluido")
     code_tools: bool = Field(default=False, description="Las herramientas pueden ser codigo (JavaScript)")
+    # Chat web embebible (docs/features/CHAT_WEB.md). None: sin tope; 0: no incluido.
+    max_web_widgets: int | None = Field(default=0, ge=0, description="Widgets del chat web (uno por agente)")
+    web_chat_conversations_month: int | None = Field(default=None, ge=0, description="Conversaciones del chat web por mes")
+    web_chat_max_concurrent: int | None = Field(default=None, ge=0, description="Chats web a la vez")
+    web_chat_turns_month: int | None = Field(default=None, ge=0, description="Turnos del chat web por mes")
     white_label: bool = Field(default=False, description="Marca blanca: el panel con el logo y los colores del cliente")
     advanced_reports: bool = Field(default=False, description="Reportes completos: Resultados, Mensajes, "
                                                               "Transferencias, Reparto y Campañas (sin esto, "
@@ -243,6 +248,10 @@ class TierUpdate(BaseModel):
     external_agent: bool | None = None
     max_tools: int | None = Field(default=None, ge=0)
     code_tools: bool | None = None
+    max_web_widgets: int | None = Field(default=None, ge=0)
+    web_chat_conversations_month: int | None = Field(default=None, ge=0)
+    web_chat_max_concurrent: int | None = Field(default=None, ge=0)
+    web_chat_turns_month: int | None = Field(default=None, ge=0)
     white_label: bool | None = None
     advanced_reports: bool | None = None
     internal: bool | None = None
@@ -282,6 +291,10 @@ class TierOut(ORM):
     external_agent: bool
     max_tools: int | None
     code_tools: bool
+    max_web_widgets: int | None
+    web_chat_conversations_month: int | None
+    web_chat_max_concurrent: int | None
+    web_chat_turns_month: int | None
     white_label: bool
     advanced_reports: bool
     internal: bool
@@ -356,6 +369,7 @@ LimitField = Literal[
     "api_llm_input_tokens", "api_llm_output_tokens", "api_tts_minutes", "api_stt_minutes", "api_rate_limit",
     "max_campaigns_per_month", "max_campaign_contacts", "max_campaign_concurrency", "max_contacts",
     "max_call_links", "max_team_members", "max_tools",
+    "max_web_widgets", "web_chat_conversations_month", "web_chat_max_concurrent", "web_chat_turns_month",
 ]
 
 
@@ -448,6 +462,8 @@ class UsageOut(BaseModel):
     calls_hour: CallsUsageOut = Field(description="Llamadas de la hora en curso")
     calls_day: CallsUsageOut = Field(description="Llamadas del dia en curso")
     calls_month: CallsUsageOut = Field(description="Llamadas del mes pedido")
+    # Conversaciones y turnos del mes pedido; a la vez y widgets, de ahora (services/web_chat_usage.py).
+    web_chat: "WebChatUsageOut" = Field(description="Consumo del chat web")
 
 
 # ---------- numeros ----------
@@ -923,6 +939,14 @@ class PromptOut(BaseModel):
     system: str = Field(description="Prompt de sistema")
 
 
+class AgentPublished(BaseModel):
+    """Donde esta publicado el agente: numeros, link para llamar y chat web (columna "Publicado en")."""
+    phone_numbers: list[str] = Field(default_factory=list, description="Numeros que lo atienden (E.164)")
+    whatsapp_numbers: list[str] = Field(default_factory=list, description="Numeros de WhatsApp")
+    call_link_url: str | None = None
+    web_chat: bool = False
+
+
 class AgentOut(ORM):
     id: str
     client_id: str
@@ -938,6 +962,8 @@ class AgentOut(ORM):
     objective: str = ""
     # URL del link para llamar activo; solo en la lista (GET /agents).
     call_link_url: str | None = None
+    # Todo lo que publica al agente (numeros, link y chat web); solo en la lista (GET /agents).
+    published: AgentPublished | None = None
     created_at: UTCDateTime
     updated_at: UTCDateTime
 
@@ -1951,6 +1977,156 @@ class PublicLinkCallOut(BaseModel):
     max_call_seconds: int
 
 
+# ---------- chat web embebible (docs/features/CHAT_WEB.md) ----------
+
+class WebWidgetIn(BaseModel):
+    """Vacio: titulo por defecto el nombre del agente y colores del panel."""
+    title: str = Field(default="", max_length=64, description="Titulo del encabezado")
+    subtitle: str = Field(default="", max_length=120)
+    color: str = Field(default="", description="#rrggbb o vacio (el del panel)")
+    position: str = Field(default="right", pattern=r"^(right|left)$", description="Lado de la burbuja")
+    welcome_text: str = Field(default="", max_length=500, description="Primer mensaje; sin variables {{...}}")
+    privacy_url: str = Field(default="", max_length=500)
+    hide_branding: bool = False
+    paused: bool = False
+    allowed_origins: list[str] = Field(default_factory=list,
+                                       description="Dominios donde se puede mostrar (hasta 20)")
+
+
+class WebWidgetPatch(BaseModel):
+    title: str | None = Field(default=None, max_length=64)
+    subtitle: str | None = Field(default=None, max_length=120)
+    color: str | None = None
+    position: str | None = Field(default=None, pattern=r"^(right|left)$")
+    welcome_text: str | None = Field(default=None, max_length=500)
+    privacy_url: str | None = Field(default=None, max_length=500)
+    hide_branding: bool | None = None
+    paused: bool | None = None
+    allowed_origins: list[str] | None = None
+
+
+class WebChatUsageItem(BaseModel):
+    used: int
+    limit: int | None = Field(description="Tope efectivo (null: sin tope; 0: no incluido)")
+
+
+class WebChatUsageOut(BaseModel):
+    """Consumo del chat web del cliente (services/web_chat_usage.py)."""
+    widgets: WebChatUsageItem
+    conversations: WebChatUsageItem
+    turns: WebChatUsageItem
+    active: WebChatUsageItem
+
+
+class WebWidgetOut(ORM):
+    id: str
+    agent_id: str
+    token: str
+    script_url: str = Field(description="El <script> que se pega en el sitio")
+    snippet: str
+    page_url: str
+    test_url: str
+    image_url: str | None
+    title: str
+    subtitle: str
+    color: str
+    position: str
+    welcome_text: str
+    privacy_url: str
+    hide_branding: bool
+    paused: bool
+    allowed_origins: list[str]
+    last_seen_host: str | None
+    last_seen_at: UTCDateTime | None
+    created_at: UTCDateTime
+
+
+class WebWidgetStateOut(BaseModel):
+    """El widget del agente (null si no tiene) y lo que permite el plan."""
+    widget: WebWidgetOut | None
+    plan_max: int | None = Field(description="Widgets que incluye el plan (null: sin tope; 0: no incluido)")
+    plan_used: int = Field(description="Widgets activos del cliente")
+    enabled: bool = Field(description="El servidor tiene Turnstile configurado")
+    default_title: str
+    usage: WebChatUsageOut
+
+
+class PublicWebWidgetOut(BaseModel):
+    """Lo que muestra la pagina publica del chat (sin la sesion del visitante)."""
+    title: str
+    subtitle: str
+    image_url: str | None
+    color: str
+    position: str
+    welcome_text: str
+    privacy_url: str
+    hide_branding: bool
+    allowed_origins: list[str]
+    available: bool
+
+
+class WebChatSessionIn(BaseModel):
+    turnstile_token: str = Field(min_length=1, max_length=2048)
+    site: str = Field(default="", max_length=500, description="Origen del sitio donde esta embebido el widget")
+    page_url: str = Field(default="", max_length=500, description="Pagina donde se abrio (sin query ni hash)")
+
+
+class WebChatSessionOut(BaseModel):
+    session_token: str = Field(description="JWT del visitante (Authorization: Bearer)")
+    expires_in: int = Field(description="Segundos de validez de la sesion")
+
+
+class WebChatMessageIn(BaseModel):
+    text: str = Field(max_length=10000, description="Hasta 1000 caracteres (lo valida el servicio)")
+
+
+class WebChatMessageOut(BaseModel):
+    role: str
+    text: str
+    at: str | None
+
+
+class WebChatTranscriptOut(BaseModel):
+    messages: list[WebChatMessageOut]
+    closed: bool
+    busy: bool
+
+
+class WebChatItem(BaseModel):
+    """Una conversación del chat web en el panel (docs/features/CHAT_WEB.md, "Panel: Chat web")."""
+    id: str = Field(description="ID de la conversación")
+    client_id: str | None
+    client_name: str | None
+    agent_id: str | None
+    agent_name: str | None
+    site_host: str | None = Field(description="Sitio del cliente donde se abrió")
+    started_at: str | None
+    last_message_at: str | None = Field(description="Último mensaje del visitante")
+    turns: int
+    duration_seconds: int = Field(description="Del inicio al último mensaje del visitante")
+    status: Literal["active", "idle", "closed"] = Field(
+        description="active: en curso (mensaje en 5 min); idle: abierta sin mensajes; closed: cerrada")
+    conversion: str | None = Field(description="complete, partial o empty (los datos que tomó el agente)")
+
+
+class WebChatPage(BaseModel):
+    items: list[WebChatItem]
+    total: int
+
+
+class WebChatDetail(WebChatItem):
+    agent_version: int | None
+    page_url: str
+    close_reason: str | None = Field(description="idle, limit o widget_off")
+    messages: list[MessageOut] = Field(description="Con las trazas del LLM; es la vista privada")
+    fields: list[FieldValue]
+    outcome: str | None = None
+    summary: str | None = None
+    post_call_status: Literal["armed", "pending", "running", "done", "failed"] | None = Field(
+        default=None, description="Post-call del agente; null si no corresponde")
+    post_call_note: str | None = None
+
+
 # ---------- demo de la landing ----------
 
 class DemoSessionIn(BaseModel):
@@ -2164,6 +2340,11 @@ class PlanOut(ORM):
     max_tools: int | None = None
     code_tools: bool = False
     campaign_followup: bool = False
+    # Chat web embebible (None = sin tope, 0 = no incluido).
+    max_web_widgets: int | None = None
+    web_chat_conversations_month: int | None = None
+    web_chat_max_concurrent: int | None = None
+    web_chat_turns_month: int | None = None
 
 
 class SubscriptionOut(BaseModel):
@@ -2682,7 +2863,7 @@ class CampaignStatsOut(BaseModel):
 
 PlanFeatureKey = Literal["outbound_calls", "campaigns_voice", "campaigns_whatsapp", "whatsapp", "contacts",
                          "team", "call_links", "external_agent", "custom_tools", "code_tools", "white_label",
-                         "advanced_reports", "direct_calls"]
+                         "advanced_reports", "direct_calls", "web_chat"]
 
 
 class PlanFeatureOut(BaseModel):

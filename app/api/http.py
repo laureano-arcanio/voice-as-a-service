@@ -14,6 +14,7 @@ import hashlib
 import json
 import re
 from pathlib import Path
+from urllib.parse import urlparse
 
 from fastapi import HTTPException
 from starlette.requests import Request
@@ -24,10 +25,11 @@ from .deps import SESSION_COOKIE, _peer_is_trusted, request_is_https
 
 UNSAFE_METHODS_EXEMPT = {"GET", "HEAD", "OPTIONS"}
 # Los pedidos de /api que suben archivos (el multipart agrega algo al tamaño): audio para transcribir
-# e imagen del link para llamar (app/services/call_links.py, IMAGE_MAX_BYTES) y logo de la marca blanca.
+# e imagen del link para llamar o del chat web (app/services/images.py, IMAGE_MAX_BYTES) y logo de la marca blanca.
 UPLOAD_PATH = "/api/v1/inference/audio/transcriptions"
 STUDIO_UPLOAD_PATH = "/api/v1/studio/transcriptions"
-IMAGE_UPLOAD_PATH = re.compile(r"^/api/v1/(agents/[^/]+/call-link/image|clients/[^/]+/branding/logo)$")
+IMAGE_UPLOAD_PATH = re.compile(
+    r"^/api/v1/(agents/[^/]+/(call-link|web-widget)/image|clients/[^/]+/branding/logo)$")
 IMAGE_MAX_BYTES = 5 * 1024 * 1024
 UPLOAD_OVERHEAD_BYTES = 64 * 1024
 
@@ -161,6 +163,16 @@ def livekit_hosts() -> str:
     return f" {'wss' if secure else 'ws'}://{m.group(2)} {'https' if secure else 'http'}://{m.group(2)}"
 
 
+def web_chat_frame_src() -> str:
+    """`'self'` y, si el chat web vive en otro host, su origen: la vista previa del panel es un iframe
+    con la pagina publica (`WEB_CHAT_BASE_URL`)."""
+    out = ["'self'"]
+    parsed = urlparse(settings.web_chat_base_url) if settings.web_chat_base_url else None
+    if parsed and parsed.scheme and parsed.netloc:
+        out.append(f"{parsed.scheme}://{parsed.netloc}")
+    return " ".join(out)
+
+
 def content_security_policy(mercadopago: bool = False) -> str:
     """CSP de la UI: sus assets, los scripts inline de index.html (por hash; hoy no tiene) y el SDK de Facebook
     (Embedded Signup de WhatsApp: script en connect.facebook.net, popup e iframes en facebook.com). Con
@@ -175,7 +187,7 @@ def content_security_policy(mercadopago: bool = False) -> str:
         f"img-src 'self' data: blob: https://*.facebook.com https://*.fbcdn.net https://*.fbsbx.com{mp_hosts}",
         f"font-src 'self' data:{mp_hosts}",
         f"connect-src 'self' https://*.facebook.com https://*.facebook.net{livekit_hosts()}{mp_hosts}",
-        f"frame-src https://*.facebook.com https://*.facebook.net{mp_hosts}",
+        f"frame-src https://*.facebook.com https://*.facebook.net{mp_hosts} {web_chat_frame_src()}",
         "media-src 'self' blob:",
         "worker-src 'self' blob:",
         "object-src 'none'",
@@ -207,6 +219,20 @@ class HttpsRedirectMiddleware:
         await send({"type": "http.response.body", "body": b""})
 
 
+def _framing_allowed(headers: list[tuple[bytes, bytes]]) -> bool:
+    """La respuesta trae una CSP con `frame-ancestors` distinto de `'none'`: el navegador la obedece y
+    `X-Frame-Options` sobraria (y en alguno ganaria)."""
+    for name, value in headers:
+        if name.lower() != b"content-security-policy":
+            continue
+        for directive in value.decode("latin-1").split(";"):
+            parts = directive.strip().split()
+            values = [p.lower() for p in parts[1:]]
+            if parts and parts[0].lower() == "frame-ancestors" and values and values != ["'none'"]:
+                return True
+    return False
+
+
 class SecurityHeadersMiddleware:
     def __init__(self, app: ASGIApp):
         self.app = app
@@ -226,7 +252,10 @@ class SecurityHeadersMiddleware:
                         headers.append((name.encode(), value.encode()))
 
                 add("x-content-type-options", "nosniff")
-                add("x-frame-options", "DENY")
+                # XFO pisa a frame-ancestors en algunos navegadores: no se agrega si la pagina ya trae
+                # una CSP que permite mostrarse en otro sitio (chat web embebible).
+                if not _framing_allowed(headers):
+                    add("x-frame-options", "DENY")
                 # Con origen al ir a otro sitio (facebook.com), nada de paths.
                 add("referrer-policy", "strict-origin-when-cross-origin")
                 # same-origin cortaria el postMessage del popup de Embedded Signup.

@@ -80,6 +80,13 @@ def test_add_over_not_included_makes_it_included():
     assert resolve({"api_tts_minutes": 0}, adj("api_tts_minutes", "add", 30)).api_tts_minutes == 30
 
 
+def test_web_chat_limits_are_adjustable():
+    r = resolve({"max_web_widgets": 1, "web_chat_turns_month": 150},
+                adj("max_web_widgets", "add", 1, n=1), adj("web_chat_turns_month", "set", 500, n=2))
+    assert (r.max_web_widgets, r.web_chat_turns_month) == (2, 500)
+    assert r.adjusted == {"max_web_widgets", "web_chat_turns_month"}
+
+
 def test_call_minutes_is_adjustable_and_the_mode_comes_from_the_tier():
     r = resolve({"call_minutes": 300, "unified_minutes": True},
                 adj("call_minutes", "add", 50, n=1), adj("call_minutes", "set", 400, n=2))

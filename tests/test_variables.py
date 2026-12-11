@@ -8,7 +8,7 @@ from pydantic import ValidationError
 from app.agents.templates import blank_definition, objective_of, prompt_objective
 from app.conversation import variables
 from app.conversation.engine import ConversationEngine
-from app.conversation.models import AgentTurn, ConversationState, Workflow
+from app.conversation.models import WEB_CHAT_CHANNEL, AgentTurn, ConversationState, Workflow
 
 from .helpers import FakeLLM
 from .test_api import V1, admin, make_client  # noqa: F401  (admin: fixture)
@@ -57,6 +57,15 @@ def test_system_variables_cannot_be_overwritten():
     assert system["agent.slug"] == "ventas" and system["call.id"] == "c-1"
     assert variables.render("{{channel}} {{call.phone}} {{agent.slug}} v{{agent.version}}", state, workflow()) == \
         "voice +5491155550000 ventas v1"
+
+
+def test_web_chat_is_a_channel_value():
+    """El chat web es un canal más: {{channel}} lo devuelve y el catálogo lo nombra."""
+    state = ConversationState(conversation_id="c-1", agent_id="a", fields={}, channel=WEB_CHAT_CHANNEL)
+    assert variables.system_values(state)["channel"] == WEB_CHAT_CHANNEL
+    assert variables.render("{{channel}}", state) == WEB_CHAT_CHANNEL
+    channel = next(v for v in variables.SYSTEM_VARIABLES if v["name"] == "channel")
+    assert WEB_CHAT_CHANNEL in channel["description"]
 
 
 @pytest.mark.parametrize("name, ok", [("call_x", True), ("deuda_total", True), ("call.x", False), ("today", False),

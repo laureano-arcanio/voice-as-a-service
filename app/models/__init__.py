@@ -33,6 +33,7 @@ from .tenancy import (
     User,
 )
 from .tools import AgentSecret, ClientSecret, ClientTool, Credential, ToolRun, ToolVersion
+from .web_chat import WebChat, WebWidget
 from .whatsapp import (
     WaAccount,
     WaAccountStatusLog,
@@ -102,4 +103,6 @@ __all__ = [
     "WaMessage",
     "WaRoute",
     "WaThread",
+    "WebChat",
+    "WebWidget",
 ]

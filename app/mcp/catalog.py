@@ -19,6 +19,7 @@ TOOLSETS = {
     "calls": "Llamadas, transcripciones, estadísticas, números y bloqueados",
     "reports": "Reportes: consultas, llamadas, resultados, mensajes, transferencias, reparto y campañas",
     "call_links": "Link para llamar desde el navegador",
+    "web_chat": "Chat web en tu sitio",
     "whatsapp": "Cuentas y plantillas de WhatsApp",
     "contacts": "Agenda de contactos y bajas",
     "campaigns": "Campañas de WhatsApp y de llamadas",
@@ -345,6 +346,30 @@ _READ: tuple[Tool, ...] = (
          "El link público para llamar a un agente desde el navegador (o null) y cuántos permite el plan.",
          path="/agents/{agent_id}/call-link", params={"agent_id": _s("ID del agente.")},
          required=("agent_id",), features=("call_links",)),
+
+    # ---------- web_chat ----------
+    Tool("get_web_widget", "web_chat", "Chat web",
+         "El chat web embebible del agente (o null), sus dominios permitidos, el consumo del mes y cuántos "
+         "permite el plan.",
+         path="/agents/{agent_id}/web-widget", params={"agent_id": _s("ID del agente.")},
+         required=("agent_id",), features=("web_chat",)),
+    Tool("list_web_chats", "web_chat", "Conversaciones del chat web",
+         "Las conversaciones del chat web embebible, de la más nueva a la más vieja, con agente, sitio, turnos, "
+         "duración, estado (active, idle o closed) y si el agente tomó los datos (conversion)." + _UNTRUSTED,
+         path="/web-chats",
+         params={"agent_id": _s("Solo las de este agente."),
+                 "status": _s("active: en curso (mensaje en 5 min); idle: abierta sin mensajes; closed: cerrada.",
+                              enum=["active", "idle", "closed"]),
+                 "date_from": _s("Desde este día (YYYY-MM-DD), inclusive, en la zona `tz`.", format="date"),
+                 "date_to": _s("Hasta este día (YYYY-MM-DD), inclusive, en la zona `tz`.", format="date"),
+                 "tz": _s("Zona horaria IANA de las fechas (default: America/Argentina/Buenos_Aires)."),
+                 **_PAGE},
+         features=("web_chat",)),
+    Tool("get_web_chat", "web_chat", "Chat web de una conversación",
+         "Una conversación del chat web con sus mensajes, los datos que tomó el agente, su post-call y cómo "
+         "terminó." + _UNTRUSTED, path="/web-chats/{conversation_id}",
+         params={"conversation_id": _s("ID de la conversación (el id de list_web_chats).")},
+         required=("conversation_id",), features=("web_chat",)),
 
     # ---------- whatsapp ----------
     Tool("list_whatsapp_accounts", "whatsapp", "Cuentas de WhatsApp",
@@ -699,6 +724,26 @@ _WRITE: tuple[Tool, ...] = (
     Tool("delete_call_link", "call_links", "Borrar el link para llamar", "Borra el link de un agente.",
          method="DELETE", path="/agents/{agent_id}/call-link", params=_AGENT, required=("agent_id",),
          features=("call_links",), destructive=True),
+
+    # ---------- web_chat ----------
+    Tool("create_web_widget", "web_chat", "Crear el chat web",
+         "Crea la burbuja de chat para el sitio del cliente (una por agente), con sus dominios permitidos "
+         "(hasta 20) y la apariencia. Gasta el plan del chat web.", method="POST",
+         path="/agents/{agent_id}/web-widget", params=_AGENT, required=("agent_id",), body="WebWidgetIn",
+         features=("web_chat",)),
+    Tool("update_web_widget", "web_chat", "Editar el chat web",
+         "Cambia la apariencia, los dominios permitidos o lo pausa; pausar cierra las conversaciones en curso.",
+         method="PATCH", path="/agents/{agent_id}/web-widget", params=_AGENT, required=("agent_id",),
+         body="WebWidgetPatch", features=("web_chat",)),
+    Tool("rotate_web_widget", "web_chat", "Regenerar el chat web",
+         "Crea un widget nuevo con la misma configuración: el código actual deja de funcionar y las conversaciones "
+         "en curso se cierran.", method="POST",
+         path="/agents/{agent_id}/web-widget/rotate", params=_AGENT, required=("agent_id",),
+         features=("web_chat",), destructive=True),
+    Tool("delete_web_widget", "web_chat", "Borrar el chat web",
+         "Borra el chat web de un agente; las conversaciones en curso se cierran.",
+         method="DELETE", path="/agents/{agent_id}/web-widget", params=_AGENT, required=("agent_id",),
+         features=("web_chat",), destructive=True),
 
     # ---------- whatsapp ----------
     Tool("update_whatsapp_account", "whatsapp", "Editar una cuenta de WhatsApp",

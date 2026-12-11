@@ -25,7 +25,10 @@ def test_0025_upgrade_downgrade_upgrade(tmp_path):
         diff = compare_metadata(MigrationContext.configure(conn, opts={"compare_type": True}), Base.metadata)
     later = ("'external_agent'", "'max_tools'", "'code_tools'", "ck_tiers_tools", "'white_label'",
              "'advanced_reports'", "'internal'", "'direct_calls'",
-             "'call_minutes'", "'unified_minutes'")      # ... 0036, 0037, 0039 y 0062
+             "'call_minutes'", "'unified_minutes'",
+             # 0071 (chat web).
+             "'max_web_widgets'", "'web_chat_conversations_month'", "'web_chat_max_concurrent'",
+             "'web_chat_turns_month'", "ck_tiers_web_")      # ... 0036, 0037, 0039, 0062 y 0071
     assert [d for d in diff if "tiers" in repr(d) and not any(c in repr(d) for c in later)] == []
     assert tuple(rows["Free"])[1:] == (0, "[]", 0, 0, 1)
     assert tuple(rows["Mostrador"])[1:] == (1, "[]", None, None, None)

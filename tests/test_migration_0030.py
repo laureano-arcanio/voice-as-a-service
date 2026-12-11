@@ -23,7 +23,10 @@ def test_0030_upgrade_downgrade_upgrade(tmp_path):
         diff = compare_metadata(MigrationContext.configure(conn, opts={"compare_type": True}), Base.metadata)
     later = ("'max_tools'", "'code_tools'", "ck_tiers_tools", "'white_label'",
              "'advanced_reports'", "'internal'", "'direct_calls'",
-             "'call_minutes'", "'unified_minutes'")      # 0032, 0034, 0036, 0037, 0039 y 0062
+             "'call_minutes'", "'unified_minutes'",
+             # 0071 (chat web).
+             "'max_web_widgets'", "'web_chat_conversations_month'", "'web_chat_max_concurrent'",
+             "'web_chat_turns_month'", "ck_tiers_web_")      # 0032, 0034, 0036, 0037, 0039, 0062 y 0071
     assert [d for d in diff if "tiers" in repr(d) and not any(c in repr(d) for c in later)] == []
     assert rows == {"Free": 0, "Mostrador": 0, "Sucursal": 0, "Central": 1, "Interno": 1}
     _run(engine, command.downgrade, "0029")

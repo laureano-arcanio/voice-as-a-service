@@ -26,6 +26,7 @@ import {
   IconLink,
   IconListDetails,
   IconMessage,
+  IconMessageChatbot,
   IconMicrophone,
   IconPlayerPlay,
   IconTool,
@@ -75,11 +76,12 @@ import {
   toDraft,
 } from './draft';
 import { VersionsTab } from './VersionsTab';
+import { WebChatTab } from './WebChatTab';
 import { WorkflowSummary } from './WorkflowSummary';
 
 /** Las pestañas del agente. Las de edicion (PARTS y json) comparten un borrador y una barra de guardado. */
-type Tab = 'resumen' | Part | 'json' | 'versiones' | 'pruebas' | 'probar' | 'link';
-const TABS: Tab[] = ['resumen', ...PARTS, 'json', 'versiones', 'pruebas', 'probar', 'link'];
+type Tab = 'resumen' | Part | 'json' | 'versiones' | 'pruebas' | 'probar' | 'link' | 'chatweb';
+const TABS: Tab[] = ['resumen', ...PARTS, 'json', 'versiones', 'pruebas', 'probar', 'link', 'chatweb'];
 const TAB_META: Record<Tab, { label: string; icon: ComponentType<{ size?: number }> }> = {
   resumen: { label: 'Resumen', icon: IconInfoCircle },
   conversacion: { label: 'Conversación', icon: IconMessage },
@@ -92,6 +94,7 @@ const TAB_META: Record<Tab, { label: string; icon: ComponentType<{ size?: number
   pruebas: { label: 'Pruebas', icon: IconFlask },
   probar: { label: 'Probar', icon: IconPlayerPlay },
   link: { label: 'Link para llamar', icon: IconLink },
+  chatweb: { label: 'Chat web', icon: IconMessageChatbot },
 };
 const isPart = (t: Tab): t is Part => (PARTS as string[]).includes(t);
 const isEditing = (t: Tab) => isPart(t) || t === 'json';
@@ -565,6 +568,9 @@ export function AgentTabs({ agent }: { agent: AgentDetail }) {
       </Tabs.Panel>
       <Tabs.Panel value="link">
         <CallLinkTab agent={agent} />
+      </Tabs.Panel>
+      <Tabs.Panel value="chatweb">
+        <WebChatTab agent={agent} />
       </Tabs.Panel>
       <CompareModal
         agentId={agent.id}

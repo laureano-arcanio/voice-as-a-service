@@ -81,6 +81,14 @@ export const routes: RouteObject[] = [
         ...page(async () => (await import('@/features/messages/MessageDetailPage')).MessageDetailPage),
       },
       {
+        path: 'chat-web',
+        ...page(async () => (await import('@/features/webchat/WebChatsPage')).WebChatsPage),
+      },
+      {
+        path: 'chat-web/:id',
+        ...page(async () => (await import('@/features/webchat/WebChatDetailPage')).WebChatDetailPage),
+      },
+      {
         path: 'agents',
         ...page(async () => (await import('@/features/agents/AdminAgentsPage')).AdminAgentsPage),
       },
@@ -155,6 +163,14 @@ export const routes: RouteObject[] = [
       {
         path: 'mensajes/:id',
         ...page(async () => (await import('@/features/messages/MessageDetailPage')).MessageDetailPage),
+      },
+      {
+        path: 'chat-web',
+        ...page(async () => (await import('@/features/webchat/WebChatsPage')).WebChatsPage),
+      },
+      {
+        path: 'chat-web/:id',
+        ...page(async () => (await import('@/features/webchat/WebChatDetailPage')).WebChatDetailPage),
       },
       {
         path: 'outbound',

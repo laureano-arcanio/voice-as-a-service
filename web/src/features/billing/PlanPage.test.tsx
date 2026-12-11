@@ -225,4 +225,17 @@ describe('planFeatures', () => {
       2,
     );
   });
+
+  it('lista el chat web con sus sitios y conversaciones, y lo omite si no lo incluye', () => {
+    const base = { ...PLAN, outbound_minutes: 0, max_phone_numbers: 0 };
+    expect(
+      planFeatures({ ...base, max_web_widgets: 1, web_chat_conversations_month: 30 }),
+    ).toContain('Chat web en 1 sitio, 30 conversaciones por mes');
+    expect(
+      planFeatures({ ...base, max_web_widgets: null, web_chat_conversations_month: null }),
+    ).toContain('Chat web sin límite de sitios');
+    expect(
+      planFeatures({ ...base, max_web_widgets: 0, web_chat_conversations_month: 0 }),
+    ).not.toContainEqual(expect.stringContaining('Chat web'));
+  });
 });

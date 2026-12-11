@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.staticfiles import StaticFiles
 
-from .api import call_link_host, errors, internal_metrics, phone_app_host
+from .api import call_link_host, errors, internal_metrics, phone_app_host, web_chat_host
 from .api import oauth as oauth_routes
 from .api.deps import _bearer, get_db, get_principal, require_admin
 from .api.http import (
@@ -62,6 +62,8 @@ from .api.routers import (
     variables,
     voices,
     wa_campaigns,
+    web_chats,
+    web_widgets,
     whatsapp,
 )
 from .billing import webhook as mp_webhook
@@ -75,6 +77,7 @@ from .mcp import server as mcp_server
 from .services.demo import allowed_origins
 from .services.line_recordings import line_recordings_loop
 from .services.line_spool import line_spool_loop
+from .services.web_chats import web_chat_loop
 from .agent_tests.runs import agent_tests_loop
 from .services.studio import studio_loop
 from .whatsapp import webhook as wa_webhook
@@ -112,6 +115,8 @@ async def lifespan(app: FastAPI):
     line_spool = asyncio.create_task(line_spool_loop())
     # Grabaciones completas terminadas: a Ogg/Opus en la conversacion (app/services/line_recordings.py).
     line_recordings = asyncio.create_task(line_recordings_loop())
+    # Chats web sin mensajes del visitante: cierre y extraccion final (app/services/web_chats.py).
+    web_chats_sweep = asyncio.create_task(web_chat_loop())
     yield
     sweep.cancel()
     sending.cancel()
@@ -124,6 +129,7 @@ async def lifespan(app: FastAPI):
     wa_handoffs.cancel()
     line_spool.cancel()
     line_recordings.cancel()
+    web_chats_sweep.cancel()
 
 
 def create_app() -> FastAPI:
@@ -137,9 +143,11 @@ def create_app() -> FastAPI:
     mp_webhook.install_logging()
     # Middlewares: el ultimo agregado es el de afuera. Orden de afuera hacia adentro:
     # http -> https por el tunel, headers (tambien en los 403/413), CORS (la demo de la
-    # landing, sin credenciales), tope de cuerpo, CSRF, el host del link para llamar y el del teléfono.
+    # landing, sin credenciales), tope de cuerpo, CSRF, los hosts del link para llamar, del teléfono
+    # y del chat web.
     app.add_middleware(phone_app_host.PhoneAppHostMiddleware)
     app.add_middleware(call_link_host.CallLinkHostMiddleware)
+    app.add_middleware(web_chat_host.WebChatHostMiddleware)
     app.add_middleware(CsrfMiddleware)
     app.add_middleware(BodyLimitMiddleware)
     app.add_middleware(CORSMiddleware, allow_origins=allowed_origins(), allow_methods=["GET", "POST"],
@@ -152,7 +160,7 @@ def create_app() -> FastAPI:
                    whatsapp, wa_campaigns, campaigns, contacts, inference, demo, billing, llm_connections,
                    llm_params, admin_llm, call_links, blocked_numbers, api_requests, handoff, plan, mcp_usage,
                    consumer_requests, legal_versions, tools, branding, reports, direct_calls, system, onboarding,
-                   variables):
+                   variables, web_widgets, web_chats):
         api.include_router(module.router)
     api.include_router(oauth_routes.api_router)
     app.include_router(api)
@@ -162,6 +170,8 @@ def create_app() -> FastAPI:
     app.include_router(mp_webhook.router)
     # Pagina publica del link para llamar a un agente (/llamar/<token>; en su host, /<token>).
     app.include_router(call_link_host.router)
+    # Chat web embebible: el loader, el iframe (/chat/w/<token>) y la pagina de prueba (host chat.).
+    app.include_router(web_chat_host.router)
     # Teléfono del equipo, tipo app de Android (/movil; en su host, /).
     app.include_router(phone_app_host.router)
     # Servidor MCP para los agentes de IA de los clientes (docs/features/MCP.md).

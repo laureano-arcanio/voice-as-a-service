@@ -2,7 +2,7 @@
 import pytest
 
 from app.agents.templates import reference_data
-from app.conversation.models import AgentTurn, Extraction
+from app.conversation.models import WEB_CHAT_CHANNEL, AgentTurn, Extraction
 from app.models import (
     CallMode,
     CallRow,
@@ -14,6 +14,8 @@ from app.models import (
     User,
     WaMessage,
     WaThread,
+    WebChat,
+    WebWidget,
 )
 from app.services.security import hash_password
 
@@ -742,6 +744,32 @@ def test_usage_endpoint_unified_and_separated(api, admin):
     assert (u["inbound"]["remaining_minutes"], u["outbound"]["remaining_minutes"]) == (200, 150)
 
 
+def test_usage_endpoint_web_chat(api, admin):
+    import datetime
+
+    c = make_client(admin, "chat", max_web_widgets=1, web_chat_conversations_month=30,
+                    web_chat_max_concurrent=1, web_chat_turns_month=150)
+    agent = make_agent(admin, c)
+    now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+    with api.sessions() as s:
+        widget = WebWidget(client_id=c["id"], agent_id=agent["id"], token="qa-token")
+        s.add(widget)
+        s.flush()
+        conv = ConversationRow(id="qa-chat", client_id=c["id"], status="active", fields={}, messages=[])
+        s.add(conv)
+        s.flush()
+        s.add(WebChat(conversation_id=conv.id, widget_id=widget.id, client_id=c["id"], agent_id=agent["id"],
+                      turns=3, last_user_at=now, created_at=now))
+        s.commit()
+    u = admin.get(f"{V1}/clients/{c['id']}/usage").json()["web_chat"]
+    assert u == {"widgets": {"used": 1, "limit": 1}, "conversations": {"used": 1, "limit": 30},
+                 "turns": {"used": 3, "limit": 150}, "active": {"used": 1, "limit": 1}}
+    # Un mes pasado: sin conversaciones ni turnos (el chat es de este mes); widgets y a la vez, de ahora.
+    past = admin.get(f"{V1}/clients/{c['id']}/usage", params={"month": "2020-01"}).json()["web_chat"]
+    assert past == {"widgets": {"used": 1, "limit": 1}, "conversations": {"used": 0, "limit": 30},
+                    "turns": {"used": 0, "limit": 150}, "active": {"used": 1, "limit": 1}}
+
+
 def test_inactive_client_cannot_call(api, admin):
     c = make_client(admin)
     agent = make_agent(admin, c)
@@ -773,6 +801,16 @@ def test_text_conversation(api, admin):
     assert body["state"]["fields"]["contact_name"] == "Juan"
     assert body["message"] == "Gracias, Juan." and body["status"] == "completed"
     assert admin.post(f"{V1}/conversations", json={"agent_id": "nope"}).status_code == 404
+
+
+def test_api_turn_on_a_web_chat_conversation_is_409(api, admin):
+    """Los turnos del chat web llegan por el chat: por API se cruzarían con el del visitante."""
+    c = make_client(admin)
+    agent = make_agent(admin, c)
+    state, _ = api.engine.start_conversation(agent["id"], c["id"], channel=WEB_CHAT_CHANNEL, opening=False)
+    r = admin.post(f"{V1}/conversations/{state.conversation_id}/turns", json={"message": "hola"})
+    assert r.status_code == 409 and r.json()["code"] == "web_chat_conversation"
+    assert "chat web" in r.json()["detail"]
 
 
 def test_conversation_keeps_its_agent_version(api, admin):

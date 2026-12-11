@@ -14,6 +14,7 @@ python-dotenv==1.0.*
 cryptography==50.*  # Fernet: tokens y PIN de WhatsApp (app/whatsapp/crypto.py)
 pyyaml==6.0.*
 jsonschema==4.*  # argumentos de las herramientas del cliente contra su esquema (app/tools/schema.py)
+publicsuffixlist==1.1.2.20261209  # sufijos públicos: dominios del chat web (app/services/web_widgets.py). MPL-2.0; la lista viene en el paquete: se actualiza subiendo la versión (la fecha)
 openai>=1.40
 anthropic==1.*  # BYOK de LLM con el SDK nativo (app/llm/anthropic_client.py)
 pytest==8.*

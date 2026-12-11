@@ -127,6 +127,53 @@ export function UsageMeters({ usage, limitsName = 'tier' }: { usage: Usage; limi
             : noLimit
         }
       />
+      {/* Chat web: no se muestra si el plan no lo incluye (widgets con tope 0 o sin la función). */}
+      {usage.web_chat && usage.web_chat.widgets.limit !== 0 && (
+        <>
+          <UsageMeter
+            label="Widgets del chat web"
+            used={usage.web_chat.widgets.used}
+            limit={usage.web_chat.widgets.limit}
+            hint={
+              usage.web_chat.widgets.limit != null
+                ? `Quedan ${Math.max(usage.web_chat.widgets.limit - usage.web_chat.widgets.used, 0)} por crear.`
+                : noLimit
+            }
+          />
+          <UsageMeter
+            label="Conversaciones del chat web"
+            used={usage.web_chat.conversations.used}
+            limit={usage.web_chat.conversations.limit}
+            hint={
+              usage.web_chat.conversations.limit != null
+                ? `Quedan ${Math.max(
+                    usage.web_chat.conversations.limit - usage.web_chat.conversations.used,
+                    0,
+                  )} este mes.`
+                : noLimit
+            }
+          />
+          <UsageMeter
+            label="Turnos del chat web"
+            used={usage.web_chat.turns.used}
+            limit={usage.web_chat.turns.limit}
+            hint={
+              usage.web_chat.turns.limit != null
+                ? `Quedan ${Math.max(
+                    usage.web_chat.turns.limit - usage.web_chat.turns.used,
+                    0,
+                  )} este mes.`
+                : noLimit
+            }
+          />
+          <UsageMeter
+            label="Chats web a la vez"
+            used={usage.web_chat.active.used}
+            limit={usage.web_chat.active.limit}
+            hint={`En curso ahora contra el tope del ${limitsName}.`}
+          />
+        </>
+      )}
     </SimpleGrid>
   );
 }

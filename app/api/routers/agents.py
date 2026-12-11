@@ -11,9 +11,9 @@ from ...agents.templates import (
 from ...conversation import opening_audio
 from ...conversation.models import Workflow
 from ...llm.prompt import build_system_prompt
-from ...models import Agent, AgentVersion, User
+from ...models import Agent, AgentVersion, PhoneNumber, User, WaAccount
 from ...services import agents as service
-from ...services import call_links
+from ...services import call_links, web_widgets
 from ...services.errors import Invalid, NotFound
 from ...services.llm_warnings import llm_warnings
 from ..deps import DB, ClientAdminPrincipal, CurrentPrincipal, scoped_client_id
@@ -21,6 +21,7 @@ from ..schemas import (
     AgentCreate,
     AgentDetail,
     AgentOut,
+    AgentPublished,
     AgentUpdate,
     AgentVersionOut,
     DefinitionIn,
@@ -34,14 +35,38 @@ from .clients import get_client
 router = APIRouter(tags=["agents"])
 
 
-def _out(agent: Agent, detail: bool = False, call_link_url: str | None = None) -> AgentOut:
+def _out(agent: Agent, detail: bool = False, call_link_url: str | None = None,
+         published: AgentPublished | None = None) -> AgentOut:
     d = agent.definition
+    if published is not None:
+        call_link_url = published.call_link_url
     data = {"id": agent.id, "client_id": agent.client_id, "name": agent.name, "slug": agent.slug,
             "description": agent.description, "version": agent.version, "archived": agent.archived_at is not None,
             "own_agent": bool(d.get("external")), "voice": (d.get("agent") or {}).get("voice"),
-            "objective": objective_of(d), "call_link_url": call_link_url,
+            "objective": objective_of(d), "call_link_url": call_link_url, "published": published,
             "created_at": agent.created_at, "updated_at": agent.updated_at}
     return AgentDetail(**data, definition=d) if detail else AgentOut(**data)
+
+
+def _published(db, agent_ids: list[str]) -> dict[str, AgentPublished]:
+    """Donde esta publicado cada agente, en una consulta por tabla (sin N+1)."""
+    links = call_links.urls_by_agent(db, agent_ids)
+    chats = web_widgets.active_agent_ids(db, agent_ids)
+    phones: dict[str, list[str]] = {}
+    whatsapp: dict[str, list[str]] = {}
+    if agent_ids:
+        rows = db.execute(select(PhoneNumber.agent_id, PhoneNumber.e164)
+                          .where(PhoneNumber.agent_id.in_(agent_ids)).order_by(PhoneNumber.e164))
+        for agent_id, e164 in rows:
+            phones.setdefault(agent_id, []).append(e164)
+        rows = db.execute(select(WaAccount.agent_id, WaAccount.display_phone_number)
+                          .where(WaAccount.agent_id.in_(agent_ids)).order_by(WaAccount.display_phone_number))
+        for agent_id, number in rows:
+            whatsapp.setdefault(agent_id, []).append(number)
+    return {agent_id: AgentPublished(phone_numbers=phones.get(agent_id, []),
+                                     whatsapp_numbers=whatsapp.get(agent_id, []),
+                                     call_link_url=links.get(agent_id), web_chat=agent_id in chats)
+            for agent_id in agent_ids}
 
 
 def get_agent(db, p, agent_id: str) -> Agent:
@@ -103,8 +128,8 @@ def list_agents(p: CurrentPrincipal, db: DB, client_id: str | None = None, inclu
     if not include_archived:
         q = q.where(Agent.archived_at.is_(None))
     agents = list(db.scalars(q))
-    links = call_links.urls_by_agent(db, [a.id for a in agents])
-    return [_out(a, call_link_url=links.get(a.id)) for a in agents]
+    published = _published(db, [a.id for a in agents])
+    return [_out(a, published=published.get(a.id)) for a in agents]
 
 
 @router.post("/agents", response_model=AgentDetail, status_code=201)
