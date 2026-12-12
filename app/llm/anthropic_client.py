@@ -22,6 +22,7 @@ from app.conversation.models import (
     ConversationState,
     Extraction,
     Generation,
+    ToolSettings,
     Workflow,
 )
 
@@ -211,6 +212,17 @@ class AnthropicClient:
             if calls:
                 raw.append(json.dumps([{"tool": c["name"], "arguments": c["arguments"]} for c in calls],
                                       ensure_ascii=False))
+            if customer and tools is None:
+                # Sin herramientas del cliente en el turno no hay nada que ejecutar ni nada nuevo para el modelo:
+                # volver a preguntarle repetiria el mismo pedido. El turno sigue con lo que dijo, o limit_message.
+                turn.trace.append(platform_tools.unavailable([c["name"] for c in customer]))
+                platform_tools.apply(turn, calls, state)
+                if not content.strip() and turn.status != "completed" and not turn.handoff and not turn.repeat:
+                    limit = (workflow.tool_settings or ToolSettings()).limit_message
+                    if on_message is not None:
+                        on_message(limit)
+                    said.append(limit)
+                break
             if customer and tools is not None and rounds >= tools.max_rounds:
                 limit = tools.settings.limit_message
                 tools.trace.append({"kind": "control", "input": ", ".join(c["name"] for c in customer), "ms": 0,

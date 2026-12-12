@@ -99,3 +99,11 @@ def apply(turn: AgentTurn, calls: list[dict], state: ConversationState) -> None:
             turn.repeat = True
     if turn.status == "completed":
         turn.handoff = None
+
+
+UNAVAILABLE = "herramienta no disponible en el turno"
+
+
+def unavailable(names: list[str]) -> dict:
+    """Entrada de control de la traza: el modelo pidio herramientas que el turno no tiene (no se ejecutan)."""
+    return {"kind": "control", "input": ", ".join(names), "ms": 0, "output": UNAVAILABLE}

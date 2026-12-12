@@ -323,7 +323,10 @@ worker puede morir con la llamada. Corre **una sola vez por conversación**.
 4. `messages.failed` lo dice la plataforma por el TTS cuando la herramienta falla (solo voz).
 5. Tope: `tool_settings.max_calls_per_turn` cuenta **vueltas** al LLM con herramientas del cliente; al llegar, el
    turno termina con `limit_message` (no se fuerza al modelo a contestar); si en esa vuelta pidió `transfer_call`, la
-   derivación se respeta (un `end_call` no).
+   derivación se respeta (un `end_call` no). Una herramienta que el turno no tiene (nombre desconocido) vuelve al
+   modelo como `{"ok": false, "error": "No existe la herramienta X"}` y cuenta como vuelta; si el agente no tiene
+   herramientas, no se vuelve a llamar al LLM: el turno sigue con lo que dijo el modelo, o `limit_message` si no dijo
+   nada. Las dos quedan en la traza como `kind: control` ("herramienta no disponible en el turno").
 6. Cada ejecución queda en la traza del mensaje (`Message.llm`: `kind: herramienta`, argumentos, ms, resultado y
    `tool: {slug, type, revision, ok, status, ms}`) y en `tool_runs`.
 7. Las herramientas del cliente del turno quedan en el mensaje (`Message.tools`: `{id, name, arguments, result}`) y

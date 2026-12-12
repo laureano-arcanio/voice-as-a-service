@@ -522,6 +522,9 @@ class AgentTurn(BaseModel):
     # Herramientas del cliente ejecutadas en el turno (end_call y transfer_call no: van por status y handoff), para
     # el historial [{id, name, arguments, result}] (app/llm/prompt.py).
     tools: list[dict[str, Any]] | None = None
+    # Entradas de control para la traza del turno cuando no hay herramientas del cliente (con ellas van en
+    # TurnTools.trace); no son parte del contrato.
+    trace: list[dict[str, Any]] = Field(default_factory=list, exclude=True)
     # Salida cruda del LLM y su razonamiento; no son parte del contrato.
     raw: str | None = Field(default=None, exclude=True)
     reasoning: str | None = Field(default=None, exclude=True)

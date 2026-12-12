@@ -10,6 +10,7 @@ from app.conversation.models import (
     ConversationState,
     Extraction,
     Generation,
+    ToolSettings,
     Workflow,
 )
 
@@ -158,7 +159,9 @@ class LLMClient:
         """Un turno: texto libre con la conversacion como mensajes, y function calling con las herramientas de la
         plataforma (end_call, transfer_call; app/llm/platform_tools.py) y las del cliente (tools). Las del cliente
         se ejecutan y se le vuelve a preguntar con el resultado, hasta tools.max_rounds vueltas; al llegar, el
-        turno termina con tool_settings.limit_message y solo se aplica un transfer_call de esa vuelta."""
+        turno termina con tool_settings.limit_message y solo se aplica un transfer_call de esa vuelta. Una
+        herramienta del cliente que el turno no tiene: con tools, vuelve como error y cuenta como vuelta; sin
+        tools, no se vuelve a preguntar (el turno sigue con lo que dijo el modelo, o limit_message)."""
         messages = build_turn_messages(workflow, state, user_message)
         definitions = platform_tools.tools_for(state, workflow=workflow) + (tools.openai_tools() if tools else [])
         turn = AgentTurn(assistant_message="")
@@ -178,6 +181,17 @@ class LLMClient:
             if calls:
                 raw.append(json.dumps([{"tool": c["name"], "arguments": c["arguments"]} for c in calls],
                                       ensure_ascii=False))
+            if customer and tools is None:
+                # Sin herramientas del cliente en el turno no hay nada que ejecutar ni nada nuevo para el modelo:
+                # volver a preguntarle repetiria el mismo pedido. El turno sigue con lo que dijo, o limit_message.
+                turn.trace.append(platform_tools.unavailable([c["name"] for c in customer]))
+                platform_tools.apply(turn, calls, state)
+                if not content.strip() and turn.status != "completed" and not turn.handoff and not turn.repeat:
+                    limit = (workflow.tool_settings or ToolSettings()).limit_message
+                    if on_message is not None:
+                        on_message(limit)
+                    said.append(limit)
+                break
             if customer and tools is not None and rounds >= tools.max_rounds:
                 limit = tools.settings.limit_message
                 tools.trace.append({"kind": "control", "input": ", ".join(c["name"] for c in customer), "ms": 0,

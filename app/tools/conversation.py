@@ -15,6 +15,7 @@ from sqlalchemy import select
 from ..config import settings
 from ..conversation.models import ConversationState, ToolSettings, Workflow
 from ..db import utcnow
+from ..llm import platform_tools
 from . import schema as S
 from .runtime import ToolContext, ToolResult, ToolSpec, run
 
@@ -197,9 +198,9 @@ class TurnTools:
         spec = self.by_name.get(name)
         started = time.perf_counter()
         if spec is None:
-            out = json.dumps({"ok": False, "error": f"No existe la herramienta {name}"}, ensure_ascii=False)
-            self.trace.append({"kind": "herramienta", "input": f"{name} {raw_args}", "ms": 0, "output": out})
-            return out
+            # No se ejecuta nada: el modelo recibe el error y la vuelta cuenta contra max_rounds.
+            self.trace.append(platform_tools.unavailable([name]))
+            return json.dumps({"ok": False, "error": f"No existe la herramienta {name}"}, ensure_ascii=False)
         try:
             args = json.loads(raw_args or "{}")
         except ValueError:

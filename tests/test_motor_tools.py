@@ -346,3 +346,67 @@ async def test_the_history_is_the_same_in_every_turn(api, admin, mock_api_url, m
     assert second == third[:len(second)]
 
 
+
+
+# ---------- Herramienta pedida que el turno no tiene: nunca un bucle sin tope ----------
+
+def llm_requests(llm) -> int:
+    if hasattr(llm.client, "messages"):
+        return len(llm.client.messages.calls)
+    return len(llm.client.chat.completions.requests)
+
+
+HOTEL = ("consultar_hotel", {"ciudad": "Corrientes"})
+
+
+@pytest.mark.parametrize("make_llm", [openai_llm, anthropic_llm], ids=["openai", "anthropic"])
+async def test_without_customer_tools_an_unavailable_tool_ends_the_turn(api, admin, mock_api_url, make_llm):
+    """Agente sin herramientas (tools=None en el turno) y el modelo pide una: no se ejecuta ni se vuelve a preguntar;
+    el turno sigue con lo que dijo el modelo, y la traza lo anota."""
+    llm = make_llm([("Ya me fijo.", [HOTEL])] * 5)
+    engine, cid = setup(api, admin, mock_api_url, None, tools=(), llm=llm)
+    said = []
+    state, turn = await engine.process_turn(cid, "¿Hay hotel en Corrientes?", on_message=said.append)
+    assert llm_requests(llm) == 1
+    assert turn.assistant_message == "Ya me fijo." and turn.status == "active" and not turn.tools
+    control = [t for t in state.messages[-1].llm if t["kind"] == "control"]
+    assert control and control[0]["input"] == "consultar_hotel" and "no disponible" in control[0]["output"]
+
+
+@pytest.mark.parametrize("make_llm", [openai_llm, anthropic_llm], ids=["openai", "anthropic"])
+async def test_without_customer_tools_and_without_text_says_the_limit_message(api, admin, mock_api_url, make_llm):
+    """Si el modelo solo pidio la herramienta, el turno no queda mudo: limit_message."""
+    llm = make_llm([("", [HOTEL])] * 5)
+    engine, cid = setup(api, admin, mock_api_url, None, tools=(), llm=llm,
+                        tool_settings={"max_calls_per_turn": 2, "limit_message": "No pude con eso."})
+    said = []
+    _, turn = await engine.process_turn(cid, "¿Hay hotel?", on_message=said.append)
+    assert llm_requests(llm) == 1
+    assert said == ["No pude con eso."] and turn.assistant_message == "No pude con eso."
+
+
+@pytest.mark.parametrize("make_llm", [openai_llm, anthropic_llm], ids=["openai", "anthropic"])
+async def test_without_customer_tools_end_call_still_applies(api, admin, mock_api_url, make_llm):
+    llm = make_llm([("Chau.", [HOTEL, ("end_call", {"motivo": "terminada"})])])
+    engine, cid = setup(api, admin, mock_api_url, None, tools=(), llm=llm)
+    _, turn = await engine.process_turn(cid, "chau", on_message=lambda t: None)
+    assert turn.status == "completed" and turn.assistant_message == "Chau."
+
+
+@pytest.mark.parametrize("make_llm", [openai_llm, anthropic_llm], ids=["openai", "anthropic"])
+async def test_unknown_tool_name_gets_an_error_and_counts_as_a_round(api, admin, mock_api_url, make_llm):
+    """Con herramientas en el turno, un nombre que no es de ellas vuelve al modelo como error y cuenta contra
+    max_calls_per_turn: el turno termina en el tope aunque el modelo insista."""
+    llm = make_llm([("", [HOTEL])] * 5)
+    engine, cid = setup(api, admin, mock_api_url, None, llm=llm,
+                        tool_settings={"max_calls_per_turn": 2, "limit_message": "No pude con eso."})
+    said = []
+    state, turn = await engine.process_turn(cid, "¿Hay hotel?", on_message=said.append)
+    assert llm_requests(llm) == 3
+    assert said[-1] == "No pude con eso." and turn.assistant_message == "No pude con eso."
+    _, results = exchange(requests_of(llm)[1])
+    assert json.loads(results[-1]) == {"ok": False, "error": "No existe la herramienta consultar_hotel"}
+    assert mock_api.RECEIVED == []
+    control = [t for t in state.messages[-1].llm if t["kind"] == "control"]
+    assert [t["input"] for t in control] == ["consultar_hotel", "consultar_hotel", "consultar_hotel"]
+    assert "no disponible" in control[0]["output"] and "2 vueltas" in control[-1]["output"]

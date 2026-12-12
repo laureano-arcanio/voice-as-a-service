@@ -231,7 +231,7 @@ class ConversationEngine:
         result = await llm.converse(workflow, state, user_message, on_message=on_message, **extra)
         trace = [{"kind": "turno", "input": user_message, "ms": round((time.perf_counter() - started) * 1000),
                   "reasoning": result.reasoning, "output": result.raw or result.model_dump_json(),
-                  **_usage(result), **_llm_info(llm)}]
+                  **_usage(result), **_llm_info(llm)}] + result.trace
         if turn_tools:
             trace += turn_tools.trace
 
