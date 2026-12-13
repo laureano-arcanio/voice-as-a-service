@@ -3,6 +3,7 @@ referencia sin tocar el resto de su version vigente."""
 import pytest
 from sqlalchemy import select
 
+from app.conversation.variables import RESERVED
 from app.agents.templates import reference_data
 from app.cli import _client, agents_reference, reference_merge, seed
 from app.models import Agent, AgentVersion, Client
@@ -120,7 +121,7 @@ def test_reference_is_written_in_the_current_form(rid):
                                                            "Información", "Cierre"))
     used = set(re.findall(r"\{\{\s*([\w.]+)\s*\}\}", data["prompt"] + data["first_message"]))
     declared = {v["name"] for v in data.get("variables", [])}
-    assert all(name in declared or name.startswith("call.") for name in used)
+    assert all(name in declared or name.startswith("call.") or name in RESERVED for name in used)
     wf = load_reference(rid)
     assert wf.analysis_fields
     assert all("question" not in f.model_dump() for f in wf.analysis_fields.values())

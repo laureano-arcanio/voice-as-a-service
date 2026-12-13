@@ -26,8 +26,7 @@ CHANNEL = {
                  "WhatsApp: *negrita* con un asterisco, sin otro markdown) o, si la persona mandó un audio, "
                  "como nota de voz. Los audios de la persona te llegan transcriptos y marcados "
                  f"{VOICE_NOTE_TAG}. No recibís imágenes."),
-    WEB_CHAT_CHANNEL: ("Estás conversando por el chat de un sitio web. Tu respuesta se muestra como mensaje de "
-                       "texto plano, sin markdown."),
+    WEB_CHAT_CHANNEL: "Estás conversando por el chat de un sitio web.",
 }
 
 

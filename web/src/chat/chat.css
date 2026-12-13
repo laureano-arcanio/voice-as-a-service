@@ -159,7 +159,11 @@ textarea {
   margin: 0;
 }
 
-.chat-msg a {
+.chat-msg-assistant {
+  min-width: 0;
+}
+
+.chat-msg-user a {
   color: inherit;
   text-decoration: underline;
   text-underline-offset: 2px;

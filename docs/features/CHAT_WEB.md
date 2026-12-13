@@ -58,8 +58,8 @@ cerrar `workflows.arm_text_end` + `engine.finish` + `workflows.mark_ended` (T4).
 - **Canal:** `webchat` (`WEB_CHAT_CHANNEL` en `app/conversation/models.py`), sumado a `Channel`; `conversations.channel`
   lo guarda tal cual (`String(16)` sin CHECK). `{{channel}}` vale `webchat`. Todo el código nuevo usa la constante, nunca
   el literal. `web` sigue siendo el link para llamar.
-- **Prompt:** `CHANNEL[WEB_CHAT_CHANNEL]` en `app/llm/prompt.py`: "Estás conversando por el chat de un sitio web. Tu
-  respuesta se muestra como mensaje de texto plano, sin markdown." y `where_text` devuelve "una conversación por el chat
+- **Prompt:** `CHANNEL[WEB_CHAT_CHANNEL]` en `app/llm/prompt.py`: "Estás conversando por el chat de un sitio web."
+  (solo la identidad del canal, sin instrucciones de formato) y `where_text` devuelve "una conversación por el chat
   de un sitio web". El prompt del motor solo lleva el canal y el `prompt` del agente: nada de la página (URL, título)
   entra al prompt ni a las variables. Voz y WhatsApp quedan carácter por carácter iguales (`test_whatsapp_prompt.py`).
 - **Fuera de Conversaciones y Reportes:** no tiene `CallRow`, así que sin excluirlo caería como `voice_in` en
@@ -308,9 +308,13 @@ El iframe (`web/src/chat/`) usa las primitivas de `@assistant-ui/react` (`Thread
 - **Storage:** el JWT va en `localStorage` con clave `atentina-chat:<token>` dentro de `try/catch`, con
   respaldo en memoria. Sin storage el chat anda hasta recargar. Con sesión guardada, al abrir hace
   `GET messages` y retoma la conversación (`closed` si ya terminó).
-- **Texto del modelo:** se muestra como texto plano con saltos de línea; solo las URLs `http(s)` quedan como
-  `<a target="_blank" rel="noopener noreferrer">` creados con React. Sin `dangerouslySetInnerHTML`; un
-  `javascript:` o un `data:` quedan texto.
+- **Texto del modelo:** Markdown GFM con `react-markdown` + `remark-gfm` (`web/src/chat/markdown.tsx`), sin HTML crudo ni
+  `dangerouslySetInnerHTML`. Los enlaces son solo `http(s)` (`safeHttp`), en `target="_blank" rel="noopener noreferrer"`;
+  `javascript:` o `data:` quedan texto. Las imágenes nunca son `<img>` (la CSP no las permite): enlace si son `http(s)`, si no su
+  texto alternativo. Las tablas hacen scroll horizontal dentro del globo. La bienvenida y la vista previa usan el mismo render;
+  los mensajes del visitante quedan texto plano. La instrucción de usar Markdown vive en el prompt editable del agente (una línea con
+  `{{channel}}` en las plantillas y en los agentes de referencia de Atentina); un agente existente no la tiene hasta que el cliente la
+  agrega a su prompt, y el chat renderiza igual lo que el modelo mande. El detalle del panel muestra los mensajes del agente con el mismo componente.
 - **Vista previa (`?preview=1`, T7):** `Preview.tsx` muestra una página de fondo, la burbuja y el panel
   abierto con el borrador; el composer queda deshabilitado y nunca llama a la API. Acepta `preview {draft}`
   solo si `event.source === window.parent` y el origen está en `panel_origins`, y responde `ready` (lo hace

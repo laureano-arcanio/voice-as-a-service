@@ -4,6 +4,7 @@ import { Fragment, useEffect, useRef } from 'react';
 import { EmptyState } from '@/components/QueryState';
 import { prettyJson } from '@/lib/format';
 import type { ChatMessage, LlmCall } from '@/api/types';
+import { Markdown } from '@/chat/markdown';
 import { recordingUrl } from './api';
 
 /** Detalle de una herramienta del cliente en la traza (docs/features/HERRAMIENTAS.md). */
@@ -259,6 +260,7 @@ export function ChatView({
   maxHeight,
   conversationId,
   onCreateCase,
+  markdown = false,
 }: {
   messages: ChatMessage[];
   showLlm?: boolean;
@@ -271,6 +273,8 @@ export function ChatView({
   conversationId?: string;
   /** Con la accion "Crear caso de eval" en cada respuesta del agente (indice del mensaje del usuario). */
   onCreateCase?: (userIndex: number) => void;
+  /** Los mensajes del agente como Markdown (chat web). */
+  markdown?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const count = messages.length;
@@ -326,7 +330,7 @@ export function ChatView({
                     {m.role === 'assistant' ? 'Enviada como nota de voz' : 'Transcripción de nota de voz'}
                   </span>
                 )}
-                {m.text}
+                {markdown && m.role === 'assistant' ? <Markdown text={m.text} /> : m.text}
                 {conversationId && m.recording != null && (
                   <audio
                     controls

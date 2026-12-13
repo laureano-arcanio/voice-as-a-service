@@ -86,3 +86,16 @@ describe('ChatView: eco del dueño (coexistencia)', () => {
     expect(screen.queryByText('Dueño (equipo)')).not.toBeInTheDocument();
   });
 });
+
+describe('ChatView: Markdown (chat web)', () => {
+  it('muestra el Markdown del agente y deja el del visitante como texto', () => {
+    const messages = [
+      { role: 'user', text: '**yo**' },
+      { role: 'assistant', text: '**hola**\n\n- uno' },
+    ] as ChatMessage[];
+    const { container } = renderWithProviders(<ChatView messages={messages} markdown />);
+    expect(container.querySelectorAll('strong')).toHaveLength(1);
+    expect(container.querySelector('li')?.textContent).toBe('uno');
+    expect(container.textContent).toContain('**yo**');
+  });
+});
