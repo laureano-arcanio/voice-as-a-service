@@ -45,7 +45,7 @@ def test_web_chat_prompt_says_the_channel():
     state = on_web_chat(state_with(wf))
     system = build_system_prompt(wf, WEB_CHAT_CHANNEL, state)
     assert CHANNEL[WEB_CHAT_CHANNEL] in system and CHANNEL["voice"] not in system
-    assert "chat de un sitio web" in system and "texto plano, sin markdown" in system
+    assert "chat de un sitio web" in system
     assert "chat de un sitio web" in analysis_system_prompt(wf, state)
     assert "telefónica" not in analysis_system_prompt(wf, state) and "WhatsApp" not in analysis_system_prompt(wf, state)
     assert where_text(WEB_CHAT_CHANNEL) == "una conversación por el chat de un sitio web"
