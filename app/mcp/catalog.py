@@ -999,7 +999,9 @@ _ADMIN: tuple[Tool, ...] = (
          "para explicar un pico o una caída.", path="/system/events",
          params={"window": _s("1h, 6h, 24h (default) o 7d.", enum=["1h", "6h", "24h", "7d"])}),
     Tool("admin_preview_agent_prompt", "admin", "Prompt de un agente",
-         "El prompt de sistema que arma la plataforma para una definición de agente, sin guardarla.",
+         "El prompt de sistema y las herramientas que recibe el modelo con una definición de agente, sin "
+         "guardarla, por canal. Con `agent_id`, suma las herramientas del cliente de ese agente y sus áreas de "
+         "derivación.",
          method="POST", path="/agents/prompt", body="PromptIn", read_only=True),
     Tool("admin_create_client", "admin", "Crear un cliente",
          "Crea un cliente con su plan; con `owner_email` le crea el usuario dueño y le manda la invitación.",

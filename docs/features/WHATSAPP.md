@@ -190,8 +190,9 @@ Todo corre en `app` (no en `agent`): el webhook es HTTP y no hay room.
    vez por contacto. Si llega texto mientras responde el LLM, deshace el turno y responde todo junto.
 3. Conversación activa del contacto, o una nueva **sin apertura** (el primer mensaje del cliente es el turno 1). Si
    el contacto responde a una campaña, la apertura es el cuerpo de la plantilla y atiende el agente de la campaña.
-4. `process_turn` con el bloque de canal de `app/llm/prompt.py` (`CHANNEL["whatsapp"]`: texto, solo `*negrita*`,
-   audios transcriptos marcados). El mismo agente sirve voz y WhatsApp.
+4. `process_turn` con las instrucciones del canal de la definición (`channels.whatsapp.instructions`; el sugerido:
+   texto, solo `*negrita*`, audios transcriptos marcados `[nota de voz transcripta]`). El mismo agente sirve voz y
+   WhatsApp. El resumen para la persona del equipo usa `handoff.summary_prompt`, como en voz.
 5. Envío (`send_text`, recortado a `WA_MAX_REPLY_CHARS`, 4096) y `mark_read`. Los `statuses` no retroceden
    (`sent < delivered < read`); `failed` gana y guarda el error de Meta. Un envío fallido no se reintenta.
 

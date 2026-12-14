@@ -27,6 +27,11 @@ SECRETS_TTL = 30.0          # segundos: rotar un secreto rige en el proximo turn
 NOT_EXECUTABLE = "not_executable"
 
 
+def not_found(name: str) -> str:
+    """Lo que recibe el modelo si pide una herramienta del cliente que el turno no tiene (protocolo)."""
+    return json.dumps({"ok": False, "error": f"No existe la herramienta {name}"}, ensure_ascii=False)
+
+
 def workflow_event_data(slug: str, result: ToolResult) -> dict:
     """Lo que sale de un workflow en events. Nunca la respuesta ni su error, que pueden traer datos de la persona."""
     return {"ok": bool(result.ok), "status": result.status, "ms": result.ms, "slug": slug,
@@ -200,7 +205,7 @@ class TurnTools:
         if spec is None:
             # No se ejecuta nada: el modelo recibe el error y la vuelta cuenta contra max_rounds.
             self.trace.append(platform_tools.unavailable([name]))
-            return json.dumps({"ok": False, "error": f"No existe la herramienta {name}"}, ensure_ascii=False)
+            return not_found(name)
         try:
             args = json.loads(raw_args or "{}")
         except ValueError:

@@ -552,7 +552,8 @@ def consultas(api, admin, client, mock_api_url, monkeypatch):  # noqa: F811
     assert area.status_code == 201, area.text
     definition = dict(agent["definition"])
     definition["handoff"] = {"areas": [{"area_id": ventas, "when": "Precios"},
-                                       {"area_id": area.json()["id"], "when": "Lo demas"}]}
+                                       {"area_id": area.json()["id"], "when": "Lo demas"}],
+                             "summary_prompt": SUMMARY_PROMPT}
     r = admin.put(f"{V1}/agents/{agent['id']}/definition", json={"definition": definition})
     assert r.status_code == 200, r.text
     graph = FakeGraph()
@@ -560,7 +561,13 @@ def consultas(api, admin, client, mock_api_url, monkeypatch):  # noqa: F811
     return graph
 
 
-async def stub_summary(llm, conversation):
+# El pedido del resumen del agente (handoff.summary_prompt de `consultas`), y los que recibio summarize.
+SUMMARY_PROMPT = "Resumí para quien atiende: nombre y motivo."
+summary_prompts: list[str] = []
+
+
+async def stub_summary(llm, conversation, prompt):
+    summary_prompts.append(prompt)
     return "Pide un turno"
 
 
@@ -587,6 +594,7 @@ def test_get_vars_and_spawn_notice_reach_the_transfer(api, consultas, admin, cli
 
 def test_notice_with_the_customer_on_the_line(api, consultas, monkeypatch):
     monkeypatch.setattr(worker.transfer, "summarize", stub_summary)
+    summary_prompts.clear()
     h = Harness(api, monkeypatch)
 
     async def during(h):
@@ -596,6 +604,7 @@ def test_notice_with_the_customer_on_the_line(api, consultas, monkeypatch):
     [(_, name, params)] = consultas.sent
     assert name == "equipo_consulta"
     assert params == ["María Gómez", "Ficha: https://fichas.test/c/1", CALLER, "Pide un turno"]
+    assert summary_prompts == [SUMMARY_PROMPT]    # el resumen se pide con el texto del agente
     assert ("say", "Ya le avisé a Consultas. Te van a contactar.") in h.line.log
     assert len(notified(api)) == 1
     # Un aviso no arma el post-call de handoff_accepted.
@@ -619,7 +628,7 @@ def test_customer_gone_during_a_slow_summary_finalize_waits_and_sends_once(api, 
     finished: list = []
     real_end = analysis.end
 
-    async def slow(llm, conversation):
+    async def slow(llm, conversation, prompt):
         await asyncio.sleep(0.2)
         return "Pide un turno"
 
@@ -647,7 +656,7 @@ def test_customer_gone_during_a_slow_summary_finalize_waits_and_sends_once(api, 
 
 
 def test_finalize_does_not_wait_forever_for_a_notice(api, consultas, monkeypatch):
-    async def stuck(llm, conversation):
+    async def stuck(llm, conversation, prompt):
         await asyncio.sleep(60)
 
     monkeypatch.setattr(worker.transfer, "summarize", stuck)

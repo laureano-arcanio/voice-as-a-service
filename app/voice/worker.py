@@ -797,7 +797,7 @@ async def entrypoint(ctx: JobContext):
     async def handoff_summary() -> str:
         st = engine.store.get(conversation_id)
         llm = engine.llms.for_turn(workflow, 1 + sum(m.role == "user" for m in st.messages), st.client_id)
-        return await transfer.summarize(llm, render_conversation(st))
+        return await transfer.summarize(llm, render_conversation(st), transfer.summary_prompt(workflow))
 
     def team_vars() -> dict:
         # Whisper y plantillas al equipo: con las ocultas (la ficha para quien atiende) y las del sistema.

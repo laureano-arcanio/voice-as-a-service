@@ -49,6 +49,7 @@ from ..services.handoff import (  # noqa: F401  (el resumen vive alla; lo usa ta
     SUMMARY_TIMEOUT,
     summarize,
     summary_messages,
+    summary_prompt,
 )
 from ..whatsapp import team_notify
 from .listen import Listener

@@ -90,7 +90,6 @@ export function ClientToolsEditor({
               .filter((g) => bySlug.has(g.tool))
               .map((g) => {
                 const t = bySlug.get(g.tool)!;
-                const confirm = t.definition.confirm === true;
                 const lacking = secretsLoaded ? t.secrets.filter((x) => !have.has(x)) : [];
                 return (
                   <div key={g.key} className="def-item" style={{ padding: 'var(--mantine-spacing-sm)' }}>
@@ -107,7 +106,6 @@ export function ClientToolsEditor({
                             {t.slug}
                           </Anchor>
                           <Badge color="gray">{CLIENT_TOOL_TYPE[t.type] ?? t.type}</Badge>
-                          {confirm && <Badge color="blue">Pide confirmación</Badge>}
                           {lacking.length > 0 && (
                             <Badge color="yellow" title="Cargalo abajo, en Secretos">
                               Falta {lacking.join(', ')}

@@ -14,10 +14,12 @@ import {
 } from '@mantine/core';
 import { Link } from 'react-router';
 import type { FieldError } from '@/api/errors';
+import { useVariableCatalog } from '@/components/variables';
 import { QueryState } from '@/components/QueryState';
 import { type AreaRow, useAreas, useHoldMusic } from '@/features/team/api';
 import { scheduleLabel } from '@/features/team/schedule';
-import { type Draft, type HandoffDraft, MAX_HANDOFF_AREAS } from './draft';
+import { type Draft, type HandoffDraft, MAX_HANDOFF_AREAS, MAX_INSTRUCTIONS } from './draft';
+import { SuggestedText } from './SuggestedText';
 
 const trackLabel = (t: string) => (t === 'default' ? 'Música de espera estándar' : t);
 
@@ -99,6 +101,7 @@ export function HandoffEditor({
 }) {
   const areas = useAreas(clientId);
   const tracks = useHoldMusic();
+  const summarySuggested = useVariableCatalog().data?.defaults.handoff_summary_prompt ?? '';
   const h = draft.handoff;
   const set = (fn: (h: HandoffDraft) => HandoffDraft) => update((d) => ({ ...d, handoff: fn(d.handoff) }));
   const setMusic = (patch: Partial<HandoffDraft['holdMusic']>) =>
@@ -182,6 +185,18 @@ export function HandoffEditor({
                 </Group>
               </Alert>
             ))}
+
+            {h.areas.length > 0 && (
+              <SuggestedText
+                label="Resumen para el equipo"
+                description="Lo que se le pide al modelo para el resumen que recibe la persona que atiende. Vacío: solo el formato de respuesta."
+                value={h.summaryPrompt}
+                suggested={summarySuggested}
+                maxLength={MAX_INSTRUCTIONS}
+                error={errorAt(errors, 'handoff.summary_prompt')}
+                onChange={(v) => set((x) => ({ ...x, summaryPrompt: v }))}
+              />
+            )}
 
             {h.areas.length > 0 && (
               <Stack gap="sm" pt="xs">

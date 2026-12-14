@@ -209,6 +209,10 @@ async def test_transfer_call_only_with_areas(api, admin, endpoint):
     tool = endpoint.body()["tools"][1]["function"]
     assert tool["name"] == "transfer_call" and tool["parameters"]["properties"]["area"]["enum"] == ["Ventas"]
     assert turn.handoff == "Ventas" and turn.status == "active"
+    # La conversacion registra lo que se mando (Progress.model_tools), todas de la plataforma.
+    assert [{k: t[k] for k in ("name", "description", "parameters")} for t in state.progress.model_tools] == [
+        t["function"] for t in endpoint.body()["tools"]]
+    assert {t["origin"] for t in state.progress.model_tools} == {"platform"}
 
 
 async def test_repeat_last_reply_reaches_the_external_agent(api, admin, endpoint):

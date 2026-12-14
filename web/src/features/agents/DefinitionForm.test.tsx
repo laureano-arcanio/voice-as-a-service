@@ -298,13 +298,21 @@ describe('DefinitionForm: Análisis al terminar', () => {
     renderWithProviders(<FormHarness part="datos" initial={toDraft(DEF)} />, { me: CLIENT_USER });
     await screen.findByTestId('prompt-editor');
     const view = viewOf();
-    // El editor arranca con el prompt del borrador (vacío: el de la plataforma).
-    expect(view.state.doc.toString()).toBe('');
-    // Vacío: la acción de la cabecera es partir del default (habilitada cuando cargó el catálogo).
-    const start = await screen.findByRole('button', { name: 'Partir del predeterminado' });
-    await waitFor(() => expect(start).toBeEnabled());
+    // Sin prompt ni instrucciones viejas, el editor arranca con el de la plataforma como valor.
+    await waitFor(() => expect(viewOf().state.doc.toString()).toBe(CATALOG.defaults.analysis_prompt));
+    expect(screen.queryByRole('button', { name: 'Partir del predeterminado' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Restaurar el predeterminado' })).toBeNull();
+    expect(latest.current!.analysis.prompt).toBe('');
     view.focus();
-    type(view, 'Sos el extractor de esta cuenta. Mirá {{');
+    // Reemplaza todo de una vez: vaciar el editor vuelve a mostrar el predeterminado.
+    act(() => {
+      const text = 'Sos el extractor de esta cuenta. Mirá {{';
+      view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: text },
+        selection: { anchor: text.length },
+        userEvent: 'input.type',
+      });
+    });
     // Tipear {{ ofrece las declaradas y las del sistema que aplican al análisis (call.phone, no).
     const labels = () =>
       [...document.querySelectorAll('.cm-tooltip-autocomplete [role=option] .cm-completionLabel')].map(
@@ -328,18 +336,15 @@ describe('DefinitionForm: Análisis al terminar', () => {
     // Con texto, la misma cabecera ofrece volver al default.
     await userEvent.click(screen.getByRole('button', { name: 'Restaurar el predeterminado' }));
     expect(latest.current!.analysis.prompt).toBe('');
+    await waitFor(() => expect(viewOf().state.doc.toString()).toBe(CATALOG.defaults.analysis_prompt));
   });
 
-  it('Partir del predeterminado copia el default al editor y queda editable', async () => {
+  it('el predeterminado se muestra como valor y queda editable', async () => {
     mockApi();
     renderWithProviders(<FormHarness part="datos" initial={toDraft(DEF)} />, { me: CLIENT_USER });
-    const start = await screen.findByRole('button', { name: 'Partir del predeterminado' });
-    await waitFor(() => expect(start).toBeEnabled());
-    await userEvent.click(start);
-    // El default entra tal cual al editor (no como sugerencia gris).
-    await waitFor(() => expect(latest.current!.analysis.prompt).toBe(CATALOG.defaults.analysis_prompt));
+    await screen.findByTestId('prompt-editor');
+    await waitFor(() => expect(viewOf().state.doc.toString()).toBe(CATALOG.defaults.analysis_prompt));
     const view = viewOf();
-    expect(view.state.doc.toString()).toBe(CATALOG.defaults.analysis_prompt);
     // Editable como cualquier prompt: el cursor al final y se le agrega texto.
     view.focus();
     act(() => view.dispatch({ selection: { anchor: view.state.doc.length } }));
@@ -484,5 +489,71 @@ describe('DefinitionForm: Análisis al terminar', () => {
       { me: CLIENT_USER },
     );
     expect(await screen.findByText(/no puede ir al LLM/)).toBeInTheDocument();
+  });
+});
+
+describe('DefinitionForm: textos sugeridos', () => {
+  const SUG = CATALOG.defaults;
+
+  it('Canales muestra el sugerido de cada canal sin cambiar la definición; vaciar guarda "" y restaurar vuelve', async () => {
+    mockApi();
+    renderWithProviders(<FormHarness part="prompt" initial={toDraft(DEF)} />, { me: CLIENT_USER });
+    const wa = await screen.findByRole('textbox', { name: 'WhatsApp' });
+    await waitFor(() => expect(wa).toBeEnabled());
+    expect(wa).toHaveValue(SUG.channel_instructions.whatsapp);
+    expect(screen.getByRole('textbox', { name: 'Llamada' })).toHaveValue(SUG.channel_instructions.voice);
+    expect(screen.getByRole('textbox', { name: 'Chat web' })).toHaveValue(SUG.channel_instructions.webchat);
+    // Abrir no escribe nada: la definición queda igual.
+    expect(fromDraft(latest.current!)).not.toHaveProperty('channels');
+    await userEvent.clear(wa);
+    expect(fromDraft(latest.current!)).toMatchObject({ channels: { whatsapp: { instructions: '' } } });
+    expect(fromDraft(latest.current!).channels).not.toHaveProperty('voice');
+    const restore = screen.getAllByRole('button', { name: 'Restaurar texto sugerido' });
+    await userEvent.click(restore[1]!);
+    expect(wa).toHaveValue(SUG.channel_instructions.whatsapp);
+    expect(fromDraft(latest.current!)).toMatchObject({
+      channels: { whatsapp: { instructions: SUG.channel_instructions.whatsapp } },
+    });
+  });
+
+  it('Canales está deshabilitado sin catálogo, no aparece con tu propio agente y muestra el error de su ruta', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ detail: 'sin catálogo' }, 404)));
+    const { unmount } = renderWithProviders(<FormHarness part="prompt" initial={toDraft(DEF)} />, {
+      me: CLIENT_USER,
+    });
+    expect(await screen.findByRole('textbox', { name: 'WhatsApp' })).toBeDisabled();
+    unmount();
+    mockApi();
+    renderWithProviders(
+      <FormHarness
+        part="prompt"
+        initial={toDraft(DEF)}
+        errors={[{ path: 'channels.webchat.instructions', message: 'Muy largo' }]}
+      />,
+      { me: CLIENT_USER },
+    );
+    expect(await screen.findByText('Muy largo')).toBeInTheDocument();
+  });
+
+  it('la instrucción del resumen se ve con "Resumen" prendido y se edita', async () => {
+    mockApi();
+    renderWithProviders(<FormHarness part="datos" initial={toDraft(DEF)} />, { me: CLIENT_USER });
+    const box = await screen.findByRole('textbox', { name: 'Instrucciones del resumen' });
+    await waitFor(() => expect(box).toHaveValue(SUG.summary_instructions));
+    expect(fromDraft(latest.current!).analysis).not.toHaveProperty('summary_instructions');
+    await userEvent.clear(box);
+    expect(fromDraft(latest.current!).analysis).toMatchObject({ summary_instructions: '' });
+    await userEvent.click(screen.getByRole('switch', { name: /Escribir un resumen/ }));
+    expect(screen.queryByRole('textbox', { name: 'Instrucciones del resumen' })).toBeNull();
+  });
+
+  it('"Cuándo repetir" aparece con la repetición prendida', async () => {
+    mockApi();
+    renderWithProviders(<FormHarness initial={toDraft(DEF)} />, { me: CLIENT_USER });
+    const box = await screen.findByRole('textbox', { name: 'Cuándo repetir' });
+    await waitFor(() => expect(box).toHaveValue(SUG.repeat_when));
+    expect(fromDraft(latest.current!)).not.toHaveProperty('turn_attention');
+    await userEvent.click(screen.getByRole('switch', { name: /Repetir cuando pide/ }));
+    expect(screen.queryByRole('textbox', { name: 'Cuándo repetir' })).toBeNull();
   });
 });

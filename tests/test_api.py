@@ -349,7 +349,7 @@ def test_prompt_preview_comes_from_definition(api, admin):
     agent = make_agent(admin, c, template="demo_booking")
     d = {**agent["definition"], "prompt": "# Objetivo\nObjetivo de prueba."}
     classic = admin.post(f"{V1}/agents/prompt", json={"definition": d}).json()
-    assert "Objetivo de prueba." in classic["system"] and set(classic) == {"system"}
+    assert "Objetivo de prueba." in classic["system"] and set(classic) == {"system", "tools"}
     whatsapp = admin.post(f"{V1}/agents/prompt", json={"definition": d, "channel": "whatsapp"}).json()
     assert "Objetivo de prueba." in whatsapp["system"] and "WhatsApp" in whatsapp["system"]
     # Una definicion vieja con motor (structured, assistant...) se lee igual: el motor se descarta.

@@ -6,7 +6,17 @@ export const CATALOG: VariableCatalog = {
   reserved: ['channel', 'today', 'now'],
   reserved_prefixes: ['call.', 'agent.', 'secrets.', 'fields.'],
   limits: { max_variables: 30, max_value_chars: 2000 },
-  defaults: { analysis_prompt: 'Sos el extractor de datos de una llamada telefónica…' },
+  defaults: {
+    analysis_prompt: 'Sos el extractor de datos de una llamada telefónica…',
+    channel_instructions: {
+      voice: 'Estás en una llamada telefónica. Tu respuesta se dice en voz alta.',
+      whatsapp: 'Estás conversando por WhatsApp. …',
+      webchat: 'Estás conversando por el chat de un sitio web. …',
+    },
+    summary_instructions: 'En summary, un resumen breve de la conversación: qué quería la persona y cómo terminó.',
+    handoff_summary_prompt: 'Resumí la llamada para la persona del equipo que la va a atender, …',
+    repeat_when: 'Cuando la persona pide que repitas, dice que no escuchó o contesta con una duda',
+  },
   system: [
     {
       name: 'call.phone',
@@ -26,6 +36,14 @@ export const CATALOG: VariableCatalog = {
     { name: 'area', description: 'Área a la que se deriva', example: 'Ventas', applies_to: ['handoff'] },
     { name: 'persona', description: 'Persona que atiende', example: 'Ana', applies_to: ['handoff'] },
     { name: 'resumen', description: 'Motivo de la derivación', example: '…', applies_to: ['handoff'] },
+  ],
+  protocol: [
+    {
+      key: 'voice_note_tag',
+      label: 'Marca de los audios de la persona (va antes del texto transcripto)',
+      text: '[nota de voz transcripta]',
+      channels: ['whatsapp'],
+    },
   ],
 };
 

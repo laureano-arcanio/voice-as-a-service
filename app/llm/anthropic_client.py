@@ -194,7 +194,7 @@ class AnthropicClient:
         """Como LLMClient.converse: herramientas de la plataforma y del cliente con tool_use nativo."""
         params = self._params(build_turn_messages(workflow, state, user_message), None)
         params["tools"] = [_anthropic_tool(t) for t in
-                           platform_tools.tools_for(state, workflow=workflow) + (tools.openai_tools() if tools else [])]
+                           platform_tools.offered(state, workflow, tools.openai_tools() if tools else None)]
         params["tool_choice"] = {"type": "auto"}
         turn = AgentTurn(assistant_message="")
         said, raw = [], []

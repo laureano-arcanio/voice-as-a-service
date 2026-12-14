@@ -20,6 +20,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..config import settings
+from ..conversation.suggested import HANDOFF_SUMMARY_PROMPT
 from ..db import utcnow
 from ..models import (
     Agent,
@@ -774,25 +775,34 @@ FALLBACK_SUMMARY = "una consulta"
 SUMMARY_SCHEMA = {"type": "object", "properties": {"resumen": {"type": "string"}}, "required": ["resumen"]}
 
 
-def summary_messages(conversation: str) -> list[dict]:
-    """Pedido al LLM del resumen para el whisper: quien llama y que necesita, en una frase."""
-    return [{"role": "system", "content": (
-                "Resumí la llamada para la persona del equipo que la va a atender, en una sola frase de hasta 15 "
-                "palabras: quién llama (si dijo su nombre) y qué necesita. "
-                'Respondé en JSON: {"resumen": "..."}')},
+# Protocolo del resumen: el formato de la respuesta. El pedido es de la definicion (handoff.summary_prompt).
+SUMMARY_FORMAT = 'Respondé en JSON: {"resumen": "..."}'
+
+
+def summary_prompt(workflow) -> str:
+    """El pedido del resumen del agente: handoff.summary_prompt, o el sugerido si la definicion no tiene handoff."""
+    handoff = workflow.handoff if workflow is not None else None
+    return handoff.summary_prompt if handoff is not None else HANDOFF_SUMMARY_PROMPT
+
+
+def summary_messages(conversation: str, prompt: str) -> list[dict]:
+    """Pedido al LLM del resumen para el whisper: el del agente (vacio = solo el formato) y el formato JSON."""
+    prompt = prompt.strip()
+    return [{"role": "system", "content": f"{prompt} {SUMMARY_FORMAT}" if prompt else SUMMARY_FORMAT},
             {"role": "user", "content": conversation}]
 
 
-async def summarize(llm, conversation: str) -> str:
-    content, _ = await llm.structured(summary_messages(conversation), SUMMARY_SCHEMA, "resumen", thinking=False,
-                                      max_tokens=200)
+async def summarize(llm, conversation: str, prompt: str) -> str:
+    content, _ = await llm.structured(summary_messages(conversation, prompt), SUMMARY_SCHEMA, "resumen",
+                                      thinking=False, max_tokens=200)
     return str(json.loads(content).get("resumen") or "")
 
 
-async def safe_summary(llm, conversation: str, timeout: float | None = None) -> str:
+async def safe_summary(llm, conversation: str, prompt: str, timeout: float | None = None) -> str:
     """El resumen con tope: si el LLM falla, tarda o no dice nada, FALLBACK_SUMMARY. No lanza."""
     try:
-        text = await asyncio.wait_for(summarize(llm, conversation), SUMMARY_TIMEOUT if timeout is None else timeout)
+        text = await asyncio.wait_for(summarize(llm, conversation, prompt),
+                                      SUMMARY_TIMEOUT if timeout is None else timeout)
     except Exception:
         logger.exception("derivacion: sin resumen")
         return FALLBACK_SUMMARY

@@ -689,8 +689,12 @@ export interface paths {
         put?: never;
         /**
          * Preview Prompt
-         * @description El prompt de sistema que arma el motor con esta definicion (sin guardarla). Con tu propio agente, solo el
-         *     opcional que se antepone a la conversacion (el prompt es del cliente).
+         * @description El prompt de sistema y las herramientas que arma el motor con esta definicion (sin guardarla), con las
+         *     mismas funciones que una conversacion. Con tu propio agente, el system es solo el opcional que se antepone a
+         *     la conversacion (el prompt es del cliente) y las herramientas, solo las de la plataforma. Con `agent_id` (404
+         *     si no es accesible): las herramientas del cliente de ese agente que la definicion nombra y sus areas activas
+         *     (transfer_call; ninguna en el chat web, que no deriva). Sin el, nada que dependa de la cuenta. De las
+         *     herramientas del cliente sale solo lo que ve el modelo, nunca credenciales ni valores fijos.
          */
         post: operations["preview_prompt_api_v1_agents_prompt_post"];
         delete?: never;
@@ -1704,6 +1708,31 @@ export interface paths {
          *     30 días.
          */
         delete: operations["delete_template_api_v1_whatsapp_accounts__account_id__templates__template_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/whatsapp/accounts/{account_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Message
+         * @description Envía una plantilla UTILITY aprobada de la cuenta a un número, fuera de una conversación (el sistema del
+         *     cliente confirma una reserva, un pago). Solo números conectados con la cuenta de Meta del cliente (403
+         *     account_not_own). 422 invalid_phone, template_not_utility o template_params; 409 recipient_opted_out (queda la
+         *     fila not_sent), account_unavailable o idempotency_conflict; 502 meta_rejected (Meta respondió con un error: fila
+         *     failed), meta_error (al listar plantillas) o meta_timeout (sin respuesta: pudo haber salido; sin fila).
+         *     Idempotency-Key: el mismo envío en 24 h devuelve el primero con 200 y replayed=true, sin mandarlo de nuevo.
+         */
+        post: operations["send_message_api_v1_whatsapp_accounts__account_id__messages_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -4639,8 +4668,8 @@ export interface paths {
          * Variable Catalog
          * @description Reglas de nombres de las variables de usuario, topes y las variables del sistema con donde se pueden usar
          *     (`applies_to`: prompt, first_message, analysis, handoff, tool). Sin datos del cliente. `defaults` trae los
-         *     textos de la plataforma para los botones "Partir del predeterminado" y "Restaurar el predeterminado" del
-         *     editor del análisis.
+         *     textos de la plataforma: el del análisis y los sugeridos de la definición (app/conversation/suggested.py);
+         *     `protocol`, los textos fijos que recibe el modelo (app/llm/protocol.py).
          */
         get: operations["variable_catalog_api_v1_variables_catalog_get"];
         put?: never;
@@ -5729,6 +5758,11 @@ export interface components {
             /** System Prompt */
             system_prompt?: string | null;
             /**
+             * Model Tools
+             * @description Herramientas que vio el modelo en el último turno, las de la plataforma primero; null en las conversaciones sin turnos o anteriores a este registro
+             */
+            model_tools?: components["schemas"]["ModelToolOut"][] | null;
+            /**
              * Recordings
              * @default []
              */
@@ -6708,6 +6742,27 @@ export interface components {
             by_hour: components["schemas"]["CampaignHour"][];
             /** Timezone */
             timezone: string;
+        };
+        /**
+         * ChannelInstructionsOut
+         * @description Sugerido de `channels.<canal>.instructions` de la definición.
+         */
+        ChannelInstructionsOut: {
+            /**
+             * Voice
+             * @example Estás en una llamada telefónica. Tu respuesta se dice en voz alta.
+             */
+            voice: string;
+            /**
+             * Whatsapp
+             * @example Estás conversando por WhatsApp. …
+             */
+            whatsapp: string;
+            /**
+             * Webchat
+             * @example Estás conversando por el chat de un sitio web. …
+             */
+            webchat: string;
         };
         /**
          * ChatCompletionIn
@@ -9308,6 +9363,32 @@ export interface components {
              */
             projected_minutes?: number | null;
         };
+        /**
+         * ModelToolOut
+         * @description Una herramienta tal como la ve el modelo (function calling).
+         */
+        ModelToolOut: {
+            /**
+             * Name
+             * @example end_call
+             */
+            name: string;
+            /**
+             * Origin
+             * @description platform: de la plataforma (end_call, transfer_call, repeat_last_reply); client: del cliente
+             * @enum {string}
+             */
+            origin: "platform" | "client";
+            /** Description */
+            description: string;
+            /**
+             * Parameters
+             * @description JSON Schema de los argumentos
+             */
+            parameters: {
+                [key: string]: unknown;
+            };
+        };
         /** NumbersUsageOut */
         NumbersUsageOut: {
             /** Used */
@@ -10002,16 +10083,25 @@ export interface components {
         };
         /** PromptIn */
         PromptIn: {
-            /** Definition */
+            /**
+             * Definition
+             * @description La definición del agente (sin guardar)
+             */
             definition: {
                 [key: string]: unknown;
             };
             /**
              * Channel
+             * @description Canal de la conversación
              * @default voice
              * @enum {string}
              */
-            channel?: "voice" | "whatsapp";
+            channel?: "voice" | "whatsapp" | "webchat";
+            /**
+             * Agent Id
+             * @description Agente al que pertenece la definición: suma las herramientas del cliente que la definición nombra (`tools`) y `transfer_call` con las áreas de derivación activas del agente. Sin él, solo las herramientas de la plataforma que no dependen de la cuenta.
+             */
+            agent_id?: string | null;
         };
         /** PromptOut */
         PromptOut: {
@@ -10020,6 +10110,34 @@ export interface components {
              * @description Prompt de sistema
              */
             system: string;
+            /**
+             * Tools
+             * @description Herramientas que recibe el modelo, en orden: las de la plataforma primero. Con tu propio agente, solo las de la plataforma.
+             */
+            tools?: components["schemas"]["ModelToolOut"][];
+        };
+        /**
+         * ProtocolEntryOut
+         * @description Un texto fijo de la plataforma que recibe el modelo (app/llm/protocol.py).
+         */
+        ProtocolEntryOut: {
+            /**
+             * Key
+             * @example voice_note_tag
+             */
+            key: string;
+            /**
+             * Label
+             * @description Qué es y dónde va
+             */
+            label: string;
+            /**
+             * Text
+             * @description El texto tal como se manda; <entre ángulos>, lo que se completa en cada caso
+             */
+            text: string;
+            /** Channels */
+            channels: ("voice" | "whatsapp" | "webchat")[];
         };
         /** PublicLinkCallIn */
         PublicLinkCallIn: {
@@ -12734,7 +12852,7 @@ export interface components {
             type: "http" | "code";
             /**
              * Definition
-             * @description description, confirm, messages, response, assign y, segun el tipo, http {method, url, path, query, headers, body, auth, ...} o parameters, code, secrets, allowed_hosts, timeout_ms
+             * @description description, messages, response, assign y, segun el tipo, http {method, url, path, query, headers, body, auth, ...} o parameters, code, secrets, allowed_hosts, timeout_ms
              */
             definition: {
                 [key: string]: unknown;
@@ -13122,11 +13240,17 @@ export interface components {
             /** System */
             system: components["schemas"]["SystemVariableOut"][];
             defaults: components["schemas"]["VariableDefaultsOut"];
+            /**
+             * Protocol
+             * @description Textos fijos de la plataforma que recibe el modelo, además de la definición y las herramientas
+             */
+            protocol: components["schemas"]["ProtocolEntryOut"][];
         };
         /**
          * VariableDefaultsOut
-         * @description Defaults de la plataforma: la UI los muestra como `placeholder` del editor y para los botones
-         *     "Partir del predeterminado" (copia el texto al editor) y "Restaurar el predeterminado" (vuelve a vacío).
+         * @description Textos de la plataforma. `analysis_prompt`: el del extractor cuando `analysis.prompt` está vacío (botones
+         *     "Partir del predeterminado" y "Restaurar el predeterminado"). El resto, los sugeridos de la definición: el valor
+         *     de cada campo cuando falta (`null` o ausente) y el que pone "Restaurar texto sugerido".
          */
         VariableDefaultsOut: {
             /**
@@ -13134,6 +13258,22 @@ export interface components {
              * @example Sos el extractor de datos de {where}. No hablás con nadie…
              */
             analysis_prompt: string;
+            channel_instructions: components["schemas"]["ChannelInstructionsOut"];
+            /**
+             * Summary Instructions
+             * @example En summary, un resumen breve de la conversación: …
+             */
+            summary_instructions: string;
+            /**
+             * Handoff Summary Prompt
+             * @example Resumí la llamada para la persona del equipo que la va a atender, …
+             */
+            handoff_summary_prompt: string;
+            /**
+             * Repeat When
+             * @example Cuando la persona pide que repitas, dice que no escuchó o contesta con una duda
+             */
+            repeat_when: string;
         };
         /** VariableLimitsOut */
         VariableLimitsOut: {
@@ -13707,6 +13847,59 @@ export interface components {
             agent_name?: string | null;
             /** Contacts */
             contacts: string[];
+        };
+        /**
+         * WaSendIn
+         * @description Envío de una plantilla UTILITY aprobada de la cuenta a un número (docs/features/WHATSAPP.md).
+         */
+        WaSendIn: {
+            /**
+             * To
+             * @description Teléfono: +54 9 11 3671-6644, 11 3671 6644, +34...
+             */
+            to: string;
+            /**
+             * Template
+             * @description Nombre de la plantilla
+             */
+            template: string;
+            /**
+             * Language
+             * @default es_AR
+             */
+            language?: string;
+            /**
+             * Params
+             * @description Valores de {{1}}..{{n}} del cuerpo, en orden
+             * @default []
+             */
+            params?: string[];
+        };
+        /** WaSendOut */
+        WaSendOut: {
+            /**
+             * Id
+             * @description Id del mensaje (GET /messages/{id})
+             */
+            id: string;
+            /** Wamid */
+            wamid?: string | null;
+            /**
+             * Status
+             * @description sent, delivered, read o failed: el del mensaje al responder
+             */
+            status: string;
+            /**
+             * To
+             * @description E.164
+             */
+            to: string;
+            /**
+             * Replayed
+             * @description true: ya se había enviado con ese Idempotency-Key
+             * @default false
+             */
+            replayed?: boolean;
         };
         /**
          * WaSignupIn
@@ -16926,7 +17119,7 @@ export interface operations {
                 /** @description Número de WhatsApp */
                 account_id?: string | null;
                 direction?: ("in" | "out") | null;
-                /** @description chat: conversación; team_notice y team_relay: avisos y reenvíos al equipo; template: plantilla de campaña; app: escrito desde la app de WhatsApp Business; other: el resto */
+                /** @description chat: conversación; team_notice y team_relay: avisos y reenvíos al equipo; template: plantilla de campaña o envío por API; app: escrito desde la app de WhatsApp Business; other: el resto */
                 type?: ("chat" | "team_notice" | "team_relay" | "template" | "app" | "other") | null;
                 /** @description active y closed: chats; el resto, salientes (failed incluye los que no llegaron a Meta) */
                 status?: ("active" | "closed" | "sent" | "delivered" | "read" | "failed") | null;
@@ -17837,6 +18030,43 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_message_api_v1_whatsapp_accounts__account_id__messages_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WaSendIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaSendOut"];
+                };
             };
             /** @description Validation Error */
             422: {

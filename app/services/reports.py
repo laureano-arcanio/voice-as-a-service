@@ -291,6 +291,7 @@ class Reports:
             "summary": progress.summary,
             "variables": variables.detail(state, workflow),
             "system_prompt": progress.system_prompt,
+            "model_tools": progress.model_tools,
             "recordings": recordings,
             # Grabacion completa (Asterisk, app/services/line_recordings.py): GET /calls/{id}/recording.
             "full_recording": full_recording_path(conv.id).is_file(),

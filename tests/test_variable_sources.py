@@ -10,17 +10,24 @@ from pydantic import ValidationError
 
 from app.agents.definitions import DbDefinitions
 from app.config import settings
-from app.conversation import variables
+from app.conversation import suggested, variables
 from app.conversation.engine import ConversationEngine
 from app.conversation.models import AgentTurn
 from app.conversation.store import ConversationStore
+from app.llm import protocol
 from app.llm.prompt import DEFAULT_ANALYSIS_PROMPT
 from app.services import calls as calls_service
 from app.tools import schema as S
 from app.tools.runtime import ToolContext, render
 from scripts.tools import mock_api
 
-from .test_api import V1, admin, client_user, make_agent, make_client  # noqa: F401  (admin: fixture)
+from .test_api import (  # noqa: F401  (admin: fixture)
+    V1,
+    admin,
+    client_user,
+    make_agent,
+    make_client,
+)
 from .test_motor_tools import Script, llm_with
 from .tools_mock import mock_api_url, mock_server  # noqa: F401  (fixtures)
 from .voice_harness import http_tool
@@ -159,7 +166,12 @@ def test_catalog_same_for_everyone(api, admin):  # noqa: F811
     acme, other = make_client(admin), make_client(admin, slug="otro")
     key = admin.post(f"{V1}/clients/{other['id']}/api-keys", json={"name": "k"}).json()["key"]
     expected = variables.catalog()
-    expected["defaults"] = {"analysis_prompt": DEFAULT_ANALYSIS_PROMPT}
+    expected["defaults"] = {"analysis_prompt": DEFAULT_ANALYSIS_PROMPT,
+                            "channel_instructions": suggested.CHANNEL_INSTRUCTIONS,
+                            "summary_instructions": suggested.SUMMARY_INSTRUCTIONS,
+                            "handoff_summary_prompt": suggested.HANDOFF_SUMMARY_PROMPT,
+                            "repeat_when": suggested.REPEAT_WHEN}
+    expected["protocol"] = protocol.entries()
     user = client_user(api, admin, acme)
     for get in (admin.get, user.get,
                 lambda url: api.client.get(url, headers={"Authorization": f"Bearer {key}"})):

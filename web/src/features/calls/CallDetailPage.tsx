@@ -35,7 +35,7 @@ import {
   WorkflowBadge,
 } from '@/components/Badges';
 import { confirmAction } from '@/components/confirm';
-import { CollapsibleCard } from '@/components/CollapsibleCard';
+import { ModelInputsCard } from '@/components/ModelInputs';
 import { PageHeader } from '@/components/PageHeader';
 import { ErrorAlert, QueryState } from '@/components/QueryState';
 import { useIsAdmin } from '@/features/auth/api';
@@ -160,16 +160,6 @@ function VariablesCard({ variables }: { variables: NonNullable<CallDetail['varia
         </Table>
       </Table.ScrollContainer>
     </Card>
-  );
-}
-
-/** El prompt renderizado del primer turno (con las variables sustituidas), plegado. */
-function PromptCard({ prompt }: { prompt: string }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <CollapsibleCard title="Prompt del agente" opened={open} onToggle={() => setOpen((x) => !x)}>
-      <pre className="code">{prompt}</pre>
-    </CollapsibleCard>
   );
 }
 
@@ -652,7 +642,13 @@ export function CallDetailPage() {
                   </Grid.Col>
                 </Grid>
               )}
-              {c.system_prompt && <PromptCard prompt={c.system_prompt} />}
+              {c.system_prompt && (
+                <ModelInputsCard
+                  system={c.system_prompt}
+                  tools={c.model_tools}
+                  channel={c.whatsapp ? 'whatsapp' : 'voice'}
+                />
+              )}
               <LatencyCard latency={asLatency(c.call?.latency)} folded={!isAdmin} />
             </Stack>
           );

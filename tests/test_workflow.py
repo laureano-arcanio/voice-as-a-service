@@ -106,6 +106,8 @@ def test_turn_attention_missing_fields_get_the_defaults():
     assert ta.model_dump() == {"enabled": True, "reminder_after_ms": 7000, "reminder_max": 2,
                                "reminder_gap_ms": 7000, "end_after_ms": 30000, "stt_retry": True,
                                "transcription_timeout_ms": 3000, "repeat_last_reply": True,
+                               "repeat_when": "Cuando la persona pide que repitas, dice que no escuchó o "
+                                              "contesta con una duda",
                                "reminder_text": "", "end_text": "", "on_end": "hang_up",
                                "on_end_area_id": ""}
 

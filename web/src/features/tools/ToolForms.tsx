@@ -68,13 +68,13 @@ function TabLabel({ children, error }: { children: ReactNode; error?: boolean })
   );
 }
 
-/** Descripcion para el modelo y el pedido de confirmacion: lo comun a los dos tipos. */
+/** Descripcion para el modelo: lo comun a los dos tipos. */
 export function HeaderFields({ draft, update }: { draft: ToolDraft; update: Update }) {
   return (
     <Stack gap="sm">
       <Textarea
         label="Qué hace y cuándo usarla"
-        description="Es lo que lee el agente para decidir si la llama. Decí qué devuelve y en qué situaciones usarla."
+        description="Es lo que lee el agente para decidir si la llama. Decí qué devuelve y en qué situaciones usarla; si cambia algo (reservar, cancelar, pagar), pedí que lo confirme con la persona antes."
         placeholder="Busca los turnos libres de un día. Usala cuando la persona pide un turno."
         autosize
         minRows={2}
@@ -84,15 +84,6 @@ export function HeaderFields({ draft, update }: { draft: ToolDraft; update: Upda
         onChange={(e) => {
           const description = e.currentTarget.value;
           update((d) => ({ ...d, description }));
-        }}
-      />
-      <Switch
-        label="Pedir confirmación antes (se le indica al agente)"
-        description="Se agrega a la descripción que le pida el sí a la persona antes de usarla; lo decide el agente. Para las que cambian algo (reservar, cancelar, pagar)."
-        checked={draft.confirm}
-        onChange={(e) => {
-          const confirm = e.currentTarget.checked;
-          update((d) => ({ ...d, confirm }));
         }}
       />
     </Stack>

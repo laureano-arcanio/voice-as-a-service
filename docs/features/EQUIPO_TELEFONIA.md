@@ -130,8 +130,10 @@ Código: `app/voice/handoff.py` (`Transfer` es la lógica, `RoomLine` el lado de
    activo, minutos del plan) y `quota.channels_full` (canales de Anura). Si no se puede: evento
    `handoff.unavailable` y el mensaje que corresponde.
 3. Música de espera solo al cliente (`BackgroundAudioPlayer`, tema y volumen del agente) mientras pide el resumen
-   del whisper al LLM del turno (JSON `{"resumen"}`, sin razonamiento; si tarda más de 4 s o falla: "una
-   consulta").
+   del whisper al LLM del turno: el pedido es `handoff.summary_prompt` de la definición (sugerido: "Resumí la llamada
+   para la persona del equipo que la va a atender, en una sola frase de hasta 15 palabras: quién llama (si dijo su
+   nombre) y qué necesita."; `""` deja solo el formato) seguido de `Respondé en JSON: {"resumen": "..."}`, sin
+   razonamiento; si tarda más de 4 s o falla: "una consulta". Es el mismo pedido por WhatsApp y con tu propio agente.
 4. Llama a cada miembro (`services/handoff.candidates`: orden o round robin, en horario) con
    `create_sip_participant`, el timbre del área y el número de la empresa como caller ID (el DID por el que entró
    o salió; en WhatsApp y web, el primero del cliente). Una persona con teléfono IP

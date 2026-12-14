@@ -83,6 +83,7 @@ describe('toDraft / fromDraft', () => {
       summary: true,
       prompt: '',
       legacyInstructions: '',
+      summaryInstructions: null,
       llm: null,
       fields: [],
     });
@@ -642,5 +643,79 @@ describe('llm: proveedores de OpenRouter por etapa', () => {
     expect(pathLabel(d, 'llm.stages.1.provider.only')).toBe(
       'Modelo de lenguaje › etapa 2 › proveedores de OpenRouter › proveedores elegidos',
     );
+  });
+});
+
+type Rec = Record<string, Record<string, unknown>>;
+
+describe('textos sugeridos de la definición (null = ausente)', () => {
+  const full = {
+    ...def,
+    channels: {
+      voice: { instructions: 'Llamada.' },
+      whatsapp: { instructions: '' },
+      webchat: { instructions: 'Chat.' },
+    },
+    analysis: { ...def.analysis, summary_instructions: 'Resumí.' },
+    handoff: {
+      areas: [{ area_id: 'a1', when: '' }],
+      summary_prompt: 'Resumí para el equipo.',
+      hold_music: { enabled: true, track: 'default', volume: 0.3 },
+    },
+    turn_attention: { enabled: true, repeat_when: 'Si no escuchó' },
+  };
+
+  it('una definición vieja no cambia al pasar por el formulario (no marca cambios)', () => {
+    const d = toDraft(def);
+    expect(d.channels).toEqual({ voice: null, whatsapp: null, webchat: null });
+    expect(d.analysis.summaryInstructions).toBeNull();
+    expect(d.handoff.summaryPrompt).toBeNull();
+    expect(d.turnAttention.repeatWhen).toBeNull();
+    const out = fromDraft(d);
+    expect(stableJson(out)).toBe(stableJson(def));
+    expect(out).not.toHaveProperty('channels');
+  });
+
+  it('ida y vuelta con los textos escritos; "" se guarda', () => {
+    const d = toDraft(full);
+    expect(d.channels).toEqual({ voice: 'Llamada.', whatsapp: '', webchat: 'Chat.' });
+    const out = fromDraft(d) as Rec;
+    expect(out.channels).toEqual(full.channels);
+    expect(out.analysis.summary_instructions).toBe('Resumí.');
+    expect(out.handoff.summary_prompt).toBe('Resumí para el equipo.');
+    expect(out.turn_attention.repeat_when).toBe('Si no escuchó');
+  });
+
+  it('un canal sin texto no viaja y con tu propio agente no se manda ninguno', () => {
+    const d = toDraft(full);
+    const one = fromDraft({ ...d, channels: { voice: null, whatsapp: '', webchat: null } }) as Rec;
+    expect(one.channels).toEqual({ whatsapp: { instructions: '' } });
+    const ext = fromDraft({ ...d, external: { ...EXTERNAL_DEFAULTS } as never });
+    expect(ext).not.toHaveProperty('channels');
+  });
+
+  it('null en handoff y turn_attention cuenta como default: no crea el bloque', () => {
+    expect(fromDraft(toDraft(def))).not.toHaveProperty('handoff');
+    expect(fromDraft(toDraft(def))).not.toHaveProperty('turn_attention');
+    const d = toDraft(def);
+    const out = fromDraft({ ...d, handoff: { ...d.handoff, summaryPrompt: 'x' } });
+    expect(out).not.toHaveProperty('handoff');
+    const t = fromDraft({ ...d, turnAttention: { ...d.turnAttention, repeatWhen: 'x' } });
+    expect(t).toHaveProperty('turn_attention');
+  });
+
+  it('un bloque presente sin el texto no lo agrega', () => {
+    const h = { areas: [{ area_id: 'a1', when: '' }], hold_music: { enabled: true, track: 'default', volume: 0.3 } };
+    const out = fromDraft(toDraft({ ...def, handoff: h })) as Rec;
+    expect(out.handoff).toEqual(h);
+  });
+
+  it('los errores de cada ruta llevan a su sección', () => {
+    const d = toDraft(full);
+    expect(errorTarget(d, 'channels.whatsapp.instructions')).toEqual({ section: 'canales' });
+    expect(errorTarget(d, 'analysis.summary_instructions')).toEqual({ section: 'analisis' });
+    expect(errorTarget(d, 'handoff.summary_prompt')).toEqual({ section: 'derivacion' });
+    expect(errorTarget(d, 'turn_attention.repeat_when')).toEqual({ section: 'sin_respuesta' });
+    expect(pathLabel(d, 'channels.whatsapp.instructions')).toBe('Canales › WhatsApp › instrucciones');
   });
 });

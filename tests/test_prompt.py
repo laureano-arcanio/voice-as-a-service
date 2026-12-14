@@ -10,12 +10,11 @@ from app.config import settings
 from app.conversation import variables
 from app.conversation.engine import ConversationEngine
 from app.conversation.models import AgentTurn, ConversationState, Message
+from app.conversation.suggested import CHANNEL_INSTRUCTIONS as CHANNEL
 from app.llm.prompt import (
-    CHANNEL,
     DEFAULT_ANALYSIS_PROMPT,
     MAX_TOOL_ARGUMENTS,
     MAX_TOOL_RESULT,
-    SUMMARY_PROMPT,
     TRUNCATED,
     analysis_system_prompt,
     build_extraction_prompt,
@@ -26,6 +25,9 @@ from app.llm.prompt import (
 )
 
 from .helpers import FakeLLM
+
+# La frase del resumen que se suma al extractor, tal cual se mandaba antes de ser editable (analysis.summary_instructions).
+SUMMARY_PROMPT = " En summary, un resumen breve de la conversación: qué quería la persona y cómo terminó."
 
 
 def state_for(wf, **progress) -> ConversationState:

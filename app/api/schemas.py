@@ -948,12 +948,28 @@ class ValidationOut(BaseModel):
 
 
 class PromptIn(BaseModel):
-    definition: dict[str, Any]
-    channel: Literal["voice", "whatsapp"] = "voice"
+    definition: dict[str, Any] = Field(description="La definición del agente (sin guardar)")
+    channel: Literal["voice", "whatsapp", "webchat"] = Field(default="voice", description="Canal de la conversación")
+    agent_id: str | None = Field(default=None, description=(
+        "Agente al que pertenece la definición: suma las herramientas del cliente que la definición nombra "
+        "(`tools`) y `transfer_call` con las áreas de derivación activas del agente. Sin él, solo las "
+        "herramientas de la plataforma que no dependen de la cuenta."))
+
+
+class ModelToolOut(BaseModel):
+    """Una herramienta tal como la ve el modelo (function calling)."""
+    name: str = Field(examples=["end_call"])
+    origin: Literal["platform", "client"] = Field(description="platform: de la plataforma (end_call, "
+                                                              "transfer_call, repeat_last_reply); client: del cliente")
+    description: str
+    parameters: dict[str, Any] = Field(description="JSON Schema de los argumentos")
 
 
 class PromptOut(BaseModel):
     system: str = Field(description="Prompt de sistema")
+    tools: list[ModelToolOut] = Field(default_factory=list, description=(
+        "Herramientas que recibe el modelo, en orden: las de la plataforma primero. Con tu propio agente, solo "
+        "las de la plataforma."))
 
 
 class AgentPublished(BaseModel):
@@ -1235,7 +1251,7 @@ class ToolIn(BaseModel):
     slug: str = Field(pattern=r"^[a-z][a-z0-9_]{1,63}$",
                       description="Nombre con el que la ve el agente y la referencia la definicion (tools[].tool)")
     type: ToolType
-    definition: dict[str, Any] = Field(description="description, confirm, messages, response, assign y, segun el "
+    definition: dict[str, Any] = Field(description="description, messages, response, assign y, segun el "
                                                    "tipo, http {method, url, path, query, headers, body, auth, ...} o "
                                                    "parameters, code, secrets, allowed_hosts, timeout_ms")
 
@@ -1797,6 +1813,9 @@ class CallDetail(BaseModel):
     # El prompt que vio el LLM en el primer turno, con las variables ya sustituidas (`progress.system_prompt`): null en
     # las conversaciones viejas o de WhatsApp sin renderizar.
     system_prompt: str | None = None
+    model_tools: list[ModelToolOut] | None = Field(default=None, description=(
+        "Herramientas que vio el modelo en el último turno, las de la plataforma primero; null en las "
+        "conversaciones sin turnos o anteriores a este registro"))
     # Numero de cada WAV grabado (agent.record_audio), uno por mensaje, si los hay.
     recordings: list[int] = []
     # Grabacion completa de la llamada (opcion del numero, Asterisk): GET /calls/{id}/recording.
@@ -1864,10 +1883,30 @@ class VariableLimitsOut(BaseModel):
     max_value_chars: int = Field(examples=[2000])
 
 
+class ChannelInstructionsOut(BaseModel):
+    """Sugerido de `channels.<canal>.instructions` de la definición."""
+    voice: str = Field(examples=["Estás en una llamada telefónica. Tu respuesta se dice en voz alta."])
+    whatsapp: str = Field(examples=["Estás conversando por WhatsApp. …"])
+    webchat: str = Field(examples=["Estás conversando por el chat de un sitio web. …"])
+
+
 class VariableDefaultsOut(BaseModel):
-    """Defaults de la plataforma: la UI los muestra como `placeholder` del editor y para los botones
-    "Partir del predeterminado" (copia el texto al editor) y "Restaurar el predeterminado" (vuelve a vacío)."""
+    """Textos de la plataforma. `analysis_prompt`: el del extractor cuando `analysis.prompt` está vacío (botones
+    "Partir del predeterminado" y "Restaurar el predeterminado"). El resto, los sugeridos de la definición: el valor
+    de cada campo cuando falta (`null` o ausente) y el que pone "Restaurar texto sugerido"."""
     analysis_prompt: str = Field(examples=["Sos el extractor de datos de {where}. No hablás con nadie…"])
+    channel_instructions: ChannelInstructionsOut
+    summary_instructions: str = Field(examples=["En summary, un resumen breve de la conversación: …"])
+    handoff_summary_prompt: str = Field(examples=["Resumí la llamada para la persona del equipo que la va a atender, …"])
+    repeat_when: str = Field(examples=["Cuando la persona pide que repitas, dice que no escuchó o contesta con una duda"])
+
+
+class ProtocolEntryOut(BaseModel):
+    """Un texto fijo de la plataforma que recibe el modelo (app/llm/protocol.py)."""
+    key: str = Field(examples=["voice_note_tag"])
+    label: str = Field(description="Qué es y dónde va")
+    text: str = Field(description="El texto tal como se manda; <entre ángulos>, lo que se completa en cada caso")
+    channels: list[Literal["voice", "whatsapp", "webchat"]]
 
 
 class VariableCatalogOut(BaseModel):
@@ -1878,6 +1917,8 @@ class VariableCatalogOut(BaseModel):
     limits: VariableLimitsOut
     system: list[SystemVariableOut]
     defaults: VariableDefaultsOut
+    protocol: list[ProtocolEntryOut] = Field(description="Textos fijos de la plataforma que recibe el modelo, "
+                                                         "además de la definición y las herramientas")
 
 
 # ---------- voces ----------

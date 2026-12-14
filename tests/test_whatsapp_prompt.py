@@ -1,13 +1,13 @@
-"""El canal en los prompts: la misma definicion atiende llamadas y WhatsApp; el canal solo cambia el formato
-del medio (CHANNEL) y las marcas de las notas de voz."""
+"""El canal en los prompts: la misma definicion atiende llamadas y WhatsApp; el canal solo cambia sus
+instrucciones (channels de la definicion, con el sugerido) y las marcas de las notas de voz."""
 from types import SimpleNamespace
 
 from app.agents.templates import load_reference
 from app.conversation.models import WEB_CHAT_CHANNEL, ConversationState, Message, TurnMedia
 from app.llm.client import LLMClient
 from app.llm.spec import env_spec
+from app.conversation.suggested import CHANNEL_INSTRUCTIONS as CHANNEL
 from app.llm.prompt import (
-    CHANNEL,
     VOICE_NOTE_TAG,
     analysis_system_prompt,
     build_turn_messages,

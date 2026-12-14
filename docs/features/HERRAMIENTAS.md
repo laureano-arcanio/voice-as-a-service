@@ -39,7 +39,6 @@ Formato en `app/tools/schema.py` (`HttpTool`), ejecución en `app/tools/runtime.
 ```json
 {
   "description": "Busca turnos libres de una sucursal para una fecha.",
-  "confirm": false,
   "http": {
     "method": "GET",
     "url": "https://api.acme.com/v1/sucursales/{sucursal}/turnos",
@@ -313,9 +312,9 @@ worker puede morir con la llamada. Corre **una sola vez por conversación**.
    (con las credenciales resueltas), arma el contexto (`call.*` de `progress.call`, `fields`, `progress.summary`,
    las variables, secretos) y devuelve un `TurnTools`.
 2. El cliente del LLM (`app/llm/client.py` para OpenAI compatible y vLLM; `app/llm/anthropic_client.py` con
-   `tool_use`/`tool_result`) manda `platform_tools.tools_for(state)` + las del cliente en formato OpenAI
-   (`schema.openai_tool`: la descripción suma, si `confirm`, "Antes de usarla, confirmá con la persona..." y siempre
-   el protocolo `{"ok": true, "data"}`/`{"ok": false, "error"}`), con `tool_choice: auto`, en streaming:
+   `tool_use`/`tool_result`) manda `platform_tools.offered` (las de la plataforma y después las del cliente) en formato OpenAI
+   (`schema.openai_tool`: la descripción suma el protocolo `{"ok": true, "data"}`/`{"ok": false, "error"}`), con
+   `tool_choice: auto`, en streaming:
    `delta.content` va al TTS y `delta.tool_calls` se acumulan.
 3. Si el modelo pide herramientas del cliente: se dice `messages.start` de la primera que lo tenga (si el modelo no
    habló en esa vuelta), se ejecutan en paralelo, se dice `messages.delayed` si alguna pasa su `after_ms`, y se agregan
@@ -342,7 +341,10 @@ worker puede morir con la llamada. Corre **una sola vez por conversación**.
    repetiría; `app/llm/resolver.py`).
 9. Si la persona interrumpe mientras corre una herramienta, la herramienta sigue: el pedido ya salió.
 
-`confirm: true` es solo una frase en la descripción: decide el modelo, no hay confirmación de plataforma.
+No hay confirmación de plataforma: el pedido de confirmar con la persona va escrito en la `description` y decide el
+modelo. `confirm` está deprecado y se acepta un ciclo más (`ToolBase._without_confirm`): se quita y, con `true`, suma
+"Antes de usarla, confirmá con la persona lo que vas a hacer." a la descripción si no termina ya así; si con eso pasa
+de 1.000 caracteres, 422 en `definition.description`. La migración 0075 hizo lo mismo con las guardadas.
 
 ## API
 
@@ -446,3 +448,5 @@ agente de IA que usa el MCP (lo dice su descripción). Catálogo en [`../MCP_HER
   inicio suene antes del silencio).
 - La política de privacidad no nombra las herramientas: solo las condiciones las cubren como "sistemas conectados".
 - UI: aviso de cambios sin guardar en el editor de herramientas.
+- Borrar la compatibilidad con `confirm` (`_without_confirm` y `CONFIRM_NOTE` en `app/tools/schema.py`) en el próximo
+  ciclo; `scripts/tools/eval.py` todavía lo manda.
