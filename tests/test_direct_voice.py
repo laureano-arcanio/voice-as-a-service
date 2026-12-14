@@ -335,19 +335,29 @@ class TeamLine(FakeLine):
 
 
 def team_setup(api, admin, monkeypatch, tmp_path, *people, **number):
-    """Numero del equipo con esas personas ((nombre, celular, usuario)) y una entrante en curso."""
+    """Numero del equipo con esas personas ((nombre, celular, usuario) o (nombre, celular, usuario, telefono IP)) y
+    una entrante en curso."""
     monkeypatch.setattr(settings, "call_recordings_dir", tmp_path)
     c, n, ana, ana_id = setup(api, admin)
     users = {"ana": (ana, ana_id)}
     ids = []
-    for name, phone, user in people:
+    for person in people:
+        name, phone, user = person[:3]
+        ip_phone = len(person) > 3 and person[3]
         if user and user not in users:
             u = client_user(api, admin, c, email=f"{user}@acme.com")
             users[user] = (u, u.get(f"{V1}/auth/me").json()["id"])
         body = {"name": name} if not phone else {"name": name, "phone": phone}
         if user:
             body["user_id"] = users[user][1]
-        ids.append(member(admin, c["id"], **body)["id"])
+        if ip_phone and not user:
+            body["ip_phone"] = True
+        person = member(admin, c["id"], **body)
+        if ip_phone and user:
+            # Una persona que ya tiene acceso al panel suma el teléfono IP con su endpoint (POST /team/{id}/ip-phone).
+            r = admin.post(f"{V1}/team/{person['id']}/ip-phone")
+            assert r.status_code == 200, r.text
+        ids.append(person["id"])
     r = admin.patch(f"{V1}/phone-numbers/{n['id']}", json={"answer_mode": "team", "member_ids": ids, **number})
     assert r.status_code == 200, r.text
     with api.sessions() as s:
@@ -355,6 +365,15 @@ def team_setup(api, admin, monkeypatch, tmp_path, *people, **number):
         call_service.update_call(s, inbound.conversation_id, status=CallStatus.en_curso)
     inbound.team.ring_seconds = 1
     return c, inbound, users
+
+
+def ip_status(tmp_path, user: str, status: str) -> None:
+    """El archivo que escribe el bucle de Asterisk (app/services/ip_phones.py): `<user> online|offline`."""
+    path = tmp_path / "line-spool" / "phones" / "status"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = dict(line.split() for line in path.read_text().splitlines()) if path.is_file() else {}
+    lines[user] = status
+    path.write_text("".join(f"{u} {s}\n" for u, s in lines.items()))
 
 
 def team_outcome(admin, cid):
@@ -1154,6 +1173,165 @@ def test_team_retry_two_calls_at_once(api, admin, monkeypatch, tmp_path):
         for inbound in (first, second):
             legs = s.query(HandoffLeg).filter_by(conversation_id=inbound.conversation_id).all()
             assert sorted(leg.result for leg in legs) == ["busy", "busy", "connected"]
+
+
+# ---------- teléfonos IP en la entrante al equipo ----------
+
+def test_team_person_with_only_ip_phone_is_dialed_by_its_sip_user(api, admin, monkeypatch, tmp_path):
+    # Una persona solo con teléfono IP (sin celular ni panel): se la marca por su usuario SIP, con el tramo ip_phone.
+    c, inbound, _ = team_setup(api, admin, monkeypatch, tmp_path, ("Fanvil", None, None, True))
+    person = inbound.team.members[0]
+    assert person.phone is None and person.ip_phone_user
+    cid = inbound.conversation_id
+    line = TeamLine({person.ip_phone_user: "confirm"}, connected=[("left", "PERSON")])
+    team = team_call(api, c, inbound, line)
+    assert asyncio.run(team.run()) == "answered" and team.reason == "person_hangup"
+    assert dialed(line) == [person.ip_phone_user]
+    with api.sessions() as s:
+        leg = s.query(HandoffLeg).filter_by(conversation_id=cid).one()
+        assert (leg.result, leg.phone, leg.ip_phone) == ("connected", person.ip_phone_user, True)
+
+
+def test_team_person_with_ip_phone_and_panel_answers_in_the_phone_and_the_panel_never_rings(api, admin, monkeypatch,
+                                                                                            tmp_path):
+    c, inbound, users = team_setup(api, admin, monkeypatch, tmp_path, ("Ana", None, "ana", True))
+    ana, ana_id = users["ana"]
+    person = inbound.team.members[0]
+    cid = inbound.conversation_id
+    line = TeamLine({person.ip_phone_user: "confirm"}, connected=[("left", "PERSON")])
+    team = team_call(api, c, inbound, line)
+    assert asyncio.run(team.run()) == "answered" and team.reason == "person_hangup"
+    # Suena en el teléfono IP y no en el panel: la llamada queda a su nombre (el panel la ve ocupada).
+    assert dialed(line) == [person.ip_phone_user]
+    with api.sessions() as s:
+        assert s.query(CallRing).filter_by(conversation_id=cid).count() == 0
+        assert s.get(CallRow, cid).user_id == ana_id
+    assert last_member(api, inbound.team.number_id) == person.member_id
+
+
+def test_team_ip_phone_busy_then_the_panel_rings(api, admin, monkeypatch, tmp_path):
+    # Teléfono IP primero (ring_first phone) y panel después, nunca a la vez; el aviso de ocupado sale una vez.
+    c, inbound, users = team_setup(api, admin, monkeypatch, tmp_path, ("Ana", None, "ana", True))
+    ana, ana_id = users["ana"]
+    ana.put(f"{V1}/me/presence", json={"available": True})
+    person = inbound.team.members[0]
+    cid = inbound.conversation_id
+    line = TeamLine({person.ip_phone_user: "busy"}, on_listen=[("left", CUSTOMER)])
+    team = team_call(api, c, inbound, line)
+    assert asyncio.run(team.run()) == "voicemail" and team.reason == "team_no_answer"
+    assert dialed(line) == [person.ip_phone_user]
+    assert [x[1] for x in line.log if x[0] == "say"] == [direct.BUSY_MESSAGE, direct.FALLBACK_MESSAGES["voicemail"]]
+    with api.sessions() as s:
+        assert [r.status for r in s.query(CallRing).filter_by(conversation_id=cid)] == ["cancelled"]
+
+
+def test_team_all_ip_phones_offline_without_panel_goes_to_the_fallback_without_ringing(api, admin, monkeypatch,
+                                                                                        tmp_path):
+    # Ningún teléfono registrado y nadie en el panel: la pasada no marca ni avisa (offline se saltea sin aviso).
+    c, inbound, _ = team_setup(api, admin, monkeypatch, tmp_path, ("Fanvil", None, None, True),
+                               team_fallback="hangup")
+    person = inbound.team.members[0]
+    ip_status(tmp_path, person.ip_phone_user, "offline")
+    line = TeamLine()
+    team = team_call(api, c, inbound, line)
+    assert asyncio.run(team.run()) == "hangup" and team.reason == "team_no_answer"
+    assert dialed(line) == [] and [x[1] for x in line.log if x[0] == "say"] == [direct.FALLBACK_MESSAGES["hangup"]]
+
+
+def test_team_ip_phone_offline_still_rings_the_panel(api, admin, monkeypatch, tmp_path):
+    c, inbound, users = team_setup(api, admin, monkeypatch, tmp_path, ("Ana", None, "ana", True))
+    ana, ana_id = users["ana"]
+    ana.put(f"{V1}/me/presence", json={"available": True})
+    person = inbound.team.members[0]
+    cid = inbound.conversation_id
+    ip_status(tmp_path, person.ip_phone_user, "offline")
+    line = TeamLine(on_listen=[("left", CUSTOMER)])
+    team = team_call(api, c, inbound, line)
+    assert asyncio.run(team.run()) == "voicemail" and team.reason == "team_no_answer"
+    # Sin marcar el teléfono apagado, el panel igual suena (y se apaga al vencer el timbre).
+    assert dialed(line) == []
+    with api.sessions() as s:
+        assert [r.status for r in s.query(CallRing).filter_by(conversation_id=cid)] == ["cancelled"]
+
+
+def test_team_retry_finds_the_ip_phone_online_again(api, admin, monkeypatch, tmp_path):
+    c, inbound, _ = team_setup(api, admin, monkeypatch, tmp_path, ("Fanvil", None, None, True))
+    inbound = with_retries(api, inbound, 60, 0)
+    person = inbound.team.members[0]
+    ip_status(tmp_path, person.ip_phone_user, "offline")
+    real_wait = direct.TeamCall._wait
+
+    async def wait_and_register(self, seconds):
+        ip_status(tmp_path, person.ip_phone_user, "online")     # el teléfono vuelve a registrarse antes del reintento
+        await real_wait(self, seconds)
+
+    monkeypatch.setattr(direct.TeamCall, "_wait", wait_and_register)
+    line = RetryLine({person.ip_phone_user: "confirm"}, connected=[("left", "PERSON")])
+    team = team_call(api, c, inbound, line)
+    assert asyncio.run(team.run()) == "answered" and team.retries == 1
+    assert dialed(line) == [person.ip_phone_user]
+    assert [x[1] for x in line.log if x[0] == "say"] == [direct.RETRY_MESSAGE]
+
+
+def test_team_channels_full_rings_the_ip_phone_and_not_the_celular(api, admin, monkeypatch, tmp_path):
+    c, inbound, _ = team_setup(api, admin, monkeypatch, tmp_path, ("Juan", "3511111111", None),
+                               ("Fanvil", None, None, True))
+    fanvil = inbound.team.members[1]
+    monkeypatch.setattr(transfer.quota, "channels_full", lambda s, now=None: True)
+    line = TeamLine({fanvil.ip_phone_user: "confirm"}, connected=[("left", "PERSON")])
+    team = team_call(api, c, inbound, line)
+    assert asyncio.run(team.run()) == "answered"
+    assert dialed(line) == [fanvil.ip_phone_user]        # el celular de Juan no se marca sin canal
+
+
+def test_team_without_outbound_minutes_does_not_ring_the_ip_phone(api, admin, monkeypatch, tmp_path):
+    c, inbound, _ = team_setup(api, admin, monkeypatch, tmp_path, ("Fanvil", None, None, True))
+    inbound = with_retries(api, inbound, 60, 0, team_fallback="hangup")
+    person = inbound.team.members[0]
+    monkeypatch.setattr(transfer.quota, "handoff_check", lambda s, client_id, running_exact=False: "outbound_minutes")
+    line = TeamLine({person.ip_phone_user: "confirm"})
+    team = team_call(api, c, inbound, line)
+    assert asyncio.run(team.run()) == "hangup" and team.stuck == "outbound_minutes"
+    assert dialed(line) == [] and not [t for t, _ in team_events(api, inbound.conversation_id) if t == "team.retry"]
+
+
+def test_team_backup_person_with_ip_phone_answers(api, admin, monkeypatch, tmp_path):
+    # Respaldo member con teléfono IP: la API lo acepta y se le llama por su usuario SIP.
+    c, inbound, _ = team_setup(api, admin, monkeypatch, tmp_path, ("Juan", "3511111111", None))
+    luis = member(admin, c["id"], name="Luis", ip_phone=True)
+    ip_user = luis["ip_phone"]["user"]
+    r = admin.patch(f"{V1}/phone-numbers/{inbound.team.number_id}",
+                    json={"team_fallback": "member", "team_fallback_member_id": luis["id"]})
+    assert r.status_code == 200, r.text
+    inbound = next_inbound(api)
+    assert inbound.team.fallback_member.ip_phone_user == ip_user
+    line = TeamLine({JUAN: "no_answer", ip_user: "confirm"}, connected=[("left", "PERSON")])
+    team = team_call(api, c, inbound, line)
+    assert asyncio.run(team.run()) == "answered" and team.reason == "person_hangup"
+    assert dialed(line) == [JUAN, ip_user]
+    with api.sessions() as s:
+        legs = [(leg.result, leg.ip_phone) for leg in s.query(HandoffLeg).filter_by(conversation_id=inbound
+                                                                                  .conversation_id)
+                .order_by(HandoffLeg.created_at)]
+        assert legs == [("no_answer", False), ("connected", True)]
+
+
+def test_team_backup_person_with_ip_phone_offline_takes_the_message(api, admin, monkeypatch, tmp_path):
+    c, inbound, _ = team_setup(api, admin, monkeypatch, tmp_path, ("Juan", "3511111111", None))
+    luis = member(admin, c["id"], name="Luis", ip_phone=True)
+    r = admin.patch(f"{V1}/phone-numbers/{inbound.team.number_id}",
+                    json={"team_fallback": "member", "team_fallback_member_id": luis["id"]})
+    assert r.status_code == 200, r.text
+    inbound = next_inbound(api)
+    ip_status(tmp_path, luis["ip_phone"]["user"], "offline")
+    line = TeamLine({JUAN: "no_answer"}, on_listen=[("left", CUSTOMER)])
+    team = team_call(api, c, inbound, line)
+    assert asyncio.run(team.run()) == "voicemail" and team.reason == "team_no_answer"
+    assert dialed(line) == [JUAN]
+    assert [x[1] for x in line.log if x[0] == "say"] == [direct.NO_ANSWER_MESSAGE,
+                                                         direct.FALLBACK_MESSAGES["voicemail"]]
+    assert [d for t, d in team_events(api, inbound.conversation_id) if t == "team.fallback"] == [
+        {"fallback": "voicemail", "reason": "team_no_answer"}]
 
 
 # ---------- lado de LiveKit ----------

@@ -50,7 +50,7 @@ from . import (
 from .campaigns import contact_vars
 from .contacts import is_opted_out
 from .errors import Conflict, Forbidden, Invalid, NotFound, QuotaExceeded, Upstream
-from .handoff import rotate
+from .handoff import destination, rotate
 from .security import Principal
 
 logger = logging.getLogger(__name__)
@@ -272,11 +272,13 @@ async def start_call(s: Session, engine: ConversationEngine, principal: Principa
 
 @dataclass
 class TeamPerson:
-    """Una persona del numero: suena en su celular (`phone`) y/o en el panel (`user_id`)."""
+    """Una persona del numero: suena en su telefono (`phone` celular o `ip_phone_user`, docs/features/TELEFONOS_IP.md)
+    y/o en el panel (`user_id`)."""
     member_id: str
     name: str
     phone: str | None
     user_id: str | None
+    ip_phone_user: str | None = None
 
 
 @dataclass
@@ -284,7 +286,7 @@ class TeamRoute:
     """Entrante al equipo (answer_mode=team, docs/features/EQUIPO_TELEFONIA.md): a quien hacer sonar, en orden,
     donde primero (phone/panel), timbre, horario y que hacer si nadie atiende o esta fuera de horario
     (fallback: agent, member, voicemail o hangup; agent_id es el agente del numero y fallback_member la persona, si
-    esta activa y con celular, para el respaldo)."""
+    esta activa y con telefono o telefono IP, para el respaldo)."""
     members: list[TeamPerson]
     ring_first: str
     ring_seconds: int
@@ -321,26 +323,28 @@ class InboundCall:
 
 
 def number_people(s: Session, number_id: str, *, usable: bool = False) -> list[TeamMember]:
-    """Las personas del numero, en orden. usable: solo las activas con celular o usuario del panel."""
+    """Las personas del numero, en orden. usable: solo las activas con telefono (celular o telefono IP) o usuario
+    del panel."""
     rows = s.scalars(select(TeamMember).join(PhoneNumberMember, PhoneNumberMember.member_id == TeamMember.id)
                      .where(PhoneNumberMember.phone_number_id == number_id)
                      .order_by(PhoneNumberMember.position)).all()
     if usable:
-        rows = [m for m in rows if m.active and (m.phone or m.user_id)]
+        rows = [m for m in rows if m.active and (m.phone or m.user_id or m.ip_phone_user)]
     return list(rows)
 
 
 def team_route(s: Session, number: PhoneNumber) -> TeamRoute:
     people = number_people(s, number.id, usable=True)
     if number.strategy == "round_robin":
-        # Ordena solo los celulares (el panel suena a todos a la vez): la ultima anotada siempre tiene celular.
+        # Ordena solo los telefonos (el panel suena a todos a la vez): la ultima anotada siempre tiene telefono.
         people = rotate(people, number.last_member_id)
     backup = s.get(TeamMember, number.team_fallback_member_id) \
         if number.team_fallback == "member" and number.team_fallback_member_id else None
-    if backup is not None and not (backup.active and backup.phone and backup.client_id == number.client_id):
-        backup = None   # inactiva o sin celular: el worker toma el mensaje
+    if backup is not None and not (backup.active and destination(backup) and backup.client_id == number.client_id):
+        backup = None   # inactiva o sin telefono ni telefono IP: el worker toma el mensaje
     return TeamRoute(
-        members=[TeamPerson(member_id=m.id, name=m.name, phone=m.phone, user_id=m.user_id) for m in people],
+        members=[TeamPerson(member_id=m.id, name=m.name, phone=m.phone, user_id=m.user_id,
+                            ip_phone_user=m.ip_phone_user) for m in people],
         ring_first=number.ring_first, ring_seconds=number.ring_seconds, schedule=number.schedule,
         fallback=number.team_fallback, fallback_message=number.team_fallback_message, agent_id=number.agent_id,
         number_e164=number.e164, number_label=number.label, number_id=number.id,
@@ -348,7 +352,8 @@ def team_route(s: Session, number: PhoneNumber) -> TeamRoute:
         retry_seconds=number.team_retry_seconds, retry_interval_seconds=number.team_retry_interval_seconds,
         retry_message=number.team_retry_message,
         busy_message=number.team_busy_message, no_answer_message=number.team_no_answer_message,
-        fallback_member=TeamPerson(member_id=backup.id, name=backup.name, phone=backup.phone, user_id=backup.user_id)
+        fallback_member=TeamPerson(member_id=backup.id, name=backup.name, phone=backup.phone, user_id=backup.user_id,
+                                   ip_phone_user=backup.ip_phone_user)
         if backup else None)
 
 
