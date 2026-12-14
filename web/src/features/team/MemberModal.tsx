@@ -113,7 +113,7 @@ export function MemberModal({ member, onClose }: { member: TeamMember | null; on
           {!editing && (
             <Switch
               label="Teléfono IP"
-              description="Le da un teléfono IP (Fanvil, Grandstream) que se registra en Atestina y recibe las derivaciones y las entrantes sin pasar por Anura. Al guardar se muestran los datos para cargarlo. Solo recibe: no puede llamar."
+              description="Le da un teléfono IP (Fanvil, Grandstream) que se registra en Atentina y recibe las derivaciones y las entrantes sin pasar por Anura. Al guardar se muestran los datos para cargarlo. Solo recibe: no puede llamar."
               checked={form.values.ip_phone}
               onChange={(e) => form.setFieldValue('ip_phone', e.currentTarget.checked)}
             />

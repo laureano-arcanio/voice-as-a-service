@@ -146,7 +146,7 @@ export function IpPhoneModal({ member, onClose }: { member: TeamMember; onClose:
                   ? 'El equipo está registrado y recibe las derivaciones.'
                   : ip.status === 'offline'
                     ? 'El equipo no está registrado: las derivaciones lo saltean.'
-                    : 'Atestina todavía no tiene el estado del equipo.'}
+                    : 'Atentina todavía no tiene el estado del equipo.'}
               </Text>
             </Group>
             <Text size="xs" c="dimmed">
@@ -155,7 +155,7 @@ export function IpPhoneModal({ member, onClose }: { member: TeamMember; onClose:
           </>
         ) : (
           <Text size="sm" c="dimmed">
-            Un teléfono IP (Fanvil, Grandstream) se registra en Atestina y recibe las derivaciones y las entrantes de
+            Un teléfono IP (Fanvil, Grandstream) se registra en Atentina y recibe las derivaciones y las entrantes de
             su número sin pasar por Anura: no ocupa una línea. Se carga a mano en la web del equipo.
           </Text>
         )}
