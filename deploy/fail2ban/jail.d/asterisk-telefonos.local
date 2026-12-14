@@ -1,0 +1,20 @@
+; fail2ban: banea por IP las claves SIP erradas contra los teléfonos IP (docs/TELEFONIA_ANURA.md §7). El
+; filtro solo cuenta ChallengeResponseFailed del transporte 5062, así que los INVITE sin credenciales de Meta
+; y LiveKit no caen. @LOG@ lo reemplaza deploy/fail2ban/install-host.sh con el RECORDINGS_DIR del host: el
+; spool del contenedor `asterisk` está montado ahí (docker-compose.yml).
+; iptables y no ufw: el contenedor de Asterisk usa la red del host y ufw está apagado.
+[asterisk-telefonos]
+enabled = true
+filter = asterisk-telefonos
+logpath = @LOG@
+backend = auto
+port = 5062
+protocol = tcp
+; Una persona que regenera la clave y no la recarga en el teléfono reintenta cada 30 s y queda baneada 1 h
+; (el panel ya la muestra fuera de línea). Los de la LAN no se banean: el router les cambia la IP de origen.
+maxretry = 5
+findtime = 10m
+bantime = 1h
+ignoreip = 127.0.0.1/8 ::1 192.168.1.0/24
+usedns = no
+action = iptables-multiport[name=asterisk-telefonos, port=5062, protocol=tcp]
