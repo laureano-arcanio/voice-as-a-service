@@ -1,7 +1,8 @@
 """Derivacion a personas del cliente (docs/features/EQUIPO_TELEFONIA.md) y registro de eventos.
 
 - team_members: el equipo del cliente (telefono para transferir llamadas y, con whatsapp_notify, para avisarle
-  por WhatsApp; usuario para el softphone web). Las mismas personas sirven para llamadas y WhatsApp.
+  por WhatsApp; usuario para el softphone web; telefono IP registrado en nuestro Asterisk). Las mismas personas
+  sirven para llamadas y WhatsApp.
 - handoff_areas: un area ("Ventas", "Posventa") con sus miembros en orden, horario, timbre, codigo de
   vuelta a la IA, que hacer si la persona corta, los mensajes (services/handoff.py tiene los defaults), a que
   area pasa fuera de horario o si nadie acepta, y si avisa por WhatsApp.
@@ -33,15 +34,23 @@ from ._common import IdMixin, TimestampMixin
 
 class TeamMember(IdMixin, TimestampMixin, Base):
     __tablename__ = "team_members"
-    # Un usuario de cliente tiene exactamente una persona (docs/features/EQUIPO_TELEFONIA.md).
+    # Un usuario de cliente tiene exactamente una persona (docs/features/EQUIPO_TELEFONIA.md); el usuario SIP del
+    # telefono IP tambien es unico (services/ip_phones.py).
     __table_args__ = (Index("uq_team_members_user_id", "user_id", unique=True,
                             sqlite_where=text("user_id IS NOT NULL"),
-                            postgresql_where=text("user_id IS NOT NULL")),)
+                            postgresql_where=text("user_id IS NOT NULL")),
+                      Index("uq_team_members_ip_phone_user", "ip_phone_user", unique=True,
+                            sqlite_where=text("ip_phone_user IS NOT NULL"),
+                            postgresql_where=text("ip_phone_user IS NOT NULL")),)
     client_id: Mapped[str] = mapped_column(String(36), ForeignKey("clients.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(120))
     phone: Mapped[str | None] = mapped_column(String(20), nullable=True)      # E.164 argentino (services/phones.py)
     user_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)   # softphone web (fase 6)
+    # Telefono IP registrado en nuestro Asterisk (docs/features/TELEFONOS_IP.md): usuario SIP (`tel` + 12 hex) y
+    # md5_cred de PJSIP. La clave no se guarda: se muestra una vez al crearla o regenerarla.
+    ip_phone_user: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    ip_phone_md5: Mapped[str | None] = mapped_column(String(32), nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     # Le llegan por WhatsApp, al mismo phone, los avisos y la rotacion de sus areas.
     whatsapp_notify: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
@@ -134,6 +143,8 @@ class HandoffLeg(IdMixin, Base):
     # Salientes que se descuentan: segundos desde que atiende hasta el cierre, redondeados hacia arriba, acepte o
     # no (sin confirmar, contestador detectado), como los cobra Anura. Sin atender, 0.
     billed_seconds: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # El tramo fue a un telefono IP del equipo (no ocupa canal de Anura).
+    ip_phone: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
 
 class Event(Base):

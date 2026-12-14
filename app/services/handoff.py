@@ -33,6 +33,7 @@ from ..models import (
     User,
     WaAccount,
 )
+from . import ip_phones
 from . import limits as limits_service
 from . import phones
 from .errors import Conflict, Invalid, NotFound, QuotaExceeded
@@ -100,8 +101,9 @@ def normalize_phone(raw: str | None, *, argentina: bool) -> str | None:
 
 def _check_member(s: Session, client_id: str, member: TeamMember, *, with_access: bool = False) -> None:
     # Solo con usuario del panel tambien: le suenan las entrantes directas ahi (docs/features/EQUIPO_TELEFONIA.md).
-    if not with_access and not member.phone and not member.user_id:
-        raise Invalid("Cargá un teléfono o dale acceso al panel")
+    # Un telefono IP (docs/features/TELEFONOS_IP.md) tambien es un destino.
+    if not with_access and not member.phone and not member.user_id and not member.ip_phone_user:
+        raise Invalid("Cargá un teléfono, un teléfono IP o dale acceso al panel")
     if member.user_id:
         user = s.get(User, member.user_id)
         if user is None or user.client_id != client_id:
@@ -173,7 +175,8 @@ def get_member(s: Session, client_id: str | None, member_id: str) -> TeamMember:
 
 
 def create_member(s: Session, client: Client, *, name: str, phone: str | None = None,
-                  active: bool = True, whatsapp_notify: bool = False, with_access: bool = False) -> TeamMember:
+                  active: bool = True, whatsapp_notify: bool = False, with_access: bool = False,
+                  ip_phone: bool = False) -> TeamMember:
     # Con el lock del cliente: dos altas a la vez no pasan las dos el tope.
     s.execute(select(Client.id).where(Client.id == client.id).with_for_update(key_share=True, of=Client))
     cap = limits_service.effective_limits(s, client).max_team_members
@@ -185,6 +188,9 @@ def create_member(s: Session, client: Client, *, name: str, phone: str | None = 
             raise QuotaExceeded(message, "team_members_limit")
     member = TeamMember(client_id=client.id, name=name.strip(), phone=normalize_phone(phone, argentina=True),
                         active=active, whatsapp_notify=whatsapp_notify)
+    if ip_phone:
+        # Crea la cuenta (usuario y md5); la clave se entrega una sola vez desde /team/{id}/ip-phone.
+        ip_phones.provision(member)
     _check_member(s, client.id, member, with_access=with_access)
     s.add(member)
     s.flush()
@@ -494,13 +500,14 @@ def _no_answer_error(message: str) -> Invalid:
 
 
 def _no_answer_member(s: Session, area: HandoffArea, member_id: str | None) -> str | None:
-    """La persona de «si nadie atiende»: del cliente, activa y con teléfono (se le llama por teléfono)."""
+    """La persona de «si nadie atiende»: del cliente, activa y con telefono o telefono IP (se le llama por
+    telefono)."""
     if not member_id:
         return None
     member = s.get(TeamMember, member_id)
     if member is None or member.client_id != area.client_id:
         raise _no_answer_error("La persona no existe o es de otro cliente")
-    if not member.phone:
+    if not destination(member):
         raise _no_answer_error("La persona no tiene teléfono")
     # Una ya guardada que se volvió inactiva no impide guardar el área; asignarla o cambiarla, sí.
     if not member.active and member.id != area.no_answer_member_id:
@@ -719,15 +726,34 @@ def find_area(areas: list[dict], name: str) -> dict | None:
     """El area que eligio el agente en transfer_call (uno de los nombres del enum de la herramienta)."""
     return next((a for a in areas if a["name"] == name), None)
 
-def candidates(s: Session, area: HandoffArea, now: datetime.datetime | None = None) -> list[TeamMember]:
-    """A quien llamar ahora, en orden: los miembros activos con telefono, si el area esta activa y en
-    horario. Con round_robin, empieza por el siguiente al ultimo al que se le paso."""
+def destination(member: TeamMember) -> str | None:
+    """A que telefono se llama a la persona: su telefono IP si lo tiene (la derivacion suena ahi aunque tenga
+    celular; el celular le queda para WhatsApp), si no su celular. None: no tiene destino telefonico."""
+    return getattr(member, "ip_phone_user", None) or member.phone
+
+
+def unreachable(member: TeamMember, statuses: dict[str, str]) -> bool:
+    """El telefono IP que Asterisk da offline no se marca: se saltea. Sin datos (`unknown`) se marca y el 480
+    del dialplan decide (no_answer)."""
+    user = getattr(member, "ip_phone_user", None)
+    return bool(user) and statuses.get(user) == "offline"
+
+
+def candidates(s: Session, area: HandoffArea, now: datetime.datetime | None = None,
+               statuses: dict[str, str] | None = None) -> list[TeamMember]:
+    """A quien llamar ahora, en orden: los miembros activos del cliente del area con telefono o telefono IP, si
+    el area esta activa y en horario, sin los telefonos IP que Asterisk da offline. `statuses`: el estado de
+    los telefonos IP ya leido (ip_phones.read_status); sin el, se lee. Con round_robin, empieza por el
+    siguiente al ultimo al que se le paso."""
     if not area.active or not is_open(area.schedule, now):
         return []
     ids = area_member_ids(s, area.id)
     by_id = {m.id: m for m in s.scalars(select(TeamMember).where(TeamMember.id.in_(ids)))}
     ordered = [by_id[i] for i in ids if i in by_id]
-    ordered = [m for m in ordered if m.active and m.phone]
+    # Una persona de otro cliente no se llama aunque la base la tenga en el area (_set_members lo valida).
+    ordered = [m for m in ordered if m.active and m.client_id == area.client_id and destination(m)]
+    statuses = ip_phones.read_status() if statuses is None else statuses
+    ordered = [m for m in ordered if not unreachable(m, statuses)]
     return rotate(ordered, area.last_member_id) if area.strategy == "round_robin" else ordered
 
 

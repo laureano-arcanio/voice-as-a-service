@@ -8,7 +8,8 @@
 # falso, una IP de las redes de Anura que reconoce el identify de pjsip.conf) y 200.13.42.20 (la
 # dirección "pública" de nuestro Asterisk).
 #
-# Uso: `make e2e-sip` (levanta, corre tests/e2e_sip/smoke.py, recording.py, transfer.py y direct.py y baja todo).
+# Uso: `make e2e-sip` (levanta, corre tests/e2e_sip/smoke.py, recording.py, transfer.py, direct.py y telefonos.py
+# y baja todo).
 name: atentina-e2e-sip
 
 networks:
@@ -60,6 +61,7 @@ services:
   asterisk:
     build: ./asterisk
     network_mode: service:net
+    init: true
     environment:
       TZ: America/Argentina/Buenos_Aires
       ANURA_DOMAIN: 200.13.42.10
@@ -69,10 +71,44 @@ services:
       LIVEKIT_SIP_HOST: 127.0.0.1:5060
       LIVEKIT_SIP_PASSWORD: e2e-livekit-pass
       ASTERISK_PUBLIC_ADDRESS: 200.13.42.20
+      # Telefonos IP del equipo: SIP/TLS propio, con el certificado autofirmado de tests/e2e_sip/certs
+      # (make e2e-sip-certs lo genera; no esta versionado).
+      PHONES_SIP_PORT: "5062"
+      WA_SIP_HOST: sip.atentina.com.ar
     volumes:
       - ./asterisk/conf:/etc/asterisk/templates:ro
+      - ./tests/e2e_sip/certs:/etc/letsencrypt:ro
       - spool:/var/spool/atentina
     depends_on: [net]
+
+  # Teléfono IP falso: otro Asterisk registrado en el nuestro por TLS/SRTP como un Fanvil/Grandstream
+  # (configs en tests/e2e_sip/fake-telefono). Atiende las derivaciones, marca 1 y 2, y por AMI deja que
+  # tests/e2e_sip/telefonos.py pruebe el fraude y el paso a offline.
+  fake-telefono:
+    build: ./asterisk
+    network_mode: service:net
+    entrypoint: ["asterisk", "-f", "-U", "asterisk", "-G", "asterisk"]
+    volumes:
+      - ./tests/e2e_sip/fake-telefono/asterisk.conf:/etc/asterisk/asterisk.conf:ro
+      - ./tests/e2e_sip/fake-telefono/modules.conf:/etc/asterisk/modules.conf:ro
+      - ./tests/e2e_sip/fake-telefono/logger.conf:/etc/asterisk/logger.conf:ro
+      - ./tests/e2e_sip/fake-telefono/pjsip.conf:/etc/asterisk/pjsip.conf:ro
+      - ./tests/e2e_sip/fake-telefono/rtp.conf:/etc/asterisk/rtp.conf:ro
+      - ./tests/e2e_sip/fake-telefono/extensions.conf:/etc/asterisk/extensions.conf:ro
+      - ./tests/e2e_sip/fake-telefono/manager.conf:/etc/asterisk/manager.conf:ro
+      - ./tests/e2e_sip/certs/live/sip.atentina.com.ar:/etc/asterisk/keys:ro
+      - ./tests/e2e_sip/audio:/sounds/e2e:ro
+    depends_on: [net, asterisk]
+
+  # Archivo de cuentas de los telefonos IP (lo escribira la app en produccion): se corre una vez por prueba.
+  # Sin red (solo monta el spool): no crea una red propia ni depende de las IPs del host.
+  phones-seed:
+    image: alpine:3.24
+    network_mode: none
+    volumes:
+      - spool:/spool
+      - ./tests/e2e_sip/phones.sh:/phones.sh:ro
+    entrypoint: ["sh", "/phones.sh"]
 
   fake-anura:
     build: ./asterisk
@@ -127,6 +163,7 @@ services:
 
   # La transferencia con el codigo real de app/voice/handoff.py (tests/e2e_sip/transfer.py): imagen del
   # agente (`make up-agent` la construye) con el codigo del repo montado, base SQLite propia, sin inferencia.
+  # El spool trae phones/status: la derivacion a un telefono IP saltea el que Asterisk da offline.
   runner-transfer:
     image: voice-as-a-service-agent:latest
     network_mode: service:net
@@ -137,12 +174,14 @@ services:
       LIVEKIT_API_SECRET: e2e-secret-de-prueba-con-32-caracteres
       LIVEKIT_SIP_PASSWORD: e2e-livekit-pass
       PYTHONPATH: /app
+      CALL_RECORDINGS_DIR: /e2e-spool
     volumes:
       - ./app:/app/app:ro
       - ./tests/e2e_sip:/e2e:ro
+      - spool:/e2e-spool/line-spool
     entrypoint: []
     command: ["python", "/e2e/transfer.py"]
-    depends_on: [livekit-sip, asterisk, fake-anura]
+    depends_on: [livekit-sip, asterisk, fake-anura, fake-telefono]
     profiles: [run]
 
   # Las llamadas directas con el codigo real de app/voice/direct.py (tests/e2e_sip/direct.py): como runner-transfer.
@@ -164,6 +203,48 @@ services:
     depends_on: [livekit-sip, asterisk, fake-anura]
     profiles: [run]
 
+  # Los telefonos IP registrados en Asterisk (tests/e2e_sip/telefonos.py): el telefono falso, el dialplan
+  # (rechazos, 480, 486), la recarga con una llamada conectada y el estado offline. Con el spool para leer
+  # phones/status y agregar una cuenta que fuerce la recarga.
+  runner-telefonos:
+    build:
+      context: ./tests/e2e_sip
+      dockerfile: runner.Dockerfile
+    network_mode: service:net
+    environment:
+      LIVEKIT_URL: ws://127.0.0.1:7880
+      LIVEKIT_API_KEY: e2ekey
+      LIVEKIT_API_SECRET: e2e-secret-de-prueba-con-32-caracteres
+      LIVEKIT_SIP_PASSWORD: e2e-livekit-pass
+      SPOOL: /spool
+    volumes:
+      - ./tests/e2e_sip:/e2e:ro
+      - spool:/spool
+    command: ["python", "telefonos.py"]
+    depends_on: [livekit-sip, asterisk, fake-anura, fake-telefono]
+    profiles: [run]
+
+  # El telefono IP real de la LAN (make e2e-sip-telefono): espera que registre y lo llama desde LiveKit.
+  runner-telefonos-real:
+    build:
+      context: ./tests/e2e_sip
+      dockerfile: runner.Dockerfile
+    network_mode: service:net
+    environment:
+      LIVEKIT_URL: ws://127.0.0.1:7880
+      LIVEKIT_API_KEY: e2ekey
+      LIVEKIT_API_SECRET: e2e-secret-de-prueba-con-32-caracteres
+      LIVEKIT_SIP_PASSWORD: e2e-livekit-pass
+      SPOOL: /spool
+      REAL_PHONE_USER: tel00000000000a
+    volumes:
+      - ./tests/e2e_sip:/e2e:ro
+      - spool:/spool
+    command: ["python", "telefono_real.py"]
+    depends_on: [livekit-sip, asterisk, fake-anura]
+    profiles: [run]
+
 volumes:
   # Spool de la grabacion completa de nuestro Asterisk (en produccion, ${RECORDINGS_DIR}/line-spool).
+  # En el e2e tambien tiene phones/ (cuentas y estado de los telefonos IP).
   spool:

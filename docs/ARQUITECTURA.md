@@ -71,7 +71,7 @@ app/
     phone_numbers.py, phones.py      inventario de números; normalización E.164 única
     contacts.py, blocked_numbers.py  agenda, bajas por canal, números bloqueados
     campaigns.py, campaign_calls.py, campaign_reports.py, campaign_callbacks.py   campañas (común, intentos de voz, reportes, webhook)
-    handoff.py, events.py            equipo, áreas, horario; registro de eventos
+    handoff.py, ip_phones.py, events.py   equipo, áreas, horario; teléfonos IP en nuestro Asterisk; registro de eventos
     direct_calls.py  llamadas directas: saliente, presencia, timbre del panel, respaldo al agente
     call_links.py    link público para llamar
     web_widgets.py   chat web embebible: widget del agente, dominios permitidos y vista pública
@@ -137,7 +137,7 @@ propia, 0039 llamadas directas, 0040-0041 agenda, 0042 limpieza (columnas sin us
 pre-call y post-call y derivación por WhatsApp de texto, 0049 tope de retomas de esa rotación, 0050 orden o rotativa en la
 entrante al equipo, 0057 definiciones guardadas a la forma con `prompt` (y `definition_legacy` para la vuelta atrás), 0058 contenido de la API
 (ajuste en `clients` y `api_requests.content_bytes`), 0060 reparto agente/equipo de la entrante, 0061 coexistencia, 0062 minutos unificados, 0064 una persona por usuario y rol del cliente
-de WhatsApp y 0062 minutos unificados (`tiers.call_minutes` y `tiers.unified_minutes`).
+de WhatsApp y 0062 minutos unificados (`tiers.call_minutes` y `tiers.unified_minutes`), y 0074 teléfonos IP del equipo.
 
 ## Modelo de datos
 
@@ -209,8 +209,8 @@ incluido.
 | `contacts` | `phone` (E.164) único por cliente, `name`, `email`, `notes`, `source`, `archived_at`. **No se borran, se archivan**; `max_contacts` cuenta los activos. | [`CAMPANAS.md`](features/CAMPANAS.md) |
 | `contact_optouts` | Bajas por `(client_id, phone, channel)` (`whatsapp`, `voice`, `all`) y `source`; siguen aunque el contacto se archive. | ídem |
 | `campaigns`, `campaign_contacts`, `campaign_callbacks` | Campaña por `channel` (`whatsapp` o `voice`, CHECK por canal) con `status`, horario, programación, `purpose`, webhook (`callback_url`, secreto cifrado); cada contacto con `vars`, `status`, `result`, intentos y seguimiento; cola del webhook. | ídem |
-| `team_members`, `handoff_areas`, `handoff_area_members` | Personas (`phone`, `user_id`, `whatsapp_notify`), áreas con estrategia, timbre, horario, respaldo, `return_digits`, mensajes, rutas (`after_hours_area_id`, `no_answer_area_id`) o persona de «si nadie atiende» (`no_answer_member_id`), `delivery` (`call`/`whatsapp`), `connect_on_answer` (conectar al atender, para una centralita o IVR) y `whatsapp` (cuenta y plantillas); miembros en orden. | [`EQUIPO_TELEFONIA.md`](features/EQUIPO_TELEFONIA.md) |
-| `handoff_legs` | Cada intento de pasar la llamada a una persona (o de sonar el celular en una entrante al equipo): `result` (con la rotación por WhatsApp, también `whatsapp_sent` e `interrupted`), `sip_status`, tiempos, `billed_seconds` (minutos del plan; en el modo separado, salientes) y `wamid` (la plantilla enviada). | ídem |
+| `team_members`, `handoff_areas`, `handoff_area_members` | Personas (`phone`, `user_id`, `whatsapp_notify`, `ip_phone_user`/`ip_phone_md5`: su teléfono IP en nuestro Asterisk), áreas con estrategia, timbre, horario, respaldo, `return_digits`, mensajes, rutas (`after_hours_area_id`, `no_answer_area_id`) o persona de «si nadie atiende» (`no_answer_member_id`), `delivery` (`call`/`whatsapp`), `connect_on_answer` (conectar al atender, para una centralita o IVR) y `whatsapp` (cuenta y plantillas); miembros en orden. | [`EQUIPO_TELEFONIA.md`](features/EQUIPO_TELEFONIA.md), [`TELEFONOS_IP.md`](features/TELEFONOS_IP.md) |
+| `handoff_legs` | Cada intento de pasar la llamada a una persona (o de sonar el celular en una entrante al equipo): `result` (con la rotación por WhatsApp, también `whatsapp_sent` e `interrupted`), `sip_status`, tiempos, `billed_seconds` (minutos del plan; en el modo separado, salientes), `wamid` (la plantilla enviada) e `ip_phone` (el tramo fue a un teléfono IP, sin canal de Anura). | ídem |
 | `user_presence`, `call_rings` | Disponible en el panel (pulso, TTL 60 s); timbre de una entrante al equipo por usuario (el primero que atiende se queda). | ídem |
 | `events` | Línea de tiempo (`call.*`, con `call.dtmf` por tecla de quien llama, `handoff.*`, `hold.*`, `team.*`, `workflow.*`), `id` incremental para leer con cursor. Por WhatsApp de texto, los `handoff.*` llevan `channel: whatsapp`; `handoff.ignored` (una segunda derivación con otra viva) trae `area`, `live_area`, `live_status` y `other_conversation`. | ídem |
 | `tools`, `tool_versions`, `tool_runs` | Herramienta del cliente (`slug`, `type` `http`/`code`, `definition`, `revision`, última prueba), cada revisión (las dos con `definition_legacy`) y cada ejecución (`ok`, `status_code`, `ms`). | [`HERRAMIENTAS.md`](features/HERRAMIENTAS.md) |
@@ -562,7 +562,8 @@ Uno solo (`app/conversation/engine.py`, `ConversationEngine`), igual para voz, W
   derivación ya reservada ([`features/WHATSAPP.md`](features/WHATSAPP.md)).
 - **Derivación a una persona** (`transfer_call`): transferencia atendida en la misma room, con música, whisper,
   confirmación con `1`, modo escucha y vuelta a la IA con el código del área; cada intento es un `handoff_legs`
-  y gasta minutos del plan y canales de Anura. Un área puede pasar a otra (fuera de horario o si nadie acepta), a una persona (si nadie acepta) o solo
+  y gasta minutos del plan. Un tramo a un celular ocupa un canal de Anura; uno a un teléfono IP del equipo
+  ([`features/TELEFONOS_IP.md`](features/TELEFONOS_IP.md)), no. Un área puede pasar a otra (fuera de horario o si nadie acepta), a una persona (si nadie acepta) o solo
   avisar por WhatsApp. Por WhatsApp de texto: rotación por plantillas con botón, entrega de los datos al operador que
   toca y reenvío de 24 h de lo que escribe la persona; el estado vive en `wa_threads` y lo mueve el `handoff_loop`
   ([`features/WHATSAPP.md`](features/WHATSAPP.md#derivación-a-personas-del-equipo)).
@@ -582,7 +583,7 @@ Uno solo (`app/conversation/engine.py`, `ConversationEngine`), igual para voz, W
 | Simultáneas | `quota.admit` (todas las modalidades) | Llamadas del cliente `pendiente`, `sonando` o `en_curso` creadas hace menos de `CALL_MAX_DURATION_SECONDS` + 10 min (las más viejas se consideran colgadas). |
 | Llamadas por hora, día y mes | `quota.admit` | Entrantes y salientes por `created_at`, sin las `rechazada`. |
 | Minutos del plan | `quota.admit`, el watchdog del worker y `quota.handoff_check` | Cada llamada por minuto iniciado, igual que Anura (12 s = 1, 60,02 s = 2; `call_logs` guarda los segundos reales redondeados hacia arriba), también las en curso; prueba y loadtest no consumen. El corte de una llamada mira los segundos reales de las en curso, para que use entero el minuto ya descontado. Con `tiers.unified_minutes` (default) entrantes, web, salientes, directas y tramos salen de una sola bolsa (`tiers.call_minutes`); sin él, cada sentido tiene la suya (`inbound_minutes`/`outbound_minutes`). Las salientes suman las directas y los tramos de derivación desde que la persona atiende, acepte o no (`handoff_legs.billed_seconds`). Mes calendario en `BILLING_TIMEZONE`. |
-| Canales de Anura | `quota.busy_channels` contra `ANURA_CHANNELS` (10), en la saliente directa y antes de cada derivación | Entrantes, salientes y directas activas más tramos abiertos; sin canal: 429 `no_channel` en la directa, la derivación no se intenta. Las demás llamadas no lo miran. |
+| Canales de Anura | `quota.busy_channels` contra `ANURA_CHANNELS` (10), en la saliente directa y antes de cada derivación (`quota.channels_full`) | Entrantes, salientes y directas activas más tramos a celulares abiertos (los tramos a un teléfono IP no ocupan canal); sin canal: 429 `no_channel` en la directa, y en la derivación se llaman solo los teléfonos IP del área (sin ninguno, `no_channel` y pasa a `no_answer_area_id`). Las demás llamadas no lo miran. |
 | Números | `phone_numbers.assign`, cambio de tier o de tope | Números asignados; asignar toma el lock del cliente y el del número. |
 | Campañas | `limits.check_campaign_*` | Canal en `campaign_channels`, campañas iniciadas en el mes, contactos por campaña, `concurrency` de voz, seguimiento. Al perder un canal, sus campañas pasan a `paused`. |
 | Agenda, equipo, links, herramientas | `contacts.py`, `handoff.py`, `call_links.py`, `tools.py` | `max_contacts` (activos), `max_team_members`, `max_call_links`, `max_tools` y `code_tools`. |

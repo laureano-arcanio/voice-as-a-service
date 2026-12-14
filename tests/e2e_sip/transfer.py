@@ -22,6 +22,10 @@ pista propia. Casos:
    central.
 9. Early media (183 con audio y sin contestar nunca): livekit-sip lo da por atendido, asi que con "Conectar al
    atender" el pasajero queda conectado con el IVR central; no cae en el respaldo.
+10. Un telefono IP del equipo registrado en nuestro Asterisk (el telefono falso, sin canal de Anura): atiende,
+    marca 1 y 2 y el tramo queda como `ip_phone`.
+11. Un telefono IP que Asterisk da offline: se saltea sin marcarlo y el area pasa a la siguiente sin el aviso de
+    "no pude comunicarte".
 """
 import json
 import asyncio
@@ -157,6 +161,16 @@ def setup_db():
             areas[name] = {"id": area.id, "name": name, "when": "", "schedule": None, "schedule_text": ""}
             return area
 
+        def area_with(name: str, people: list[TeamMember], **cols) -> HandoffArea:
+            """Un area con personas ya creadas (los telefonos IP del equipo, sin celular)."""
+            area = HandoffArea(client_id=client.id, name=name, ring_seconds=4, **cols)
+            s.add(area)
+            s.flush()
+            for i, member in enumerate(people):
+                s.add(HandoffAreaMember(area_id=area.id, member_id=member.id, position=i))
+            areas[name] = {"id": area.id, "name": name, "when": "", "schedule": None, "schedule_text": ""}
+            return area
+
         # Cadena: Guardia (nadie atiende) -> Central (ocupado y despues atiende); Central dice la nota del pre-call.
         central = make_area("Central", ["+5493510000002", "+5493510000001"],
                             messages={"whisper": "Emergencia de {{area}}. {{nota_operador}}. Marcá 1 para atender."})
@@ -181,6 +195,16 @@ def setup_db():
         # Early media: una central que manda 183 y su IVR y nunca contesta; si no atiende, respaldo a una persona.
         repuesto = make_area("Respaldo early media", ["+5493510000001"])
         make_area("Early media", ["+5493510000012"], connect_on_answer=True, no_answer_area_id=repuesto.id)
+        # Telefonos IP del equipo (docs/features/TELEFONOS_IP.md): tel000000000001 es el telefono falso del e2e
+        # (registrado: atiende, marca 1 y 2); tel000000000002 esta en el archivo de cuentas y no registra nunca,
+        # asi que Asterisk lo da offline y la derivacion lo saltea.
+        ip_ok = TeamMember(client_id=client.id, name="Telefono IP", ip_phone_user="tel000000000001")
+        ip_off = TeamMember(client_id=client.id, name="Telefono IP apagado", ip_phone_user="tel000000000002")
+        s.add_all([ip_ok, ip_off])
+        s.flush()
+        respaldo_ip = make_area("Respaldo telefono", ["+5493510000001"])
+        area_with("Telefono IP", [ip_ok])
+        area_with("Telefono IP apagado", [ip_off], no_answer_area_id=respaldo_ip.id)
         s.commit()
         return sessions, client.id, areas
 
@@ -263,6 +287,9 @@ async def case(lk, trunk_id, sessions, client_id, areas, area: str, conv: str, *
                 post = s.get(ConversationRow, conv)
                 probe.update(holds=holds, whispers=whispers, events=[(e.type, e.data) for e in rows],
                              post_call=post.post_call_status if post else None, dtmf=dtmf,
+                             # El destino de cada tramo: "tel..." es un telefono IP del equipo.
+                             leg_phones=[leg.phone for leg in leg_rows],
+                             leg_ip_phones=[leg.ip_phone for leg in leg_rows],
                              # Cuanto duro cada tramo: la central que lee el interno corta despues de las teclas.
                              leg_seconds=[round((leg.ended_at - leg.answered_at).total_seconds(), 1)
                                           for leg in leg_rows
@@ -419,6 +446,37 @@ async def main() -> int:
     smoke.check("early media: livekit-sip lo da por atendido y conecta sin respaldo", ok,
                 f"{outcome.status}/{outcome.ended} en {secs} s; tramos {legs}; confirmado {confirmed}; "
                 f"whispers {probe['whispers']}; dijo {said}")
+
+    # 10. Derivacion a un telefono IP del equipo registrado en nuestro Asterisk (sin canal de Anura): el telefono
+    #     falso atiende, marca 1 y 2 (vuelta a la IA) y el tramo queda como ip_phone.
+    probe = {}
+    outcome, legs, types, live, said, secs = await case(lk, trunk_id, sessions, client_id, areas, "Telefono IP", "c11",
+                                                        probe=probe)
+    from_person = [d for who, d in probe["dtmf"] if who.startswith(transfer.PERSON_PREFIX)]
+    ok = (outcome.status, outcome.ended) == ("connected", "returned_to_ai") and \
+        [r[:2] for r in legs] == [("connected", None)] and legs[0][2] and \
+        probe["leg_phones"] == ["tel000000000001"] and probe["leg_ip_phones"] == [True] and \
+        from_person[:2] == ["1", "2"] and probe["whispers"] and "cliente" in live and \
+        said[-1] == "¿Te puedo ayudar con algo más?"
+    smoke.check("telefono IP: suena en el telefono del equipo y marca 1 y 2", ok,
+                f"{outcome.status}/{outcome.ended} en {secs} s; tramos {legs} ({probe['leg_phones']}, "
+                f"ip {probe['leg_ip_phones']}); teclas del telefono {from_person}; whispers {probe['whispers']}; "
+                f"dijo {said}")
+
+    # 11. El otro telefono IP esta en el archivo de cuentas pero no registra: Asterisk lo reporta offline y la
+    #     derivacion lo saltea sin marcarlo; el area pasa a la siguiente (no_members) sin "No pude comunicarte" y
+    #     atiende un celular.
+    probe = {}
+    outcome, legs, types, live, said, secs = await case(lk, trunk_id, sessions, client_id, areas,
+                                                        "Telefono IP apagado", "c12", probe=probe)
+    reroutes = [d for t, d in probe["events"] if t == "handoff.rerouted"]
+    ok = outcome.status == "connected" and [r[0] for r in legs] == ["connected"] and legs[0][2] and \
+        probe["leg_phones"] == ["+5493510000001"] and probe["leg_ip_phones"] == [False] and \
+        [(r.get("to"), r.get("reason")) for r in reroutes] == [("Respaldo telefono", "no_members")] and \
+        not any(x.startswith("No pude comunicarte") for x in said) and "cliente" in live
+    smoke.check("telefono IP offline: se saltea y el area pasa a la siguiente", ok,
+                f"{outcome.status}/{outcome.ended} en {secs} s; tramos {legs} ({probe['leg_phones']}, "
+                f"ip {probe['leg_ip_phones']}); pases {reroutes}; dijo {said}")
     await lk.aclose()
 
     failed = [n for n, ok, _ in smoke.RESULTS if not ok]

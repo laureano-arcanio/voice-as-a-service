@@ -34,6 +34,8 @@ export ASTERISK_SIP_PORT="${ASTERISK_SIP_PORT:-5080}"
 export ASTERISK_ANURA_SIP_PORT="${ASTERISK_ANURA_SIP_PORT:-5081}"
 export ASTERISK_RTP_START="${ASTERISK_RTP_START:-10000}"
 export ASTERISK_RTP_END="${ASTERISK_RTP_END:-10199}"
+export PHONES_SIP_PORT="${PHONES_SIP_PORT:-5062}"
+export WA_SIP_HOST="${WA_SIP_HOST:-sip.atentina.com.ar}"
 
 # Direccion publica que Asterisk anuncia en Contact/SDP (esta detras del NAT
 # del router). Vacia = autodetectar al arrancar; si la IP del ISP cambia hay
@@ -65,7 +67,6 @@ done
 # SIP de Meta (make wa-sip-password) y el certificado de WA_SIP_HOST (make sip-cert,
 # montado en /etc/letsencrypt). La clave privada se copia legible para asterisk,
 # que es el usuario con el que carga el transporte TLS.
-export WA_SIP_HOST="${WA_SIP_HOST:-sip.atentina.com.ar}"
 export WA_SIP_PORT="${WA_SIP_PORT:-5061}"
 export WA_SIP_USER="${WA_SIP_USER:-5493517002592}"
 live="/etc/letsencrypt/live/$WA_SIP_HOST"
@@ -86,16 +87,32 @@ fi
 chown root:asterisk "$wa_out"
 chmod 640 "$wa_out"
 
+# Telefonos IP del equipo (docs/TELEFONIA_ANURA.md): solo TLS, con el mismo certificado de WA_SIP_HOST pero
+# independiente de WA_SIP_PASSWORD. El transporte lo renderiza telefonos-sync.sh (bucle) solo si esta la copia;
+# el certificado renovado no se toma en caliente (como WhatsApp): reiniciar el contenedor.
+phones_msg="telefonos IP apagados (falta el certificado de ${WA_SIP_HOST})"
+if [ -r "$live/fullchain.pem" ] && [ -r "$live/privkey.pem" ]; then
+	mkdir -p /etc/asterisk/keys
+	cp -L "$live/fullchain.pem" /etc/asterisk/keys/telefonos-fullchain.pem
+	cp -L "$live/privkey.pem" /etc/asterisk/keys/telefonos-privkey.pem
+	chown root:asterisk /etc/asterisk/keys/telefonos-*.pem
+	chmod 640 /etc/asterisk/keys/telefonos-*.pem
+	phones_msg="tls/${PHONES_SIP_PORT} (telefonos IP, ${WA_SIP_HOST})"
+fi
+
 # Spool de la grabacion completa (extensions.conf, line-record), montado desde
 # ${RECORDINGS_DIR}/line-spool. Asterisk (uid asterisk) escribe rec/ y mueve a done/; la app
 # (SPOOL_GID, el GID con que se construye su imagen) escribe numbers/ y lee y borra rec/ y done/.
+# phones/ es el archivo de cuentas de los telefonos IP (lo escribe la app) y su estado (lo escribe el bucle).
 # setgid: lo nuevo queda con el grupo de la app.
 spool=/var/spool/atentina
 if [ -d "$spool" ]; then
-	mkdir -p "$spool/rec" "$spool/done" "$spool/numbers"
-	chown asterisk:"${SPOOL_GID:-1000}" "$spool" "$spool/rec" "$spool/done" "$spool/numbers"
-	chmod 2770 "$spool" "$spool/rec" "$spool/done" "$spool/numbers"
+	mkdir -p "$spool/rec" "$spool/done" "$spool/numbers" "$spool/phones"
+	chown asterisk:"${SPOOL_GID:-1000}" "$spool" "$spool/rec" "$spool/done" "$spool/numbers" "$spool/phones"
+	chmod 2770 "$spool" "$spool/rec" "$spool/done" "$spool/numbers" "$spool/phones"
 fi
 
-echo "Asterisk: SIP udp/${ASTERISK_SIP_PORT} (LiveKit) y udp/${ASTERISK_ANURA_SIP_PORT} (Anura), ${wa_msg}, RTP ${ASTERISK_RTP_START}-${ASTERISK_RTP_END}, publico ${ASTERISK_PUBLIC_ADDRESS}"
+echo "Asterisk: SIP udp/${ASTERISK_SIP_PORT} (LiveKit) y udp/${ASTERISK_ANURA_SIP_PORT} (Anura), ${wa_msg}, ${phones_msg}, RTP ${ASTERISK_RTP_START}-${ASTERISK_RTP_END}, publico ${ASTERISK_PUBLIC_ADDRESS}"
+# Bucle de los telefonos IP (telefonos-sync.sh): renderiza pjsip_telefonos.conf y escribe phones/status.
+/usr/local/bin/telefonos-sync.sh &
 exec asterisk -f -U asterisk -G asterisk

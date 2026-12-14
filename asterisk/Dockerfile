@@ -21,7 +21,8 @@ RUN : > /etc/asterisk/acl.conf \
  && printf '[general]\nenable=no\n' > /etc/asterisk/cel.conf
 
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod 755 /usr/local/bin/entrypoint.sh
+COPY telefonos-sync.sh /usr/local/bin/telefonos-sync.sh
+RUN chmod 755 /usr/local/bin/entrypoint.sh /usr/local/bin/telefonos-sync.sh
 
 # Asterisk arranca como root solo para renderizar la config (entrypoint.sh) y
 # despues baja a asterisk:asterisk con -U/-G.

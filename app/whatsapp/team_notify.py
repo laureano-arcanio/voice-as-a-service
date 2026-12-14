@@ -267,7 +267,7 @@ async def notify_area(sessions: sessionmaker[Session], client_id: str, area_id: 
             if area is None or area.client_id != client_id:
                 area, members = None, []
             else:
-                members = [m for m in handoff.candidates(s, area) if m.whatsapp_notify]
+                members = [m for m in handoff.candidates(s, area) if m.whatsapp_notify and m.phone]
     except Exception:
         logger.exception("wa: fallo al preparar el aviso de un area client=%s area=%s", client_id, area_id)
         error = {"reason": "internal"}

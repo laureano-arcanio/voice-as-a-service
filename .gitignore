@@ -33,3 +33,6 @@ secrets/
 
 # Observabilidad del hardware: config generada por make monitoring-config (lleva el tema de ntfy)
 deploy/monitoring/generated/
+
+# Certificado autofirmado de la prueba SIP (make e2e-sip-certs)
+tests/e2e_sip/certs/

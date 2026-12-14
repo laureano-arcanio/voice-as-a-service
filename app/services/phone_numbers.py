@@ -136,9 +136,10 @@ def _set_members(s: Session, number: PhoneNumber, ids: list[str]) -> None:
         TeamMember.id.in_(ids), TeamMember.client_id == number.client_id))} if ids else {}
     if any(i not in found for i in ids):
         raise Invalid("Hay personas que no son del equipo de este cliente", "invalid_members")
-    without = [found[i].name for i in ids if not (found[i].phone or found[i].user_id)]
+    without = [found[i].name for i in ids if not (found[i].phone or found[i].user_id or found[i].ip_phone_user)]
     if without:
-        raise Invalid(f"Sin celular ni usuario del panel no le puede sonar: {', '.join(without)}", "invalid_members")
+        raise Invalid(f"Sin teléfono, teléfono IP ni usuario del panel no le puede sonar: {', '.join(without)}",
+                      "invalid_members")
     s.execute(delete(PhoneNumberMember).where(PhoneNumberMember.phone_number_id == number.id))
     s.flush()
     for i, member_id in enumerate(ids):
@@ -284,7 +285,7 @@ def _fallback_member_error(message: str) -> Invalid:
 
 def _check_fallback_member(s: Session, number: PhoneNumber) -> None:
     """Estado final del respaldo member: hay persona si y solo si el respaldo es member; es del cliente del numero,
-    tiene telefono (se la llama por telefono) y no es una de las personas del numero."""
+    tiene telefono (celular o telefono IP: se la llama por telefono) y no es una de las personas del numero."""
     member_id = number.team_fallback_member_id
     if number.team_fallback != "member":
         if member_id:
@@ -295,8 +296,8 @@ def _check_fallback_member(s: Session, number: PhoneNumber) -> None:
     member = s.get(TeamMember, member_id)
     if member is None or member.client_id != number.client_id:
         raise _fallback_member_error("La persona no existe o es de otro cliente")
-    if not member.phone:
-        raise _fallback_member_error(f"{member.name} no tiene teléfono")
+    if not member.phone and not member.ip_phone_user:
+        raise _fallback_member_error(f"{member.name} no tiene teléfono ni teléfono IP")
     if member_id in member_ids(s, number.id):
         raise _fallback_member_error(f"{member.name} ya es una de las personas del número: sacala de una de las dos")
 

@@ -128,6 +128,29 @@ def test_handoff_check_on_the_pool_with_running_exact(sessions):
         assert quota.handoff_check(s, c.id, running_exact=True) is None    # todavia quedan segundos
 
 
+def test_ip_phone_legs_do_not_occupy_anura_channels(sessions, monkeypatch):
+    """Canales y minutos van por separado: un tramo a un telefono IP no ocupa canal y sin minutos salientes no
+    se intenta (ni a un telefono IP)."""
+    now = datetime.datetime.now(UTC).replace(tzinfo=None)
+    with sessions() as s:
+        c = _client(s, outbound_minutes=0)
+        conv = ConversationRow(id="ipleg", client_id=c.id, status="active", fields={}, messages=[])
+        s.add(conv)
+        s.flush()
+        s.add_all([
+            HandoffLeg(client_id=c.id, conversation_id=conv.id, phone="tel000000000001", result="no_answer",
+                       created_at=now, ip_phone=True),
+            HandoffLeg(client_id=c.id, conversation_id=conv.id, phone="+5493511111111", result="no_answer",
+                       created_at=now)])
+        s.flush()
+        assert quota.busy_channels(s, now) == 1
+        monkeypatch.setattr(quota.settings, "anura_channels", 2)
+        assert quota.channels_full(s, now) is False
+        monkeypatch.setattr(quota.settings, "anura_channels", 1)
+        assert quota.channels_full(s, now) is True
+        assert quota.handoff_check(s, c.id) == "outbound_minutes"
+
+
 def test_usage_shows_the_pool_and_the_breakdown(sessions):
     from app.api.routers.clients import _minutes
 

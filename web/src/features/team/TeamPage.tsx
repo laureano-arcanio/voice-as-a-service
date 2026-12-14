@@ -11,7 +11,7 @@ import {
   Title,
   Tooltip,
 } from '@mantine/core';
-import { IconPencil, IconPlus, IconTrash } from '@tabler/icons-react';
+import { IconPencil, IconPhone, IconPlus, IconTrash } from '@tabler/icons-react';
 import { useState } from 'react';
 import type { TeamMember } from '@/api/types';
 import { Dash } from '@/components/Badges';
@@ -26,11 +26,16 @@ import { formatDateTime } from '@/lib/format';
 import type { TeamPresence } from '@/features/phone/types';
 import { type AreaRow, useAreas, useDeleteArea, useDeleteMember, useMemberPresence, useTeam } from './api';
 import { AreaModal } from './AreaModal';
-import { areaStatus } from './labels';
+import { IpPhoneModal } from './IpPhoneModal';
+import { areaStatus, ipPhoneStatus } from './labels';
 import { MemberModal } from './MemberModal';
 import { scheduleLabel } from './schedule';
 
-type Dialog = { kind: 'member'; member: TeamMember | null } | { kind: 'area'; area: AreaRow | null } | null;
+type Dialog =
+  | { kind: 'member'; member: TeamMember | null }
+  | { kind: 'area'; area: AreaRow | null }
+  | { kind: 'ip-phone'; member: TeamMember }
+  | null;
 
 /** Punto de disponibilidad en el panel: verde Disponible, amarillo en una llamada, gris no. Sin usuario, raya. */
 function PresenceDot({ presence }: { presence: TeamPresence | undefined }) {
@@ -123,10 +128,10 @@ export function TeamPage() {
                 rows.length === 0 ? (
                   <EmptyState>
                     Todavía no hay personas en el equipo. Agregá a quienes atienden las derivaciones, con su
-                    teléfono para pasarles llamadas o con acceso al panel para que atiendan desde ahí.
+                    teléfono o teléfono IP para pasarles llamadas o con acceso al panel para que atiendan desde ahí.
                   </EmptyState>
                 ) : (
-                  <Table.ScrollContainer minWidth={700}>
+                  <Table.ScrollContainer minWidth={780}>
                     <Table>
                       <Table.Thead>
                         <Table.Tr>
@@ -134,6 +139,7 @@ export function TeamPage() {
                           <Table.Th>Email</Table.Th>
                           <Table.Th>Rol</Table.Th>
                           <Table.Th>Teléfono</Table.Th>
+                          <Table.Th>Teléfono IP</Table.Th>
                           <Table.Th>Estado</Table.Th>
                           <Table.Th>Acceso al panel</Table.Th>
                           {directCalls && <Table.Th>En el panel</Table.Th>}
@@ -156,6 +162,17 @@ export function TeamPage() {
                             </Table.Td>
                             <Table.Td className="mono" style={{ whiteSpace: 'nowrap' }}>
                               {m.phone ?? <Dash />}
+                            </Table.Td>
+                            <Table.Td>
+                              {m.ip_phone ? (
+                                <Tooltip label={`Usuario ${m.ip_phone.user}`} withArrow>
+                                  <Badge color={ipPhoneStatus(m.ip_phone).color}>
+                                    {ipPhoneStatus(m.ip_phone).label}
+                                  </Badge>
+                                </Tooltip>
+                              ) : (
+                                <Dash />
+                              )}
                             </Table.Td>
                             <Table.Td>
                               <Group gap={6} wrap="nowrap">
@@ -192,6 +209,16 @@ export function TeamPage() {
                                     onClick={() => setDialog({ kind: 'member', member: m })}
                                   >
                                     <IconPencil size={16} />
+                                  </ActionIcon>
+                                </Tooltip>
+                                <Tooltip label="Teléfono IP" withArrow>
+                                  <ActionIcon
+                                    variant="subtle"
+                                    color="gray"
+                                    aria-label={`Teléfono IP de ${m.name}`}
+                                    onClick={() => setDialog({ kind: 'ip-phone', member: m })}
+                                  >
+                                    <IconPhone size={16} />
                                   </ActionIcon>
                                 </Tooltip>
                                 <Tooltip label="Borrar" withArrow>
@@ -339,6 +366,9 @@ export function TeamPage() {
           areas={areas.data ?? []}
           onClose={() => setDialog(null)}
         />
+      )}
+      {isClientAdmin && dialog?.kind === 'ip-phone' && (
+        <IpPhoneModal key={dialog.member.id} member={dialog.member} onClose={() => setDialog(null)} />
       )}
     </Stack>
   );

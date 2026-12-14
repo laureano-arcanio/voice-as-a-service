@@ -3359,7 +3359,8 @@ export interface paths {
          * Create Member
          * @description Suma una persona al equipo. El teléfono (Argentina) sirve para transferirle llamadas y, con
          *     `whatsapp_notify`, para avisarle por WhatsApp. Cuenta para el tope del plan (`max_team_members`).
-         *     Con `email` le da acceso al panel (rol `user` por defecto) y le manda la invitación.
+         *     Con `email` le da acceso al panel (rol `user` por defecto) y le manda la invitación. Con `ip_phone` crea su
+         *     cuenta de teléfono IP; los datos para cargar en el equipo se piden con `POST /team/{id}/ip-phone`.
          */
         post: operations["create_member_api_v1_team_post"];
         delete?: never;
@@ -3388,6 +3389,32 @@ export interface paths {
         head?: never;
         /** Update Member */
         patch: operations["update_member_api_v1_team__member_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/team/{member_id}/ip-phone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Ip Phone
+         * @description Crea o regenera el teléfono IP de una persona: un equipo que se registra en nuestro Asterisk y recibe las
+         *     derivaciones sin pasar por Anura (docs/features/TELEFONOS_IP.md). Devuelve los datos para cargar en el equipo
+         *     **una sola vez**: la clave no se guarda. Regenerarla deja el teléfono fuera de línea hasta recargarla.
+         */
+        post: operations["create_ip_phone_api_v1_team__member_id__ip_phone_post"];
+        /**
+         * Delete Ip Phone
+         * @description Quita el teléfono IP de una persona. Si no le queda celular ni acceso al panel, 422 `no_destination`.
+         */
+        delete: operations["delete_ip_phone_api_v1_team__member_id__ip_phone_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/team/{member_id}/invite": {
@@ -7764,7 +7791,7 @@ export interface components {
             no_answer_area_id?: string | null;
             /**
              * No Answer Member Id
-             * @description Persona a la que se llama si nadie del área acepta; no entra en la rotación y tiene que tener teléfono. Excluyente con `no_answer_area_id`; sin ninguno, vuelve el agente y toma el mensaje
+             * @description Persona a la que se llama si nadie del área acepta; no entra en la rotación y tiene que tener teléfono o teléfono IP. Excluyente con `no_answer_area_id`; sin ninguno, vuelve el agente y toma el mensaje
              */
             no_answer_member_id?: string | null;
             /**
@@ -7827,7 +7854,7 @@ export interface components {
             no_answer_area_id: string | null;
             /**
              * No Answer Member Id
-             * @description Persona a la que se llama si nadie del área acepta; no entra en la rotación y tiene que tener teléfono. Excluyente con `no_answer_area_id`; sin ninguno, vuelve el agente y toma el mensaje
+             * @description Persona a la que se llama si nadie del área acepta; no entra en la rotación y tiene que tener teléfono o teléfono IP. Excluyente con `no_answer_area_id`; sin ninguno, vuelve el agente y toma el mensaje
              */
             no_answer_member_id: string | null;
             /** Delivery */
@@ -7876,7 +7903,7 @@ export interface components {
             no_answer_area_id?: string | null;
             /**
              * No Answer Member Id
-             * @description Persona a la que se llama si nadie del área acepta; no entra en la rotación y tiene que tener teléfono. Excluyente con `no_answer_area_id`; sin ninguno, vuelve el agente y toma el mensaje
+             * @description Persona a la que se llama si nadie del área acepta; no entra en la rotación y tiene que tener teléfono o teléfono IP. Excluyente con `no_answer_area_id`; sin ninguno, vuelve el agente y toma el mensaje
              */
             no_answer_member_id?: string | null;
             /** Delivery */
@@ -8467,6 +8494,63 @@ export interface components {
             status: "sent" | "failed" | "disabled";
             /** Error */
             error?: string | null;
+        };
+        /**
+         * IpPhoneCredentialsOut
+         * @description Los datos para cargar en el teléfono, una sola vez al crearlo o regenerarlo. La clave no se guarda.
+         */
+        IpPhoneCredentialsOut: {
+            /**
+             * Host
+             * @description Servidor SIP (IP_PHONES_HOST)
+             */
+            host: string;
+            /**
+             * Port
+             * @description Puerto TLS (IP_PHONES_PORT)
+             */
+            port: number;
+            /**
+             * Transport
+             * @default tls
+             * @constant
+             */
+            transport?: "tls";
+            /**
+             * Srtp
+             * @default true
+             */
+            srtp?: boolean;
+            /** User */
+            user: string;
+            /**
+             * Password
+             * @description Clave de 24 caracteres: se muestra solo en esta respuesta
+             */
+            password: string;
+            /**
+             * Codec
+             * @default PCMA
+             * @constant
+             */
+            codec?: "PCMA";
+        };
+        /**
+         * IpPhoneStatusOut
+         * @description El teléfono IP de una persona, como lo ve la API y el MCP: sin secretos.
+         */
+        IpPhoneStatusOut: {
+            /**
+             * User
+             * @description Usuario SIP (tel + 12 hex)
+             */
+            user: string;
+            /**
+             * Status
+             * @description Registrado en Asterisk; `unknown` sin datos (Asterisk no lo reportó o la app no lo ve)
+             * @enum {string}
+             */
+            status: "online" | "offline" | "unknown";
         };
         /**
          * LegalAcceptIn
@@ -11760,6 +11844,7 @@ export interface components {
             active: boolean;
             /** Whatsapp Notify */
             whatsapp_notify: boolean;
+            ip_phone?: components["schemas"]["IpPhoneStatusOut"] | null;
             /**
              * Created At
              * Format: date-time
@@ -11797,6 +11882,12 @@ export interface components {
              * @default false
              */
             whatsapp_notify?: boolean;
+            /**
+             * Ip Phone
+             * @description Crea la cuenta de teléfono IP (registrado en nuestro Asterisk). Los datos para cargar en el equipo se piden una sola vez con POST /team/{id}/ip-phone
+             * @default false
+             */
+            ip_phone?: boolean;
         };
         /** TeamMemberOut */
         TeamMemberOut: {
@@ -11825,6 +11916,7 @@ export interface components {
             active: boolean;
             /** Whatsapp Notify */
             whatsapp_notify: boolean;
+            ip_phone?: components["schemas"]["IpPhoneStatusOut"] | null;
             /**
              * Created At
              * Format: date-time
@@ -21297,6 +21389,66 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TeamMemberCreatedOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_ip_phone_api_v1_team__member_id__ip_phone_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                member_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IpPhoneCredentialsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_ip_phone_api_v1_team__member_id__ip_phone_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                member_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

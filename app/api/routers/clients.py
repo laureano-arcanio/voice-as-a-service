@@ -23,7 +23,7 @@ from ...models import (
     WaThread,
 )
 from ...db import utcnow
-from ...services import api_content, api_usage, branding, handoff, limits, phone_numbers, quota, web_chat_usage
+from ...services import api_content, api_usage, branding, handoff, ip_phones, limits, phone_numbers, quota, web_chat_usage
 from ...services.errors import Conflict, Invalid, NotFound
 from ...services.security import unusable_password_hash
 from ..deps import DB, AdminPrincipal, CurrentPrincipal, SessionPrincipal, require_client_admin
@@ -138,6 +138,10 @@ def update_client(client_id: str, body: ClientUpdate, p: AdminPrincipal, db: DB)
     for k, v in data.items():
         setattr(client, k, v)
     db.commit()
+    if "active" in data:
+        # Un cliente desactivado sale ya de las cuentas de los teléfonos IP (services/ip_phones.py); al
+        # reactivarlo, vuelven. Si falla, el reconcile del minuto lo corrige.
+        ip_phones.sync_accounts(db)
     return _out(db, client)
 
 
@@ -161,6 +165,8 @@ def delete_client(client_id: str, p: AdminPrincipal, db: DB):
     db.execute(delete(Contact).where(Contact.client_id == client.id))
     db.delete(client)
     db.commit()
+    # Sin el cliente no queda ninguna cuenta de teléfono IP en el spool; si falla, el reconcile la saca.
+    ip_phones.sync_accounts(db)
     branding.drop_files(client_id)
     api_content.drop_client(client_id)
 

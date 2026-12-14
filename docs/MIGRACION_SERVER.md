@@ -355,8 +355,9 @@ y vigente; README, `.env.example` y otros docs remiten acá.
 
 | Puerto | Para qué | ¿Reenviar? |
 |---|---|---|
-| UDP 10000–10199 | RTP de Asterisk: audio de Anura y de WhatsApp (`ASTERISK_RTP_START/END`) | **sí** |
+| UDP 10000–10199 | RTP de Asterisk: audio de Anura, WhatsApp y los teléfonos IP (`ASTERISK_RTP_START/END`) | **sí** |
 | TCP 5061 | SIP/TLS de Meta, llamadas de WhatsApp (`WA_SIP_PORT`) | **sí** |
+| TCP 5062 | SIP/TLS de los teléfonos IP del equipo (`PHONES_SIP_PORT`) | **sí** |
 | UDP 7882 | WebRTC de LiveKit: demo de la landing | **sí** |
 | TCP 7881 | WebRTC de LiveKit por TCP (respaldo) | **sí** |
 | UDP 5080 | SIP LiveKit ↔ Asterisk. Solo con LiveKit Cloud; abierto, permite fraude telefónico | no |
@@ -412,6 +413,13 @@ cambiarla en `docker-compose.monitoring.yml` y en `deploy/monitoring/render.py`)
 en `.env`. Con los dos servers a la vez, `MONITORING_HOST` en `.env` distingue uno del otro en la
 pantalla Sistema. La historia de métricas no se migra (volumen `prometheus_data`).
 
+### 8.1.2 fail2ban (teléfonos IP)
+
+`sudo deploy/fail2ban/install-host.sh`: instala fail2ban con el jail `asterisk-telefonos`, que banea por IP las
+claves SIP erradas contra los teléfonos IP (5062/tcp, [`TELEFONIA_ANURA.md`](TELEFONIA_ANURA.md) §7), y toma
+`RECORDINGS_DIR` de `.env` para el log de seguridad de Asterisk. Precondición: Asterisk arrancado, que crea
+`line-spool/security.log`. Verificar: `fail2ban-client status asterisk-telefonos` (jail activo, `Total banned`).
+
 ### 8.2 Cron del usuario
 
 Instalarlo después del corte (antes, el chequeo marca falta de Asterisk y túnel, y el backup
@@ -451,8 +459,8 @@ Pruebas (todas tienen que dar lo esperado antes de dar el corte por bueno):
 | 1 | `nvidia-smi --query-gpu=index,memory.used --format=csv` | GPU 0 ~21–22,7 GB, GPU 1 ~15,7–16 GB |
 | 2 | `make ps` y `make health` | todo `healthy`/OK |
 | 3 | `make pbx-status` | `anura/sip:...:55090 Registered` |
-| 4 | `docker compose exec asterisk asterisk -rx 'pjsip show transports'` | `transport-anura` udp 5081, `transport-livekit` udp 5080, `transport-whatsapp` tls 5061 |
-| 5 | `make logs S=asterisk \| grep 'Asterisk: SIP'` | la IP pública correcta y `tls/5061 (WhatsApp, sip.atentina.com.ar)` |
+| 4 | `docker compose exec asterisk asterisk -rx 'pjsip show transports'` | `transport-anura` udp 5081, `transport-livekit` udp 5080, `transport-whatsapp` tls 5061, `transport-telefonos` tls 5062 |
+| 5 | `make logs S=asterisk \| grep 'Asterisk: SIP'` | la IP pública correcta, `tls/5061 (WhatsApp, sip.atentina.com.ar)` y `tls/5062 (telefonos IP, sip.atentina.com.ar)` |
 | 6 | `lk sip inbound list`, `lk sip dispatch list`, `lk sip outbound list` con `--url http://127.0.0.1:7880 --api-key … --api-secret …` (de `.env`) | `anura-asterisk-inbound` con los números de `phone_numbers`, `anura-asterisk-dispatch`, `anura-asterisk-outbound` → `127.0.0.1:5080` |
 | 7 | Entrante: llamar a cada número de `phone_numbers` desde un celular | `make logs S=asterisk`: "Entrante de Anura: … -> +54…"; atiende el agente de cada número |
 | 8 | Saliente desde la UI a un celular propio | "Saliente a Anura: <10 dígitos> (caller ID …)" y audio en los dos sentidos |
@@ -460,12 +468,14 @@ Pruebas (todas tienen que dar lo esperado antes de dar el corte por bueno):
 | 10 | `curl -sI https://app.atentina.com.ar/health` | 200, con `strict-transport-security` y `content-security-policy` |
 | 11 | `curl -s -o /dev/null -w '%{http_code}' 'https://wa.atentina.com.ar/wa/webhook?hub.mode=subscribe&hub.verify_token=x&hub.challenge=1'` | 403 (llega y rechaza el token) |
 | 12 | Desde fuera de la LAN: `openssl s_client -connect sip.atentina.com.ar:5061 -tls1_2` | certificado válido de `sip.atentina.com.ar` |
-| 13 | Llamada de WhatsApp al +54 9 351 700-2592 desde un WhatsApp personal | "Entrante de WhatsApp" en el log de Asterisk; atiende `atentina_comercial` |
-| 14 | Mensaje de WhatsApp al mismo número | responde el agente |
-| 15 | Demo de la landing desde un celular con datos móviles | conecta y se escucha (UDP 7882 y la IP pública) |
-| 16 | `scripts/ops/healthcheck.sh; echo $?` y `tail ~/atentina-ops/health.log` | 0 / ok |
-| 17 | Reiniciar el host una vez y repetir 1–7 | `atentina-stack` deja todo arriba (`journalctl -u atentina-stack`) |
-| 18 | Test de capacidad `base` ([`capacity/README.md`](capacity/README.md)) | cambio de hardware → registrar `CAP-NNN` |
+| 13 | Desde fuera de la LAN: `openssl s_client -connect sip.atentina.com.ar:5062 -tls1_2` | certificado válido de `sip.atentina.com.ar` |
+| 14 | Un teléfono IP del equipo registrado: `docker compose exec asterisk asterisk -rx 'pjsip show contacts'` y una derivación desde el panel | el contacto `tel…` en `Avail`; suena en el teléfono y atiende |
+| 15 | Llamada de WhatsApp al +54 9 351 700-2592 desde un WhatsApp personal | "Entrante de WhatsApp" en el log de Asterisk; atiende `atentina_comercial` |
+| 16 | Mensaje de WhatsApp al mismo número | responde el agente |
+| 17 | Demo de la landing desde un celular con datos móviles | conecta y se escucha (UDP 7882 y la IP pública) |
+| 18 | `scripts/ops/healthcheck.sh; echo $?` y `tail ~/atentina-ops/health.log` | 0 / ok |
+| 19 | Reiniciar el host una vez y repetir 1–8 y 13–14 | `atentina-stack` deja todo arriba (`journalctl -u atentina-stack`) |
+| 20 | Test de capacidad `base` ([`capacity/README.md`](capacity/README.md)) | cambio de hardware → registrar `CAP-NNN` |
 
 ### Vuelta atrás
 
@@ -501,6 +511,7 @@ Dejar el viejo apagado (no borrado) al menos 30 días, con `atentina-stack` desh
 - [ ] Router: reserva DHCP, 4 reenvíos, SIP ALG apagado (6)
 - [ ] Viejo: Asterisk y túnel parados, `atentina-stack` deshabilitado (9)
 - [ ] systemd instalado, `atentina-stack` habilitado después del corte y probado con un reinicio; cron con las 3 líneas (8)
+- [ ] fail2ban con el jail `asterisk-telefonos` activo (8.1.2)
 - [ ] Pruebas 1–17 en verde; CAP-NNN registrado (9)
 - [ ] Copia externa a R2 activa en el nuevo (mismas `BACKUP_R2_*` y `deploy/backup-key.asc`): `make backup` dice `externo: s3://…`
 

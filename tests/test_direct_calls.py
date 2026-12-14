@@ -649,6 +649,25 @@ def test_phone_number_fallback_member(api, admin):
     assert (out["team_fallback"], out["team_fallback_member_id"]) == ("voicemail", None)
 
 
+def test_phone_number_fallback_member_with_ip_phone(api, admin):
+    # «Si nadie atiende» acepta una persona solo con teléfono IP (se la llama ahí); una de otro cliente no.
+    c, n, ana, ana_id = setup(api, admin)
+    juan = member(admin, c["id"], phone="3516775617")
+    fanvil = member(admin, c["id"], name="Fanvil", ip_phone=True)
+    theirs = member(admin, make_client(admin, slug="otro")["id"], name="Otro", ip_phone=True)
+    url = f"{V1}/phone-numbers/{n['id']}"
+    team = {"answer_mode": "team", "member_ids": [juan["id"]]}
+    r = ana.patch(url, json={**team, "team_fallback": "member", "team_fallback_member_id": fanvil["id"]})
+    assert r.status_code == 200, r.text
+    with api.sessions() as s:
+        route = call_service.start_inbound(s, api.engine, DID, "+5493516775617").team
+        assert (route.fallback, route.fallback_member.phone, route.fallback_member.ip_phone_user) == (
+            "member", None, fanvil["ip_phone"]["user"])
+    r = ana.patch(url, json={**team, "team_fallback": "member", "team_fallback_member_id": theirs["id"]})
+    assert r.status_code == 422 and r.json()["code"] == "invalid_fallback_member"
+    assert "otro cliente" in r.json()["detail"]
+
+
 # ---------- entrantes: equipo o agente ----------
 
 def test_inbound_to_team_agent_or_fallback(api, admin):

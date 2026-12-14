@@ -2,8 +2,9 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { notifications } from '@mantine/notifications';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { HandoffArea, TeamMember } from '@/api/types';
+import type { HandoffArea, PhoneNumber, TeamMember } from '@/api/types';
 import { CATALOG } from '@/components/variables/fixtures';
+import { EditNumberModal } from '@/features/numbers/EditNumberModal';
 import { CLIENT_USER, jsonResponse, renderWithProviders } from '@/test/render';
 import { scheduleError, toDraft, toSchedule } from './schedule';
 import { TeamPage } from './TeamPage';
@@ -271,6 +272,7 @@ describe('equipo: un Usuario no edita', () => {
     expect(screen.queryByRole('button', { name: /Agregar persona/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Editar a Ana Pérez' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Borrar a Ana Pérez' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Teléfono IP de Ana Pérez' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Crear área/ })).not.toBeInTheDocument();
   });
 });
@@ -283,7 +285,9 @@ describe('equipo: personas', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Nueva persona del equipo' });
     await userEvent.type(within(dialog).getByLabelText('Nombre'), 'Ana Pérez');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Agregar persona' }));
-    expect(await within(dialog).findByText('Cargá un teléfono o dale acceso al panel')).toBeInTheDocument();
+    expect(
+      await within(dialog).findByText('Cargá un teléfono, un teléfono IP o dale acceso al panel'),
+    ).toBeInTheDocument();
     await userEvent.type(within(dialog).getByLabelText('Teléfono'), '351 555-1234');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Agregar persona' }));
     await waitFor(() => expect(sent(calls, 'POST', '/api/v1/team')).toBeDefined());
@@ -1335,5 +1339,275 @@ describe('equipo: errores en el campo', () => {
     await waitFor(() => expect(scroll.mock.instances[0]).toBe(error));
     expect(calls.some((c) => c.method === 'PATCH')).toBe(false);
     scroll.mockRestore();
+  });
+});
+
+// ---------- Teléfono IP del equipo (docs/features/TELEFONOS_IP.md) ----------
+
+const IP_USER = 'tel0f1e2d3c4b5a';
+const IP_DATA = {
+  host: 'sip.atentina.com.ar',
+  port: 5062,
+  transport: 'tls' as const,
+  srtp: true,
+  user: IP_USER,
+  password: 'ClaveNueva1234567890abcd',
+  codec: 'PCMA' as const,
+};
+/** Una persona que solo tiene teléfono IP: sin celular ni acceso al panel. */
+const MARTA: TeamMember = {
+  ...ANA,
+  id: 'm3',
+  name: 'Marta Sosa',
+  phone: null,
+  ip_phone: { user: IP_USER, status: 'unknown' },
+};
+/** Otra solo con teléfono IP, para elegirla de respaldo. */
+const NICO: TeamMember = {
+  ...MARTA,
+  id: 'm4',
+  name: 'Nico Ferreyra',
+  ip_phone: { user: 'tel000000000003', status: 'online' },
+};
+
+/** Un número que atiende el equipo, sin personas, para el respaldo «una persona» del editor de Números. */
+const NUMBER = {
+  id: 'n1',
+  e164: '+541155550001',
+  label: 'Ventas',
+  provider: 'anura',
+  client_id: 'c-1',
+  client_name: 'Acme',
+  assigned_at: '2026-10-01T12:00:00Z',
+  created_at: '2026-10-01T12:00:00Z',
+  agent_id: null,
+  agent_name: null,
+  answer_mode: 'team',
+  members: [{ id: 'm1', name: 'Ana Pérez', phone: ANA.phone, user_id: null }],
+  strategy: 'sequential',
+  ring_first: 'phone',
+  ring_seconds: 20,
+  team_connect_on_answer: false,
+  team_hold_music: true,
+  team_retry_seconds: 0,
+  team_retry_interval_seconds: 30,
+  team_retry_message: '',
+  team_busy_message: '',
+  team_no_answer_message: '',
+  record_full_call: false,
+  schedule: null,
+  team_fallback: 'voicemail',
+  team_fallback_member_id: null,
+  team_fallback_message: '',
+  agent_percent: 0,
+  split_experiment: null,
+  split_started_at: null,
+  split_max_agent_calls: null,
+} as PhoneNumber;
+
+describe('equipo: teléfono IP', () => {
+  it('la lista muestra En línea, Fuera de línea o Sin datos', async () => {
+    mockApi({
+      'GET /api/v1/team': () =>
+        jsonResponse([
+          { ...ANA, ip_phone: { user: 'tel000000000001', status: 'online' } },
+          { ...LUIS, ip_phone: { user: 'tel000000000002', status: 'offline' } },
+          MARTA,
+        ]),
+    });
+    renderWithProviders(<TeamPage />, { me: CLIENT_USER });
+    const ana = await screen.findByRole('row', { name: /^Ana Pérez/ });
+    expect(within(ana).getByText('En línea')).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('row', { name: /^Luis Gómez/ })).getByText('Fuera de línea'),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('row', { name: /^Marta Sosa/ })).getByText('Sin datos'),
+    ).toBeInTheDocument();
+  });
+
+  it('crea una persona solo con teléfono IP y muestra los datos una sola vez', async () => {
+    const calls = mockApi({
+      'POST /api/v1/team': () => jsonResponse({ ...MARTA, phone: null }, 201),
+      'POST /api/v1/team/m3/ip-phone': () => jsonResponse(IP_DATA),
+    });
+    renderWithProviders(<TeamPage />, { me: CLIENT_USER });
+    await userEvent.click(await screen.findByRole('button', { name: /Agregar persona/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Nueva persona del equipo' });
+    await userEvent.type(within(dialog).getByLabelText('Nombre'), 'Marta Sosa');
+    // Sin celular ni panel: el teléfono IP alcanza.
+    await userEvent.click(within(dialog).getByRole('switch', { name: /Teléfono IP/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Agregar persona' }));
+    await waitFor(() => expect(sent(calls, 'POST', '/api/v1/team')).toBeDefined());
+    expect(sent(calls, 'POST', '/api/v1/team')).toEqual({
+      name: 'Marta Sosa',
+      phone: null,
+      active: true,
+      whatsapp_notify: false,
+      ip_phone: true,
+    });
+
+    const data = await screen.findByRole('dialog', { name: 'Teléfono IP de Marta Sosa' });
+    expect(within(data).getByText('sip.atentina.com.ar')).toBeInTheDocument();
+    expect(within(data).getByText('5062')).toBeInTheDocument();
+    expect(within(data).getByText('TLS')).toBeInTheDocument();
+    expect(within(data).getByText('Activado')).toBeInTheDocument();
+    expect(within(data).getByText(IP_USER)).toBeInTheDocument();
+    expect(within(data).getByText(IP_DATA.password)).toBeInTheDocument();
+    expect(within(data).getByText(/se muestra una sola vez/)).toBeInTheDocument();
+
+    await userEvent.click(within(data).getByRole('button', { name: 'Listo' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.queryByText(IP_DATA.password)).not.toBeInTheDocument();
+  });
+
+  it('al reabrir el teléfono IP no vuelve a mostrar la clave', async () => {
+    mockApi({
+      'GET /api/v1/team': () =>
+        jsonResponse([{ ...ANA, ip_phone: { user: IP_USER, status: 'online' } }]),
+    });
+    renderWithProviders(<TeamPage />, { me: CLIENT_USER });
+    await userEvent.click(await screen.findByRole('button', { name: 'Teléfono IP de Ana Pérez' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Teléfono IP de Ana Pérez' });
+    expect(within(dialog).getByText(IP_USER)).toBeInTheDocument();
+    expect(within(dialog).getByText('En línea')).toBeInTheDocument();
+    expect(within(dialog).getByText(/no se puede volver a ver/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(IP_DATA.password)).not.toBeInTheDocument();
+    expect(within(dialog).queryByText('Clave')).not.toBeInTheDocument();
+  });
+
+  it('genera los datos de una persona que todavía no tiene teléfono IP', async () => {
+    const calls = mockApi({ 'POST /api/v1/team/m1/ip-phone': () => jsonResponse(IP_DATA) });
+    renderWithProviders(<TeamPage />, { me: CLIENT_USER });
+    await userEvent.click(await screen.findByRole('button', { name: 'Teléfono IP de Ana Pérez' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Teléfono IP de Ana Pérez' });
+    expect(within(dialog).getByText(/no ocupa una línea/)).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Generar datos' }));
+    expect(await screen.findByText(IP_DATA.password)).toBeInTheDocument();
+    expect(
+      calls.some((c) => c.method === 'POST' && c.path === '/api/v1/team/m1/ip-phone'),
+    ).toBe(true);
+  });
+
+  it('regenerar avisa que el equipo queda fuera de línea y pide confirmación', async () => {
+    const calls = mockApi({
+      'GET /api/v1/team': () =>
+        jsonResponse([{ ...ANA, ip_phone: { user: IP_USER, status: 'online' } }]),
+      'POST /api/v1/team/m1/ip-phone': () =>
+        jsonResponse({ ...IP_DATA, password: 'OtraClave0987654321wxyz' }),
+    });
+    renderWithProviders(<TeamPage />, { me: CLIENT_USER });
+    await userEvent.click(await screen.findByRole('button', { name: 'Teléfono IP de Ana Pérez' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Teléfono IP de Ana Pérez' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Generar clave nueva' }));
+    const confirm = await screen.findByRole('dialog', { name: /Generar una clave nueva/ });
+    expect(within(confirm).getByText(/queda fuera de línea/)).toBeInTheDocument();
+    // Cancelar no genera nada: la clave se muestra solo si se confirma.
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Cancelar' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /Generar una clave nueva/ })).not.toBeInTheDocument());
+    expect(calls.some((c) => c.method === 'POST')).toBe(false);
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Generar clave nueva' }));
+    const again = await screen.findByRole('dialog', { name: /Generar una clave nueva/ });
+    await userEvent.click(within(again).getByRole('button', { name: 'Generar' }));
+    expect(await screen.findByText('OtraClave0987654321wxyz')).toBeInTheDocument();
+    expect(screen.queryByText(IP_DATA.password)).not.toBeInTheDocument();
+  });
+
+  it('quita el teléfono IP con confirmación', async () => {
+    const calls = mockApi({
+      'GET /api/v1/team': () =>
+        jsonResponse([{ ...ANA, phone: null, ip_phone: { user: IP_USER, status: 'unknown' } }]),
+      'DELETE /api/v1/team/m1/ip-phone': () => new Response(null, { status: 204 }),
+    });
+    renderWithProviders(<TeamPage />, { me: CLIENT_USER });
+    await userEvent.click(await screen.findByRole('button', { name: 'Teléfono IP de Ana Pérez' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Teléfono IP de Ana Pérez' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Quitar' }));
+    const confirm = await screen.findByRole('dialog', { name: /Quitar el teléfono IP de Ana Pérez/ });
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Quitar' }));
+    await waitFor(() =>
+      expect(
+        calls.some((c) => c.method === 'DELETE' && c.path === '/api/v1/team/m1/ip-phone'),
+      ).toBe(true),
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('si quitar deja a la persona sin destino, avisa con el error de la API', async () => {
+    mockApi({
+      'GET /api/v1/team': () =>
+        jsonResponse([{ ...ANA, phone: null, ip_phone: { user: IP_USER, status: 'unknown' } }]),
+      'DELETE /api/v1/team/m1/ip-phone': () =>
+        jsonResponse(
+          { detail: 'La persona quedaría sin teléfono ni acceso al panel', code: 'no_destination' },
+          422,
+        ),
+    });
+    const show = vi.spyOn(notifications, 'show');
+    renderWithProviders(<TeamPage />, { me: CLIENT_USER });
+    await userEvent.click(await screen.findByRole('button', { name: 'Teléfono IP de Ana Pérez' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Teléfono IP de Ana Pérez' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Quitar' }));
+    const confirm = await screen.findByRole('dialog', { name: /Quitar el teléfono IP de Ana Pérez/ });
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Quitar' }));
+    await waitFor(() =>
+      expect(
+        show.mock.calls.some(
+          (c) => String(c[0].message).includes('sin teléfono ni acceso al panel'),
+        ),
+      ).toBe(true),
+    );
+    show.mockRestore();
+  });
+});
+
+describe('equipo: teléfono IP en áreas y números', () => {
+  it('«Si nadie atiende» y la lista del área aceptan una persona con solo teléfono IP', async () => {
+    const calls = mockApi({
+      'GET /api/v1/team': () => jsonResponse([ANA, LUIS, MARTA, NICO]),
+      'PATCH /api/v1/handoff-areas/a1': () => jsonResponse(VENTAS),
+    });
+    renderWithProviders(<TeamPage />, { me: CLIENT_USER });
+    await userEvent.click(await screen.findByRole('button', { name: 'Editar el área Ventas' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Editar área Ventas' });
+    // En la lista del área dice «Teléfono IP» en vez de «Sin teléfono».
+    await choose(dialog, 'Agregar persona al área', /Marta Sosa/);
+    expect(within(dialog).getByText('Teléfono IP')).toBeInTheDocument();
+    expect(within(dialog).queryByText('Sin teléfono')).not.toBeInTheDocument();
+    // Y se puede elegir de respaldo a otra sin celular, fuera del área.
+    await choose(dialog, 'Si nadie atiende', 'Una persona');
+    const list = screen.getByRole('listbox', { name: 'Persona', hidden: true });
+    expect(
+      within(list).getByRole('option', { name: /Nico Ferreyra · Teléfono IP/, hidden: true }),
+    ).toBeInTheDocument();
+    await choose(dialog, 'Persona', /Nico Ferreyra/);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Guardar cambios' }));
+    await waitFor(() => expect(sent(calls, 'PATCH', '/api/v1/handoff-areas/a1')).toBeDefined());
+    expect(sent(calls, 'PATCH', '/api/v1/handoff-areas/a1')).toMatchObject({
+      no_answer_member_id: 'm4',
+      member_ids: ['m1', 'm3'],
+    });
+  });
+
+  it('en Números, la persona de respaldo puede tener solo teléfono IP', async () => {
+    const calls = mockApi({
+      'GET /api/v1/team': () => jsonResponse([ANA, LUIS, MARTA, NICO]),
+      'PATCH /api/v1/phone-numbers/n1': () => jsonResponse(NUMBER),
+    });
+    renderWithProviders(<EditNumberModal number={NUMBER} onClose={() => {}} />, { me: CLIENT_USER });
+    const dialog = await screen.findByRole('dialog', { name: 'Editar +541155550001' });
+    await choose(dialog, 'Si nadie atiende', 'Llama a una persona');
+    const list = screen.getByRole('listbox', { name: 'Persona', hidden: true });
+    expect(
+      within(list).getByRole('option', { name: /Marta Sosa · Teléfono IP/, hidden: true }),
+    ).toBeInTheDocument();
+    await choose(dialog, 'Persona', /Marta Sosa/);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Guardar' }));
+    await waitFor(() => expect(sent(calls, 'PATCH', '/api/v1/phone-numbers/n1')).toBeDefined());
+    expect(sent(calls, 'PATCH', '/api/v1/phone-numbers/n1')).toMatchObject({
+      team_fallback: 'member',
+      team_fallback_member_id: 'm3',
+    });
   });
 });

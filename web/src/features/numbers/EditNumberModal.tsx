@@ -22,7 +22,7 @@ import { ModalSelect } from '@/components/ModalDropdown';
 import { useAgents } from '@/features/agents/api';
 import { useFeatureLock } from '@/features/billing/features';
 import { useTeam } from '@/features/team/api';
-import { STRATEGY_OPTIONS } from '@/features/team/labels';
+import { dialTarget, IP_PHONE_LABEL, STRATEGY_OPTIONS } from '@/features/team/labels';
 import { MemberPicker } from '@/features/team/MemberPicker';
 import { type NoAnswerDestination, NoAnswerField } from '@/features/team/NoAnswerField';
 import { ScheduleFields } from '@/features/team/ScheduleFields';
@@ -76,6 +76,7 @@ function reach(m: TeamMember | undefined) {
         {!m.user_id && <Badge color="gray">Solo en el teléfono</Badge>}
       </>
     );
+  if (m.ip_phone) return <Badge color="gray">{IP_PHONE_LABEL}</Badge>;
   if (m.user_id) return <Badge color="gray">Solo en el panel</Badge>;
   return <Badge color="yellow">No le puede sonar</Badge>;
 }
@@ -158,12 +159,17 @@ export function EditNumberModal({
       },
     );
 
-  // A quién se puede llamar si nadie atiende: con teléfono, activas y fuera del número (la guardada se conserva).
+  // A quién se puede llamar si nadie atiende: con teléfono o teléfono IP, activas y fuera del número (la guardada se conserva).
   const personOptions = (team.data ?? [])
     .filter(
-      (m) => m.id === v.team_fallback_member_id || (m.phone && m.active && !v.member_ids.includes(m.id)),
+      (m) =>
+        m.id === v.team_fallback_member_id ||
+        (dialTarget(m) && m.active && !v.member_ids.includes(m.id)),
     )
-    .map((m) => ({ value: m.id, label: m.phone ? `${m.name} · ${m.phone}` : m.name }));
+    .map((m) => {
+      const target = dialTarget(m);
+      return { value: m.id, label: target ? `${m.name} · ${target}` : m.name };
+    });
   const message = (kind: 'voicemail' | 'hangup'): NoAnswerDestination['detail'] => ({
     type: 'text',
     label: 'Mensaje',
@@ -204,7 +210,7 @@ export function EditNumberModal({
           form.setFieldValue('team_fallback_member_id', id);
           form.clearFieldError('team_fallback_member_id');
         },
-        nothingFound: 'No hay personas con teléfono fuera del número',
+        nothingFound: 'No hay personas con teléfono o teléfono IP fuera del número',
         error: form.errors.team_fallback_member_id,
       },
     },
@@ -354,7 +360,8 @@ export function EditNumberModal({
                 <>
                   <Divider label="Personas" labelPosition="left" mt="xs" />
                   <Text size="xs" c="dimmed">
-                    Suenan en este orden. Solo reciben llamadas las activas, con teléfono o usuario del panel.
+                    Suenan en este orden. Solo reciben llamadas las activas, con teléfono, teléfono IP o usuario del
+                    panel.
                   </Text>
                   <MemberPicker
                     members={team.data ?? []}

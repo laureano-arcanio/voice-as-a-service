@@ -18,13 +18,13 @@ Mostrador 1, Sucursal 5, Interno sin tope; cuenta a todas las personas, el dueñ
 
 | Tabla / columna | Qué es | Migración |
 |---|---|---|
-| `team_members` | Persona del cliente: `name`, `phone` (E.164 argentino), `user_id` (usuario del panel, opcional; **único**: una persona por usuario, índice parcial), `active`, `whatsapp_notify` (le llegan por WhatsApp, a su `phone`, los avisos y la rotación). Necesita teléfono o acceso al panel | 0023, 0042, 0048, 0064 |
+| `team_members` | Persona del cliente: `name`, `phone` (E.164 argentino), `user_id` (usuario del panel, opcional; **único**: una persona por usuario, índice parcial), `active`, `whatsapp_notify` (le llegan por WhatsApp, a su `phone`, los avisos y la rotación), `ip_phone_user` e `ip_phone_md5` (su teléfono IP registrado en nuestro Asterisk; único; [TELEFONOS_IP.md](TELEFONOS_IP.md)). Necesita teléfono, teléfono IP o acceso al panel | 0023, 0042, 0048, 0064, 0074 |
 | `users.client_role` | Rol dentro del cliente: `admin` o `user`; nulo cuenta como Usuario. Todo usuario `client` tiene una persona en `team_members` (0064 vincula por nombre o crea la persona) | 0064 |
-| `handoff_areas` | Área ("Ventas"): `description`, `active`, `strategy` (`sequential`/`round_robin`, con `last_member_id`), `ring_seconds` (20), `schedule`, `fallback` (`take_message`), `on_person_hangup` (`resume`/`end`), `return_digits` (`2`), `connect_on_answer` (bool, default `false`: los miembros conectan apenas atienden, para una centralita o IVR), `messages` (JSON, pisa los default); a qué área pasa fuera de horario (`after_hours_area_id`) o si nadie acepta (`no_answer_area_id`, del mismo cliente y no ella misma) o a qué persona se llama (`no_answer_member_id`, del cliente, con teléfono y fuera del área; excluyente con `no_answer_area_id`); `delivery` (`call` o `whatsapp`: solo aviso) y `whatsapp` (`account_id`, `template`, `call_template`, `accept_template`, `wait_seconds`) | 0023, 0048, 0052, 0063 |
+| `handoff_areas` | Área ("Ventas"): `description`, `active`, `strategy` (`sequential`/`round_robin`, con `last_member_id`), `ring_seconds` (20), `schedule`, `fallback` (`take_message`), `on_person_hangup` (`resume`/`end`), `return_digits` (`2`), `connect_on_answer` (bool, default `false`: los miembros conectan apenas atienden, para una centralita o IVR), `messages` (JSON, pisa los default); a qué área pasa fuera de horario (`after_hours_area_id`) o si nadie acepta (`no_answer_area_id`, del mismo cliente y no ella misma) o a qué persona se llama (`no_answer_member_id`, del cliente, con teléfono o teléfono IP y fuera del área; excluyente con `no_answer_area_id`); `delivery` (`call` o `whatsapp`: solo aviso) y `whatsapp` (`account_id`, `template`, `call_template`, `accept_template`, `wait_seconds`) | 0023, 0048, 0052, 0063 |
 | `handoff_area_members` | Personas del área, con `position` | 0023 |
 | `events` | Línea de tiempo: `client_id`, `at`, `type`, `actor`, `conversation_id`, `area_id`, `team_member_id`, `data` | 0023 |
 | `tiers.max_team_members` | Tope de personas (`NULL` sin tope, `0` no incluido) | 0023 |
-| `handoff_legs` | Un tramo por intento a una persona: `area_id` (nulo en las entrantes al equipo), `team_member_id`, `phone`, `result` (también `whatsapp_sent` e `interrupted` en la rotación por WhatsApp), `sip_status`, `created_at`/`answered_at`/`connected_at`/`ended_at`, `billed_seconds`, `wamid` (la plantilla enviada; único) | 0024, 0048 |
+| `handoff_legs` | Un tramo por intento a una persona: `area_id` (nulo en las entrantes al equipo), `team_member_id`, `phone`, `result` (también `whatsapp_sent` e `interrupted` en la rotación por WhatsApp), `sip_status`, `created_at`/`answered_at`/`connected_at`/`ended_at`, `billed_seconds`, `wamid` (la plantilla enviada; único), `ip_phone` (el tramo fue a un teléfono IP: no ocupa canal de Anura) | 0024, 0048, 0074 |
 | `call_logs.user_id`, `answered_by` (`agent`/`team`), `opted_out_confirmed` | Quién llamó o atendió; quién atendió la entrante; se llamó a una baja con confirmación | 0039 |
 | `phone_numbers.answer_mode` (`team`/`agent`), `ring_first` (`phone`/`panel`), `ring_seconds` (5-60, 20), `schedule`, `team_fallback` (`agent`/`member`/`voicemail`/`hangup`), `team_fallback_message` | Quién atiende el número y cómo (default `agent`, 0045) | 0039 |
 | `phone_numbers.team_fallback_member_id` (FK `team_members`, SET NULL) | Con `team_fallback=member`, la persona a la que se llama si nadie atiende o fuera de horario: del cliente, con teléfono, activa al elegirla y fuera del número | 0053 |
@@ -57,8 +57,9 @@ Todo bajo `/api/v1`. La UI usa la misma API; el MCP tiene una herramienta por fi
 
 | Ruta | Qué hace | MCP |
 |---|---|---|
-| `GET/POST /team`, `PATCH/DELETE /team/{id}` | Personas del equipo, con `whatsapp_notify`. `POST` con `email` (y `role`, default `user`) crea la persona y su usuario y manda la invitación: responde `invite`. `PATCH` con `email` da acceso a una persona sin usuario; `panel_access: false/true` desactiva/reactiva (sube `session_version`); `role` cambia el rol; `email` de una persona con usuario: 422 `email_readonly` (lo cambia en Perfil con un código). `DELETE` de una persona con usuario borra también su acceso. Solo desde el panel (sesión): email, rol, acceso, invitación y borrar con usuario | `list_team`, `create_team_member`, `update_team_member`, `delete_team_member` (escritura solo Admin) |
-| `GET/POST /handoff-areas`, `GET/PATCH/DELETE /handoff-areas/{id}` | Áreas con miembros, horario, mensajes, rutas y `whatsapp`. `used_by` (solo lectura, también en `POST`/`PATCH`): `agents` `[{id, name, when}]` (los del cliente, sin archivar, con el área en `handoff.areas`; `when` vacío = usa la descripción), `phone_numbers` `[{id, e164, label, answer_mode}]` (los de esos agentes) y `whatsapp_accounts` `[{id, display_phone_number}]` (las de esos agentes, solo si el área tiene `template`; las `wa_routes` no cuentan). Es la misma regla que bloquea el borrado. Borrar un área que usa un agente o a la que pasa otra: 409 `area_in_use`. `after_hours_area_id`, `no_answer_area_id`, `no_answer_member_id` y `whatsapp` en `null` quitan la ruta, la persona o las plantillas. «Si nadie atiende» es un área o una persona: los dos juntos, una persona de otro cliente o sin teléfono, o que además esté en `member_ids`, dan 422 con `errors[{path: "no_answer_member_id", message}]`; borrar a la persona la limpia. Un mensaje con una variable no admitida o largo da 422 con `detail` (la clave) y `errors[{path: "messages.<clave>", message}]` | `*_handoff_area`, `list_handoff_areas` |
+| `GET/POST /team`, `PATCH/DELETE /team/{id}` | Personas del equipo, con `whatsapp_notify` e `ip_phone` (`{user, status}` o `null`; [TELEFONOS_IP.md](TELEFONOS_IP.md)). `POST` con `email` (y `role`, default `user`) crea la persona y su usuario y manda la invitación: responde `invite`; con `ip_phone: true` le crea la cuenta de teléfono IP. `PATCH` con `email` da acceso a una persona sin usuario; `panel_access: false/true` desactiva/reactiva (sube `session_version`); `role` cambia el rol; `email` de una persona con usuario: 422 `email_readonly` (lo cambia en Perfil con un código). `DELETE` de una persona con usuario borra también su acceso. Solo desde el panel (sesión): email, rol, acceso, invitación y borrar con usuario | `list_team`, `create_team_member`, `update_team_member`, `delete_team_member` (escritura solo Admin) |
+| `POST/DELETE /team/{id}/ip-phone` | Crea o regenera el teléfono IP y devuelve los datos **una sola vez** (`{host, port, transport: "tls", srtp, user, password, codec: "PCMA"}`), o lo quita (422 `no_destination` si la persona no tiene otro destino, `no_ip_phone` si no tenía). Solo con la sesión del panel | — |
+| `GET/POST /handoff-areas`, `GET/PATCH/DELETE /handoff-areas/{id}` | Áreas con miembros, horario, mensajes, rutas y `whatsapp`. `used_by` (solo lectura, también en `POST`/`PATCH`): `agents` `[{id, name, when}]` (los del cliente, sin archivar, con el área en `handoff.areas`; `when` vacío = usa la descripción), `phone_numbers` `[{id, e164, label, answer_mode}]` (los de esos agentes) y `whatsapp_accounts` `[{id, display_phone_number}]` (las de esos agentes, solo si el área tiene `template`; las `wa_routes` no cuentan). Es la misma regla que bloquea el borrado. Borrar un área que usa un agente o a la que pasa otra: 409 `area_in_use`. `after_hours_area_id`, `no_answer_area_id`, `no_answer_member_id` y `whatsapp` en `null` quitan la ruta, la persona o las plantillas. «Si nadie atiende» es un área o una persona: los dos juntos, una persona de otro cliente o sin teléfono ni teléfono IP, o que además esté en `member_ids`, dan 422 con `errors[{path: "no_answer_member_id", message}]`; borrar a la persona la limpia. Un mensaje con una variable no admitida o largo da 422 con `detail` (la clave) y `errors[{path: "messages.<clave>", message}]` | `*_handoff_area`, `list_handoff_areas` |
 | `GET /handoff-areas/defaults` | Mensajes por defecto, sus variables, y qué mensajes salen antes de aceptar (`pre_accept_messages`) con las únicas variables que admiten (`pre_accept_variables`: `area`, `persona`, `horario`) | `get_handoff_area_defaults` |
 | `GET /hold-music` | Temas de espera (`default` y los `.ogg`) | `list_hold_music` |
 | `GET /events` | Eventos por `conversation_id`, `type` (exacto o prefijo `handoff.`), `since`/`until`, cursor `after_id` | `list_events` |
@@ -125,14 +126,20 @@ Código: `app/voice/handoff.py` (`Transfer` es la lógica, `RoomLine` el lado de
    (`prompt.classic_history`; con Anthropic queda solo el texto); los avisos que siguen van en otro mensaje. Sin
    eso el modelo veía "te paso con X" sin herramienta y en la segunda derivación no la llamaba.
 2. El worker dice lo que el modelo escribió en ese turno (si no dijo nada, el mensaje `transfer`) y revisa el
-   área (activa, en horario, con miembros con teléfono) y `quota.handoff_check` (cliente activo, minutos
-   del plan, canal libre). Si no se puede: evento `handoff.unavailable` y el mensaje que corresponde.
+   área (activa, en horario, con miembros con teléfono o teléfono IP) y la cuota: `quota.handoff_check` (cliente
+   activo, minutos del plan) y `quota.channels_full` (canales de Anura). Si no se puede: evento
+   `handoff.unavailable` y el mensaje que corresponde.
 3. Música de espera solo al cliente (`BackgroundAudioPlayer`, tema y volumen del agente) mientras pide el resumen
    del whisper al LLM del turno (JSON `{"resumen"}`, sin razonamiento; si tarda más de 4 s o falla: "una
    consulta").
 4. Llama a cada miembro (`services/handoff.candidates`: orden o round robin, en horario) con
    `create_sip_participant`, el timbre del área y el número de la empresa como caller ID (el DID por el que entró
-   o salió; en WhatsApp y web, el primero del cliente). Identidad `persona-<n>`; los permisos de pistas se fijan
+   o salió; en WhatsApp y web, el primero del cliente). Una persona con teléfono IP
+   ([TELEFONOS_IP.md](TELEFONOS_IP.md)) suena en su teléfono IP por nuestro Asterisk (`sip_call_to=tel…`, sin pasar
+   por Anura y sin ocupar canal): la derivación suena ahí aunque tenga celular, y si Asterisk lo da `offline` se
+   saltea. Con los canales de Anura llenos se sacan los celulares y se llama solo a los teléfonos IP del área; si
+   no queda ninguno, `no_channel` (pasa a `no_answer_area_id`, como `no_members`). Sin minutos salientes no se
+   llama, tampoco a un teléfono IP. Identidad `persona-<n>`; los permisos de pistas se fijan
    antes de marcar, así el cliente no oye el timbre ni el whisper.
 5. Al atender, en paralelo: STT de los primeros 3 s contra las frases de buzón (`app/campaigns/voicemail.py`) y el
    whisper solo a la persona. Después, `HANDOFF_CONFIRM_SECONDS` (8) para marcar 1. Buzón: `machine`; otra tecla,
@@ -239,9 +246,10 @@ Código: `Transfer` en `app/voice/handoff.py` (voz) y `app/whatsapp/team_notify.
 texto).
 
 - **Rutas:** `Transfer.run` es un bucle sobre las áreas con un conjunto de visitadas. Fuera de horario sigue por
-  `after_hours_area_id`; si nadie acepta, no hay personas, no hay canal o faltan minutos del plan, por
-  `no_answer_area_id`, o, si el área tiene persona de «Si nadie atiende», se la llama solo cuando nadie acepta o no hay
-  miembros (sin canal o sin minutos no se llama a nadie; fuera de horario sigue `after_hours_area_id`). La música sigue entre pases y el mensaje (`no_answer`, `after_hours`) sale solo al final. Un ciclo
+  `after_hours_area_id`; si nadie acepta, no hay personas, no hay canal para los celulares que quedan (y no hay
+  teléfonos IP en el área) o faltan minutos del plan, por `no_answer_area_id`, o, si el área tiene persona de «Si
+  nadie atiende», se la llama solo cuando nadie acepta o no hay miembros (sin canal o sin minutos no se la llama si
+  es un celular; fuera de horario sigue `after_hours_area_id`). La música sigue entre pases y el mensaje (`no_answer`, `after_hours`) sale solo al final. Un ciclo
   se corta al volver a un área ya visitada, y una ruta a un área inactiva o de otro cliente se ignora. Cada pase emite
   `handoff.rerouted`, no `handoff.unavailable`; sin rutas, todo queda como antes. El modelo ve un área cerrada que
   redirige como "atiende ahora". Un rango de horario no cruza la medianoche: para cubrir la noche, el área diurna pasa
@@ -318,8 +326,9 @@ Resultado en `call_logs`: atendida → `finalizada` (`customer_hangup`, `person_
 ### Entrante al equipo
 
 1. `services/calls.start_inbound` ve `answer_mode=team` y arma `InboundCall.team` (`TeamRoute`: personas activas
-   con celular o usuario, en orden o rotadas, `ring_first`, `ring_seconds`, horario, respaldo). Sin personas, sin
-   el plan o sin las condiciones aceptadas, la llamada va al agente del número, como siempre. Si el que llama es un
+   con teléfono (celular o teléfono IP) o usuario, en orden o rotadas, `ring_first`, `ring_seconds`, horario,
+   respaldo). Sin personas, sin el plan o sin las condiciones aceptadas, la llamada va al agente del número, como
+   siempre. Si el que llama es un
    número del mismo cliente (por los últimos 10 dígitos: un fijo llega como `+54` y se guarda `+549`), queda
    `rechazada / team_loop` y el worker corta sin atender: es una central desviada de vuelta a la línea, que si no
    volvería a marcar hasta agotar los canales de toda la plataforma. Nuestro tramo a la central recibe el rechazo y
@@ -328,15 +337,18 @@ Resultado en `call_logs`: atendida → `finalizada` (`customer_hangup`, `person_
 2. El worker toma la rama directa (sin LLM): aviso de grabación si está prendido, música (con
    `team_hold_music=false`, silencio: LiveKit ya atendió, así que el que llama no oye ni timbre) y hace sonar según
    `ring_first`:
-   - `phone`: a cada persona en su teléfono (celular o fijo de 10 dígitos; un interno de una central no se puede
-     marcar), en orden (`Transfer.run_team`, sin área ni código de vuelta; tramos en `handoff_legs` con `area_id`
-     nulo y eventos `handoff.*`). Whisper: "Llamada a {{linea}} de {{cliente}}. Marcá 1 para atender." Con
-     `team_connect_on_answer`, sin whisper ni 1: se conecta con la señal SIP de atendido (`handoff.confirmed` con
-     `auto: true`). Si nadie atiende, en el panel a los Disponibles.
+   - `phone`: a cada persona en su teléfono (celular, o su teléfono IP si tiene:
+     [`TELEFONOS_IP.md`](TELEFONOS_IP.md)), en orden (`Transfer.run_team`, sin área ni código de vuelta; tramos en
+     `handoff_legs` con `area_id` nulo y eventos `handoff.*`). Whisper: "Llamada a {{linea}} de {{cliente}}. Marcá 1
+     para atender." Con `team_connect_on_answer`, sin whisper ni 1: se conecta con la señal SIP de atendido
+     (`handoff.confirmed` con `auto: true`). Si nadie atiende, en el panel a los Disponibles.
    - `panel`: a todos los Disponibles a la vez (`call_rings`, atiende el primero); si nadie atiende o no hay nadie,
-     a los celulares en orden.
-   - Una persona sin celular suena solo en el panel; una sin usuario, solo en el celular.
-   - El orden de los celulares es `strategy`: `sequential`, siempre desde la primera; `round_robin`, desde la
+     a los teléfonos en orden.
+   - Una persona sin teléfono suena solo en el panel; una sin usuario, solo en su teléfono.
+   - El teléfono IP que Asterisk da `offline` en `phones/status` se saltea al armar cada pasada, sin marcarlo ni
+     avisar (un reintento vuelve a leer el estado). Si no queda nadie llamable en la etapa, termina enseguida: sigue
+     el panel, los reintentos o el respaldo.
+   - El orden de los teléfonos es `strategy`: `sequential`, siempre desde la primera; `round_robin`, desde la
      siguiente a `last_member_id` (`handoff.rotate`, la misma de las áreas; si ya no está en el número, desde la
      primera). El panel suena a todos a la vez, sin orden.
    Apenas una persona da ocupado o no atiende, se corta la música y se avisa a quien llama con
@@ -345,10 +357,10 @@ Resultado en `call_logs`: atendida → `finalizada` (`customer_hangup`, `person_
    reintentos no lo repiten) y solo lo oye quien llama: la persona que falló ya salió y la siguiente todavía no
    fue marcada.
 3. Atiende alguien: se apagan los demás timbres, se conectan y se graba y transcribe como la saliente. Si corta
-   la persona, termina (no hay agente al que volver). Atendida en el celular, queda el `user_id` de la persona si
-   tiene usuario y se anota en `phone_numbers.last_member_id` (con cualquier `strategy`; solo si el número sigue
-   siendo del cliente y la persona existe; un error al anotar se loguea y la llamada sigue). Atender en el panel
-   no cuenta como la última. La central ve nuestro número de Anura, no el del que llama (Anura exige un número
+   la persona, termina (no hay agente al que volver). Atendida en su teléfono (celular o teléfono IP), queda el
+   `user_id` de la persona si tiene usuario y se anota en `phone_numbers.last_member_id` (con cualquier `strategy`;
+   solo si el número sigue siendo del cliente y la persona existe; un error al anotar se loguea y la llamada
+   sigue). Atender en el panel no cuenta como la última. La central ve nuestro número de Anura, no el del que llama (Anura exige un número
    propio como caller ID).
    - **Conectar al atender** es para destinos que siempre atienden (una central con IVR, que el detector de
      contestador marcaría `machine`): sin el 1 no hay detección de contestador y el buzón de un celular queda
@@ -373,10 +385,10 @@ Resultado en `call_logs`: atendida → `finalizada` (`customer_hangup`, `person_
    - `agent`: `direct_calls.fallback_to_agent` pasa la conversación al agente del número (`answered_by=agent`) y el
      worker arranca la sesión en la misma room; con el agente archivado, toma el mensaje.
    - `member`: evento `team.fallback` con `fallback=member` y una vez al teléfono de `team_fallback_member_id`
-     (`TeamRoute.fallback_member`, solo si está activa y con teléfono), como los teléfonos del número: whisper y 1,
-     o conectar al atender si está prendido, y música según `team_hold_music` (`Transfer.run_team`, un tramo más con
-     `area_id` nulo, cuota y canal como los demás). Si atiende, termina como una atendida en el teléfono, sin anotar
-     `last_member_id`; si no, o no se la puede llamar, `voicemail`.
+     (`TeamRoute.fallback_member`, solo si está activa y con teléfono o teléfono IP), como los teléfonos del número:
+     whisper y 1, o conectar al atender si está prendido, y música según `team_hold_music` (`Transfer.run_team`, un
+     tramo más con `area_id` nulo, cuota y canal como los demás). Si atiende, termina como una atendida en el
+     teléfono, sin anotar `last_member_id`; si no, o no se la puede llamar (su teléfono IP está apagado), `voicemail`.
    - `voicemail` (default): mensaje (el del número o "Ahora no podemos atenderte. Dejá tu mensaje y te llamamos.")
      y graba hasta 120 s con transcripción.
    - `hangup`: mensaje y corta.
@@ -622,7 +634,8 @@ backend de llamadas propio: usa la API y el `CallProvider` de siempre, con las m
   del Anura falso, con las teclas del panel en la conversación; entrante al equipo por celular, conectar al atender: una
   central falsa que lee un dígito y lo devuelve, para ver que llega el 1 del que llama y queda como "Marcó 1" en el tramo; y, con `team_fallback=member`, la del número que no atiende y la
   persona de respaldo que marca 1; con reintentos, un destino ocupado que da 486 en cada intento, el aviso y el
-  respaldo «corta»). El timbre en el panel está solo en los tests con LiveKit falso.
+  respaldo «corta»; y la del número cuya persona tiene el teléfono IP falso de T1: suena, atiende y conecta, y con su
+  `status` offline se saltea y el respaldo corta; [`telefonos.py`](TELEFONOS_IP.md) prueba el registro y el dialplan). El timbre en el panel está solo en los tests con LiveKit falso.
 - Desplegar un cambio: `make migrate-test` si hay migración, `make migrate`, `make calls-active && make up-agent`
   (recrea `app` y `agent`; la imagen de `app` compila `web/`).
 - App `telefono.`: `PHONE_APP_BASE_URL=https://telefono.atentina.com.ar` en `.env` (diff enmascarado), ruta

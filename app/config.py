@@ -97,6 +97,10 @@ class Settings(BaseSettings):
     # Spool de la grabacion completa (Asterisk MixMonitor): marcadores numbers/<e164> que escribe la app
     # (app/services/line_spool.py), bajo call_recordings_dir/line-spool; cada cuanto los reconcilia con la base.
     line_spool_tick_seconds: float = 60
+    # Telefonos IP del equipo (docs/features/TELEFONOS_IP.md): servidor y puerto TLS que se cargan en el telefono.
+    # Las cuentas van en el mismo spool (line-spool/phones/accounts) y el estado lo escribe Asterisk (status).
+    ip_phones_host: str = "sip.atentina.com.ar"
+    ip_phones_port: int = 5062
     # Cada cuanto la app toma las grabaciones terminadas del spool (app/services/line_recordings.py).
     line_recordings_tick_seconds: float = 10
     # Contenido de la API de inferencia (app/services/api_content.py), bajo call_recordings_dir/api: con menos

@@ -295,8 +295,8 @@ agente**.
    - **El equipo** (planes con llamadas directas; en el Free queda deshabilitado y se explica por qué): atienden
      personas, sin agente, y la llamada se graba. Se configura acá mismo:
      - **Personas:** las de Tu equipo, en el orden en que suenan (**Agregar persona al número**, **Quitar del
-       número**); al menos una. Cada una muestra por dónde le puede sonar: su teléfono, "Solo en el panel"
-       (tiene usuario del panel pero no teléfono), "Solo en el teléfono" o "No le puede sonar".
+       número**); al menos una. Cada una muestra por dónde le puede sonar: su teléfono, «Teléfono IP», "Solo en el
+       panel" (tiene usuario del panel pero ningún teléfono), "Solo en el teléfono" o "No le puede sonar".
      - **A quién se llama primero:** **En orden** (siempre empieza por la primera persona de la lista) o
        **Rotativa** (en los teléfonos empieza por la siguiente a la última que atendió, es decir, marcó 1; el panel
        suena a todas a la vez y no rota). La fila lo muestra como "· rotativa".
@@ -319,8 +319,8 @@ agente**.
        espera gasta minutos del plan y ocupa una línea de la cuenta. Al terminar, o fuera de horario, se aplica el
        respaldo de abajo. La fila lo muestra como "· reintenta 3 min cada 30 s".
      - **Si nadie atiende o es fuera de horario** (con reintentos, **Si sigue sin atender, o fuera de horario**): **Pasa al agente** (el **Agente de respaldo**, que arranca
-       sabiendo que nadie del equipo contestó), **Llama a una persona** (la **Persona**, con teléfono, activa y que no
-       esté en el número: se la llama una vez a su teléfono, con la tecla, la música y el conectar al atender del
+       sabiendo que nadie del equipo contestó), **Llama a una persona** (la **Persona**, con teléfono o teléfono IP,
+       activa y que no esté en el número: se la llama una vez, con la tecla, la música y el conectar al atender del
        número; si no atiende, deja un mensaje y graba), **Deja un mensaje y graba lo que dice quien llama** o **Dice el
        mensaje y corta**; en estos dos, el **Mensaje** es opcional (vacío usa el de siempre).
    - **Pasar todas las llamadas a una central telefónica** (sin whisper ni "marcá 1", grabada y transcripta): el plan
@@ -976,14 +976,25 @@ agente se elige en su definición, **Derivación a personas**.
    WhatsApp, a ese mismo teléfono, de los pedidos de sus áreas; sin teléfono no se puede prender) y **Acceso al
    panel** (con email y **Rol en el panel**: Usuario o Admin). Con acceso se crea su usuario y le llega la
    invitación para elegir la clave; la tabla muestra email, rol y si **Nunca entró**, el último ingreso o **Sin
-   acceso**. Hace falta teléfono o acceso al panel. El tier limita cuántas personas (el dueño incluido). Con
+   acceso**. Hace falta un teléfono, un teléfono IP o acceso al panel. El tier limita cuántas personas (el dueño incluido). Con
    llamadas directas, la tabla suma **En el panel**: Disponible (verde), En una llamada (amarillo), No disponible
    (gris) o raya si no tiene usuario. Las personas de un número del equipo se eligen en Números, **Quién atiende**.
    - **Editar:** el email de quien ya tiene acceso es de solo lectura (lo cambia en Perfil con un código); se
      cambian el rol y **Acceso al panel** (apagado cierra su sesión y conserva la persona) y, si nunca entró, se
      **Reenvía la invitación**. No podés quitarte tu propio acceso. **Borrar** a quien tiene usuario borra también
      su acceso.
-   - **Solo un Admin del cliente** agrega, edita, borra personas y áreas; un Usuario ve el equipo, las áreas y quién
+   - **Teléfono IP:** un teléfono del equipo (Fanvil V50P/V60P, Grandstream GXP1405) que se registra en la central
+     de Atentina y recibe las derivaciones y las entrantes de un número del equipo sin usar la línea
+     ([`TELEFONOS_IP.md`](features/TELEFONOS_IP.md)); solo recibe, no puede llamar. Al crear la persona se prende
+     **Teléfono IP** y al guardar se muestran los datos para cargarlos en la web del equipo (servidor, puerto, TLS,
+     SRTP, usuario, clave y códec). Se ven **una sola vez**: si se perdieron, se generan de nuevo. La columna
+     **Teléfono IP** de la tabla dice **En línea** (el equipo está registrado), **Fuera de línea** (apagado: las
+     derivaciones lo saltean) o **Sin datos** (la central no reportó el estado). El ícono de teléfono de la fila
+     (**Teléfono IP**) genera los datos si no tiene, **Genera clave nueva** si ya tiene (pide confirmación y avisa que
+     el equipo queda fuera de línea hasta cargar la clave nueva; el usuario no cambia) y **Quita** el teléfono (no se
+     puede si la persona queda sin celular ni acceso al panel; el aviso lo dice). Una persona solo con teléfono IP se
+     puede elegir en áreas y números. Lo usa solo el Admin.
+   - **Solo un Admin del cliente** agrega, edita, borra personas y áreas y maneja los teléfonos IP; un Usuario ve el equipo, las áreas y quién
      está Disponible, y marca su propia disponibilidad.
 2. **Áreas:** nombre y qué atiende (lo lee el agente para elegir el área; al editar, **Quién deriva acá** muestra los agentes, números y WhatsApp que derivan a ella, con links), personas en el orden en que se las
    llama (**En orden** o **Rotativa**), timbre por persona (20 s por defecto: el buzón de Claro atiende a los
@@ -1007,8 +1018,8 @@ agente se elige en su definición, **Derivación a personas**.
      **Tecla para devolverle la llamada a la IA** distinta de las que use el interno (por ejemplo `#9`; nunca `*`). El
      área tiene que estar en **Derivación a personas** del agente.
    - **Fuera de horario, pasa a:** otra área del cliente (vacío: el agente dice el mensaje).
-   - **Si nadie atiende:** **El agente toma el mensaje** (por defecto), **Otra área** o **Una persona** (con teléfono, activa y
-     fuera del área; no entra en la rotación). Un solo destino: para más pasos, encadená áreas.
+   - **Si nadie atiende:** **El agente toma el mensaje** (por defecto), **Otra área** o **Una persona** (con teléfono
+     o teléfono IP, activa y fuera del área; no entra en la rotación). Un solo destino: para más pasos, encadená áreas.
    - **WhatsApp:** el número que envía (de **WhatsApp**) y, en un área de llamada, un switch por momento, cada uno con
      su plantilla aprobada: **Al sonar** (a cada persona a la que se llama, sin botón), **Al aceptar** (a quien marca 1
      y queda conectada, sin botón) y **Rotación por WhatsApp de texto** (solo cuando el agente de WhatsApp deriva un
@@ -1177,5 +1188,5 @@ En soporte (entrando como un cliente) el perfil es de solo lectura: es el del cl
 | "Tu plan no incluye llamadas directas" | El tier no tiene **Llamadas directas** (el Free). **Mejorar mi plan**, o el admin lo prende en Tiers. La saliente además necesita minutos del plan. |
 | "No tenés un número para llamar" | El cliente no tiene números asignados: los asigna el admin (Números). |
 | No suena el timbre de una entrante en el panel | **Disponible** apagado, o el panel (pestaña) cerrado: solo suena con el panel abierto y Disponible prendido (se apaga solo sin señal de la pestaña por un minuto). Tu usuario tiene que estar en Tu equipo (**Acceso al panel**) y la persona, en el número (**Quién atiende**, **Suena primero**). Con **En su teléfono** primero, suena en el teléfono y recién después en el panel. Si el navegador no deja sonar, queda el aviso en la barra de abajo: hacé un clic en la página una vez. Estando en otra llamada no suena. |
-| Una entrante del equipo cae al agente, al mensaje o se corta | Nadie atendió o es fuera de horario (`team_no_answer`, `after_hours`): se aplica **Si nadie atiende o es fuera de horario** del número. También si el número está en el equipo pero sin personas activas con celular o usuario del panel. |
+| Una entrante del equipo cae al agente, al mensaje o se corta | Nadie atendió o es fuera de horario (`team_no_answer`, `after_hours`): se aplica **Si nadie atiende o es fuera de horario** del número. También si el número está en el equipo pero sin personas activas con teléfono (celular o teléfono IP) o usuario del panel. |
 | Se escucha el eco de la propia voz en una llamada del equipo | Usá auriculares. |

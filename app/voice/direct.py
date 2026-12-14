@@ -5,12 +5,13 @@
   por el tema `call_status`) y, al atender, los deja hablando: cada frase de cada uno es un mensaje con su WAV
   (tema `transcript`). Termina cuando sale cualquiera, por el tope de duracion o sin minutos.
 - Entrante al equipo (`run_inbound_team`, InboundCall.team de services/calls.start_inbound): musica de espera
-  al que llama y suenan las personas del numero segun ring_first: en sus celulares, en orden (Transfer.run_team
-  de la derivacion: whisper con la linea y quien llama, 1 para atender) y en el panel (services/direct_calls
-  .ring_panel: el primero que atiende entra a la room). Con reintentos (route.retry_seconds), si nadie atiende se
-  avisa al que llama y se vuelve a llamar a todos cada route.retry_interval_seconds hasta el tope. Si nadie atiende o
-  esta fuera de horario, el respaldo del numero: el agente (sigue el worker con el agente en la misma room), un
-  mensaje y grabar lo que dice el que llama (voicemail) o un mensaje y cortar.
+  al que llama y suenan las personas del numero segun ring_first: en sus telefonos (celular o telefono IP,
+  docs/features/TELEFONOS_IP.md), en orden (Transfer.run_team de la derivacion: whisper con la linea y quien
+  llama, 1 para atender) y en el panel (services/direct_calls.ring_panel: el primero que atiende entra a la room).
+  Con reintentos (route.retry_seconds), si nadie atiende se avisa al que llama y se vuelve a llamar a todos cada
+  route.retry_interval_seconds hasta el tope. Si nadie atiende o esta fuera de horario, el respaldo del numero: el
+  agente (sigue el worker con el agente en la misma room), un mensaje y grabar lo que dice el que llama (voicemail)
+  o un mensaje y cortar.
 
 `Outbound` y `TeamCall` son la logica, sin LiveKit; `OutboundRoom` y `TeamRoom` el lado de LiveKit (los tests
 usan falsos). Las directas graban siempre, sin mirar record_audio (plan, 2).
@@ -36,7 +37,7 @@ from ..conversation.models import Message
 from ..db import utcnow
 from ..models import CallRing, CallRow, CallStatus, Client, PhoneNumber, TeamMember
 from ..services import calls as call_service
-from ..services import campaign_calls, direct_calls, events, quota
+from ..services import campaign_calls, direct_calls, events, ip_phones, quota
 from ..services import handoff as handoff_service
 from . import dtmf
 from . import handoff as transfer
@@ -495,7 +496,8 @@ class TeamCall:
         return None
 
     def _phone_count(self) -> int:
-        return sum(1 for p in self.route.members if p.phone)
+        """Los tramos que deja una pasada por los telefonos de las personas (celular o telefono IP)."""
+        return sum(1 for p in self.route.members if handoff_service.destination(p))
 
     async def _wait(self, seconds: float) -> None:
         """La musica entre intentos; si el que llama corta (o se cierra la room), CustomerGone. Lee lo pendiente
@@ -511,17 +513,23 @@ class TeamCall:
             if ev[0] == "closed" or (ev[0] == "left" and ev[1] == self.customer):
                 raise transfer.CustomerGone()
 
-    # -- celulares --
+    # -- telefonos (celular o telefono IP) --
 
     async def _phones(self) -> str | None:
-        people = [SimpleNamespace(id=p.member_id, name=p.name, phone=p.phone, user_id=p.user_id)
-                  for p in self.route.members if p.phone]
+        """Las personas en sus telefonos (celular o telefono IP, docs/features/TELEFONOS_IP.md), en el orden del
+        numero. El estado de los telefonos IP se lee al armar cada pasada: el que Asterisk da offline no se marca
+        (un reintento lo vuelve a leer), y una pasada sin nadie llamable devuelve None enseguida."""
+        statuses = ip_phones.read_status()
+        people = [SimpleNamespace(id=p.member_id, name=p.name, phone=p.phone, user_id=p.user_id,
+                                  ip_phone_user=p.ip_phone_user)
+                  for p in self.route.members
+                  if handoff_service.destination(p) and not handoff_service.unreachable(p, statuses)]
         if not people:
             return None
-        return await self._ring(people, self._phone_connected, "celulares")
+        return await self._ring(people, self._phone_connected, "telefonos")
 
     async def _ring(self, people: list, on_connected, what: str) -> str | None:
-        """Llama a esos celulares en orden (Transfer.run_team: whisper, el 1 y un tramo por persona). Conectada,
+        """Llama a esos telefonos en orden (Transfer.run_team: whisper, el 1 y un tramo por persona). Conectada,
         devuelve el motivo del corte; si nadie atiende, None."""
         tr = self.transfer = transfer.Transfer(
             sessions=self.sessions, line=self.line, conversation_id=self.conversation_id, client_id=self.client_id,
@@ -559,8 +567,8 @@ class TeamCall:
         return "quota" if remaining is not None and remaining <= 0 else None
 
     def _phone_connected(self, member) -> None:
-        """Atendio en su celular: si tiene usuario del panel, la llamada queda a su nombre (y ocupado), y queda
-        como la ultima que atendio el numero (round robin)."""
+        """Atendio en su telefono (celular o telefono IP): si tiene usuario del panel, la llamada queda a su nombre
+        (y ocupado), y queda como la ultima que atendio el numero (round robin)."""
         if member.user_id:
             _update_call(self.sessions, self.conversation_id, user_id=member.user_id)
         self._mark_last(member.id)
@@ -686,7 +694,7 @@ class TeamCall:
             result = await self._backup(why)
             if result is not None:
                 return result
-            fallback = "voicemail"      # no atendio, o inactiva o sin celular: se toma el mensaje
+            fallback = "voicemail"      # no atendio, o inactiva o sin telefono ni telefono IP: se toma el mensaje
         self._event("team.fallback", fallback=fallback, reason=why, **self._retried())
         text = (self.route.fallback_message or "").strip() or FALLBACK_MESSAGES[fallback]
         await self.line.resume()
@@ -718,12 +726,15 @@ class TeamCall:
         return {} if self.retries is None else {"retries": self.retries}
 
     async def _backup(self, why: str) -> str | None:
-        """La persona de "si nadie atiende" (route.fallback_member), una vez en su telefono, como los del numero
-        (musica y conectar al atender segun el numero). answered o customer_hung_up; None si no atendio o no se la
-        puede llamar."""
+        """La persona de "si nadie atiende" (route.fallback_member), una vez en su telefono (celular o telefono IP),
+        como los del numero (musica y conectar al atender segun el numero). answered o customer_hung_up; None si no
+        atendio, no se la puede llamar o su telefono IP esta apagado (se toma el mensaje)."""
         person = self.route.fallback_member
-        if person is None or not person.phone:
+        if person is None or not handoff_service.destination(person):
             logger.info("directa %s: la persona de respaldo no esta activa o no tiene telefono", self.conversation_id)
+            return None
+        if handoff_service.unreachable(person, ip_phones.read_status()):
+            logger.info("directa %s: el telefono IP de la persona de respaldo esta apagado", self.conversation_id)
             return None
         self._event("team.fallback", fallback="member", reason=why, **self._retried())
         music = self.route.hold_music
@@ -733,7 +744,8 @@ class TeamCall:
         result = "answered"
         try:
             ended = await self._ring([SimpleNamespace(id=person.member_id, name=person.name, phone=person.phone,
-                                                      user_id=person.user_id)], self._backup_connected, "respaldo")
+                                                      user_id=person.user_id, ip_phone_user=person.ip_phone_user)],
+                                     self._backup_connected, "respaldo")
         except transfer.CustomerGone:
             ended, result = "customer_hangup", "customer_hung_up"
         finally:

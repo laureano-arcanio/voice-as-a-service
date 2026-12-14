@@ -102,6 +102,33 @@ export function useDeleteMember() {
   });
 }
 
+/**
+ * Crea o regenera el teléfono IP de una persona y devuelve los datos para cargar en el equipo. La clave aparece
+ * una sola vez: no se guarda (docs/features/TELEFONOS_IP.md).
+ */
+export function useProvisionIpPhone() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(
+        api.POST('/api/v1/team/{member_id}/ip-phone', { params: { path: { member_id: id } } }),
+      ),
+    onSuccess: invalidate,
+  });
+}
+
+/** Quita el teléfono IP de la persona; 422 `no_destination` si no le queda celular ni acceso al panel. */
+export function useRemoveIpPhone() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(
+        api.DELETE('/api/v1/team/{member_id}/ip-phone', { params: { path: { member_id: id } } }),
+      ),
+    onSuccess: invalidate,
+  });
+}
+
 export function useSaveArea(clientId?: string) {
   const invalidate = useInvalidate();
   return useMutation({

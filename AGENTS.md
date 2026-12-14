@@ -26,7 +26,8 @@ El host `192.168.1.99`, donde se trabaja con el repo, es el **entorno de desarro
 
 Docs de features en `docs/features/`: [`WHATSAPP`](docs/features/WHATSAPP.md), [`META_APP_REVIEW`](docs/features/META_APP_REVIEW.md),
 [`CAMPANAS`](docs/features/CAMPANAS.md), [`EQUIPO_TELEFONIA`](docs/features/EQUIPO_TELEFONIA.md) (derivaciones y llamadas
-directas), [`ATENCION_TURNO`](docs/features/ATENCION_TURNO.md) (la persona no responde: avisos, repetición, corte),
+directas), [`TELEFONOS_IP`](docs/features/TELEFONOS_IP.md) (teléfonos del equipo registrados en nuestro Asterisk),
+[`ATENCION_TURNO`](docs/features/ATENCION_TURNO.md) (la persona no responde: avisos, repetición, corte),
 [`LINK_LLAMADA`](docs/features/LINK_LLAMADA.md), [`CHAT_WEB`](docs/features/CHAT_WEB.md) (chat por texto embebible
 en el sitio del cliente), [`HERRAMIENTAS`](docs/features/HERRAMIENTAS.md),
 [`LLM_CONEXIONES`](docs/features/LLM_CONEXIONES.md) (BYOK y tu propio agente), [`MCP`](docs/features/MCP.md),

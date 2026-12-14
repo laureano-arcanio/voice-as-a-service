@@ -4,7 +4,8 @@ Asterisk graba una entrante (`MixMonitor`, `line-record` en extensions.conf) si 
 `<CALL_RECORDINGS_DIR>/line-spool/numbers/<e164>`; en `asterisk` es `/var/spool/atentina/numbers/<e164>`. La base
 manda: un numero tiene marcador si esta asignado, no suspendido y con `record_full_call`. Se escribe o borra al
 cambiar el numero (`sync_number`, tras el commit) y `line_spool_loop` reconcilia todo cada minuto (arranque de la
-app, suspension y reasignacion del facturador, spool perdido o restaurado)."""
+app, suspension y reasignacion del facturador, spool perdido o restaurado). En la misma pasada reconcilia las cuentas
+de los teléfonos IP (app/services/ip_phones.py)."""
 import asyncio
 import logging
 import re
@@ -16,6 +17,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from ..config import settings
 from ..db import get_sessionmaker
 from ..models import PhoneNumber
+from . import ip_phones
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +75,8 @@ def reconcile(s: Session) -> tuple[int, int]:
 def _reconcile_once(sessions: sessionmaker[Session]) -> None:
     with sessions() as s:
         created, deleted = reconcile(s)
+        # Las cuentas de los teléfonos IP van en el mismo spool (services/ip_phones.py).
+        ip_phones.reconcile(s)
     if created or deleted:
         logger.info("grabacion completa: marcadores creados %d, borrados %d", created, deleted)
 

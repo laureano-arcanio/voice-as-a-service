@@ -7,11 +7,13 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 
+from app.config import settings
 from app.conversation.models import AgentTurn, ConversationState, Message
 from app.db import utcnow
 from app.llm import platform_tools
 from app.llm.prompt import build_turn_messages, build_system_prompt
-from app.models import CallMode, CallRow, CallStatus, Event, HandoffArea, HandoffLeg, TeamMember, WaAccount, WaMessage
+from app.models import (CallMode, CallRow, CallStatus, Event, HandoffArea, HandoffAreaMember, HandoffLeg, TeamMember,
+                        WaAccount, WaMessage)
 from app.services import calls as call_service
 from app.services import handoff, quota
 from app.voice import handoff as transfer
@@ -231,14 +233,18 @@ def test_person_leg_counts_as_outbound_minutes_and_channels(api, admin, monkeypa
                          created_at=now, answered_at=now - datetime.timedelta(seconds=30), connected_at=now))
         s.add(HandoffLeg(client_id=c["id"], conversation_id=conv, phone="+5493512222222", result="machine",
                          created_at=now, answered_at=now, ended_at=now))
+        # Un tramo a un telefono IP (sonando): no ocupa canal de Anura.
+        s.add(HandoffLeg(client_id=c["id"], conversation_id=conv, phone="tel000000000001", result="no_answer",
+                         created_at=now, ip_phone=True))
         s.commit()
         used = quota.used_seconds(s, c["id"], CallMode.saliente, start, end, now)
         assert used == 120 + 60                       # 90 s cerrado = 2 min + ~30 s en curso = 1; el contestador de 0 s, 0
         assert quota.used_seconds(s, c["id"], CallMode.entrante, start, end, now) == 60  # la entrante, recien empezada
-        # Canales: la entrante en curso + el tramo abierto.
+        # Canales: la entrante en curso + el tramo abierto. Un tramo a un telefono IP no suma.
         assert quota.busy_channels(s, now) == 2
         monkeypatch.setattr(quota.settings, "anura_channels", 2)
-        assert quota.handoff_check(s, c["id"]) == "no_channel"
+        assert quota.channels_full(s)
+        assert quota.handoff_check(s, c["id"]) is None      # los canales no son minutos
 
 
 # ---------- herramienta transfer_call y prompt ----------
@@ -1349,3 +1355,158 @@ def test_default_messages_are_not_modified_in_an_area_that_connects_on_answer(ch
     line = FakeLine({ANA: "silent"}, connected=[("dtmf", "PERSON", "2")])
     assert chain.run(line, "Central")[0].status == "connected"
     assert handoff.DEFAULT_MESSAGES == before and handoff.DEFAULT_MESSAGES["whisper"] is not None
+
+
+# ---------- teléfonos IP del equipo (docs/features/TELEFONOS_IP.md) ----------
+
+@pytest.fixture
+def phones(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "call_recordings_dir", tmp_path)
+    return tmp_path / "line-spool" / "phones"
+
+
+def add_ip_phone(chain, name="IP", client=None) -> str:
+    """Una persona con teléfono IP y sin celular; devuelve su usuario SIP (lo que se marca)."""
+    r = chain.admin.post(f"{V1}/team", params={"client_id": (client or chain.client)["id"]},
+                         json={"name": name, "ip_phone": True})
+    assert r.status_code == 201, r.text
+    chain.ids[name] = r.json()["id"]
+    return r.json()["ip_phone"]["user"]
+
+
+def write_status(phones, statuses: dict[str, str]) -> None:
+    """Lo que escribe Asterisk: `<user> online|offline`."""
+    phones.mkdir(parents=True, exist_ok=True)
+    (phones / "status").write_text("".join(f"{user} {status}\n" for user, status in statuses.items()))
+
+
+def test_ip_phone_is_dialed_and_the_leg_is_marked(chain, phones):
+    user = add_ip_phone(chain)
+    chain.area("Ventas", ("IP",))
+    line = FakeLine({user: "confirm"}, connected=[("dtmf", "PERSON", "2")])
+    outcome, _ = chain.run(line, "Ventas")
+    assert outcome.status == "connected" and dials(line) == [user]
+    [leg] = legs(chain)
+    assert (leg.phone, leg.ip_phone, leg.result) == (user, True, "connected")
+    assert next(x[1] for x in line.log if x[0] == "whisper").startswith("Derivación de Ventas")
+
+
+def test_offline_ip_phone_is_skipped_and_the_area_passes_on(chain, phones):
+    """D6: el teléfono que Asterisk da offline se saltea; si el área queda vacía, pasa a no_answer_area_id sin
+    decir "no pude comunicarte"."""
+    user = add_ip_phone(chain)
+    guardia = chain.area("Guardia", ("Juan",))
+    chain.area("Entrada", ("IP",), no_answer_area_id=guardia)
+    write_status(phones, {user: "offline"})
+    line = FakeLine({JUAN: "confirm"}, connected=[("dtmf", "PERSON", "2")])
+    outcome, _ = chain.run(line, "Entrada")
+    assert outcome.status == "connected" and dials(line) == [JUAN]
+    [event] = chain.events("handoff.rerouted")
+    assert (event.data["to"], event.data["reason"]) == ("Guardia", "no_members")
+    assert "handoff.unavailable" not in chain.types()
+    assert not [x for x in says(line) if x.startswith("No pude comunicarte")]
+    assert [leg.ip_phone for leg in legs(chain)] == [False]
+
+
+def test_ip_phone_without_a_qualified_status_is_dialed_and_its_480_is_no_answer(chain, phones):
+    """Online pero se cayó antes del qualify: se marca y el 480 del dialplan es no_answer, como un celular."""
+    user = add_ip_phone(chain)
+    guardia = chain.area("Guardia", ("Juan",))
+    chain.area("Entrada", ("IP",), no_answer_area_id=guardia)
+    write_status(phones, {user: "online"})
+
+    class Gone(FakeLine):
+        async def dial(self, identity, phone, ring_seconds):
+            if phone == user:      # el teléfono IP no contesta: 480 del dialplan
+                self.log.append(("dial", phone))
+                return transfer.DialResult("no_answer", 480)
+            return await super().dial(identity, phone, ring_seconds)
+
+    line = Gone({JUAN: "confirm"}, connected=[("dtmf", "PERSON", "2")])
+    outcome, _ = chain.run(line, "Entrada")
+    assert outcome.status == "connected" and dials(line) == [user, JUAN]
+    first, second = legs(chain)
+    assert (first.result, first.sip_status, first.ip_phone) == ("no_answer", 480, True)
+    assert (second.result, second.ip_phone) == ("connected", False)
+
+
+def test_ip_phone_leg_pays_outbound_minutes_like_a_cell(chain, phones):
+    """D1: el tramo se cobra desde que atiende, por minuto iniciado, como cualquier saliente."""
+    user = add_ip_phone(chain)
+    chain.area("Ventas", ("IP",))
+    chain.run(FakeLine({user: "silent"}), "Ventas")
+    [leg] = legs(chain)
+    assert leg.ip_phone and leg.billed_seconds > 0
+    with chain.api.sessions() as s:
+        start, end = quota.month_bounds()
+        assert quota.handoff_seconds(s, chain.client["id"], start, end, utcnow()) == 60
+
+
+def test_without_outbound_minutes_the_ip_phone_is_not_dialed(api, admin, monkeypatch, phones):
+    chain = Chain(api, admin, monkeypatch, outbound_minutes=0)
+    add_ip_phone(chain)
+    chain.area("Ventas", ("IP",))
+    line = FakeLine({})
+    outcome, _ = chain.run(line, "Ventas")
+    assert (outcome.status, outcome.result) == ("unavailable", "outbound_minutes") and dials(line) == []
+
+
+def test_with_the_channels_full_only_the_ip_phone_is_dialed(chain, phones, monkeypatch):
+    """Canales de Anura llenos (la entrante en curso ocupa el único): se sacan los celulares y suena el IP."""
+    user = add_ip_phone(chain)
+    chain.area("Ventas", ("Ana", "IP"))
+    monkeypatch.setattr(quota.settings, "anura_channels", 1)
+    line = FakeLine({user: "confirm"}, connected=[("dtmf", "PERSON", "2")])
+    outcome, _ = chain.run(line, "Ventas")
+    assert outcome.status == "connected" and dials(line) == [user]
+
+
+def test_with_the_channels_full_and_only_cells_the_area_passes_on(chain, phones, monkeypatch):
+    user = add_ip_phone(chain)
+    guardia = chain.area("Guardia", ("IP",))
+    chain.area("Entrada", ("Ana",), no_answer_area_id=guardia)
+    monkeypatch.setattr(quota.settings, "anura_channels", 1)
+    line = FakeLine({user: "confirm"}, connected=[("dtmf", "PERSON", "2")])
+    outcome, _ = chain.run(line, "Entrada")
+    assert outcome.status == "connected" and dials(line) == [user]
+    [event] = chain.events("handoff.rerouted")
+    assert event.data["reason"] == "no_channel"
+
+
+def test_with_the_channels_full_and_only_cells_nobody_is_called(chain, monkeypatch):
+    chain.area("Ventas", ("Ana", "Juan"))
+    monkeypatch.setattr(quota.settings, "anura_channels", 1)
+    line = FakeLine({})
+    outcome, _ = chain.run(line, "Ventas")
+    assert (outcome.status, outcome.result) == ("unavailable", "no_channel") and dials(line) == []
+    assert says(line)[-1].startswith("No pude comunicarte")
+
+
+def test_a_member_of_another_client_is_not_called(chain, phones):
+    other = make_client(chain.admin, slug="otro")
+    add_ip_phone(chain, name="Ajena", client=other)
+    area = chain.area("Ventas", ("Ana",))
+    with chain.api.sessions() as s:
+        s.add(HandoffAreaMember(area_id=area, member_id=chain.ids["Ajena"], position=1))
+        s.commit()
+    line = FakeLine({ANA: "confirm"}, connected=[("dtmf", "PERSON", "2")])
+    outcome, _ = chain.run(line, "Ventas")
+    assert outcome.status == "connected" and dials(line) == [ANA]
+
+
+def test_no_answer_person_with_only_an_ip_phone_is_accepted_and_called(chain, phones):
+    user = add_ip_phone(chain, name="Guardia IP")
+    chain.area("Ventas", ("Ana",), no_answer_member_id=chain.ids["Guardia IP"])
+    line = FakeLine({ANA: "no_answer", user: "confirm"}, connected=[("dtmf", "PERSON", "2")])
+    outcome, _ = chain.run(line, "Ventas")
+    assert outcome.status == "connected" and dials(line) == [ANA, user]
+    assert [leg.ip_phone for leg in legs(chain)] == [False, True]
+
+
+def test_offline_ip_phone_as_no_answer_person_is_ignored(chain, phones):
+    user = add_ip_phone(chain, name="Guardia IP")
+    chain.area("Ventas", ("Ana",), no_answer_member_id=chain.ids["Guardia IP"])
+    write_status(phones, {user: "offline"})
+    line = FakeLine({ANA: "no_answer"})
+    outcome, _ = chain.run(line, "Ventas")
+    assert outcome.status == "failed" and dials(line) == [ANA]

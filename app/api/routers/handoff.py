@@ -10,7 +10,7 @@ from ...config import settings
 from ...mail import notify
 from ...models import Client, HandoffArea, User, WaAccount
 from ...services import events as events_service
-from ...services import handoff, team_access
+from ...services import handoff, ip_phones, team_access
 from ...services.errors import Forbidden, Invalid, NotFound
 from ...services.ratelimit import Limit, RateLimited
 from ...services.security import Principal
@@ -24,6 +24,8 @@ from ..schemas import (
     HandoffDefaultsOut,
     HoldMusicOut,
     InviteOut,
+    IpPhoneCredentialsOut,
+    IpPhoneStatusOut,
     TeamMemberCreatedOut,
     TeamMemberIn,
     TeamMemberOut,
@@ -59,13 +61,15 @@ def _invite_limit(client_id: str) -> None:
         raise
 
 
-def _out(db, member) -> TeamMemberOut:
+def _out(db, member, statuses: dict[str, str] | None = None) -> TeamMemberOut:
     user = db.get(User, member.user_id) if member.user_id else None
+    ip_phone = ip_phones.member_out(member, statuses if statuses is not None else ip_phones.read_status())
     return TeamMemberOut.model_validate(member).model_copy(update={
         "email": user.email if user else None,
         "role": user.client_role if user else None,
         "panel_access": bool(user and user.active),
         "last_login_at": user.last_login_at if user else None,
+        "ip_phone": IpPhoneStatusOut(**ip_phone) if ip_phone else None,
     })
 
 
@@ -98,14 +102,16 @@ def _check_whatsapp_templates(db, client_id: str, saved: dict | None, raw: dict 
 
 @router.get("/team", response_model=list[TeamMemberOut])
 def list_team(p: CurrentPrincipal, db: DB, client_id: str | None = None):
-    return [_out(db, m) for m in handoff.list_members(db, scoped_client_id(p, client_id))]
+    statuses = ip_phones.read_status()
+    return [_out(db, m, statuses) for m in handoff.list_members(db, scoped_client_id(p, client_id))]
 
 
 @router.post("/team", response_model=TeamMemberCreatedOut, status_code=201)
 def create_member(body: TeamMemberIn, p: ClientAdminPrincipal, db: DB, client_id: str | None = None):
     """Suma una persona al equipo. El teléfono (Argentina) sirve para transferirle llamadas y, con
     `whatsapp_notify`, para avisarle por WhatsApp. Cuenta para el tope del plan (`max_team_members`).
-    Con `email` le da acceso al panel (rol `user` por defecto) y le manda la invitación."""
+    Con `email` le da acceso al panel (rol `user` por defecto) y le manda la invitación. Con `ip_phone` crea su
+    cuenta de teléfono IP; los datos para cargar en el equipo se piden con `POST /team/{id}/ip-phone`."""
     client = _client(db, p, client_id)
     if body.email or body.role:
         _require_panel(p)
@@ -114,9 +120,11 @@ def create_member(body: TeamMemberIn, p: ClientAdminPrincipal, db: DB, client_id
     if body.email:
         _invite_limit(client.id)
     member = handoff.create_member(db, client, name=body.name, phone=body.phone, active=body.active,
-                                   whatsapp_notify=body.whatsapp_notify, with_access=bool(body.email))
+                                   whatsapp_notify=body.whatsapp_notify, with_access=bool(body.email),
+                                   ip_phone=body.ip_phone)
     user = team_access.give_access(db, member, str(body.email), body.role) if body.email else None
     db.commit()
+    ip_phones.sync_accounts(db)
     invite = None
     if user is not None:
         result = notify.invite(user, client)
@@ -172,6 +180,33 @@ def update_member(member_id: str, body: TeamMemberPatch, p: ClientAdminPrincipal
     return TeamMemberCreatedOut(**_out(db, member).model_dump(), invite=invite)
 
 
+@router.post("/team/{member_id}/ip-phone", response_model=IpPhoneCredentialsOut)
+def create_ip_phone(member_id: str, p: ClientAdminPrincipal, db: DB):
+    """Crea o regenera el teléfono IP de una persona: un equipo que se registra en nuestro Asterisk y recibe las
+    derivaciones sin pasar por Anura (docs/features/TELEFONOS_IP.md). Devuelve los datos para cargar en el equipo
+    **una sola vez**: la clave no se guarda. Regenerarla deja el teléfono fuera de línea hasta recargarla."""
+    _require_panel(p)
+    member = handoff.get_member(db, scoped_client_id(p, None), member_id)
+    password = ip_phones.provision(member)
+    db.commit()
+    ip_phones.sync_accounts(db)
+    return ip_phones.connection(member.ip_phone_user, password)
+
+
+@router.delete("/team/{member_id}/ip-phone", status_code=204)
+def delete_ip_phone(member_id: str, p: ClientAdminPrincipal, db: DB):
+    """Quita el teléfono IP de una persona. Si no le queda celular ni acceso al panel, 422 `no_destination`."""
+    _require_panel(p)
+    member = handoff.get_member(db, scoped_client_id(p, None), member_id)
+    if not member.ip_phone_user:
+        raise Invalid("La persona no tiene teléfono IP", "no_ip_phone")
+    if not member.phone and not member.user_id:
+        raise Invalid("La persona quedaría sin teléfono ni acceso al panel", "no_destination")
+    ip_phones.remove(member)
+    db.commit()
+    ip_phones.sync_accounts(db)
+
+
 @router.post("/team/{member_id}/invite", response_model=InviteOut)
 def invite_member(member_id: str, p: ClientAdminPrincipal, db: DB):
     """Reenvía la invitación para crear la clave (usuario activo del panel)."""
@@ -200,6 +235,7 @@ def delete_member(member_id: str, p: ClientAdminPrincipal, db: DB):
     else:
         handoff.delete_member(db, member)
     db.commit()
+    ip_phones.sync_accounts(db)
 
 
 # ---------- areas ----------

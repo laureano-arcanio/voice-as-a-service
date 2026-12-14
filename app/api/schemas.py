@@ -3010,6 +3010,9 @@ class TeamMemberIn(BaseModel):
         default=None, description="Rol dentro del cliente al dar acceso; sin indicarlo, user")
     active: bool = True
     whatsapp_notify: bool = Field(default=False, description="Recibe por WhatsApp, a su teléfono, los avisos de sus áreas")
+    ip_phone: bool = Field(default=False, description=(
+        "Crea la cuenta de teléfono IP (registrado en nuestro Asterisk). Los datos para cargar en el equipo se piden "
+        "una sola vez con POST /team/{id}/ip-phone"))
 
 
 class TeamMemberPatch(BaseModel):
@@ -3026,6 +3029,24 @@ class TeamMemberPatch(BaseModel):
     whatsapp_notify: bool | None = None
 
 
+class IpPhoneStatusOut(BaseModel):
+    """El teléfono IP de una persona, como lo ve la API y el MCP: sin secretos."""
+    user: str = Field(description="Usuario SIP (tel + 12 hex)")
+    status: Literal["online", "offline", "unknown"] = Field(
+        description="Registrado en Asterisk; `unknown` sin datos (Asterisk no lo reportó o la app no lo ve)")
+
+
+class IpPhoneCredentialsOut(BaseModel):
+    """Los datos para cargar en el teléfono, una sola vez al crearlo o regenerarlo. La clave no se guarda."""
+    host: str = Field(description="Servidor SIP (IP_PHONES_HOST)")
+    port: int = Field(description="Puerto TLS (IP_PHONES_PORT)")
+    transport: Literal["tls"] = "tls"
+    srtp: bool = True
+    user: str
+    password: str = Field(description="Clave de 24 caracteres: se muestra solo en esta respuesta")
+    codec: Literal["PCMA"] = "PCMA"
+
+
 class TeamMemberOut(ORM):
     id: str
     client_id: str
@@ -3038,6 +3059,7 @@ class TeamMemberOut(ORM):
     last_login_at: UTCDateTime | None = None
     active: bool
     whatsapp_notify: bool
+    ip_phone: IpPhoneStatusOut | None = None
     created_at: UTCDateTime
 
 
@@ -3077,8 +3099,8 @@ class HandoffWhatsapp(BaseModel):
 
 
 NO_ANSWER_MEMBER = (
-    "Persona a la que se llama si nadie del área acepta; no entra en la rotación y tiene que tener teléfono. "
-    "Excluyente con `no_answer_area_id`; sin ninguno, vuelve el agente y toma el mensaje")
+    "Persona a la que se llama si nadie del área acepta; no entra en la rotación y tiene que tener teléfono o "
+    "teléfono IP. Excluyente con `no_answer_area_id`; sin ninguno, vuelve el agente y toma el mensaje")
 
 CONNECT_ON_ANSWER = (
     "Conectar al atender, para una centralita o IVR: los miembros se conectan apenas atienden, sin whisper, "

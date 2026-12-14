@@ -2,9 +2,11 @@
 
 El agente llama a la herramienta transfer_call con el area (app/llm/platform_tools.py) y el worker:
 
-1. Revisa el area (activa, en horario, con miembros), los minutos salientes del plan y los canales de Anura.
+1. Revisa el area (activa, en horario, con miembros), los minutos salientes del plan y los canales de Anura
+   (un tramo a un telefono IP del equipo no ocupa canal: sin canales, se llama solo a esos).
 2. Le avisa al cliente (mensaje "transfer" del area, si el LLM no dijo nada) y lo deja en espera con musica.
-3. Llama a cada miembro, en orden, con el timbre del area. El cliente no lo escucha.
+3. Llama a cada miembro, en orden, con el timbre del area (a su telefono IP si tiene, aunque tenga celular; el
+   que Asterisk da offline se saltea). El cliente no lo escucha.
 4. Al atender: mira si es un contestador (STT de los primeros segundos y las frases de las campañas) y, en
    paralelo, le pasa el resumen solo a la persona (whisper) y espera el 1. Sin el 1, siguiente miembro. Un area con
    `connect_on_answer` (una centralita) saltea todo eso en sus miembros: conecta apenas atiende, el pasajero escucha
@@ -40,7 +42,7 @@ from ..campaigns.voicemail import VoicemailDetector
 from ..config import settings
 from ..db import utcnow
 from ..models import HandoffArea, HandoffLeg, TeamMember
-from ..services import campaign_calls, events, handoff, quota
+from ..services import campaign_calls, events, handoff, ip_phones, quota
 from ..services.handoff import (  # noqa: F401  (el resumen vive alla; lo usa tambien el texto)
     FALLBACK_SUMMARY,
     SUMMARY_SCHEMA,
@@ -212,10 +214,11 @@ class Transfer:
                           area_id=area_id, team_member_id=member_id, **data)
             s.commit()
 
-    def _new_leg(self, area: HandoffArea | TeamRing, member: TeamMember) -> str:
+    def _new_leg(self, area: HandoffArea | TeamRing, member: TeamMember, *, ip_phone: bool = False) -> str:
         with self.sessions() as s:
             leg = HandoffLeg(client_id=self.client_id, conversation_id=self.conversation_id, area_id=area.id,
-                             team_member_id=member.id, phone=member.phone)
+                             team_member_id=member.id,
+                             phone=member.ip_phone_user if ip_phone else member.phone, ip_phone=ip_phone)
             s.add(leg)
             s.commit()
             self._open_leg = leg.id
@@ -337,12 +340,21 @@ class Transfer:
                 reason = "after_hours"
             members, backup = [], None
             if reason is None and area.delivery != "whatsapp":
-                members = handoff.candidates(s, area)
-                backup = self._backup(s, area)
+                statuses = ip_phones.read_status()
+                members = handoff.candidates(s, area, statuses=statuses)
+                backup = self._backup(s, area, statuses)
                 if not members and backup is None:
                     reason = "no_members"
                 if reason is None:
                     reason = quota.handoff_check(s, self.client_id)
+                # Sin canal de Anura (global): se sacan los celulares y quedan los telefonos IP, que no ocupan
+                # canal. Sin nadie, no_channel y sigue por no_answer_area_id (como no_members).
+                if reason is None and quota.channels_full(s):
+                    members = [m for m in members if m.ip_phone_user]
+                    if backup is not None and not backup.ip_phone_user:
+                        backup = None
+                    if not members and backup is None:
+                        reason = "no_channel"
                 if reason is None and self.attempt + len(members) + (backup is not None) > MAX_ATTEMPTS:
                     reason = "too_many_attempts"
             if area is not None:
@@ -351,13 +363,15 @@ class Transfer:
                     s.expunge(m)
         return _Step(area, texts, values, members, reason, backup)
 
-    def _backup(self, s, area: HandoffArea) -> TeamMember | None:
-        """La persona de "Si nadie atiende": del cliente, activa, con telefono y que no sea miembro del area (la API
-        lo valida; la base puede decir otra cosa). Si no sirve, vuelve el agente."""
+    def _backup(self, s, area: HandoffArea, statuses: dict[str, str]) -> TeamMember | None:
+        """La persona de "Si nadie atiende": del cliente, activa, con celular o telefono IP (y el telefono IP
+        no esta offline) y que no sea miembro del area (la API lo valida; la base puede decir otra cosa). Si no
+        sirve, vuelve el agente."""
         if not area.no_answer_member_id:
             return None
         member = s.get(TeamMember, area.no_answer_member_id)
-        if (member is None or member.client_id != self.client_id or not member.active or not member.phone
+        if (member is None or member.client_id != self.client_id or not member.active
+                or handoff.destination(member) is None or handoff.unreachable(member, statuses)
                 or member.id in handoff.area_member_ids(s, area.id)):
             logger.warning("derivacion %s: persona de si nadie atiende ignorada", self.conversation_id)
             return None
@@ -596,6 +610,12 @@ class Transfer:
         musica. Conectada, termina cuando corta alguno (no hay agente al que volver)."""
         with self.sessions() as s:
             reason = quota.handoff_check(s, self.client_id)
+            if reason is None and quota.channels_full(s):
+                # Como en un area: sin canal de Anura se llaman solo los telefonos IP de la lista (no ocupan
+                # canal); si no queda ninguno, no_channel.
+                members = [m for m in members if getattr(m, "ip_phone_user", None)]
+                if not members:
+                    reason = "no_channel"
         if reason is None and self.attempt + len(members) > MAX_ATTEMPTS:
             reason = "too_many_attempts"
         if reason is not None:
@@ -653,12 +673,14 @@ class Transfer:
                            summary: asyncio.Task | None, no_answer: bool = False) -> tuple[str, str, str]:
         self.attempt += 1
         identity = f"{PERSON_PREFIX}{self.attempt}"
-        leg_id = self._new_leg(area, member)
+        # Con telefono IP la derivacion suena ahi (al trunk de siempre, con su usuario SIP), tenga o no celular.
+        ip_phone = bool(getattr(member, "ip_phone_user", None))
+        leg_id = self._new_leg(area, member, ip_phone=ip_phone)
         ids = {"area_id": area.id, "member_id": member.id}
         self._event("handoff.dialing", **ids, attempt=self.attempt, person=member.name,
                     **({"no_answer": True} if no_answer else {}))
         self._spawn_complement(area, member, values, summary)
-        dial = asyncio.create_task(self.line.dial(identity, member.phone, area.ring_seconds))
+        dial = asyncio.create_task(self.line.dial(identity, handoff.destination(member), area.ring_seconds))
         try:
             res = await self._until(dial, ringing=identity)
         except CustomerGone:
