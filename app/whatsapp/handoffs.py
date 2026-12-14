@@ -208,7 +208,7 @@ class TextHandoffs:
         except Exception:
             logger.exception("derivacion %s: sin resumen", conversation_id)
             return handoff.FALLBACK_SUMMARY
-        return await handoff.safe_summary(llm, conversation, timeout)
+        return await handoff.safe_summary(llm, conversation, handoff.summary_prompt(workflow), timeout)
 
     # --- Mensajes a la persona ---
 

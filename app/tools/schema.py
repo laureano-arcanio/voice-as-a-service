@@ -1,6 +1,6 @@
 """Formato de una herramienta del cliente (docs/features/HERRAMIENTAS.md).
 
-Dos tipos, con el mismo encabezado (descripcion, confirmacion, frases de voz y respuesta):
+Dos tipos, con el mismo encabezado (descripcion, frases de voz y respuesta):
 - http: Atentina llama a una API. El pedido se separa en path, query, headers y body, y cada parametro
   tiene un solo origen: lo llena el modelo (tiene `description` y no `value`) o es fijo (`value`, que
   puede ser un template). El modelo solo ve los que llena. Es el formato de ElevenLabs (webhook tool).
@@ -16,7 +16,7 @@ from typing import Any, Literal
 from urllib.parse import urlparse
 
 import jsonschema
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError, field_validator, model_validator
 
 SLUG_RE = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
 SECRET_RE = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
@@ -273,16 +273,43 @@ def check_url(url: str, where: str, *, allow_templates: bool = True) -> None:
         raise ValueError(f"{where}: sin #fragmento")
 
 
+# La frase que sumaba `confirm: true` (deprecado): solo para aceptar definiciones viejas; se borra en el proximo
+# ciclo, junto con _without_confirm. La migracion 0075 tiene su propia copia.
+CONFIRM_NOTE = "Antes de usarla, confirmá con la persona lo que vas a hacer."
+_BOOL = TypeAdapter(bool)
+
+
 class ToolBase(BaseModel):
     """Lo comun a los dos tipos. El slug va aparte (columna de la tabla), igual que el tipo."""
     description: str = Field(min_length=1, max_length=1000,
                              description="Para el modelo: qué hace y cuándo usarla")
-    # La descripcion que ve el modelo pide confirmar con la persona antes de usarla. No hay confirmacion de
-    # plataforma: decide el modelo (AGENTS.md, "Reglas de desarrollo").
-    confirm: bool = False
     messages: Messages = Field(default_factory=Messages)
     response: ResponseConfig = Field(default_factory=ResponseConfig)
     assign: list[Assign] = Field(default_factory=list, max_length=10)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _without_confirm(cls, data: Any) -> Any:
+        """`confirm` se acepta un ciclo mas (definiciones viejas por la API o el MCP): se quita y, con true, la
+        frase pasa a la descripcion, igual que la migracion 0075. Se borra en el proximo ciclo."""
+        if not isinstance(data, dict) or "confirm" not in data:
+            return data
+        data = dict(data)
+        try:
+            confirm = _BOOL.validate_python(data.pop("confirm"))
+        except ValidationError:
+            raise ValueError("confirm: true o false (deprecado: escribí el pedido de confirmación en la descripción)") \
+                from None
+        if confirm and isinstance(data.get("description"), str):
+            description = data["description"].strip()
+            if not description.endswith(CONFIRM_NOTE):
+                description = f"{description} {CONFIRM_NOTE}".strip()
+                if len(description) > 1000:
+                    raise ValueError("description: Con la frase de confirmación (confirm está deprecado), la "
+                                     "descripción pasa de 1.000 caracteres: acortala o escribí el pedido de "
+                                     "confirmación en la descripción.")
+            data["description"] = description
+        return data
 
 
 class HttpConfig(BaseModel):
@@ -501,12 +528,11 @@ def llm_parameters(tool: HttpTool | CodeTool) -> dict:
 
 # Protocolo del resultado (lo que devuelve runtime.finish), al final de cada descripcion.
 RESULT_NOTE = 'Devuelve {"ok": true, "data": ...} o {"ok": false, "error": ...}.'
-CONFIRM_NOTE = "Antes de usarla, confirmá con la persona lo que vas a hacer."
 
 
 def openai_tool(slug: str, tool: HttpTool | CodeTool) -> dict:
     """Formato de function calling de OpenAI (chat completions), el que hablan todos los proveedores."""
-    description = " ".join(p for p in (tool.description.strip(), CONFIRM_NOTE if tool.confirm else "", RESULT_NOTE) if p)
+    description = " ".join(p for p in (tool.description.strip(), RESULT_NOTE) if p)
     return {"type": "function", "function": {"name": slug, "description": description,
                                              "parameters": llm_parameters(tool)}}
 

@@ -268,7 +268,7 @@ La definición es un JSON (`app/conversation/models.py`, clase `Workflow`; JSON 
   el orden de las claves de un objeto, y su orden es el del análisis, el editor y el detalle. La forma mapa da 422
   ("debe ser una lista"). En el código, `Workflow.variable_specs` y `Workflow.analysis_fields` dan `{nombre: spec}`
   en ese orden.
-- **`prompt`** (hasta 40.000 caracteres): va tal cual al LLM, después de la línea del canal. Los títulos `#` son
+- **`prompt`** (hasta 40.000 caracteres): va tal cual al LLM, después de las instrucciones del canal. Los títulos `#` son
   convención de las plantillas (`# Objetivo` da `AgentOut.objective`), no los lee el motor. **`first_message`**
   (hasta 1.000): lo primero que dice el agente en una llamada; por WhatsApp entrante escribe primero la persona, y en
   el chat web es la apertura que se muestra y se guarda (renderizada para `webchat`).
@@ -288,11 +288,24 @@ La definición es un JSON (`app/conversation/models.py`, clase `Workflow`; JSON 
   `to` el número marcado, `inbound`; WhatsApp, `+wa_id` y el número de la cuenta (`outbound` si responde a una
   campaña, con los datos de su contacto); prueba, link y `POST /conversations` (`mode` `api`), `inbound` con el
   número simulado si hay. Catálogo para UI y MCP: `GET /variables/catalog` (`variables.catalog()`, igual para todos),
-  con `defaults.analysis_prompt` para los botones "Partir del predeterminado" / "Restaurar el predeterminado" del editor.
+  con `defaults`: `analysis_prompt` para los botones "Partir del predeterminado" / "Restaurar el predeterminado" del
+  editor y los textos sugeridos (`channel_instructions`, `summary_instructions`, `handoff_summary_prompt`,
+  `repeat_when`), y `protocol` (`[{key, label, text, channels}]`): los textos fijos que recibe el modelo además de la
+  definición y las herramientas (marca de las notas de voz, teclas, arranque con Anthropic, nota y error de las
+  herramientas del cliente, recorte, resultado de `transfer_call`, formato del resumen de derivación y estructura del
+  pedido del análisis). Los arma `app/llm/protocol.py` desde las constantes que usa el motor, sin copiar textos.
+- **Textos de comportamiento** (`app/conversation/suggested.py`): `channels.{voice,whatsapp,webchat}.instructions`,
+  `analysis.summary_instructions`, `handoff.summary_prompt` y `turn_attention.repeat_when`. Ausentes o `null` (también
+  `channels: {}` o un canal `{}`) toman el texto sugerido; `""` no agrega nada. Al guardar quedan escritos (el sugerido,
+  si no venían): un `PUT` de una definición vieja sin tocar crea una versión nueva. Son literales, sin `{{variables}}`.
+  Los sugeridos están congelados (`tests/test_suggested.py`): cambiarlos cambiaría los agentes guardados sin el campo,
+  así que va con una migración. `channels` (hasta 2.000 cada uno) va antes del `prompt` en el system prompt; con
+  `external` no se usa.
 - **`analysis`** (opcional; sin él no hay extracción de datos ni resumen): `fields` en el orden de la
   lista, `type` `string`, `integer`, `boolean`, `email`, `email_or_phone`, `choice` (con `options`) o `phone`;
   `label` es el nombre para mostrar. `summary: true` pide un resumen (`progress.summary`); `prompt` es el
-  system message del extractor (hasta 20.000; vacío = el default de la plataforma). `instructions` quedó
+  system message del extractor (hasta 20.000; vacío = el default de la plataforma). `summary_instructions` (hasta
+  2.000) se suma al final, tras un espacio, si `summary` y no está vacío. `instructions` quedó
   deprecado: se sigue aceptando y, si `prompt` está vacío, se pliega al default en runtime.
   **El resultado es solo de plataforma**: el agente cierra con `end_call` (`motivo` `terminada` o
   `fuera_de_tema`) y `conversations.outcome` guarda `fuera_de_tema` en ese caso (None en los demás cierres;
@@ -317,12 +330,14 @@ La definición es un JSON (`app/conversation/models.py`, clase `Workflow`; JSON 
   (`connection`, `model`, `system`, `first_token_timeout_ms`, `error_message`, `max_errors`, `on_errors`
   `hang_up` o `transfer:<area_id>`), sin el prompt de la definición ni extracción; no va con `tools`.
   `AgentOut.own_agent` lo marca ([`features/LLM_CONEXIONES.md`](features/LLM_CONEXIONES.md)).
-- **`handoff`:** áreas (`area_id` y `when`, hasta 10) y música de espera (`hold_music`: `enabled`, `track` de
-  `GET /hold-music`, `volume`). Al guardar se valida que cada área sea del cliente. El modelo deriva con
+- **`handoff`:** áreas (`area_id` y `when`, hasta 10), música de espera (`hold_music`: `enabled`, `track` de
+  `GET /hold-music`, `volume`) y `summary_prompt` (hasta 2.000; el pedido del resumen para la persona del equipo, sin
+  bloque el sugerido). Al guardar se valida que cada área sea del cliente. El modelo deriva con
   `transfer_call` ([`features/EQUIPO_TELEFONIA.md`](features/EQUIPO_TELEFONIA.md)).
 - **`turn_attention`:** atención del turno en voz — si la persona no responde, avisos (repite la última
   pregunta, insiste) y cierre con `hang_up("no_response")` o derivación (`on_end`). Defaults 7 s el primer
   aviso, 2 avisos cada 7, cierre a los 30; presupuesto compartido con el pedido de repetición por STT vacío.
+  `repeat_when` (hasta 300) es el "cuándo" de la descripción de `repeat_last_reply`.
   Sin el bloque o `enabled: false`, apagado ([`features/ATENCION_TURNO.md`](features/ATENCION_TURNO.md)).
 - **`workflows`:** herramientas automáticas, ocultas al modelo: `pre_call` (`tool`, `timeout_ms` 200 a 5000, 1500) y
   `post_call` (`tool`, `when` `handoff_accepted` o `always`). Se validan al guardar ([`features/HERRAMIENTAS.md`](features/HERRAMIENTAS.md#workflows-antes-y-después-de-la-conversación)).
@@ -362,15 +377,23 @@ La definición es un JSON (`app/conversation/models.py`, clase `Workflow`; JSON 
   reglas de comportamiento son texto del prompt, editables. La UI la edita por formulario
   (`web/src/features/agents/DefinitionForm.tsx`, `draft.ts`), con el JSON como alternativa.
 - **Quién los crea:** un usuario o API key de un cliente, en el suyo; el admin, entrando como el cliente. Todo
-  pedido sobre un agente pasa por `get_agent`: el de otro cliente responde 404. `POST /agents/prompt` devuelve el
-  prompt armado sin guardar y sin renderizar las variables, para cualquiera con acceso al agente.
+  pedido sobre un agente pasa por `get_agent`: el de otro cliente responde 404. `POST /agents/prompt` devuelve lo
+  que recibe el modelo con una definición sin guardar, por `channel` (`voice`, `whatsapp`, `webchat`): `system` (sin
+  renderizar las variables; con tu propio agente, `external.system`) y `tools` (`[{name, origin, description,
+  parameters}]`, las de la plataforma primero, `origin` `platform` o `client`), con las mismas funciones que una
+  conversación (`platform_tools.model_tools`). Con `agent_id` (404 si no es accesible) suma las herramientas del
+  cliente de ese agente que nombra la definición (solo lo que ve el modelo: sin credenciales ni valores fijos; con
+  tu propio agente, ninguna) y `transfer_call` con sus áreas activas (`call_areas`; ninguna en `webchat`); sin él,
+  solo las de la plataforma que no dependen de la cuenta.
 
 ## Motor conversacional
 
 Uno solo (`app/conversation/engine.py`, `ConversationEngine`), igual para voz, WhatsApp, chat web y texto.
 
-- **Turno:** el prompt de sistema es la línea del canal (`CHANNEL` en `app/llm/prompt.py`) y el `prompt` del agente
-  con sus variables, sin frases de comportamiento en el código. Se renderiza una vez, en el primer turno (ya corrió
+- **Turno:** el prompt de sistema son las instrucciones del canal de la definición (`channels`, texto literal) y el
+  `prompt` del agente con sus variables (`build_system_prompt` en `app/llm/prompt.py`), sin frases de comportamiento en
+  el código; con las instrucciones vacías, solo el prompt, y con los dos vacíos no se manda mensaje de sistema. Se
+  renderiza una vez, en el primer turno (ya corrió
   el pre-call), y queda en `progress.system_prompt`: lo que asigne una herramienta después no lo cambia (va a las
   herramientas siguientes) y el prompt es igual en todos los turnos, para el prefix cache de vLLM (`{{today}}` de un
   chat de días es el del primer mensaje). La conversación va como mensajes multiturno; el LLM responde texto en streaming (`on_message` en
@@ -380,8 +403,12 @@ Uno solo (`app/conversation/engine.py`, `ConversationEngine`), igual para voz, W
   plataforma (`end_call` con `motivo` `terminada` o `fuera_de_tema`; `transfer_call` con `area`, solo si la
   conversación tiene áreas: las del agente en una llamada, y por WhatsApp de texto las que tienen plantilla;
   `repeat_last_reply` sin parámetros, solo en voz con `turn_attention` activo: repite la última respuesta y
-  el motor pone el texto, sin otra vuelta al LLM ni extracción; `app/llm/platform_tools.py`). La plataforma ejecuta, dice una frase de voz mientras tanto y
-  le devuelve el resultado; tope de rondas por turno en `tool_settings`.
+  el motor pone el texto, sin otra vuelta al LLM ni extracción; su descripción empieza con `turn_attention.repeat_when`;
+  `app/llm/platform_tools.py`). La lista sale de `platform_tools.offered` (la plataforma primero), la misma en los
+  clientes OpenAI y Anthropic, tu propio agente y la vista previa; cada turno deja en `progress.model_tools` las del
+  último turno (`{name, origin, description, parameters}`; el origen sale de la posición, no del nombre). La
+  plataforma ejecuta, dice una frase de voz mientras tanto y le devuelve el resultado; tope de rondas por turno en
+  `tool_settings`.
 - **Historial de herramientas:** lo que corrió cada turno queda en el mensaje (`Message.tools`: `{id, name,
   arguments, result}`, ids del proveedor, argumentos hasta 2.000 y resultado hasta 4.000 con un recorte fijo) y el
   turno siguiente lo ve como `assistant` con `tool_calls` + `tool` en los dos clientes (`classic_history`; en
@@ -394,7 +421,8 @@ Uno solo (`app/conversation/engine.py`, `ConversationEngine`), igual para voz, W
   `atentina-conversational-v1`, armado del `.env` (`env_spec`). Lo leen también la API de inferencia (modelo, URL,
   key y `chat_template_kwargs`), `GET /llm/params` (`local_model`, `local_defaults`) y el worker.
 - **Análisis (extracción):** con `analysis`, una llamada guiada aparte con esquema `{"fields": {...}, "summary"}`
-  (`summary` si se pide), un system message con el `analysis.prompt` (o el default) y un user message con el nombre
+  (`summary` si se pide), un system message con el `analysis.prompt` (o el default) y, si se pide resumen,
+  `analysis.summary_instructions`, y un user message con el nombre
   del agente, los campos, las variables visibles y la conversación completa; una vez, al terminar (`end_call`) o al
   cortar (`ConversationEngine.finish`). El modelo sale de `analysis.llm` o, sin él, de la etapa del turno
   (`LLMResolver.for_analysis`). En voz la corre `app`, fuera del proceso de la llamada
@@ -795,7 +823,8 @@ configura el admin en la ficha del cliente, pestaña "Marca blanca" (`app/servic
   que lo produjo, con `name`, `label`, `description`, `value` y `rejected`; `summary` es `progress.summary` y `variables` las de la conversación
   (`[{name, value, source, hidden?}]`: las ocultas con `•••`, las del sistema con `source: system`); `system_prompt` es
   el prompt renderizado del primer turno (`progress.system_prompt`, null en las viejas o en WhatsApp sin renderizar);
-  `has_analysis`, como en la lista, dice si se puede volver a correr su análisis. No
+  `model_tools`, las herramientas que vio el modelo en el último turno (`progress.model_tools`, null sin turnos o en
+  las anteriores al registro); `has_analysis`, como en la lista, dice si se puede volver a correr su análisis. No
   hay `context`: el motivo es la variable `motivo`. Los mensajes traen `tools` (`{id, name, arguments, result}`) si el
   turno usó herramientas del cliente.
 
@@ -812,7 +841,7 @@ configura el admin en la ficha del cliente, pestaña "Marca blanca" (`app/servic
 | `calls.py` | `/calls` (crear, lista, detalle, `join`, `hangup`, `recordings/{n}`, `recording` (completa), `analyze` (re-correr el análisis, admin del cliente, con la versión de la conversación o la última), borrar y `bulk-delete` solo admin) | "Flujos" |
 | `messages.py` | `GET /messages` (filtros `account_id`, `direction`, `type`, `status`, fechas; `{items, total}`) y `GET /messages/{id}` | [`WHATSAPP.md`](features/WHATSAPP.md), "Mensajes" |
 | `voices.py`, `llm_params.py` | `/voices`, `/tts/preview`, `/llm/params` | |
-| `variables.py` | `GET /variables/catalog` (reglas de nombres, topes y variables del sistema con `applies_to`) | "Definición de un agente" |
+| `variables.py` | `GET /variables/catalog` (reglas de nombres, topes, variables del sistema con `applies_to`, textos sugeridos y protocolo) | "Definición de un agente" |
 | `studio.py` | `/studio/speech`, `/studio/transcriptions`, `/studio/items` | Texto a voz y transcripción ([`features/ESTUDIO.md`](features/ESTUDIO.md)) |
 | `phone_numbers.py`, `blocked_numbers.py` | `/phone-numbers` (carga, `bulk`, `assign`, `release`, quién atiende), `/blocked-numbers` | [`EQUIPO_TELEFONIA.md`](features/EQUIPO_TELEFONIA.md) |
 | `handoff.py` | `/team`, `/handoff-areas` (y `defaults`, con los mensajes de antes de aceptar y sus variables), `/hold-music`, `/events` | ídem |

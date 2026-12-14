@@ -17,7 +17,6 @@ import {
 
 const HTTP = {
   description: 'Busca turnos libres.',
-  confirm: true,
   messages: {
     start: 'Ya lo busco.',
     delayed: { after_ms: 4000, text: 'Sigo buscando.' },
@@ -76,7 +75,6 @@ describe('toToolDraft / fromToolDraft', () => {
   it('la definición normalizada del servidor (con defaults) vuelve compacta', () => {
     const normalized = {
       description: 'x',
-      confirm: false,
       messages: {},
       response: { pick: [], max_chars: 4000 },
       assign: [],
@@ -200,14 +198,17 @@ describe('errores del servidor', () => {
 });
 
 describe('llmTool', () => {
-  it('agrega a la descripción el pedido de confirmación y el protocolo del resultado, como el servidor', () => {
+  it('agrega a la descripción solo el protocolo del resultado, como el servidor', () => {
     const t = llmTool('reservar', 'http', {
-      description: 'Reserva.',
-      confirm: true,
+      description: ' Reserva. Antes de usarla, confirmá con la persona lo que vas a hacer. ',
       http: { method: 'POST', url: 'https://x' },
     });
     expect((t.function as { description: string }).description).toBe(
       'Reserva. Antes de usarla, confirmá con la persona lo que vas a hacer. Devuelve {"ok": true, "data": ...} o {"ok": false, "error": ...}.',
+    );
+    const sinFrase = llmTool('consultar', 'http', { description: 'Consulta.', http: { url: 'https://x' } });
+    expect((sinFrase.function as { description: string }).description).toBe(
+      'Consulta. Devuelve {"ok": true, "data": ...} o {"ok": false, "error": ...}.',
     );
   });
 });

@@ -36,9 +36,15 @@ GUIDES = {
      "label", "options"}]` en el orden en que se analizan y en el que salen en el detalle y el email
      (`type`: `string`, `integer`, `boolean`, `email`, `email_or_phone`, `phone` o `choice` con
      `options`); `summary: true` pide un resumen; `prompt` es el system message completo del extractor
-     (hasta 20.000 caracteres; vacío = el default de la plataforma). `instructions` quedó deprecado: se
-     sigue aceptando y, si `prompt` está vacío, se pliega al default. Sin
-     `analysis` no hay datos ni resumen (el cierre lo pone el agente con `end_call`).
+     (hasta 20.000 caracteres; vacío = el default de la plataforma); `summary_instructions` se suma al
+     final si pide resumen. `instructions` quedó deprecado: se sigue aceptando y, si `prompt` está
+     vacío, se pliega al default. Sin `analysis` no hay datos ni resumen (el cierre lo pone el agente
+     con `end_call`).
+   - Textos de comportamiento, con un texto sugerido: `channels.voice|whatsapp|webchat.instructions`
+     (va antes del `prompt` según el canal), `analysis.summary_instructions`, `handoff.summary_prompt`
+     (el resumen para la persona del equipo) y `turn_attention.repeat_when` (cuándo repetir la última
+     respuesta). Si no los mandás, se guardan con el sugerido (`get_agent` los muestra); `""` no
+     agrega nada. Son texto literal, sin `{{variables}}`.
 4. `validate_agent_definition` hasta que no tenga errores, y `create_agent` (o `update_agent_definition`
    si ya existe: cada cambio es una versión nueva).
 5. Probarlo por texto: `test_agent_start` y varios `test_agent_turn` como si fueras el cliente final,

@@ -163,7 +163,7 @@ class LLMClient:
         herramienta del cliente que el turno no tiene: con tools, vuelve como error y cuenta como vuelta; sin
         tools, no se vuelve a preguntar (el turno sigue con lo que dijo el modelo, o limit_message)."""
         messages = build_turn_messages(workflow, state, user_message)
-        definitions = platform_tools.tools_for(state, workflow=workflow) + (tools.openai_tools() if tools else [])
+        definitions = platform_tools.offered(state, workflow, tools.openai_tools() if tools else None)
         turn = AgentTurn(assistant_message="")
         said, raw, reasoning = [], [], []
         rounds = 0

@@ -8,6 +8,12 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from ..llm import params as llm_params
 from ..llm.openrouter import OpenRouterProvider
 from . import legacy, variables
+from .suggested import (
+    CHANNEL_INSTRUCTIONS,
+    HANDOFF_SUMMARY_PROMPT,
+    REPEAT_WHEN,
+    SUMMARY_INSTRUCTIONS,
+)
 
 
 class AgentInfo(BaseModel):
@@ -106,6 +112,8 @@ class Analysis(BaseModel):
     instructions: str = Field(default="", max_length=4000)
     # Prompt completo del analisis (system message del extractor); vacio = el default de la plataforma.
     prompt: str = Field(default="", max_length=20_000)
+    # Se suma al prompt del extractor si summary; None = el sugerido (app/conversation/suggested.py), "" = nada.
+    summary_instructions: str = Field(default=SUMMARY_INSTRUCTIONS, max_length=2000)
     # Modelo de la extraccion (LlmTarget): None = la etapa del turno que la lanza, como siempre. Con el, ese
     # modelo o conexion y su `generation` (no la generacion del agente, pensada para conversar).
     llm: LlmTarget | None = None
@@ -116,6 +124,11 @@ class Analysis(BaseModel):
     @classmethod
     def _fields_list(cls, v):
         return _as_list(v, "name, type, description")
+
+    @field_validator("summary_instructions", mode="before")
+    @classmethod
+    def _summary_instructions(cls, v):
+        return SUMMARY_INSTRUCTIONS if v is None else v
 
 
 def _as_list(value: Any, keys: str) -> Any:
@@ -221,6 +234,14 @@ class HandoffConfig(BaseModel):
     """Derivacion a personas (docs/features/EQUIPO_TELEFONIA.md): a que areas puede pasar la llamada el agente."""
     areas: list[HandoffTarget] = Field(default_factory=list, max_length=10)
     hold_music: HoldMusic = Field(default_factory=HoldMusic)
+    # Pedido del resumen para la persona del equipo (voz y WhatsApp, tambien con tu propio agente); None = el
+    # sugerido, "" = solo la linea del formato JSON (app/services/handoff.py, summary_messages).
+    summary_prompt: str = Field(default=HANDOFF_SUMMARY_PROMPT, max_length=2000)
+
+    @field_validator("summary_prompt", mode="before")
+    @classmethod
+    def _summary_prompt(cls, v):
+        return HANDOFF_SUMMARY_PROMPT if v is None else v
 
 
 class TurnAttention(BaseModel):
@@ -241,6 +262,8 @@ class TurnAttention(BaseModel):
     transcription_timeout_ms: int = Field(default=3000, ge=1000, le=10000)
     # Ofrece la herramienta repeat_last_reply (repetir la ultima respuesta).
     repeat_last_reply: bool = True
+    # Cuando repetir, al principio de la descripcion de repeat_last_reply; None = el sugerido, "" = sin cuando.
+    repeat_when: str = Field(default=REPEAT_WHEN, max_length=300)
     # Textos del agente; vacio = el de la plataforma (app/config.py).
     reminder_text: str = Field(default="", max_length=300)
     end_text: str = Field(default="", max_length=300)
@@ -248,6 +271,44 @@ class TurnAttention(BaseModel):
     on_end: Literal["hang_up", "transfer"] = "hang_up"
     # Solo con transfer: area_id de handoff.areas; vacio = la primera area.
     on_end_area_id: str = ""
+
+    @field_validator("repeat_when", mode="before")
+    @classmethod
+    def _repeat_when(cls, v):
+        return REPEAT_WHEN if v is None else v
+
+
+class ChannelSettings(BaseModel):
+    """Lo de un canal: el texto que va antes del prompt del agente en el system prompt ("" = nada)."""
+    instructions: str = Field(max_length=2000)
+
+
+class Channels(BaseModel):
+    """Instrucciones por canal (el canal sale de la conversacion: la misma definicion atiende los tres). Cada uno
+    con su texto sugerido: `{}`, `null` o la clave ausente, en cualquier nivel, dan el de ese canal. Con
+    `external` no se usan: tu propio agente recibe solo su `system`."""
+    voice: ChannelSettings = Field(default_factory=lambda: ChannelSettings(instructions=CHANNEL_INSTRUCTIONS["voice"]))
+    whatsapp: ChannelSettings = Field(
+        default_factory=lambda: ChannelSettings(instructions=CHANNEL_INSTRUCTIONS["whatsapp"]))
+    webchat: ChannelSettings = Field(
+        default_factory=lambda: ChannelSettings(instructions=CHANNEL_INSTRUCTIONS["webchat"]))
+
+    @model_validator(mode="before")
+    @classmethod
+    def _suggested(cls, data: Any) -> Any:
+        if data is None:
+            data = {}
+        if not isinstance(data, dict):
+            return data
+        out = dict(data)
+        for channel, text in CHANNEL_INSTRUCTIONS.items():
+            value = out.get(channel)
+            if value is None:
+                value = {}
+            if isinstance(value, dict) and value.get("instructions") is None:
+                value = {**value, "instructions": text}
+            out[channel] = value
+        return out
 
 
 class PreCallWorkflow(BaseModel):
@@ -288,8 +349,10 @@ class Workflow(BaseModel):
     # Parametros de generacion por defecto del agente (todo el flujo); las etapas de llm los pisan.
     generation: Generation | None = None
     agent: AgentInfo
-    # Lo que va al LLM tal cual (despues del canal), con sus {{variables}} sustituidas al empezar.
+    # Lo que va al LLM tal cual (despues de las instrucciones del canal), con sus {{variables}} sustituidas al empezar.
     prompt: str = Field(default="", max_length=40_000)
+    # Instrucciones de cada canal, antes del prompt (textos literales, sin {{variables}}).
+    channels: Channels = Field(default_factory=lambda: Channels())
     # Lo primero que dice el agente (llamadas); por WhatsApp entrante escribe primero la persona.
     first_message: str = Field(default="", max_length=1000)
     # Llamadas: el primer mensaje se sintetiza entero al guardar el agente (suena mejor que frase por
@@ -331,6 +394,11 @@ class Workflow(BaseModel):
     @classmethod
     def _variables_list(cls, v):
         return _as_list(v, "name, default, description")
+
+    @field_validator("channels", mode="before")
+    @classmethod
+    def _channels(cls, v):
+        return {} if v is None else v
 
     @model_validator(mode="after")
     def _consistent(self) -> "Workflow":
@@ -477,6 +545,10 @@ class Progress(BaseModel):
     caller_phone: str | None = None
     # Prueba desde el panel que corre las herramientas automaticas del agente (pre-call y post-call).
     test_workflows: bool = False
+    # Las herramientas que vio el modelo en el ultimo turno, {name, origin, description, parameters}
+    # (app/llm/platform_tools.py, model_tools): las de la plataforma primero, origin platform o client. None antes
+    # del primer turno y en las conversaciones viejas.
+    model_tools: list[dict[str, Any]] | None = None
 
 
 # Por donde se conversa: cambia las reglas del prompt (app/llm/prompt.py), no el agente.

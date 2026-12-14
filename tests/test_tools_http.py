@@ -74,6 +74,35 @@ def test_invalid_definitions(bad, message):
         S.parse("http", {"description": "x", "http": bad})
 
 
+def test_confirm_deprecado_se_quita_y_con_true_pasa_a_la_descripcion():
+    """`confirm` se acepta un ciclo: la definicion guardada queda sin la clave y lo que recibe el modelo es el mismo
+    texto que daba confirm: true (migracion 0075)."""
+    note = "Antes de usarla, confirmá con la persona lo que vas a hacer."
+    off = S.parse("http", http_tool("https://a.com/x") | {"confirm": False})
+    assert off.description == "Prueba." and "confirm" not in off.model_dump()
+    on = S.parse("http", http_tool("https://a.com/x") | {"description": " Reserva. ", "confirm": True})
+    assert on.description == f"Reserva. {note}" and "confirm" not in on.model_dump()
+    assert S.openai_tool("reservar", on)["function"]["description"] == f"Reserva. {note} {S.RESULT_NOTE}"
+    # Idempotente: guardar de nuevo con la frase ya escrita no la duplica.
+    again = S.parse("http", on.model_dump(mode="json") | {"confirm": True})
+    assert again.description == on.description
+    code = S.parse("code", {"description": "Busca.", "confirm": True, "code": "export default async function () {}"})
+    assert code.description == f"Busca. {note}"
+    # Mismos valores que aceptaba el campo bool: "true" suma la frase; otra cosa da error en confirm.
+    assert S.parse("http", http_tool("https://a.com/x") | {"confirm": "true"}).description == f"Prueba. {note}"
+    with pytest.raises(ValidationError, match="confirm: true o false"):
+        S.parse("http", http_tool("https://a.com/x") | {"confirm": "si"})
+
+
+def test_confirm_deprecado_que_pasa_el_tope_dice_que_hacer():
+    with pytest.raises(ValidationError) as e:
+        S.parse("http", http_tool("https://a.com/x") | {"description": "x" * 950, "confirm": True})
+    assert ("description: Con la frase de confirmación (confirm está deprecado), la descripción pasa de 1.000 "
+            "caracteres: acortala o escribí el pedido de confirmación en la descripción.") in str(e.value)
+    # Sin confirm, el mismo largo entra.
+    assert S.parse("http", http_tool("https://a.com/x") | {"description": "x" * 950, "confirm": False})
+
+
 def test_slug_rules():
     assert S.check_slug("consultar_turnos")
     for bad in ("Consultar", "end_call", "a", "con-guion"):

@@ -11,7 +11,7 @@ const TOOL: ClientTool = {
   id: 't-1',
   slug: 'reservar_turno',
   type: 'http',
-  definition: { description: 'Reserva un turno.', confirm: true, http: { method: 'POST', url: 'https://x' } },
+  definition: { description: 'Reserva un turno.', http: { method: 'POST', url: 'https://x' } },
   revision: 1,
   secrets: [],
   llm_tool: null,
@@ -63,7 +63,7 @@ describe('ClientToolsEditor', () => {
     expect(fromDraft(last).tools).toEqual([{ tool: 'reservar_turno' }]);
   });
 
-  it('muestra la herramienta elegida con "Pide confirmación" y manda tool_settings', async () => {
+  it('muestra la herramienta elegida y manda tool_settings', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => jsonResponse([TOOL])),
@@ -79,7 +79,8 @@ describe('ClientToolsEditor', () => {
       return <ClientToolsEditor draft={draft} update={update} clientId="c-1" />;
     }
     renderWithProviders(<H />, { me: ADMIN });
-    expect(await screen.findByText('Pide confirmación')).toBeInTheDocument();
+    expect(await screen.findByText('reservar_turno')).toBeInTheDocument();
+    expect(screen.queryByText('Pide confirmación')).not.toBeInTheDocument();
     await userEvent.type(screen.getByRole('textbox', { name: /Vueltas con herramientas/ }), '5');
     await userEvent.type(screen.getByRole('textbox', { name: /Mensaje al llegar al tope/ }), 'Uy, no pude.');
     expect(fromDraft(last).tool_settings).toEqual({ max_calls_per_turn: 5, limit_message: 'Uy, no pude.' });

@@ -162,9 +162,13 @@ Medido el 5-nov-2026 sobre las primeras 36 corridas del ciclo: la implementació
   cliente en la definición de su agente. Sí son de la plataforma: el protocolo (herramientas y su resultado), los
   límites de recursos (topes, timeouts), la seguridad (SSRF, secretos, sandbox) y el formato del canal (normalizar
   el texto para el TTS).
-- **El prompt del motor solo lleva el canal y el `prompt` del agente.** Las instrucciones de comportamiento
-  van en el prompt de las plantillas (`app/agents/templates/`) y de los agentes de referencia
-  (`app/agents/reference/`), a la vista y editables. Nada de un cliente en el código.
+- **Lo que recibe el modelo está en la definición del agente o es protocolo a la vista.** Lo que cambia cómo se
+  comporta el agente (el `prompt`, las instrucciones de cada canal, el resumen del análisis, el resumen para la persona
+  del equipo, cuándo repetir) vive en la definición, escrito con un texto sugerido y editable; un texto sugerido no se
+  cambia sin migración. Lo que queda en el código es protocolo (descripción de las herramientas de la plataforma,
+  marcas, formato de errores y de las respuestas JSON) y se ve en "Lo que recibe el modelo". Las instrucciones de cada
+  caso van en el prompt de las plantillas (`app/agents/templates/`) y de los agentes de referencia
+  (`app/agents/reference/`). Nada de un cliente en el código.
 - **Tests sin modelo real.** `make test` usa un LLM falso con respuestas grabadas; ningún test depende de un servicio
   real ni valida lo que contesta un modelo.
 - **Los evals informan, no bloquean.** Terminan en 0. Los escenarios no se ajustan para que pase un modelo; una

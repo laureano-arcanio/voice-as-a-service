@@ -19,6 +19,7 @@ from sqlalchemy.exc import IntegrityError
 from app.config import settings
 from app.conversation import workflows
 from app.conversation.models import Extraction, Message
+from app.conversation.suggested import HANDOFF_SUMMARY_PROMPT
 from app.db import utcnow
 from app.models import (
     Agent,
@@ -734,9 +735,20 @@ async def test_cycle_in_routes_is_cut(h):
     assert thread_of(h).handoff_status == "closed"
 
 
-async def test_summary_in_params_is_calculated(h):
+@pytest.mark.parametrize("custom", [None, "Nombre y motivo, en pocas palabras."])
+async def test_summary_in_params_is_calculated(h, custom):
+    if custom is not None:
+        with h.sessions() as s:
+            agent = s.get(Agent, h.agent_id)
+            definition = {**agent.definition}
+            definition["handoff"] = {**(definition.get("handoff") or {}), "summary_prompt": custom}
+            agent_service.update_definition(s, agent, definition, None)
+            s.commit()
+    prompts = []
+
     class Summary(FakeLLM):
         async def structured(self, messages, schema, name, thinking=False, max_tokens=200):
+            prompts.append(messages[0]["content"])
             return json.dumps({"resumen": "Se desmayó"}), None
 
     llm = Summary(reply("Te paso", handoff="Guardia"))
@@ -750,6 +762,8 @@ async def test_summary_in_params_is_calculated(h):
     h.llm = llm
     await derive(h)
     assert h.graph.log[-1][3] == ["Guardia", "Se desmayó"]
+    # El pedido es el del agente (handoff.summary_prompt; sin el campo, el sugerido) y la linea del formato.
+    assert prompts and prompts[0] == f'{custom or HANDOFF_SUMMARY_PROMPT} Respondé en JSON: {{"resumen": "..."}}'
 
 
 async def test_rotation_carries_the_phone_and_the_profile_name(h):

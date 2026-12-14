@@ -132,11 +132,16 @@ export function validateDefinition(definition: Definition, signal?: AbortSignal)
 }
 
 /** El prompt que arma la plataforma con esta definicion, sin guardarla. */
-export function usePromptPreview(definition: Definition, channel: 'voice' | 'whatsapp', enabled: boolean) {
+export function usePromptPreview(
+  definition: Definition,
+  channel: 'voice' | 'whatsapp' | 'webchat',
+  agentId: string,
+  enabled: boolean,
+) {
   return useQuery({
-    queryKey: ['agents', 'prompt', channel, definition],
+    queryKey: ['agents', 'prompt', channel, agentId, definition],
     queryFn: ({ signal }) =>
-      unwrap(api.POST('/api/v1/agents/prompt', { body: { definition, channel }, signal })),
+      unwrap(api.POST('/api/v1/agents/prompt', { body: { definition, channel, agent_id: agentId }, signal })),
     enabled,
     staleTime: Infinity,
     gcTime: 30_000,

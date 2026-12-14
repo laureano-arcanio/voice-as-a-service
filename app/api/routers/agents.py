@@ -9,13 +9,17 @@ from ...agents.templates import (
     template_ids,
 )
 from ...conversation import opening_audio
-from ...conversation.models import Workflow
+from ...conversation.models import WEB_CHAT_CHANNEL, ConversationState, Workflow
+from ...llm import platform_tools
 from ...llm.prompt import build_system_prompt
 from ...models import Agent, AgentVersion, PhoneNumber, User, WaAccount
 from ...services import agents as service
 from ...services import call_links, web_widgets
+from ...services import handoff as handoff_service
+from ...services import tools as tools_service
 from ...services.errors import Invalid, NotFound
 from ...services.llm_warnings import llm_warnings
+from ...tools.schema import openai_tool
 from ..deps import DB, ClientAdminPrincipal, CurrentPrincipal, scoped_client_id
 from ..schemas import (
     AgentCreate,
@@ -94,13 +98,28 @@ def validate_definition(body: DefinitionIn, p: CurrentPrincipal, db: DB):
 
 
 @router.post("/agents/prompt", response_model=PromptOut)
-def preview_prompt(body: PromptIn, _: CurrentPrincipal):
-    """El prompt de sistema que arma el motor con esta definicion (sin guardarla). Con tu propio agente, solo el
-    opcional que se antepone a la conversacion (el prompt es del cliente)."""
+def preview_prompt(body: PromptIn, p: CurrentPrincipal, db: DB):
+    """El prompt de sistema y las herramientas que arma el motor con esta definicion (sin guardarla), con las
+    mismas funciones que una conversacion. Con tu propio agente, el system es solo el opcional que se antepone a
+    la conversacion (el prompt es del cliente) y las herramientas, solo las de la plataforma. Con `agent_id` (404
+    si no es accesible): las herramientas del cliente de ese agente que la definicion nombra y sus areas activas
+    (transfer_call; ninguna en el chat web, que no deriva). Sin el, nada que dependa de la cuenta. De las
+    herramientas del cliente sale solo lo que ve el modelo, nunca credenciales ni valores fijos."""
     w = Workflow.model_validate(service.normalize_definition(body.definition, body.definition.get("id") or "borrador", 1))
+    agent = get_agent(db, p, body.agent_id) if body.agent_id else None
+    state = ConversationState(conversation_id="vista-previa", agent_id=w.id, channel=body.channel, fields={},
+                              client_id=agent.client_id if agent else None)
+    client_tools = None
+    if agent is not None:
+        if body.channel != WEB_CHAT_CHANNEL:
+            state.progress.handoff_areas = handoff_service.call_areas(db, agent.client_id, w.handoff, body.channel)
+        if w.external is None:
+            client_tools = [openai_tool(spec.slug, spec.tool)
+                            for spec in tools_service.agent_tool_specs(db, agent.client_id, w)]
+    tools = platform_tools.model_tools(state, w, client_tools)
     if w.external is not None:
-        return PromptOut(system=w.external.system or "")
-    return PromptOut(system=build_system_prompt(w, body.channel))
+        return PromptOut(system=w.external.system or "", tools=tools)
+    return PromptOut(system=build_system_prompt(w, body.channel), tools=tools)
 
 
 @router.get("/agent-templates", response_model=list[TemplateOut])

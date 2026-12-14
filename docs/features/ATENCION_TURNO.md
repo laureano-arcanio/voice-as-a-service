@@ -23,6 +23,7 @@ bloque o `enabled: false`, apagado y sin cambios en el comportamiento):
   "stt_retry": true,
   "transcription_timeout_ms": 3000,
   "repeat_last_reply": true,
+  "repeat_when": "Cuando la persona pide que repitas, dice que no escuchó o contesta con una duda",
   "reminder_text": "",
   "end_text": "",
   "on_end": "hang_up",
@@ -40,6 +41,7 @@ bloque o `enabled: false`, apagado y sin cambios en el comportamiento):
 | `stt_retry` | `true` | bool | VAD con voz y sin transcripción → pedir que repita |
 | `transcription_timeout_ms` | `3000` | 1000–10000 | Cuánto esperar antes de ese pedido (solo con `stt_retry`) |
 | `repeat_last_reply` | `true` | bool | Ofrece la herramienta de repetición |
+| `repeat_when` | el sugerido | ≤ 300 | Cuándo repetir: empieza la descripción de la herramienta; `null` = sugerido, `""` = sin cuándo |
 | `reminder_text` | `""` | ≤ 300 | Texto del primer aviso; vacío = plataforma |
 | `end_text` | `""` | ≤ 300 | Texto del cierre; vacío = plataforma |
 | `on_end` | `"hang_up"` | `hang_up` / `transfer` | Qué hace al vencer `end_after_ms` |
@@ -128,16 +130,17 @@ inventar. Se ofrece solo en voz y solo si el agente tiene `turn_attention` activ
 `repeat_last_reply: true` (una definición vieja sin el bloque, o el switch apagado, no cambia nada;
 WhatsApp nunca la recibe).
 
-Descripción que ve el modelo: "Cuando la persona pide que repitas, dice que no escuchó o contesta con
-una duda, repetí la última respuesta tal cual. No escribas texto en este turno: llamá a esta herramienta
-y nada más."
+Descripción que ve el modelo: `repeat_when` (sin la puntuación final) + ", repetí la última respuesta tal cual. No
+escribas texto en este turno: llamá a esta herramienta y nada más." (con `repeat_when` vacío, "Repetí la última…").
+Con el sugerido: "Cuando la persona pide que repitas, dice que no escuchó o contesta con una duda, repetí la última
+respuesta tal cual. …". También con tu propio agente (`external`).
 
 Flujo (los dos motores, clásico y `external`):
 
-1. **Oferta:** `platform_tools.tools_for` la agrega después de `end_call` (`app/llm/client.py`,
+1. **Oferta:** `platform_tools.tools_for` la agrega después de `end_call` (por `offered`, en `app/llm/client.py`,
    `anthropic_client.py` y `llm/external.py`: el agente propio la recibe igual, con sus
-   herramientas). La vista previa del editor no la ofrece; como es solo voz, probarla en una
-   llamada real.
+   herramientas). La vista previa (`POST /agents/prompt` en voz) la muestra con su descripción; como es solo voz,
+   probarla en una llamada real.
 2. **Corte:** con `turn.repeat = True` los clientes cortan la vuelta de herramientas: no se vuelve a
    llamar al LLM después de la repetición.
 3. **Sustitución:** si el modelo no escribió texto, el motor (`_use_last_reply`,

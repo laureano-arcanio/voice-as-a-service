@@ -173,6 +173,10 @@ y fecha, con filtros por cliente y archivados); **Abrir como el cliente** lo abr
     `{{call.phone}}`, `{{channel}}`…); seguir tipeando filtra, y Enter, Tab o clic insertan `{{nombre}}` completo.
     Una variable sin fuente declarada se marca en naranja: puede venir del pedido de la llamada, del contacto o
     del pre-call. Tope 40.000 caracteres (el contador avisa, no corta).
+  - **Canales:** (no con tu propio agente) un texto por canal (**Llamada**, **WhatsApp**, **Chat web**) que va antes
+    del prompt según dónde ocurre la conversación. Literal, sin `{{variables}}`, tope 2.000. Un agente que no lo
+    trae muestra el sugerido de la plataforma y no cambia hasta que se edita; vacío no agrega nada;
+    **Restaurar texto sugerido** lo vuelve a poner. Deshabilitado hasta que carga el catálogo.
   - **Primer mensaje:** lo primero que dice en una llamada (por WhatsApp entrante escribe primero la persona), con
     las mismas variables y tope 1.000. **Pregenerar el audio del primer mensaje** lo sintetiza entero al guardar
     (no se pregenera si el texto tiene variables: cambia en cada conversación) y **Espera antes del primer
@@ -182,15 +186,18 @@ y fecha, con filtros por cliente y archivados); **Abrir como el cliente** lo abr
     nombra. Debajo avisa, sin bloquear, las que los textos usan y no están declaradas (**Declarar** agrega la fila)
     y las declaradas que ningún texto nombra. El orden de las fuentes es: valor por defecto, contacto o columna de
     la campaña, pedido de la llamada (`variables` de `POST /calls` o `/conversations`), pre-call y herramienta.
-  - **Ver prompt** (en la barra): cómo lo ve el modelo con lo que está en pantalla, por llamada o por WhatsApp.
+  - **Ver prompt** (en la barra): «Lo que recibe el modelo» con lo que está en pantalla, por llamada, WhatsApp o chat web: el prompt de
+    sistema, las herramientas (de la plataforma o tuyas, con descripción y parámetros plegados; con las áreas de derivación) y el
+    protocolo de la plataforma del canal, de solo lectura.
 - **Análisis:** qué obtiene al terminar. Una llamada guiada saca los datos y el resumen; sin análisis el
   agente no extrae nada.
   - **Escribir un resumen de lo hablado:** un párrafo para el detalle y las herramientas
-    (`{{call.summary}}`).
+    (`{{call.summary}}`). Prendido, **Instrucciones del resumen** (texto sugerido editable, tope 2.000; vacío no
+    agrega nada).
   - **Prompt del análisis:** el system message del extractor (rol + instrucciones), completo y editable, con el
     mismo editor de la pestaña Prompt (tipeá `{{` para insertar una variable). Vacío usa el de la plataforma,
-    que se muestra como sugerencia gris; **Partir del predeterminado** lo copia al editor para editarlo (al guardar,
-    el agente deja de seguir al de la plataforma) y **Restaurar el predeterminado** lo vuelve a dejar en blanco.
+    que se muestra como valor del editor; al editarlo, el agente deja de seguirlo, y **Restaurar el predeterminado**
+    (con texto propio) lo vuelve a dejar en blanco. **Partir del predeterminado** aparece solo con instrucciones viejas.
     Los datos (`CAMPOS`, `VARIABLES`, `CONVERSATION`, `KNOWN FIELDS`), el esquema y, con el resumen activo, la frase
     que lo pide los sigue agregando la plataforma. Tope 20.000 caracteres. Un agente con **instrucciones** de una
     versión anterior muestra un aviso con **Traer al prompt** (las compone con el de la plataforma y al guardar
@@ -201,13 +208,15 @@ y fecha, con filtros por cliente y archivados); **Abrir como el cliente** lo abr
   - Con tu propio agente no hay análisis de Atentina: lo hace el agente del cliente, que cierra con
     `end_call` (con `motivo` avisa si fue fuera de tema).
 - **Herramientas:** qué puede hacer además de hablar.
-  - **Herramientas:** las herramientas del cliente (las de **Herramientas**: llamadas a una API o código), las **vueltas con herramientas por turno** (vacío: 3) con el **mensaje al llegar al tope**, y los **Secretos** que usan sus herramientas: **Del cliente** (cargados en Agentes > Secretos), **Propio** (un valor solo de este agente, que pisa al del cliente) o **Falta** (con **Cargar valor**). **Confirmar antes de ejecutarla** es de cada herramienta: solo agrega a su descripción que pida confirmación; el modelo decide (la plataforma no confirma desde el 26-oct-2026).
+  - **Herramientas:** las herramientas del cliente (las de **Herramientas**: llamadas a una API o código), las **vueltas con herramientas por turno** (vacío: 3) con el **mensaje al llegar al tope**, y los **Secretos** que usan sus herramientas: **Del cliente** (cargados en Agentes > Secretos), **Propio** (un valor solo de este agente, que pisa al del cliente) o **Falta** (con **Cargar valor**). Para que el agente confirme con la persona antes de usar una herramienta, se escribe en su descripción (**Qué hace y cuándo usarla**); el modelo decide, la plataforma no confirma.
   - **Derivación a personas:** las áreas del cliente (de
     **Tu equipo**, con su horario; si no tiene, un link para crearlas). **Puede pasarle llamadas** habilita cada área
     (hasta 10) y abre **Cuándo pasarla**, el criterio para el agente (vacío = la descripción del área). Un área
     inactiva queda marcada, pero el agente no la ofrece. Con alguna área, **Música de espera** (prendida por
     defecto): tema (**Música de espera estándar** o los que haya en el servidor) y volumen (5 a 100 %). Sin áreas
-    marcadas no se guarda nada de esto. Por WhatsApp de texto el agente solo deriva a las áreas que tienen una plantilla
+    marcadas no se guarda nada de esto. **Resumen para el equipo** (con alguna área): el texto sugerido que se le
+    pide al modelo para el resumen que recibe la persona; editable (tope 2.000), vacío deja solo el formato de
+    respuesta. Por WhatsApp de texto el agente solo deriva a las áreas que tienen una plantilla
     de WhatsApp (ver [Tu equipo](#tu-equipo-team)).
   - **Antes y después de la conversación** (también con «Tu propio agente»): dos herramientas del cliente que corre la
     plataforma sola, sin que el modelo las vea ([`HERRAMIENTAS.md`](features/HERRAMIENTAS.md#workflows-antes-y-después-de-la-conversación)).
@@ -637,8 +646,9 @@ si ya terminó, "La llamada terminó" con el link al detalle. Sin entrar en 2 mi
   la conversación solo tiene variables del sistema (las viejas no tienen de usuario, aunque la API sume las suyas).
 - **Estado:** cada dato del análisis, en su orden, con su valor (o `–`) y "Obtenido" en los capturados; los valores
   rechazados se muestran en rojo. Los recién obtenidos se resaltan unos segundos.
-- **Prompt del agente:** plegable, con el prompt renderizado del primer turno (las variables ya sustituidas) en
-  monoespaciada y con sus saltos de línea. No aparece en conversaciones viejas, que no lo guardan.
+- **Lo que recibe el modelo:** plegable, con el prompt renderizado del primer turno (las variables ya sustituidas), las
+  herramientas del último turno y el protocolo del canal (llamada o WhatsApp). Sin registro de herramientas
+  (conversaciones viejas) lo avisa; sin prompt guardado no aparece.
 - **Conversación:** el chat. Con **Salida del LLM** se despliega lo que devolvió el LLM en cada turno
   (conversación y extracción, con su tiempo y razonamiento); si el agente tiene **Grabar audio**
   prendido, cada mensaje trae el reproductor de su WAV. En una llamada derivada, el tramo con la persona del
@@ -759,7 +769,8 @@ WhatsApp no aplica.
   personas; vacío = la primera).
 - **Texto del primer aviso / Texto del cierre** cambian qué dice en cada caso; vacíos = los de la
   plataforma. **Repetir cuando pide ¿cómo? o dice que no escuchó** repite su última respuesta tal cual, y
-  **Pedir que repita si no se entiende lo que dijo** entra en juego si la persona habló pero no se pudo
+  Con eso prendido, **Cuándo repetir** (texto sugerido editable, tope 300) dice al
+  modelo en qué casos llamar a esa herramienta. **Pedir que repita si no se entiende lo que dijo** entra en juego si la persona habló pero no se pudo
   transcribir.
 
 Guardar sin tocar la sección no cambia la versión: el bloque `turn_attention` solo va a la definición si

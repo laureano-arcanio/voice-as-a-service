@@ -171,7 +171,7 @@ class ExternalAgents:
         """El turno del agente del cliente. ExternalError si no contesta (nada se dijo todavia); si se corta
         despues de empezar a hablar, queda lo dicho y el error en la traza."""
         target = self.target(workflow, state.client_id)
-        tools = platform_tools.tools_for(state, workflow=workflow)
+        tools = platform_tools.offered(state, workflow)
         request = dict(model=target.model, messages=build_messages(workflow, state, user_message), tools=tools,
                        stream=True, user=state.conversation_id,
                        extra_headers=self.headers(workflow, state, actor))

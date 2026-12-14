@@ -17,6 +17,9 @@ export type FieldType = (typeof FIELD_TYPES)[number]['value'];
 
 /** Límites de la definición (app/conversation/models.py). */
 export const MAX_PROMPT = 40_000;
+/** Tope de los textos de la definicion que sugiere la plataforma (canales, resumenes). */
+export const MAX_INSTRUCTIONS = 2_000;
+export const MAX_REPEAT_WHEN = 300;
 export const MAX_FIRST_MESSAGE = 1_000;
 /** Tope del prompt del análisis (Analysis.prompt). */
 export const MAX_ANALYSIS_PROMPT = 20_000;
@@ -98,6 +101,7 @@ export const PARTS: Part[] = ['prompt', 'datos', 'herramientas', 'voz', 'modelo'
 export const SECTION_PART: Record<string, Part> = {
   agente: 'prompt',
   prompt: 'prompt',
+  canales: 'prompt',
   primer_mensaje: 'prompt',
   variables: 'prompt',
   analisis: 'datos',
@@ -145,6 +149,8 @@ export interface AnalysisLlmDraft {
  * la definicion: un agente sin analisis no extrae nada. */
 export interface AnalysisDraft {
   summary: boolean;
+  /** `analysis.summary_instructions`: null = ausente (se muestra el sugerido, no se manda); '' = no agregar nada. */
+  summaryInstructions: string | null;
   /** System message completo del extractor; '' = el de la plataforma (defaults.analysis_prompt). */
   prompt: string;
   /** `analysis.instructions` de la definicion (deprecado): se conserva tal cual mientras el prompt
@@ -200,6 +206,8 @@ export interface Draft {
   /** LLM por etapa de la conversacion (conexiones BYOK, docs/features/LLM_CONEXIONES.md). null = siempre el
    * servidor propio (no va a la definicion). */
   llm: LlmDraft | null;
+  /** `channels.<canal>.instructions`: null = ausente (se muestra el sugerido, no se manda); '' = nada. */
+  channels: ChannelsDraft;
   /** Derivacion a personas (docs/features/EQUIPO_TELEFONIA.md): areas del equipo del cliente y musica de espera. */
   handoff: HandoffDraft;
   /** Atencion del turno en llamadas: avisos y cierre si la persona no responde. */
@@ -208,6 +216,25 @@ export interface Draft {
   workflows: WorkflowsDraft;
   /** Tu propio agente: prendido si no es null. */
   external: ExternalDraft | null;
+}
+
+export const CHANNELS = ['voice', 'whatsapp', 'webchat'] as const;
+export type ChannelKey = (typeof CHANNELS)[number];
+export type ChannelsDraft = Record<ChannelKey, string | null>;
+
+/** Un texto opcional de la definicion: null si falta (o no es texto). */
+const optStr = (x: unknown): string | null => (typeof x === 'string' ? x : null);
+
+function toChannelsDraft(raw: unknown): ChannelsDraft {
+  const c = obj(raw);
+  const one = (k: ChannelKey) => optStr(obj(c[k]).instructions);
+  return { voice: one('voice'), whatsapp: one('whatsapp'), webchat: one('webchat') };
+}
+
+function fromChannelsDraft(c: ChannelsDraft): Record<string, unknown> | undefined {
+  const out: Record<string, unknown> = {};
+  for (const k of CHANNELS) if (c[k] !== null) out[k] = { instructions: c[k] };
+  return Object.keys(out).length ? out : undefined;
 }
 
 /** Un area del equipo a la que el agente puede pasar la llamada. */
@@ -222,6 +249,8 @@ export interface HandoffDraft {
    * cambia la version). Sin handoff previo y sin areas, no va a la definicion. */
   present: boolean;
   areas: HandoffAreaDraft[];
+  /** `handoff.summary_prompt`: null = ausente (se muestra el sugerido, no se manda); '' = solo la linea JSON. */
+  summaryPrompt: string | null;
   holdMusic: { enabled: boolean; track: string; volume: number };
 }
 
@@ -238,6 +267,7 @@ function toHandoffDraft(raw: unknown): HandoffDraft {
       const a = obj(r);
       return { areaId: str(a.area_id), when: str(a.when) };
     }),
+    summaryPrompt: optStr(h.summary_prompt),
     holdMusic: {
       enabled: music.enabled !== false,
       track: str(music.track) || HOLD_MUSIC.track,
@@ -250,6 +280,7 @@ function fromHandoffDraft(h: HandoffDraft): Record<string, unknown> | undefined 
   if (!h.areas.length && !h.present) return undefined;
   return {
     areas: h.areas.map((a) => ({ area_id: a.areaId, when: a.when.trim() })),
+    ...(h.summaryPrompt !== null ? { summary_prompt: h.summaryPrompt } : {}),
     hold_music: { enabled: h.holdMusic.enabled, track: h.holdMusic.track, volume: h.holdMusic.volume },
   };
 }
@@ -272,6 +303,8 @@ export interface TurnAttentionDraft {
   transcriptionTimeoutS: number;
   /** Herramienta repeat_last_reply: repetir la ultima respuesta tal cual. */
   repeatLastReply: boolean;
+  /** `turn_attention.repeat_when`: null = ausente (se muestra el sugerido); cuenta como default. */
+  repeatWhen: string | null;
   /** Texto del primer aviso; '' = el de la plataforma. */
   reminderText: string;
   /** Texto del cierre; '' = el de la plataforma. */
@@ -284,6 +317,7 @@ export interface TurnAttentionDraft {
 
 /** Defaults de TurnAttention (app/conversation/models.py), en segundos. */
 export const TURN_ATTENTION_DEFAULTS: Omit<TurnAttentionDraft, 'enabled'> = {
+  repeatWhen: null,
   reminderAfterS: 7,
   reminderMax: 2,
   reminderGapS: 7,
@@ -312,6 +346,7 @@ function toTurnAttentionDraft(raw: unknown): TurnAttentionDraft {
       TURN_ATTENTION_DEFAULTS.transcriptionTimeoutS,
     ),
     repeatLastReply: t.repeat_last_reply !== false,
+    repeatWhen: optStr(t.repeat_when),
     reminderText: str(t.reminder_text),
     endText: str(t.end_text),
     onEnd: t.on_end === 'transfer' ? 'transfer' : 'hang_up',
@@ -340,6 +375,7 @@ function fromTurnAttentionDraft(t: TurnAttentionDraft): Record<string, unknown> 
     stt_retry: t.sttRetry,
     transcription_timeout_ms: Math.round(t.transcriptionTimeoutS * 1000),
     repeat_last_reply: t.repeatLastReply,
+    ...(t.repeatWhen !== null ? { repeat_when: t.repeatWhen } : {}),
     reminder_text: t.reminderText,
     end_text: t.endText,
     on_end: t.onEnd,
@@ -614,6 +650,7 @@ export function toDraft(d: Definition): Draft {
     variables: toVariables(d.variables),
     analysis: {
       summary: analysis.summary !== false,
+      summaryInstructions: optStr(analysis.summary_instructions),
       prompt: str(analysis.prompt),
       legacyInstructions: str(analysis.instructions),
       llm: toAnalysisLlmDraft(analysis.llm),
@@ -630,6 +667,7 @@ export function toDraft(d: Definition): Draft {
     toolLimitMessage: str(obj(d.tool_settings).limit_message),
     generation: toParams(d.generation),
     llm: toLlmDraft(d.llm),
+    channels: toChannelsDraft(d.channels),
     handoff: toHandoffDraft(d.handoff),
     turnAttention: toTurnAttentionDraft(d.turn_attention),
     workflows: toWorkflowsDraft(d.workflows),
@@ -640,7 +678,7 @@ export function toDraft(d: Definition): Draft {
 /** Sin datos ni prompt (ni instrucciones viejas) no hay analisis: el agente no extrae nada al terminar. El
  * modelo de la extraccion cuenta: elegirlo es pedir el analisis. */
 export function hasAnalysis(a: AnalysisDraft): boolean {
-  return a.llm !== null || a.fields.length > 0 || a.prompt.trim() !== '' || a.legacyInstructions.trim() !== '';
+  return a.llm !== null || a.summaryInstructions !== null || a.fields.length > 0 || a.prompt.trim() !== '' || a.legacyInstructions.trim() !== '';
 }
 
 /** Los datos del analisis como van a la definicion, en el orden de las filas. */
@@ -663,6 +701,7 @@ function fromVariables(variables: VariableDraft[]): Record<string, unknown>[] {
 
 export function fromDraft(draft: Draft): Definition {
   const handoff = fromHandoffDraft(draft.handoff);
+  const channels = draft.external ? undefined : fromChannelsDraft(draft.channels);
   const turnAttention = fromTurnAttentionDraft(draft.turnAttention);
   const workflows = fromWorkflowsDraft(draft.workflows);
   const external = draft.external;
@@ -696,6 +735,9 @@ export function fromDraft(draft: Draft): Definition {
       ? {
           analysis: {
             summary: draft.analysis.summary,
+            ...(draft.analysis.summaryInstructions !== null
+              ? { summary_instructions: draft.analysis.summaryInstructions }
+              : {}),
             // El prompt lleno migra de `instructions` (deprecado). Vacio, las instrucciones viejas se
             // siguen guardando igual: guardar sin tocar el prompt no pierde nada.
             ...(draft.analysis.prompt.trim()
@@ -709,6 +751,7 @@ export function fromDraft(draft: Draft): Definition {
     // Con tu propio agente, las herramientas son las suyas (el servidor rechaza tools con external).
     ...(!external && draft.clientTools.length ? { tools: toolEntries(draft).map((e) => e.value) } : {}),
     ...(!external && Object.keys(toolSettings).length ? { tool_settings: toolSettings } : {}),
+    ...(channels ? { channels } : {}),
     ...(handoff ? { handoff } : {}),
     ...(turnAttention ? { turn_attention: turnAttention } : {}),
     // Tambien con tu propio agente: el pre-call y el post-call (el cobro) corren igual.
@@ -848,6 +891,7 @@ export type ErrorTarget =
   | {
       section:
         | 'agente'
+        | 'canales'
         | 'voz'
         | 'sin_respuesta'
         | 'modelo'
@@ -879,6 +923,7 @@ export function errorTarget(draft: Draft, path: string): ErrorTarget | null {
     return { section: 'voz' };
   if (head === 'agent') return { section: second === 'voice' ? 'voz' : 'agente' };
   if (head === 'prompt') return { section: 'prompt' };
+  if (head === 'channels') return { section: 'canales' };
   // La espera y el audio pregenerado son del primer mensaje.
   if (head === 'first_message' || head === 'first_message_audio' || head === 'first_message_delay_ms')
     return { section: 'primer_mensaje' };
@@ -911,6 +956,12 @@ const PATH_WORDS: Record<string, string> = {
   recording_notice: 'avisar que se graba',
   wa_session_minutes: 'ventana de contexto de WhatsApp',
   prompt: 'Prompt',
+  channels: 'Canales',
+  whatsapp: 'WhatsApp',
+  webchat: 'Chat web',
+  summary_instructions: 'instrucciones del resumen',
+  summary_prompt: 'resumen para el equipo',
+  repeat_when: 'cuándo repetir',
   first_message: 'Primer mensaje',
   first_message_audio: 'audio pregenerado',
   first_message_delay_ms: 'espera antes del primer mensaje',

@@ -104,6 +104,27 @@ def test_apply_ignores_bad_arguments_and_customer_tools():
 
 # ---------- repeat_last_reply ----------
 
+# La descripcion tal cual se mandaba antes de que el cuando fuera editable (turn_attention.repeat_when).
+REPEAT_TODAY = ("Cuando la persona pide que repitas, dice que no escuchó o contesta con una duda, repetí la última "
+                "respuesta tal cual. No escribas texto en este turno: llamá a esta herramienta y nada más.")
+
+
+def test_repeat_description_without_repeat_when_is_today():
+    """Bloque sin el campo o con null: la descripcion de hoy, caracter por caracter."""
+    for ta in ({"enabled": True}, {"enabled": True, "repeat_when": None}):
+        tool = platform_tools.tools_for(state(), workflow=workflow(**ta))[1]["function"]
+        assert tool["description"] == REPEAT_TODAY
+
+
+def test_repeat_description_uses_the_agent_when():
+    tool = platform_tools.tools_for(state(), workflow=workflow(enabled=True, repeat_when="Si dice ¿qué?."))[1]
+    assert tool["function"]["description"] == (
+        "Si dice ¿qué?, repetí la última respuesta tal cual. No escribas texto en este turno: llamá a esta "
+        "herramienta y nada más.")
+    tool = platform_tools.tools_for(state(), workflow=workflow(enabled=True, repeat_when=""))[1]
+    assert tool["function"]["description"] == (
+        "Repetí la última respuesta tal cual. No escribas texto en este turno: llamá a esta herramienta y nada más.")
+
 def test_repeat_last_reply_only_in_voice_with_the_agent_attention_on():
     """Solo se ofrece en voz y solo si el agente activó la repetición (turn_attention; una definición
     vieja sin el bloque no cambia nada). Por WhatsApp, nunca."""

@@ -1893,7 +1893,7 @@
      "agents"
     ],
     "summary": "Preview Prompt",
-    "description": "El prompt de sistema que arma el motor con esta definicion (sin guardarla). Con tu propio agente, solo el\nopcional que se antepone a la conversacion (el prompt es del cliente).",
+    "description": "El prompt de sistema y las herramientas que arma el motor con esta definicion (sin guardarla), con las\nmismas funciones que una conversacion. Con tu propio agente, el system es solo el opcional que se antepone a\nla conversacion (el prompt es del cliente) y las herramientas, solo las de la plataforma. Con `agent_id` (404\nsi no es accesible): las herramientas del cliente de ese agente que la definicion nombra y sus areas activas\n(transfer_call; ninguna en el chat web, que no deriva). Sin el, nada que dependa de la cuenta. De las\nherramientas del cliente sale solo lo que ve el modelo, nunca credenciales ni valores fijos.",
     "operationId": "preview_prompt_api_v1_agents_prompt_post",
     "requestBody": {
      "content": {
@@ -4260,10 +4260,10 @@
          "type": "null"
         }
        ],
-       "description": "chat: conversación; team_notice y team_relay: avisos y reenvíos al equipo; template: plantilla de campaña; app: escrito desde la app de WhatsApp Business; other: el resto",
+       "description": "chat: conversación; team_notice y team_relay: avisos y reenvíos al equipo; template: plantilla de campaña o envío por API; app: escrito desde la app de WhatsApp Business; other: el resto",
        "title": "Type"
       },
-      "description": "chat: conversación; team_notice y team_relay: avisos y reenvíos al equipo; template: plantilla de campaña; app: escrito desde la app de WhatsApp Business; other: el resto"
+      "description": "chat: conversación; team_notice y team_relay: avisos y reenvíos al equipo; template: plantilla de campaña o envío por API; app: escrito desde la app de WhatsApp Business; other: el resto"
      },
      {
       "name": "status",
@@ -5823,6 +5823,83 @@
     "responses": {
      "204": {
       "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/whatsapp/accounts/{account_id}/messages": {
+   "post": {
+    "tags": [
+     "whatsapp"
+    ],
+    "summary": "Send Message",
+    "description": "Envía una plantilla UTILITY aprobada de la cuenta a un número, fuera de una conversación (el sistema del\ncliente confirma una reserva, un pago). Solo números conectados con la cuenta de Meta del cliente (403\naccount_not_own). 422 invalid_phone, template_not_utility o template_params; 409 recipient_opted_out (queda la\nfila not_sent), account_unavailable o idempotency_conflict; 502 meta_rejected (Meta respondió con un error: fila\nfailed), meta_error (al listar plantillas) o meta_timeout (sin respuesta: pudo haber salido; sin fila).\nIdempotency-Key: el mismo envío en 24 h devuelve el primero con 200 y replayed=true, sin mandarlo de nuevo.",
+    "operationId": "send_message_api_v1_whatsapp_accounts__account_id__messages_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "account_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Account Id"
+      }
+     },
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 255,
+         "pattern": "^[\\x20-\\x7e]+$"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Idempotency-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/WaSendIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WaSendOut"
+        }
+       }
+      }
      },
      "422": {
       "description": "Validation Error",
@@ -17244,7 +17321,7 @@
      "variables"
     ],
     "summary": "Variable Catalog",
-    "description": "Reglas de nombres de las variables de usuario, topes y las variables del sistema con donde se pueden usar\n(`applies_to`: prompt, first_message, analysis, handoff, tool). Sin datos del cliente. `defaults` trae los\ntextos de la plataforma para los botones \"Partir del predeterminado\" y \"Restaurar el predeterminado\" del\neditor del análisis.",
+    "description": "Reglas de nombres de las variables de usuario, topes y las variables del sistema con donde se pueden usar\n(`applies_to`: prompt, first_message, analysis, handoff, tool). Sin datos del cliente. `defaults` trae los\ntextos de la plataforma: el del análisis y los sugeridos de la definición (app/conversation/suggested.py);\n`protocol`, los textos fijos que recibe el modelo (app/llm/protocol.py).",
     "operationId": "variable_catalog_api_v1_variables_catalog_get",
     "responses": {
      "200": {
@@ -20235,6 +20312,21 @@
       ],
       "title": "System Prompt"
      },
+     "model_tools": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/ModelToolOut"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Model Tools",
+      "description": "Herramientas que vio el modelo en el último turno, las de la plataforma primero; null en las conversaciones sin turnos o anteriores a este registro"
+     },
      "recordings": {
       "items": {
        "type": "integer"
@@ -22993,6 +23085,39 @@
     ],
     "title": "CampaignStatsOut",
     "description": "Indicadores de una campaña (GET /campaigns/{id}/stats). En voz, `attempts` son las llamadas\nmarcadas (con los reintentos) y `reached` las atendidas; en WhatsApp, los mensajes enviados y los\ncontactos que respondieron."
+   },
+   "ChannelInstructionsOut": {
+    "properties": {
+     "voice": {
+      "type": "string",
+      "title": "Voice",
+      "examples": [
+       "Estás en una llamada telefónica. Tu respuesta se dice en voz alta."
+      ]
+     },
+     "whatsapp": {
+      "type": "string",
+      "title": "Whatsapp",
+      "examples": [
+       "Estás conversando por WhatsApp. …"
+      ]
+     },
+     "webchat": {
+      "type": "string",
+      "title": "Webchat",
+      "examples": [
+       "Estás conversando por el chat de un sitio web. …"
+      ]
+     }
+    },
+    "type": "object",
+    "required": [
+     "voice",
+     "whatsapp",
+     "webchat"
+    ],
+    "title": "ChannelInstructionsOut",
+    "description": "Sugerido de `channels.<canal>.instructions` de la definición."
    },
    "ChatCompletionIn": {
     "properties": {
@@ -29210,6 +29335,45 @@
     ],
     "title": "MinutesUsageOut"
    },
+   "ModelToolOut": {
+    "properties": {
+     "name": {
+      "type": "string",
+      "title": "Name",
+      "examples": [
+       "end_call"
+      ]
+     },
+     "origin": {
+      "type": "string",
+      "enum": [
+       "platform",
+       "client"
+      ],
+      "title": "Origin",
+      "description": "platform: de la plataforma (end_call, transfer_call, repeat_last_reply); client: del cliente"
+     },
+     "description": {
+      "type": "string",
+      "title": "Description"
+     },
+     "parameters": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Parameters",
+      "description": "JSON Schema de los argumentos"
+     }
+    },
+    "type": "object",
+    "required": [
+     "name",
+     "origin",
+     "description",
+     "parameters"
+    ],
+    "title": "ModelToolOut",
+    "description": "Una herramienta tal como la ve el modelo (function calling)."
+   },
    "NumbersUsageOut": {
     "properties": {
      "used": {
@@ -31092,16 +31256,31 @@
      "definition": {
       "additionalProperties": true,
       "type": "object",
-      "title": "Definition"
+      "title": "Definition",
+      "description": "La definición del agente (sin guardar)"
      },
      "channel": {
       "type": "string",
       "enum": [
        "voice",
-       "whatsapp"
+       "whatsapp",
+       "webchat"
       ],
       "title": "Channel",
+      "description": "Canal de la conversación",
       "default": "voice"
+     },
+     "agent_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Agent Id",
+      "description": "Agente al que pertenece la definición: suma las herramientas del cliente que la definición nombra (`tools`) y `transfer_call` con las áreas de derivación activas del agente. Sin él, solo las herramientas de la plataforma que no dependen de la cuenta."
      }
     },
     "type": "object",
@@ -31116,6 +31295,14 @@
       "type": "string",
       "title": "System",
       "description": "Prompt de sistema"
+     },
+     "tools": {
+      "items": {
+       "$ref": "#/components/schemas/ModelToolOut"
+      },
+      "type": "array",
+      "title": "Tools",
+      "description": "Herramientas que recibe el modelo, en orden: las de la plataforma primero. Con tu propio agente, solo las de la plataforma."
      }
     },
     "type": "object",
@@ -31123,6 +31310,48 @@
      "system"
     ],
     "title": "PromptOut"
+   },
+   "ProtocolEntryOut": {
+    "properties": {
+     "key": {
+      "type": "string",
+      "title": "Key",
+      "examples": [
+       "voice_note_tag"
+      ]
+     },
+     "label": {
+      "type": "string",
+      "title": "Label",
+      "description": "Qué es y dónde va"
+     },
+     "text": {
+      "type": "string",
+      "title": "Text",
+      "description": "El texto tal como se manda; <entre ángulos>, lo que se completa en cada caso"
+     },
+     "channels": {
+      "items": {
+       "type": "string",
+       "enum": [
+        "voice",
+        "whatsapp",
+        "webchat"
+       ]
+      },
+      "type": "array",
+      "title": "Channels"
+     }
+    },
+    "type": "object",
+    "required": [
+     "key",
+     "label",
+     "text",
+     "channels"
+    ],
+    "title": "ProtocolEntryOut",
+    "description": "Un texto fijo de la plataforma que recibe el modelo (app/llm/protocol.py)."
    },
    "PublicLinkCallIn": {
     "properties": {
@@ -38811,7 +39040,7 @@
       "additionalProperties": true,
       "type": "object",
       "title": "Definition",
-      "description": "description, confirm, messages, response, assign y, segun el tipo, http {method, url, path, query, headers, body, auth, ...} o parameters, code, secrets, allowed_hosts, timeout_ms"
+      "description": "description, messages, response, assign y, segun el tipo, http {method, url, path, query, headers, body, auth, ...} o parameters, code, secrets, allowed_hosts, timeout_ms"
      }
     },
     "type": "object",
@@ -39704,6 +39933,14 @@
      },
      "defaults": {
       "$ref": "#/components/schemas/VariableDefaultsOut"
+     },
+     "protocol": {
+      "items": {
+       "$ref": "#/components/schemas/ProtocolEntryOut"
+      },
+      "type": "array",
+      "title": "Protocol",
+      "description": "Textos fijos de la plataforma que recibe el modelo, además de la definición y las herramientas"
      }
     },
     "type": "object",
@@ -39713,7 +39950,8 @@
      "reserved_prefixes",
      "limits",
      "system",
-     "defaults"
+     "defaults",
+     "protocol"
     ],
     "title": "VariableCatalogOut",
     "description": "Reglas de las variables de usuario ({{nombre}}) y las del sistema."
@@ -39726,14 +39964,42 @@
       "examples": [
        "Sos el extractor de datos de {where}. No hablás con nadie…"
       ]
+     },
+     "channel_instructions": {
+      "$ref": "#/components/schemas/ChannelInstructionsOut"
+     },
+     "summary_instructions": {
+      "type": "string",
+      "title": "Summary Instructions",
+      "examples": [
+       "En summary, un resumen breve de la conversación: …"
+      ]
+     },
+     "handoff_summary_prompt": {
+      "type": "string",
+      "title": "Handoff Summary Prompt",
+      "examples": [
+       "Resumí la llamada para la persona del equipo que la va a atender, …"
+      ]
+     },
+     "repeat_when": {
+      "type": "string",
+      "title": "Repeat When",
+      "examples": [
+       "Cuando la persona pide que repitas, dice que no escuchó o contesta con una duda"
+      ]
      }
     },
     "type": "object",
     "required": [
-     "analysis_prompt"
+     "analysis_prompt",
+     "channel_instructions",
+     "summary_instructions",
+     "handoff_summary_prompt",
+     "repeat_when"
     ],
     "title": "VariableDefaultsOut",
-    "description": "Defaults de la plataforma: la UI los muestra como `placeholder` del editor y para los botones\n\"Partir del predeterminado\" (copia el texto al editor) y \"Restaurar el predeterminado\" (vuelve a vacío)."
+    "description": "Textos de la plataforma. `analysis_prompt`: el del extractor cuando `analysis.prompt` está vacío (botones\n\"Partir del predeterminado\" y \"Restaurar el predeterminado\"). El resto, los sugeridos de la definición: el valor\nde cada campo cuando falta (`null` o ausente) y el que pone \"Restaurar texto sugerido\"."
    },
    "VariableLimitsOut": {
     "properties": {
@@ -41149,6 +41415,91 @@
      "contacts"
     ],
     "title": "WaRouteOut"
+   },
+   "WaSendIn": {
+    "properties": {
+     "to": {
+      "type": "string",
+      "maxLength": 32,
+      "minLength": 1,
+      "title": "To",
+      "description": "Teléfono: +54 9 11 3671-6644, 11 3671 6644, +34..."
+     },
+     "template": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]{1,512}$",
+      "title": "Template",
+      "description": "Nombre de la plantilla"
+     },
+     "language": {
+      "type": "string",
+      "pattern": "^[a-z]{2,3}(_[A-Z]{2})?$",
+      "title": "Language",
+      "default": "es_AR"
+     },
+     "params": {
+      "items": {
+       "type": "string",
+       "maxLength": 1024,
+       "minLength": 1
+      },
+      "type": "array",
+      "maxItems": 20,
+      "title": "Params",
+      "description": "Valores de {{1}}..{{n}} del cuerpo, en orden",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "to",
+     "template"
+    ],
+    "title": "WaSendIn",
+    "description": "Envío de una plantilla UTILITY aprobada de la cuenta a un número (docs/features/WHATSAPP.md)."
+   },
+   "WaSendOut": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id",
+      "description": "Id del mensaje (GET /messages/{id})"
+     },
+     "wamid": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Wamid"
+     },
+     "status": {
+      "type": "string",
+      "title": "Status",
+      "description": "sent, delivered, read o failed: el del mensaje al responder"
+     },
+     "to": {
+      "type": "string",
+      "title": "To",
+      "description": "E.164"
+     },
+     "replayed": {
+      "type": "boolean",
+      "title": "Replayed",
+      "description": "true: ya se había enviado con ese Idempotency-Key",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "status",
+     "to"
+    ],
+    "title": "WaSendOut"
    },
    "WaSignupIn": {
     "properties": {

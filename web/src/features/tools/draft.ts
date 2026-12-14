@@ -90,7 +90,6 @@ export interface CodeDraft {
 export interface ToolDraft {
   type: ToolType;
   description: string;
-  confirm: boolean;
   start: string;
   delayed: { text: string; afterMs: number } | null;
   failed: string;
@@ -283,7 +282,6 @@ export function emptyDraft(type: ToolType): ToolDraft {
   return {
     type,
     description: '',
-    confirm: false,
     start: '',
     delayed: null,
     failed: '',
@@ -316,7 +314,6 @@ export function toToolDraft(type: ToolType, d: Json): ToolDraft {
   return {
     ...base,
     description: str(d.description),
-    confirm: d.confirm === true,
     start: str(msgs.start),
     delayed: msgs.delayed ? { text: str(delayed.text), afterMs: num(delayed.after_ms, DELAYED_MS) } : null,
     failed: str(msgs.failed),
@@ -393,7 +390,6 @@ export function fromToolDraft(t: ToolDraft): Json {
   };
   const common: Json = {
     description: t.description,
-    ...(t.confirm ? { confirm: true } : {}),
     ...(Object.keys(messages).length ? { messages } : {}),
     ...(t.pick.length || t.maxChars !== MAX_CHARS
       ? { response: { ...(t.pick.length ? { pick: t.pick } : {}), max_chars: t.maxChars } }
@@ -487,14 +483,11 @@ export function llmParameters(type: ToolType, d: Json): Json {
 }
 
 /** Formato de function calling de OpenAI: lo que recibe el modelo. */
-/** Notas que el servidor agrega a la descripcion (app/tools/schema.py, openai_tool). */
-const CONFIRM_NOTE = 'Antes de usarla, confirmá con la persona lo que vas a hacer.';
+/** Nota que el servidor agrega a la descripcion (app/tools/schema.py, openai_tool). */
 const RESULT_NOTE = 'Devuelve {"ok": true, "data": ...} o {"ok": false, "error": ...}.';
 
 export function llmTool(slug: string, type: ToolType, d: Json): Json {
-  const description = [str(d.description).trim(), d.confirm === true ? CONFIRM_NOTE : '', RESULT_NOTE]
-    .filter(Boolean)
-    .join(' ');
+  const description = [str(d.description).trim(), RESULT_NOTE].filter(Boolean).join(' ');
   return {
     type: 'function',
     function: {
@@ -553,7 +546,6 @@ const WORDS: Record<string, string> = {
   slug: 'Nombre',
   type: 'Tipo',
   description: 'Descripción',
-  confirm: 'Pedir confirmación',
   messages: 'Voz',
   start: 'al empezar',
   delayed: 'si tarda',

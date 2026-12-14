@@ -308,6 +308,10 @@ lo que dijo una persona del equipo va como `assistant` con `name`), `tools` y `u
   que ver con el objetivo) y,
   en una llamada de voz con áreas (o un WhatsApp de texto con áreas con plantilla), `transfer_call` con `area`
   (`app/llm/platform_tools.py`). Un argumento desconocido (ej. un `outcome` de un endpoint viejo) se ignora sin error.
+  Con `turn_attention`, también `repeat_last_reply`, con `turn_attention.repeat_when` en su descripción.
+- Textos de la definición: aplican `turn_attention.repeat_when` y `handoff.summary_prompt` (el resumen para la persona
+  del equipo lo pide el LLM de la plataforma); `channels` y `analysis.summary_instructions` no (no hay system prompt
+  nuestro ni extracción).
 - Datos de la llamada **solo en headers** (el cuerpo lleva solo campos estándar: un endpoint que reenvía a OpenAI
   rechazaría los desconocidos): `X-Atentina-Conversation-Id`, `-Channel`, `-Mode`, `-Direction` (`inbound` u
   `outbound`), `-From`, `-To`, `-Agent`, `-Turn` (1 = primer mensaje de la persona) y, si hay, `-Variables`: JSON

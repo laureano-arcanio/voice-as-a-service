@@ -1,9 +1,10 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MantineProvider } from '@mantine/core';
 import { useEffect, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage, HandoffArea } from '@/api/types';
+import { CATALOG } from '@/components/variables/fixtures';
 import { ChatView } from '@/features/calls/ChatView';
 import { ADMIN, CLIENT_USER, jsonResponse, renderWithProviders } from '@/test/render';
 import { theme } from '@/theme';
@@ -71,6 +72,7 @@ function mockApi(areas: HandoffArea[]) {
     'fetch',
     vi.fn(async (input: Request | string) => {
       const url = new URL(typeof input === 'string' ? input : input.url, 'http://x');
+      if (url.pathname === '/api/v1/variables/catalog') return jsonResponse(CATALOG);
       if (url.pathname === '/api/v1/hold-music') return jsonResponse({ tracks: ['default', 'piano'] });
       if (url.pathname === '/api/v1/handoff-areas') return jsonResponse(areas);
       return jsonResponse({ detail: 'no' }, 404);
@@ -188,5 +190,25 @@ describe('ChatView con derivación', () => {
     expect(start).toHaveTextContent('Llamada con Ana Pérez');
     expect(end).toHaveTextContent('Vuelve Sofía');
     expect(screen.getByText('Ana Pérez (equipo)')).toBeInTheDocument();
+  });
+});
+
+describe('HandoffEditor: resumen para el equipo', () => {
+  it('con un área marcada muestra el sugerido; vaciarlo guarda "" y no antes', async () => {
+    mockApi([VENTAS]);
+    const withArea = { ...DEF, handoff: { areas: [{ area_id: 'a1', when: '' }], hold_music: { enabled: true, track: 'default', volume: 0.3 } } };
+    renderWithProviders(<Harness initial={toDraft(withArea)} />, { me: CLIENT_USER });
+    const box = await screen.findByRole('textbox', { name: 'Resumen para el equipo' });
+    await waitFor(() => expect(box).toHaveValue(CATALOG.defaults.handoff_summary_prompt));
+    expect(fromDraft(latest.current).handoff).not.toHaveProperty('summary_prompt');
+    await userEvent.clear(box);
+    expect(fromDraft(latest.current).handoff).toMatchObject({ summary_prompt: '' });
+  });
+
+  it('sin áreas no se ofrece', async () => {
+    mockApi([VENTAS]);
+    renderWithProviders(<Harness initial={toDraft(DEF)} />, { me: CLIENT_USER });
+    await screen.findByText('Ventas');
+    expect(screen.queryByRole('textbox', { name: 'Resumen para el equipo' })).toBeNull();
   });
 });

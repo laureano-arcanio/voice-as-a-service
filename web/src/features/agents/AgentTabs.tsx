@@ -37,6 +37,7 @@ import type { AgentDetail, Definition } from '@/api/types';
 import { confirmAction } from '@/components/confirm';
 import { QueryState } from '@/components/QueryState';
 import { notifyError, notifyInfo, notifySuccess } from '@/lib/notify';
+import { ModelToolsList, ProtocolList, type ModelChannel } from '@/components/ModelInputs';
 import { usePromptPreview, useSaveDefinition, validateDefinition } from './api';
 import { CompareModal } from '@/features/agent-tests/CompareModal';
 import { TestsTab } from '@/features/agent-tests/TestsTab';
@@ -127,46 +128,57 @@ function UnsavedGuard({ dirty, agentId }: { dirty: boolean; agentId: string }) {
   );
 }
 
-/** El prompt que arma la plataforma con la definicion en edicion (sin guardarla). */
+/** Lo que recibe el modelo con la definición en edición (sin guardarla): prompt, herramientas y protocolo. */
 function PromptModal({
+  agentId,
   definition,
   opened,
   onClose,
 }: {
+  agentId: string;
   definition: Definition;
   opened: boolean;
   onClose: () => void;
 }) {
-  const [channel, setChannel] = useState<'voice' | 'whatsapp'>('voice');
-  const query = usePromptPreview(definition, channel, opened);
+  const [channel, setChannel] = useState<ModelChannel>('voice');
+  const query = usePromptPreview(definition, channel, agentId, opened);
   return (
-    <Modal opened={opened} onClose={onClose} title="Prompt generado" size="xl">
+    <Modal opened={opened} onClose={onClose} title="Lo que recibe el modelo" size="xl">
       <Stack gap="sm">
         <Text size="sm" c="dimmed">
-          Así lo ve el modelo con los cambios sin guardar: el canal y el prompt de la definición. Las
-          variables se completan al empezar cada conversación.
+          Así lo ve el modelo con los cambios sin guardar. Las variables se completan al empezar cada conversación.
         </Text>
         <SegmentedControl
           w="fit-content"
           data={[
             { value: 'voice', label: 'Llamada' },
             { value: 'whatsapp', label: 'WhatsApp' },
+            { value: 'webchat', label: 'Chat web' },
           ]}
           value={channel}
-          onChange={(v) => setChannel(v as 'voice' | 'whatsapp')}
+          onChange={(v) => setChannel(v as ModelChannel)}
         />
         <QueryState query={query}>
           {(p) => (
-            <Stack gap="sm">
-              <Text size="sm" fw={600}>
-                Prompt de sistema{' '}
-                {definition.external ? (
-                  <Text span size="xs" c="dimmed" fw={400}>
-                    · tu propio agente: el prompt de sistema opcional que va antes de la conversación
-                  </Text>
-                ) : null}
-              </Text>
-              <pre className="code">{p.system}</pre>
+            <Stack gap="md">
+              <Stack gap="xs">
+                <Text size="sm" fw={600}>
+                  Prompt de sistema{' '}
+                  {definition.external ? (
+                    <Text span size="xs" c="dimmed" fw={400}>
+                      · tu propio agente: el prompt de sistema opcional que va antes de la conversación
+                    </Text>
+                  ) : null}
+                </Text>
+                <pre className="code">{p.system}</pre>
+              </Stack>
+              <Stack gap="xs">
+                <Text size="sm" fw={600}>
+                  Herramientas
+                </Text>
+                <ModelToolsList tools={p.tools ?? []} />
+              </Stack>
+              <ProtocolList channel={channel} />
             </Stack>
           )}
         </QueryState>
@@ -369,7 +381,7 @@ export function AgentTabs({ agent }: { agent: AgentDetail }) {
   return (
     <Tabs value={tab} onChange={(v) => v && goTo(v as Tab)} keepMounted>
       <UnsavedGuard dirty={dirty} agentId={agent.id} />
-      <PromptModal definition={current} opened={promptOpen} onClose={prompt.close} />
+      <PromptModal agentId={agent.id} definition={current} opened={promptOpen} onClose={prompt.close} />
       <Tabs.List mb="md">
         {TABS.map((t) => {
           const Icon = TAB_META[t].icon;

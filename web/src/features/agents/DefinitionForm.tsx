@@ -29,6 +29,8 @@ import { useTools } from '@/features/tools/api';
 import { useAreas } from '@/features/team/api';
 import { VoiceSelect } from '@/features/voices/VoiceSelect';
 import {
+  CHANNELS,
+  type ChannelKey,
   type Draft,
   FIELD_TYPES,
   type FieldDraft,
@@ -36,6 +38,8 @@ import {
   type FieldType,
   MAX_ANALYSIS_PROMPT,
   MAX_FIRST_MESSAGE,
+  MAX_INSTRUCTIONS,
+  MAX_REPEAT_WHEN,
   MAX_PROMPT,
   newField,
   type Part,
@@ -48,6 +52,7 @@ import {
 import { ExternalSection } from './ExternalSection';
 import { HandoffEditor } from './HandoffSection';
 import { LlmSection } from './LlmSection';
+import { SuggestedText } from './SuggestedText';
 import { AnalysisLlmEditor } from './AnalysisLlmEditor';
 import { WorkflowsEditor } from './WorkflowsSection';
 import { SecretsSection } from './SecretsSection';
@@ -56,6 +61,11 @@ import { ClientToolsEditor } from './ToolsSection';
 import { VariablesSection } from './VariablesSection';
 
 const LANGUAGES = ['es-AR', 'es-UY', 'es-CL', 'es-MX', 'es-ES', 'en-US', 'pt-BR'];
+const CHANNEL_LABEL: Record<ChannelKey, string> = {
+  voice: 'Llamada',
+  whatsapp: 'WhatsApp',
+  webchat: 'Chat web',
+};
 const TYPE_LABEL: Record<string, string> = Object.fromEntries(FIELD_TYPES.map((t) => [t.value, t.label]));
 
 /** La pestaña que se esta editando: cada seccion se muestra solo en la suya (SECTION_PART). */
@@ -307,9 +317,12 @@ function TurnAttentionEditor({
   update,
   errors,
   areaNames,
+  repeatWhenSuggested,
 }: {
   draft: Draft;
   update: (fn: (d: Draft) => Draft) => void;
+  /** Sugerido de `repeat_when` ('' mientras carga el catalogo). */
+  repeatWhenSuggested: string;
   /** Errores del servidor (guardado), con su ruta: van en cada campo. */
   errors: FieldError[];
   /** id → nombre de las areas del cliente; las del agente estan en draft.handoff. */
@@ -446,6 +459,18 @@ function TurnAttentionEditor({
         checked={att.repeatLastReply}
         onChange={(e) => set({ repeatLastReply: e.currentTarget.checked })}
       />
+      {att.repeatLastReply && (
+        <SuggestedText
+          label="Cuándo repetir"
+          description="Se lo dice al modelo: «<texto>, repetí la última respuesta tal cual». Vacío: «Repetí…»."
+          value={att.repeatWhen}
+          suggested={repeatWhenSuggested}
+          maxLength={MAX_REPEAT_WHEN}
+          minRows={2}
+          error={errorAt(errors, 'turn_attention.repeat_when')}
+          onChange={(v) => set({ repeatWhen: v })}
+        />
+      )}
       <Switch
         label="Pedir que repita si no se entiende lo que dijo"
         description="Si la persona habló pero no se pudo transcribir, el agente se lo pide (espera 3 s)."
@@ -494,7 +519,10 @@ export function DefinitionForm({
   const areaNames = new Map((areas.data ?? []).map((a) => [a.id, a.name]));
   const declared = declaredOf(draft);
   // El default del prompt del análisis: sugerencia del editor y base para traer las instrucciones viejas.
-  const defaultPrompt = useVariableCatalog().data?.defaults.analysis_prompt ?? '';
+  const defaults = useVariableCatalog().data?.defaults;
+  const defaultPrompt = defaults?.analysis_prompt ?? '';
+  // El prompt del analisis vacio y sin instrucciones viejas es el de la plataforma: se muestra como valor.
+  const promptIsDefault = !draft.analysis.prompt.trim() && !draft.analysis.legacyInstructions;
   // Lo que asigna el pre-call: los textos lo pueden nombrar. Las ocultas no se ofrecen (no llegan al LLM).
   const preCall = draft.workflows.preCall?.tool;
   const preTool = (clientTools.data ?? []).find((t) => t.slug === preCall);
@@ -614,7 +642,13 @@ export function DefinitionForm({
           title="Si la persona no responde"
           description="En las llamadas: qué hace el agente si la persona queda en silencio. Repite la última pregunta, avisa de nuevo y cierra la llamada con un aviso. Apagado, un silencio largo deja la llamada muda hasta que corta quien llamó."
         >
-          <TurnAttentionEditor draft={draft} update={update} errors={errors} areaNames={areaNames} />
+          <TurnAttentionEditor
+            draft={draft}
+            update={update}
+            errors={errors}
+            areaNames={areaNames}
+            repeatWhenSuggested={defaults?.repeat_when ?? ''}
+          />
         </Section>
 
         <Section
@@ -662,6 +696,28 @@ export function DefinitionForm({
               onChange={(prompt) => set({ prompt })}
               error={errorAt(errors, 'prompt')}
             />
+          </Section>
+        )}
+
+        {!external && (
+          <Section
+            name="canales"
+            title="Canales"
+            description="El texto que va antes del prompt según dónde ocurre la conversación. Es literal (sin {{variables}}). Vacío: no se agrega nada."
+          >
+            <Stack gap="md">
+              {CHANNELS.map((c) => (
+                <SuggestedText
+                  key={c}
+                  label={CHANNEL_LABEL[c]}
+                  value={draft.channels[c]}
+                  suggested={defaults?.channel_instructions[c] ?? ''}
+                  maxLength={MAX_INSTRUCTIONS}
+                  error={errorAt(errors, `channels.${c}.instructions`)}
+                  onChange={(v) => update((d) => ({ ...d, channels: { ...d.channels, [c]: v } }))}
+                />
+              ))}
+            </Stack>
           </Section>
         )}
 
@@ -765,6 +821,19 @@ export function DefinitionForm({
                   {summaryError}
                 </Text>
               )}
+              {draft.analysis.summary && (
+                <SuggestedText
+                  label="Instrucciones del resumen"
+                  description="Lo que se le pide al modelo para el resumen. Vacío: no se agrega nada."
+                  value={draft.analysis.summaryInstructions}
+                  suggested={defaults?.summary_instructions ?? ''}
+                  maxLength={MAX_INSTRUCTIONS}
+                  error={errorAt(errors, 'analysis.summary_instructions')}
+                  onChange={(v) =>
+                    update((d) => ({ ...d, analysis: { ...d.analysis, summaryInstructions: v } }))
+                  }
+                />
+              )}
               <AnalysisLlmEditor draft={draft} update={update} clientId={clientId} errors={errors} />
               <Stack gap="xs">
                 <Group justify="space-between" wrap="nowrap">
@@ -773,7 +842,7 @@ export function DefinitionForm({
                   </Text>
                   {/* Editor vacío: partir del default de la plataforma (deja de seguirlo al guardar).
                       Con texto: volver al default (prompt en blanco). */}
-                  {!draft.analysis.prompt.trim() ? (
+                  {promptIsDefault ? null : !draft.analysis.prompt.trim() ? (
                     <Button
                       variant="default"
                       size="compact-xs"
@@ -808,13 +877,17 @@ export function DefinitionForm({
                   minRows={8}
                   declared={declared}
                   extra={extra}
-                  value={draft.analysis.prompt}
+                  value={promptIsDefault ? defaultPrompt : draft.analysis.prompt}
                   onChange={(prompt) =>
-                    update((d) => ({ ...d, analysis: { ...d.analysis, prompt } }))
+                    update((d) => ({
+                      ...d,
+                      // Igual al de la plataforma: sigue siendo el predeterminado (prompt en blanco).
+                      analysis: { ...d.analysis, prompt: prompt === defaultPrompt ? '' : prompt },
+                    }))
                   }
                   error={errorAt(errors, 'analysis.prompt')}
                   placeholder={defaultPrompt || undefined}
-                  description="El system message del extractor: va tal cual al modelo, con sus {{variables}}; {where} se reemplaza por el canal. La plataforma agrega los campos, la conversación, lo ya guardado y, si el resumen está activo, la frase que lo pide. Vacío: el de la plataforma (la sugerencia gris)."
+                  description="El system message del extractor: va tal cual al modelo, con sus {{variables}}; {where} se reemplaza por el canal. La plataforma agrega los campos, la conversación, lo ya guardado y, si el resumen está activo, la frase que lo pide. Vacío: el de la plataforma."
                 />
               </Stack>
               {draft.analysis.legacyInstructions && !draft.analysis.prompt.trim() && (

@@ -5,6 +5,7 @@ import uuid
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from ..llm import platform_tools
 from ..llm.resolver import LLMResolver
 from ..tools.conversation import ConversationTools
 from . import variables
@@ -226,6 +227,8 @@ class ConversationEngine:
             self.store.save(state)
 
         turn_tools = self.tools.turn(workflow, state, actor)
+        # Las herramientas del turno, como las arma el cliente LLM con este mismo estado (Progress.model_tools).
+        offered = platform_tools.model_tools(state, workflow, turn_tools.openai_tools() if turn_tools else None)
         started = time.perf_counter()
         extra = {"tools": turn_tools} if turn_tools else {}
         result = await llm.converse(workflow, state, user_message, on_message=on_message, **extra)
@@ -244,6 +247,7 @@ class ConversationEngine:
         state.progress.carry_tools = []
         undo = state.model_dump(include={"status", "fields", "progress"}, exclude={"progress": {"undo"}})
         undo["n_messages"] = len(state.messages)
+        state.progress.model_tools = offered
         state.status = result.status
         _add_usage(state, result)
         # Fuera de tema (end_call): el outcome lo pone aca; la extraccion no toca progress.outcome.
@@ -276,6 +280,8 @@ class ConversationEngine:
         if self.external is None:
             self.external = ExternalAgents(self.store.sessions)
         cfg = workflow.external
+        # Las mismas que arma app/llm/external.py con este estado: solo las de la plataforma.
+        offered = platform_tools.model_tools(state, workflow)
         try:
             result = await self.external.turn(workflow, state, user_message, on_message, actor)
             turn, trace, errors = result.turn, result.trace, 0
@@ -300,6 +306,7 @@ class ConversationEngine:
         undo = state.model_dump(include={"status", "fields", "progress"}, exclude={"progress": {"undo"}})
         undo["n_messages"] = len(state.messages)
         state.progress.undo = undo
+        state.progress.model_tools = offered
         state.progress.external_errors = errors
         state.status = turn.status
         _add_usage(state, turn)

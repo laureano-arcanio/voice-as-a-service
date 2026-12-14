@@ -1,9 +1,10 @@
 """Prompts del motor: la definicion del agente y el protocolo de la plataforma, nada mas.
 
-Sin reglas de comportamiento (como preguntar, cuando cortar, como decir los numeros): esas son reglas del agente,
-en su definicion, a la vista y editables (AGENTS.md, "Reglas de desarrollo"). El texto para la voz lo
-normaliza la plataforma antes del TTS (app/voice/speech_text.py); terminar y derivar son herramientas
-(app/llm/platform_tools.py)."""
+Lo que cambia como se comporta el agente esta en su definicion, con un texto sugerido y editable
+(app/conversation/suggested.py): el `prompt`, las instrucciones de cada canal (`channels`) y el resumen del
+analisis (`analysis.summary_instructions`). Aca queda el protocolo: marcas, formato del historial y del pedido del
+analisis (AGENTS.md, "Reglas de desarrollo"). El texto para la voz lo normaliza la plataforma antes del TTS
+(app/voice/speech_text.py); terminar y derivar son herramientas (app/llm/platform_tools.py)."""
 import json
 
 import yaml
@@ -12,22 +13,8 @@ from app.conversation import variables
 from app.conversation.models import WEB_CHAT_CHANNEL, ConversationState, Message, Workflow
 
 DEFAULT_ANALYSIS_PROMPT = """Sos el extractor de datos de {where}. No hablás con nadie: leés la conversación entre el agente y el usuario y devolvés, para cada campo, el valor que dio el usuario, o null si no lo dio. Cada campo con su tipo y su descripción. KNOWN FIELDS son los datos ya guardados."""
-# Se suma si el agente pide resumen (analysis.summary).
-SUMMARY_PROMPT = " En summary, un resumen breve de la conversación: qué quería la persona y cómo terminó."
-
 # Marca de los mensajes del usuario que llegaron como audio (WhatsApp): son una transcripcion.
 VOICE_NOTE_TAG = "[nota de voz transcripta]"
-
-# El canal sale de la conversacion (state.channel), no del agente: la misma definicion atiende llamadas y
-# WhatsApp. Lo que cambia es el formato del medio.
-CHANNEL = {
-    "voice": "Estás en una llamada telefónica. Tu respuesta se dice en voz alta.",
-    "whatsapp": ("Estás conversando por WhatsApp. Tu respuesta se manda como mensaje de texto (formato de "
-                 "WhatsApp: *negrita* con un asterisco, sin otro markdown) o, si la persona mandó un audio, "
-                 "como nota de voz. Los audios de la persona te llegan transcriptos y marcados "
-                 f"{VOICE_NOTE_TAG}. No recibís imágenes."),
-    WEB_CHAT_CHANNEL: "Estás conversando por el chat de un sitio web.",
-}
 
 
 def where_text(channel: str) -> str:
@@ -42,15 +29,16 @@ def analysis_system_prompt(workflow: Workflow, state: ConversationState) -> str:
     """El system message del extractor: `analysis.prompt` (vacio = el default de la plataforma) o, si quedo un
     `instructions` legacy y el prompt esta vacio, el default con esas instrucciones. Las {{variables}} se
     sustituyen; `{where}` se reemplaza por el canal (replace, no .format: el prompt del cliente puede tener
-    llaves). La frase del resumen se suma si el agente la pide (atada a analysis.summary)."""
+    llaves). `analysis.summary_instructions` se suma si el agente pide resumen (analysis.summary) y no esta vacio;
+    es texto literal, sin {{variables}}."""
     analysis = workflow.analysis
     prompt = (analysis.prompt if analysis is not None else "").strip()
     if not prompt and analysis is not None and analysis.instructions.strip():
         prompt = DEFAULT_ANALYSIS_PROMPT + "\n\nINSTRUCCIONES:\n" + analysis.instructions.strip()
     prompt = prompt or DEFAULT_ANALYSIS_PROMPT
     prompt = variables.render(prompt, state, workflow).replace("{where}", where_text(state.channel))
-    if analysis is not None and analysis.summary:
-        prompt += SUMMARY_PROMPT
+    if analysis is not None and analysis.summary and analysis.summary_instructions.strip():
+        prompt += " " + analysis.summary_instructions.strip()
     return prompt
 
 
@@ -91,19 +79,22 @@ def render_fields(workflow: Workflow, state: ConversationState | None = None) ->
     return yaml.safe_dump(fields, allow_unicode=True, sort_keys=False, width=1000)
 
 
+# El pedido del analisis (mensaje del usuario al extractor): la estructura es protocolo (app/llm/protocol.py).
+# format() no reinterpreta las llaves de lo que se sustituye: un nombre o un mensaje con llaves sale tal cual.
+EXTRACTION_REQUEST = ("AGENTE: {agent}.\n\nCAMPOS:\n{fields}\n{variables}CONVERSATION:\n{conversation}\n\n"
+                      "KNOWN FIELDS:\n{known}")
+EXTRACTION_VARIABLES = "VARIABLES:\n{variables}\n\n"
+
+
 def build_extraction_prompt(workflow: Workflow, state: ConversationState) -> str:
     """El analisis: el agente, los campos, las variables visibles como contexto y la conversacion. El system
     message (rol e instrucciones del extractor) va aparte, en `analysis_system_prompt`."""
     known = {k: v for k, v in state.fields.items() if v is not None}
     context = variables.visible(state)
-    context = f"VARIABLES:\n{json.dumps(context, ensure_ascii=False)}\n\n" if context else ""
-    return (
-        f"AGENTE: {workflow.agent.name}.\n\n"
-        f"CAMPOS:\n{render_fields(workflow, state)}\n"
-        f"{context}"
-        f"CONVERSATION:\n{render_conversation(state)}\n\n"
-        f"KNOWN FIELDS:\n{json.dumps(known, ensure_ascii=False)}"
-    )
+    context = EXTRACTION_VARIABLES.format(variables=json.dumps(context, ensure_ascii=False)) if context else ""
+    return EXTRACTION_REQUEST.format(agent=workflow.agent.name, fields=render_fields(workflow, state),
+                                     variables=context, conversation=render_conversation(state),
+                                     known=json.dumps(known, ensure_ascii=False))
 
 
 # ---------- conversacion ----------
@@ -132,10 +123,19 @@ def handoff_enabled(state: ConversationState | None) -> bool:
     return bool(state and state.channel == "voice" and state.progress.handoff_areas)
 
 
+def channel_instructions(workflow: Workflow, channel: str) -> str:
+    """Las instrucciones del canal de la definicion (channels; el sugerido si faltan), sin espacios de borde."""
+    settings = getattr(workflow.channels, channel, None) or workflow.channels.voice
+    return settings.instructions.strip()
+
+
 def build_system_prompt(workflow: Workflow, channel: str = "voice", state: ConversationState | None = None) -> str:
-    """El canal y el prompt del agente tal cual, con sus {{variables}} sustituidas (app/conversation/variables.py).
-    Sin estado (la vista previa del editor), el prompt sin renderizar."""
-    return f"{CHANNEL[channel]}\n\n{variables.render(workflow.prompt.strip(), state, workflow)}"
+    """Las instrucciones del canal (texto literal) y el prompt del agente, con sus {{variables}} sustituidas
+    (app/conversation/variables.py). Sin estado (la vista previa del editor), el prompt sin renderizar. Con las
+    instrucciones vacias, solo el prompt; con los dos vacios, "" (build_turn_messages no manda system)."""
+    prompt = variables.render(workflow.prompt.strip(), state, workflow)
+    head = channel_instructions(workflow, channel)
+    return f"{head}\n\n{prompt}" if head else prompt
 
 
 def build_turn_messages(workflow: Workflow, state: ConversationState, user_message: str) -> list[dict]:
@@ -144,9 +144,11 @@ def build_turn_messages(workflow: Workflow, state: ConversationState, user_messa
     media = state.media if whatsapp else None
     content = _turn_text(user_message, bool(media and media.user_voice_note))
     # El del primer turno (progress.system_prompt): igual en toda la conversacion, para el prefix cache.
-    system = state.progress.system_prompt or build_system_prompt(workflow, state.channel, state)
-    return [{"role": "system", "content": system},
-            *classic_history(state.messages, whatsapp), {"role": "user", "content": content}]
+    system = state.progress.system_prompt
+    if system is None:
+        system = build_system_prompt(workflow, state.channel, state)
+    head = [{"role": "system", "content": system}] if system else []
+    return [*head, *classic_history(state.messages, whatsapp), {"role": "user", "content": content}]
 
 
 def classic_history(messages: list[Message], whatsapp: bool) -> list[dict]:
@@ -170,7 +172,7 @@ def classic_history(messages: list[Message], whatsapp: bool) -> list[dict]:
                 call_id = f"call_handoff_{i}"
                 calls.append({"id": call_id, "type": "function", "function": {
                     "name": "transfer_call", "arguments": json.dumps({"area": m.handoff}, ensure_ascii=False)}})
-                results.append({"role": "tool", "tool_call_id": call_id, "content": _handoff_result(m.handoff)})
+                results.append({"role": "tool", "tool_call_id": call_id, "content": handoff_result(m.handoff)})
             out.append({**item, "content": None, "tool_calls": calls})
             out += results
             if item["content"]:
@@ -181,13 +183,14 @@ def classic_history(messages: list[Message], whatsapp: bool) -> list[dict]:
             item["content"] = item["content"] or None
             item["tool_calls"] = [{"id": call_id, "type": "function", "function": {
                 "name": "transfer_call", "arguments": json.dumps({"area": m.handoff}, ensure_ascii=False)}}]
-            out += [item, {"role": "tool", "tool_call_id": call_id, "content": _handoff_result(m.handoff)}]
+            out += [item, {"role": "tool", "tool_call_id": call_id, "content": handoff_result(m.handoff)}]
             continue
         out.append(item)
     return out
 
 
-def _handoff_result(area: str) -> str:
+def handoff_result(area: str) -> str:
+    """Resultado de transfer_call en el historial (protocolo, app/llm/protocol.py)."""
     return f"Derivacion a {area} ejecutada; lo que paso despues sigue en la conversacion."
 
 

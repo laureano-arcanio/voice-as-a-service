@@ -108,6 +108,29 @@ def test_invalid_tool_has_the_path(api, admin):
     assert r.json()["errors"][0]["path"].startswith("definition.http")
 
 
+def test_confirm_deprecado_queda_en_la_descripcion(api, admin):
+    """Una definicion vieja con confirm: true se guarda sin la clave y con la frase en la descripcion; volver a
+    guardarla tal cual no la duplica ni sube la revision."""
+    c = make_client(admin, max_tools=None)
+    old = turnos_tool()
+    old["definition"]["confirm"] = True
+    tool = admin.post(f"{V1}/clients/{c['id']}/tools", json=old).json()
+    note = "Antes de usarla, confirmá con la persona lo que vas a hacer."
+    assert "confirm" not in tool["definition"]
+    assert tool["definition"]["description"] == f"Busca turnos libres de una sucursal para una fecha. {note}"
+    assert tool["llm_tool"]["function"]["description"].startswith(tool["definition"]["description"] + " Devuelve")
+    same = admin.put(f"{V1}/clients/{c['id']}/tools/consultar_turnos",
+                     json={"type": "http", "definition": tool["definition"] | {"confirm": True}}).json()
+    assert same["revision"] == 1 and same["definition"] == tool["definition"]
+    long = turnos_tool()
+    long["definition"] |= {"description": "x" * 950, "confirm": True}
+    r = admin.post(f"{V1}/clients/{c['id']}/tools", json={**long, "slug": "larga"})
+    assert r.status_code == 422 and r.json()["errors"] == [
+        {"path": "definition.description",
+         "message": ("Con la frase de confirmación (confirm está deprecado), la descripción pasa de "
+                    "1.000 caracteres: acortala o escribí el pedido de confirmación en la descripción.")}]
+
+
 # ---------- en el agente ----------
 
 def test_agent_needs_the_tool_and_its_secrets(api, admin):

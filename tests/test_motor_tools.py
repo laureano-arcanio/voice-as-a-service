@@ -124,6 +124,10 @@ async def test_classic_calls_the_tool_and_answers_with_the_result(api, admin, mo
     # Las de la plataforma (end_call) y las del cliente, en el mismo pedido.
     assert [t["function"]["name"] for t in first["tools"]] == ["end_call", "consultar_turnos"]
     assert first["tool_choice"] == "auto"
+    # La conversacion registra lo que se mando (Progress.model_tools), con el origen de cada una.
+    assert [{k: t[k] for k in ("name", "description", "parameters")} for t in state.progress.model_tools] == [
+        t["function"] for t in first["tools"]]
+    assert [t["origin"] for t in state.progress.model_tools] == ["platform", "client"]
     tool_msg = second["messages"][-1]
     assert tool_msg["role"] == "tool" and tool_msg["tool_call_id"] == "call_0"
     assert json.loads(tool_msg["content"])["data"]["turnos"] == ["10:00", "11:30", "16:00"]

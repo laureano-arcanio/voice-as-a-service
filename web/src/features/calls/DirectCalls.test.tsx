@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CallDetail, CallSummary } from '@/api/types';
+import { CATALOG } from '@/components/variables/fixtures';
 import { CLIENT_USER, jsonResponse, renderWithProviders } from '@/test/render';
 import { CallDetailPage } from './CallDetailPage';
 import { ConversationsPage } from './ConversationsPage';
@@ -194,7 +195,10 @@ const DETAIL: CallDetail = {
 };
 
 function renderDetail(detail: CallDetail) {
-  mockApi({ 'GET /api/v1/calls/cv-2': () => jsonResponse(detail) });
+  mockApi({
+    'GET /api/v1/calls/cv-2': () => jsonResponse(detail),
+    'GET /api/v1/variables/catalog': () => jsonResponse(CATALOG),
+  });
   return renderWithProviders(<></>, {
     me: CLIENT_USER,
     path: '/calls/cv-2',
@@ -346,6 +350,10 @@ describe('detalle de una conversación con agente: resumen y variables', () => {
       { name: 'nota', value: 'Pidió cuotas', source: 'pre_call:consultar_deuda' },
       { name: 'call.phone', value: '+5493515551234', source: 'system' },
     ],
+    model_tools: [
+      { name: 'end_call', origin: 'platform', description: 'Termina la llamada.', parameters: { type: 'object' } },
+      { name: 'consultar_deuda', origin: 'client', description: 'Busca la deuda.', parameters: { type: 'object' } },
+    ],
     system_prompt:
       'Estás en una llamada telefónica.\n\n# Identidad\nSos Sofía, de Cobranzas.\n\n# Objetivo\nCobrar la deuda de 125000.',
     call: { ...DETAIL.call!, mode: 'saliente', answered_by: 'agent', user_id: null, user_name: null },
@@ -394,18 +402,25 @@ describe('detalle de una conversación con agente: resumen y variables', () => {
     expect(await screen.findByText('Variables')).toBeInTheDocument();
   });
 
-  it('muestra el prompt renderizado en un desplegable y no aparece si la conversación no lo tiene', async () => {
+  it('muestra el prompt, las herramientas y el protocolo en un desplegable y no aparece si la conversación no lo tiene', async () => {
     const { unmount } = renderDetail(AGENT);
     await screen.findByText('Resumen');
-    await userEvent.click(screen.getByRole('button', { name: 'Prompt del agente' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Lo que recibe el modelo' }));
     expect(await screen.findByText(/Sos Sofía, de Cobranzas/)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText(/Sos Sofía, de Cobranzas/)).toBeVisible());
     expect(screen.getByText(/Cobrar la deuda de 125000/)).toBeVisible();
+    expect(screen.getByText('Herramientas del último turno')).toBeInTheDocument();
+    expect(screen.getByText('end_call')).toBeInTheDocument();
+    expect(screen.getByText('Plataforma')).toBeInTheDocument();
+    expect(screen.getByText('consultar_deuda')).toBeInTheDocument();
+    expect(screen.getByText('Tuya')).toBeInTheDocument();
+    // Llamada: el protocolo de WhatsApp no se muestra.
+    expect(screen.queryByText('[nota de voz transcripta]')).not.toBeInTheDocument();
     unmount();
 
     const { system_prompt: _omit, ...old } = AGENT;
     renderDetail(old);
     await screen.findByText('Resumen');
-    expect(screen.queryByRole('button', { name: 'Prompt del agente' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Lo que recibe el modelo' })).not.toBeInTheDocument();
   });
 });

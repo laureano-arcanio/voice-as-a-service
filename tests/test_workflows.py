@@ -965,12 +965,53 @@ class SummaryLLM:
     (SummaryLLM('{"resumen": "tarde"}', delay=1), handoff_service.FALLBACK_SUMMARY),
 ], ids=["ok", "vacio", "invalido", "falla", "lento"])
 def test_safe_summary(llm, expected):
-    assert asyncio.run(handoff_service.safe_summary(llm, "conversación", timeout=0.05)) == expected
+    assert asyncio.run(handoff_service.safe_summary(llm, "conversación", "Resumí.", timeout=0.05)) == expected
+
+
+# El pedido del resumen tal cual se mandaba antes de ser editable (handoff.summary_prompt): texto literal.
+SUMMARY_SYSTEM_TODAY = ("Resumí la llamada para la persona del equipo que la va a atender, en una sola frase de hasta 15 "
+                        "palabras: quién llama (si dijo su nombre) y qué necesita. "
+                        'Respondé en JSON: {"resumen": "..."}')
+
+
+def _wf(**extra) -> Workflow:
+    return Workflow.model_validate({"id": "a", "version": 1, "agent": {"name": "A", "language": "es"}, **extra})
+
+
+@pytest.mark.parametrize("handoff", [None, {}, {"summary_prompt": None}], ids=["sin bloque", "bloque vacio", "null"])
+def test_summary_prompt_defaults_to_today(handoff):
+    """Sin handoff, con el bloque sin el campo o con null: el pedido de hoy, caracter por caracter."""
+    wf = _wf(**({} if handoff is None else {"handoff": handoff}))
+    messages = handoff_service.summary_messages("conv", handoff_service.summary_prompt(wf))
+    assert messages == [{"role": "system", "content": SUMMARY_SYSTEM_TODAY}, {"role": "user", "content": "conv"}]
+
+
+def test_summary_prompt_of_the_agent_and_empty():
+    """El del agente va antes de la linea del formato; vacio deja solo el formato (protocolo)."""
+    wf = _wf(handoff={"summary_prompt": "  Decí el nombre y el motivo.  "})
+    assert handoff_service.summary_messages("c", handoff_service.summary_prompt(wf))[0]["content"] == \
+        'Decí el nombre y el motivo. Respondé en JSON: {"resumen": "..."}'
+    wf = _wf(handoff={"summary_prompt": ""})
+    assert handoff_service.summary_messages("c", handoff_service.summary_prompt(wf))[0]["content"] == \
+        'Respondé en JSON: {"resumen": "..."}'
+
+
+def test_safe_summary_sends_the_agent_prompt():
+    seen = []
+
+    class Recorder(SummaryLLM):
+        async def structured(self, messages, schema, name, **kw):
+            seen.append(messages)
+            return '{"resumen": "Ana pide turno."}', None
+
+    assert asyncio.run(handoff_service.safe_summary(Recorder(), "conv", "Del agente.")) == "Ana pide turno."
+    assert seen[0][0]["content"] == 'Del agente. Respondé en JSON: {"resumen": "..."}'
 
 
 def test_summary_is_reexported_from_voice_handoff():
     assert voice_handoff.summarize is handoff_service.summarize
     assert voice_handoff.summary_messages is handoff_service.summary_messages
+    assert voice_handoff.summary_prompt is handoff_service.summary_prompt
     assert voice_handoff.SUMMARY_SCHEMA is handoff_service.SUMMARY_SCHEMA
     assert voice_handoff.FALLBACK_SUMMARY == handoff_service.FALLBACK_SUMMARY
     assert voice_handoff.SUMMARY_TIMEOUT == handoff_service.SUMMARY_TIMEOUT
