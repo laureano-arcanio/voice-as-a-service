@@ -8,6 +8,7 @@ import { EditNumberModal } from '@/features/numbers/EditNumberModal';
 import { CLIENT_USER, jsonResponse, renderWithProviders } from '@/test/render';
 import { scheduleError, toDraft, toSchedule } from './schedule';
 import { TeamPage } from './TeamPage';
+import { MemberModal } from './MemberModal';
 
 const ANA: TeamMember = {
   id: 'm1',
@@ -1559,6 +1560,73 @@ describe('equipo: teléfono IP', () => {
       ).toBe(true),
     );
     show.mockRestore();
+  });
+});
+
+describe('equipo: teléfono IP desde Editar', () => {
+  it('muestra el usuario y el estado, y abre el teléfono IP encima del Editar', async () => {
+    mockApi({
+      'GET /api/v1/team': () =>
+        jsonResponse([{ ...ANA, ip_phone: { user: IP_USER, status: 'offline' } }, LUIS]),
+    });
+    renderWithProviders(<TeamPage />, { me: CLIENT_USER });
+    await userEvent.click(await screen.findByRole('button', { name: 'Editar a Ana Pérez' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Editar a Ana Pérez' });
+    expect(within(dialog).getByText(IP_USER)).toBeInTheDocument();
+    expect(within(dialog).getByText('Fuera de línea')).toBeInTheDocument();
+    expect(within(dialog).getByText(/generá una clave nueva/)).toBeInTheDocument();
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Gestionar' }));
+    const ip = await screen.findByRole('dialog', { name: 'Teléfono IP de Ana Pérez' });
+    expect(within(ip).getByRole('button', { name: 'Generar clave nueva' })).toBeInTheDocument();
+    // El Editar sigue abierto debajo, con lo cargado.
+    expect(within(dialog).getByLabelText('Nombre')).toHaveValue('Ana Pérez');
+  });
+
+  it('sin teléfono IP ofrece agregarlo y «Generar datos» crea la cuenta', async () => {
+    const calls = mockApi({
+      'POST /api/v1/team/m1/ip-phone': () => jsonResponse(IP_DATA),
+    });
+    renderWithProviders(<TeamPage />, { me: CLIENT_USER });
+    await userEvent.click(await screen.findByRole('button', { name: 'Editar a Ana Pérez' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Editar a Ana Pérez' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Agregar teléfono IP' }));
+    const ip = await screen.findByRole('dialog', { name: 'Teléfono IP de Ana Pérez' });
+    await userEvent.click(within(ip).getByRole('button', { name: 'Generar datos' }));
+    expect(await screen.findByText(IP_DATA.password)).toBeInTheDocument();
+    expect(calls.some((c) => c.method === 'POST' && c.path === '/api/v1/team/m1/ip-phone')).toBe(true);
+  });
+
+  it('con rol Usuario no muestra la sección ni sus botones', async () => {
+    mockApi({
+      'GET /api/v1/team': () =>
+        jsonResponse([{ ...ANA, ip_phone: { user: IP_USER, status: 'online' } }]),
+    });
+    renderWithProviders(
+      <MemberModal
+        member={{ ...ANA, ip_phone: { user: IP_USER, status: 'online' } }}
+        onClose={() => undefined}
+      />,
+      { me: { ...CLIENT_USER, client_role: 'user' } },
+    );
+    const dialog = await screen.findByRole('dialog', { name: 'Editar a Ana Pérez' });
+    expect(within(dialog).queryByText('Teléfono IP')).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(IP_USER)).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'Gestionar' })).not.toBeInTheDocument();
+    expect(
+      within(dialog).queryByRole('button', { name: 'Agregar teléfono IP' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('el alta sigue con el switch de teléfono IP y sin la sección de edición', async () => {
+    mockApi();
+    renderWithProviders(<TeamPage />, { me: CLIENT_USER });
+    await userEvent.click(await screen.findByRole('button', { name: /Agregar persona/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Nueva persona del equipo' });
+    expect(within(dialog).getByRole('switch', { name: /Teléfono IP/ })).toBeInTheDocument();
+    expect(
+      within(dialog).queryByRole('button', { name: 'Agregar teléfono IP' }),
+    ).not.toBeInTheDocument();
   });
 });
 

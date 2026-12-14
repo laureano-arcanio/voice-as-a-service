@@ -990,10 +990,11 @@ agente se elige en su definición, **Derivación a personas**.
      SRTP, usuario, clave y códec). Se ven **una sola vez**: si se perdieron, se generan de nuevo. La columna
      **Teléfono IP** de la tabla dice **En línea** (el equipo está registrado), **Fuera de línea** (apagado: las
      derivaciones lo saltean) o **Sin datos** (la central no reportó el estado). El ícono de teléfono de la fila
-     (**Teléfono IP**) genera los datos si no tiene, **Genera clave nueva** si ya tiene (pide confirmación y avisa que
-     el equipo queda fuera de línea hasta cargar la clave nueva; el usuario no cambia) y **Quita** el teléfono (no se
-     puede si la persona queda sin celular ni acceso al panel; el aviso lo dice). Una persona solo con teléfono IP se
-     puede elegir en áreas y números. Lo usa solo el Admin.
+     (**Teléfono IP**) y la sección **Teléfono IP** de **Editar** (con el usuario y su estado; **Gestionar**, o
+     **Agregar teléfono IP** si no tiene) generan los datos si no tiene, **Generan clave nueva** si ya tiene (pide
+     confirmación y avisa que el equipo queda fuera de línea hasta cargar la clave nueva; el usuario no cambia) y
+     **Quitan** el teléfono (no se puede si la persona queda sin celular ni acceso al panel; el aviso lo dice). Una
+     persona solo con teléfono IP se puede elegir en áreas y números. Lo usa solo el Admin.
    - **Solo un Admin del cliente** agrega, edita, borra personas y áreas y maneja los teléfonos IP; un Usuario ve el equipo, las áreas y quién
      está Disponible, y marca su propia disponibilidad.
 2. **Áreas:** nombre y qué atiende (lo lee el agente para elegir el área; al editar, **Quién deriva acá** muestra los agentes, números y WhatsApp que derivan a ella, con links), personas en el orden en que se las

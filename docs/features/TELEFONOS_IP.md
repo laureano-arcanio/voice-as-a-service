@@ -73,8 +73,8 @@ Hay que abrir la web del teléfono (su IP en la LAN) y cargar la cuenta SIP a ma
 - Los nombres de menú cambian con el firmware. Un equipo que no confíe en el certificado de Let's Encrypt se configura
   **sin validar el certificado** (sigue cifrado con TLS).
 
-En el panel, el Admin genera estos datos desde **Tu equipo**, en el ícono de teléfono de la persona, y se muestran una
-sola vez ([`GUIA_UI.md`](../GUIA_UI.md#tu-equipo-team)).
+En el panel, el Admin genera estos datos desde **Tu equipo**, en el ícono de teléfono de la persona o en su **Editar**
+(sección **Teléfono IP**), y se muestran una sola vez ([`GUIA_UI.md`](../GUIA_UI.md#tu-equipo-team)).
 
 ## Derivación al teléfono IP
 
