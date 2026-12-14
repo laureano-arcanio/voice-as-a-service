@@ -45,6 +45,16 @@ render() {
 			rm -f "$tmp"
 			return 1
 		fi
+		# Solo el e2e LAN define PHONES_MEDIA_ADDRESS: el SDP del INVITE saliente al telefono usa la IP del
+		# bridge Docker del e2e (no alcanzable desde la LAN); con esta línea anuncia la IP de la LAN. En
+		# producción no está definida y el marcador se borra: el render queda igual.
+		media="${PHONES_MEDIA_ADDRESS:-}"
+		if [ -n "$media" ] && printf '%s\n' "$media" | grep -Eq '^[A-Za-z0-9.:-]+$'; then
+			sed -i "s|^; @MEDIA_ADDRESS@$|media_address=$media|" "$tmp" || { rm -f "$tmp"; return 1; }
+		else
+			[ -z "$media" ] || log "PHONES_MEDIA_ADDRESS invalida; se ignora"
+			sed -i '/^; @MEDIA_ADDRESS@$/d' "$tmp" || { rm -f "$tmp"; return 1; }
+		fi
 		accounts | while read -r user md5 _; do
 			valid_user "$user" || continue
 			valid_md5 "$md5" || continue

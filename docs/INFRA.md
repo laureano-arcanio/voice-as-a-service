@@ -301,6 +301,7 @@ Hechos del código que atan la plataforma a **un solo `app` y un solo server**:
 - **Host dedicado:** hoy comparte con Dify, sim-poc, desarrollo y sesiones de agentes; el escritorio usa la GPU 1.
 - **Firewall del host:** `ufw` apagado y `app` escucha en `0.0.0.0:8011` (la LAN lo ve sin túnel); el
   proxy, en `0.0.0.0:8100`. Dejar solo localhost, el túnel y la LAN de administración, y SIP solo desde Anura.
+  El 5062/tcp expuesto lo protege el fail2ban de los teléfonos (`deploy/fail2ban/`, lo instala el agente `server2`).
 - **CSP estricta:** hoy `CSP_REPORT_ONLY=true`.
 - **Vigilante externo:** `HEALTHCHECKS_PING_URL` vacía.
 - **Capacidad del reparto vigente:** medir (CAP-NNN) antes de vender un número de llamadas simultáneas.

@@ -231,7 +231,12 @@ piden a una persona van con `#` (`#9` probado).
    `make logs S=asterisk` ("telefonos: N telefonos, PJSIP recargado" y el REGISTER), `docker compose exec asterisk
    asterisk -rx 'pjsip show transports'` (`transport-telefonos tls 5062`) y `phones/status` en el spool. Prueba en
    local con un teléfono real de la LAN: `make e2e-sip-telefono` (la red del e2e, sin `network_mode: host`); con el
-   teléfono falso, `make e2e-sip`.
+   teléfono falso, `make e2e-sip`. En ese override el contenedor vive en un bridge Docker y su IP no es alcanzable
+   desde la LAN: el render agrega `media_address=$LAN_IP` al endpoint (env `PHONES_MEDIA_ADDRESS`, solo en
+   `docker-compose.e2e-sip-lan.yml`) para que el SDP anuncie 192.168.1.99; medido con el Fanvil V50P (audio en los
+   dos sentidos, 0 % pérdida, MOS 4,3 y DTMF 1; el target manda una voz y espera el 1). En producción
+   (`network_mode: host`) no hace falta; un teléfono detrás de otro NAT (4G) sigue pendiente de su primera prueba
+   real.
 
 Si cambia la IP pública: con `ASTERISK_PUBLIC_ADDRESS` vacío, `make up-pbx` la vuelve a detectar
 (`LIVEKIT_NODE_IP` y `PUBLIC_HOST` se cambian a mano; ver [`MIGRACION_SERVER.md`](MIGRACION_SERVER.md), 7).
@@ -289,7 +294,9 @@ internet, que no pasan del 401.
   `ChallengeResponseFailed` en el transporte TLS de 5062, la respuesta al challenge con credenciales inválidas.
   El primer 401 sin credenciales (el INVITE de Meta, el de LiveKit, los escaneos) no deja ese evento y no cuenta,
   ni el challenge de un registro bueno. 5 fallas en 10 min banean la IP 1 h en iptables (entrada 5062/tcp); no
-  se banean loopback ni la LAN. Filtro y jail fijan 5062: si cambia `PHONES_SIP_PORT`, cambian los dos.
+  se banean loopback ni la LAN. Filtro y jail fijan 5062: si cambia `PHONES_SIP_PORT`, cambian los dos. El
+  `security.log` no tiene rotación: con fail2ban a las 5 fallas el volumen es bajo; si alguna vez hace falta,
+  `asterisk -rx "logger rotate"` (T5 lo dejó anotado sin resolver).
 - El 5080 no se reenvía en el router: abierto, alguien podría probar claves del endpoint `livekit` y
   hacer salientes por Anura a nuestro cargo.
 - Las salientes solo aceptan números argentinos: aunque se filtre la clave de LiveKit, no hay llamadas

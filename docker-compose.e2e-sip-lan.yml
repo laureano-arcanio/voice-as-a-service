@@ -19,6 +19,9 @@ services:
   asterisk:
     environment:
       ASTERISK_PUBLIC_ADDRESS: ${LAN_IP:-192.168.1.99}
+      # El SDP del INVITE saliente al telefono usa la IP del bridge Docker del e2e (no alcanzable desde la LAN);
+      # este media_address lo hace anunciar la IP de la LAN. Solo test: produccion no lo define.
+      PHONES_MEDIA_ADDRESS: ${LAN_IP:-192.168.1.99}
 
 networks:
   lan:
