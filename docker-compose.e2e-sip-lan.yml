@@ -1,0 +1,24 @@
+# Override del e2e SIP para probar un teléfono IP real de la LAN (make e2e-sip-telefono, docs/TELEFONIA_ANURA.md).
+#
+# Publica en la LAN el SIP/TLS de los teléfonos (5062/tcp) y el RTP de Asterisk, y anuncia la IP del host en la
+# señalización y el audio. Los puertos se publican en el servicio `net`, que comparte su red con Asterisk y los
+# demás (no se usa network_mode: host en .99). El Anura falso sigue en loopback: el stack nunca registra contra
+# Anura. El certificado del e2e es autofirmado: el teléfono se configura sin validarlo.
+#
+# LAN_IP: IP de este host en la LAN (por defecto 192.168.1.99). El teléfono tiene que llegar a ella y el router no
+# tiene que tener SIP ALG.
+services:
+  net:
+    ports:
+      - "5062:5062/tcp"
+      - "10000-10199:10000-10199/udp"
+    networks:
+      - e2e
+      - lan
+
+  asterisk:
+    environment:
+      ASTERISK_PUBLIC_ADDRESS: ${LAN_IP:-192.168.1.99}
+
+networks:
+  lan:

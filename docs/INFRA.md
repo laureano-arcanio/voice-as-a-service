@@ -65,7 +65,7 @@ termina con `make livekit-sip`. Por partes: `make up-agent`, `make up-app`, `mak
 | `stt-parakeet` | STT `nvidia/parakeet-tdt-0.6b-v3`, servidor propio (`stt/server.py`) | build | 127.0.0.1:8102 | 1 |
 | `vllm-tts` | TTS Qwen3-TTS 1.7B-Base fine-tuneado, 41 voces (`multi41`) | vllm/vllm-omni:v0.28.0 | 127.0.0.1:8103 | 1 |
 | `proxy` | nginx (`proxy/nginx.conf`) que rutea `/llm`, `/stt` y `/tts`: entrada del entorno de desarrollo y del modo remoto, solo LAN y rutas de la API | nginx:alpine | 0.0.0.0:8100 (`PROXY_PORT`) | — |
-| `asterisk` | Puente SIP Anura ↔ LiveKit y Meta (WhatsApp, TLS 5061) ↔ LiveKit; grabación completa en `${RECORDINGS_DIR}/line-spool` | build (`network_mode: host`) | 5080, 5081, 5061, RTP 10000–10199 | — |
+| `asterisk` | Puente SIP Anura ↔ LiveKit y Meta (WhatsApp, TLS 5061) ↔ LiveKit; teléfonos IP del equipo por TLS 5062; grabación completa en `${RECORDINGS_DIR}/line-spool` | build (`network_mode: host`) | 5080, 5081, 5061, 5062, RTP 10000–10199 | — |
 | `livekit`, `livekit-sip`, `livekit-redis` | LiveKit propio (`docker-compose.livekit.yml`): rooms, despacho del agente y SIP | livekit-server v1.13.7, sip v1.17.0, redis:7-alpine | 7880, 7881, 7882/udp, 5060, RTP 20000–20199; Redis 127.0.0.1:6380 | — |
 | `tunnel` | Cloudflare Tunnel (`docker-compose.tunnel.yml`, `make up-tunnel`) | cloudflare/cloudflared:2026.12.0 | — | — |
 | `prometheus`, `node-exporter`, `blackbox`, `alertmanager` | Observabilidad (`docker-compose.monitoring.yml`) + colector `atentina-hostmon` (systemd) | prom/* fijadas | 127.0.0.1:9090, :9093 | — |
@@ -94,7 +94,8 @@ termina con `make livekit-sip`. Por partes: `make up-agent`, `make up-app`, `mak
 | `docker-compose.llm-lb.yml` | Balanceador de LLM, STT y TTS (server2) |
 | `docker-compose.replica.yml` | Host réplica: publica los modelos en la LAN y deja el resto fuera con un perfil |
 | `docker-compose.gpu-5060.yml` | Reparto con una 5060 Ti 8 GB para el TTS (CAP-002, CAP-004); no vigente |
-| `docker-compose.e2e-sip.yml` | Prueba SIP aislada (`make e2e-sip`): LiveKit, Asterisk (con su spool de grabación) y un Anura falso, sin puertos del host |
+| `docker-compose.e2e-sip.yml` | Prueba SIP aislada (`make e2e-sip`): LiveKit, Asterisk (con su spool de grabación), un Anura falso y un teléfono IP falso, sin puertos del host |
+| `docker-compose.e2e-sip-lan.yml` | Override de la anterior para un teléfono IP real de la LAN (`make e2e-sip-telefono`): publica 5062/tcp y el RTP en el host |
 
 ## Reparto de GPU y capacidad
 
@@ -195,6 +196,11 @@ producción: LiveKit Cloud no se usa. Detalle, formatos de número, síntomas y 
 - Llamadas de WhatsApp: Meta → `sip.atentina.com.ar:5061` (TLS) → Asterisk → LiveKit, SRTP (SDES) y PCMA
   sin transcodificar. Certificado de Let's Encrypt (`make sip-cert`), renovado por cron. Ver
   [`features/WHATSAPP.md`](features/WHATSAPP.md).
+- Teléfonos IP del equipo: el teléfono → `sip.atentina.com.ar:5062` (TLS + SRTP) → Asterisk; solo reciben
+  derivaciones (`to-telefono`), no sacan llamadas (`from-telefono`). No pasan por Anura ni ocupan un canal. La app
+  escribe las cuentas en `${RECORDINGS_DIR}/line-spool/phones/accounts` y un bucle del contenedor renderiza
+  `pjsip_telefonos.conf` y escribe `phones/status`. Una derivación a un teléfono IP son 4 patas RTP: el rango
+  10000–10199 alcanza para ~25 a la vez. Ver [`TELEFONIA_ANURA.md`](TELEFONIA_ANURA.md), 1.
 - Grabación completa: `MixMonitor` de Asterisk en el spool `${RECORDINGS_DIR}/line-spool` (módulos
   `app_mixmonitor`, `format_sln`, `func_env`; contrato en [`TELEFONIA_ANURA.md`](TELEFONIA_ANURA.md), 1); `app` lo
   convierte a `<RECORDINGS_DIR>/<conversation_id>/llamada.ogg`, en el disco de datos (espacio:
@@ -252,10 +258,10 @@ producción: LiveKit Cloud no se usa. Detalle, formatos de número, síntomas y 
 - `app.atentina.com.ar` es público sin Cloudflare Access: la app se defiende sola (sesión revocable, límites
   de login por IP real desde `TRUSTED_PROXY_CIDRS`, CSRF por `Origin`, CSP, HSTS). Detalle en
   [`ARQUITECTURA.md`](ARQUITECTURA.md).
-- **Router:** reenvía solo RTP de Asterisk (UDP 10000–10199), SIP/TLS de Meta (TCP 5061) y WebRTC (UDP 7882,
-  TCP 7881). El 5080 (SIP de LiveKit) no se reenvía: abierto permitía fraude telefónico, y el endpoint
-  `livekit` de Asterisk solo acepta loopback y la LAN. El 8100 tampoco. Tabla completa y SIP ALG en
-  [`MIGRACION_SERVER.md`](MIGRACION_SERVER.md), 6.
+- **Router:** reenvía solo RTP de Asterisk (UDP 10000–10199), SIP/TLS de Meta (TCP 5061), SIP/TLS de los
+  teléfonos IP (TCP 5062) y WebRTC (UDP 7882, TCP 7881). El 5080 (SIP de LiveKit) no se reenvía: abierto
+  permitía fraude telefónico, y el endpoint `livekit` de Asterisk solo acepta loopback y la LAN. El 8100
+  tampoco. Tabla completa y SIP ALG en [`MIGRACION_SERVER.md`](MIGRACION_SERVER.md), 6.
 - Nunca dos Asterisk registrados con la misma terminal de Anura ni dos `cloudflared` con el mismo token.
 
 ## Límites para escalar

@@ -14,6 +14,9 @@ del router en [`MIGRACION_SERVER.md`](MIGRACION_SERVER.md), 6.
                     :55090/udp         :5080 (LiveKit)
                                    ◄──────────────     ◄──────────────
                  SALIENTE: el agente marca (create_sip_participant)
+
+                 DERIVACIÓN A UN TELÉFONO IP DEL EQUIPO: sin Anura
+ Teléfono IP ── TLS/SRTP :5062 ──────► Asterisk ◄──── livekit-sip ◄── LiveKit (sip_call_to=tel…)
 ```
 
 Todo menos el tramo de Anura queda dentro del host: `asterisk`, `livekit` y `livekit-sip` corren con
@@ -66,9 +69,9 @@ cae a mitad deja el archivo legible hasta ese punto, en `rec/`.
 
 Spool: `${RECORDINGS_DIR}/line-spool`, en `/var/spool/atentina` dentro del contenedor. Graba en `rec/` y al
 cerrar el canal lo mueve a `done/` (comando de `MixMonitor`). Una entrante que nadie atiende o una
-saliente sin respuesta dejan un archivo de 0 bytes en `done/`. `entrypoint.sh` crea `rec/`, `done/` y
-`numbers/` con dueño `asterisk`, grupo `SPOOL_GID` (el `GID` de la imagen de `app`) y `2770`: la app
-escribe los marcadores y lee y borra los archivos. Los marcadores los escribe `app` según `phone_numbers.record_full_call`
+saliente sin respuesta dejan un archivo de 0 bytes en `done/`. `entrypoint.sh` crea `rec/`, `done/`,
+`numbers/` y `phones/` con dueño `asterisk`, grupo `SPOOL_GID` (el `GID` de la imagen de `app`) y `2770`: la app
+escribe los marcadores y las cuentas de los teléfonos IP y lee y borra los archivos. Los marcadores los escribe `app` según `phone_numbers.record_full_call`
 (`app/services/line_spool.py`, [`EQUIPO_TELEFONIA.md`](features/EQUIPO_TELEFONIA.md#grabación-completa)); el header de
 las salientes lo manda el worker si el número de origen tiene la opción; sin marcador ni header no se graba. `app` toma
 `done/`, lo convierte y lo deja en la conversación (`app/services/line_recordings.py`). Las llamadas de WhatsApp no pasan por `line-record`. Con la grabación, el puente deja
@@ -78,6 +81,29 @@ pasando en los dos sentidos.
 **Números nuevos:** se cargan en la UI (Números > Cargar números), se asignan a un cliente y se rutean.
 La API los agrega al inbound trunk en caliente (`app/services/livekit.py`), sin reiniciar nada. Si falla
 (queda en el log de `app`), `make livekit-sip`.
+
+**Teléfonos IP del equipo** (`tel` + 12 hex, [`features/TELEFONOS_IP.md`](features/TELEFONOS_IP.md)): una persona del
+equipo puede tener un teléfono IP (Fanvil V50P/V60P, Grandstream GXP1405) registrado en este Asterisk, sin cuenta de
+Anura, sin número nuevo y sin ocupar un canal de Anura. Solo recibe: no puede sacar llamadas.
+
+1. La app escribe `phones/accounts` en el spool (`<usuario> <md5>` por línea, solo clientes activos) al cambiar el
+   equipo y en el reconcile del minuto (`app/services/ip_phones.py`).
+2. Un bucle del contenedor (`asterisk/telefonos-sync.sh`, root, cada 5 s) valida esas líneas y renderiza
+   `/etc/asterisk/pjsip_telefonos.conf` desde la plantilla fija `asterisk/conf/telefonos/`: un transporte TLS 1.2 en
+   `PHONES_SIP_PORT` (5062) con el certificado de `WA_SIP_HOST` y un endpoint por cuenta con `context=from-telefono`,
+   `allow=alaw`, `media_encryption=sdes` y la clave en `md5_cred`. Recarga PJSIP solo si el archivo cambió
+   (`module reload res_pjsip.so`; `pjsip reload` no existe en Asterisk 22) y no corta las llamadas en curso
+   (medido en `make e2e-sip`). Cada 10 s escribe `phones/status` (`<usuario> online|offline`) con
+   `pjsip show contacts`; la app lo lee y muestra En línea / Fuera de línea / Sin datos.
+3. Una derivación a `tel…` llega desde LiveKit a `from-livekit` → `to-telefono`: exige el formato y que el endpoint
+   sea un teléfono (`PJSIP_ENDPOINT(…,context) = from-telefono`), admite una derivación por teléfono (`GROUP_COUNT`
+   responde 486), da 480 al instante si no tiene contacto registrado y marca con `Dial`. El timbre lo corta LiveKit
+   (`ringing_timeout`); el whisper y el 1 son los de la derivación.
+4. `from-telefono` corta con 403 y un aviso en el log cualquier llamada que el teléfono intente originar: el teléfono
+   solo recibe. La grabación completa sigue sobre el canal de Anura (`line-record`): incluye lo que dice el equipo.
+
+No usa Anura: el tramo va de Asterisk al teléfono. Con `WA_SIP_HOST` sin certificado no hay transporte y ningún
+teléfono registra.
 
 ## 2. Formatos de número
 
@@ -166,9 +192,12 @@ hace llegar las entrantes (probado).
 ### Canales
 
 La cuenta tiene **10 canales** (`anura_channels` en `app/config.py`; el rango RTP de `rtp.conf` sobra).
-Una llamada por Anura ocupa 1; una derivada a una persona, o una entrante que atiende alguien del equipo
-en su celular, ocupa 2. Sin canal libre, la derivación no se intenta. La alerta de 9 de 10 canales está
-en [`OBSERVABILIDAD.md`](OBSERVABILIDAD.md).
+Una llamada por Anura ocupa 1; una derivada a una persona por Anura, o una entrante que atiende alguien del
+equipo en su celular, ocupa 2. Sin canal libre, la derivación no se intenta. **El tramo a un teléfono IP del
+equipo no ocupa canal de Anura**: el teléfono cuelga de este Asterisk. La alerta de 9 de 10 canales está
+en [`OBSERVABILIDAD.md`](OBSERVABILIDAD.md). RTP: una derivación a un teléfono IP son 4 patas en Asterisk (Anura,
+LiveKit de la llamada y LiveKit y el teléfono del tramo): 10000–10199 alcanzan para ~25 a la vez
+([`INFRA.md`](INFRA.md)).
 
 ### DTMF
 
@@ -191,6 +220,18 @@ piden a una persona van con `#` (`#9` probado).
    ("Entrante de Anura: … -> +54…") y `make logs S=agent`.
 6. **Saliente:** desde la UI, o `POST /api/v1/calls` con `{"agent_id": "<id>", "phone": "+5491155551234"}`
    y una API key; en el log de Asterisk, `Saliente a Anura: 1155551234`.
+7. **Teléfonos IP del equipo:** `PHONES_SIP_PORT` (default 5062) y el reenvío **TCP 5062** del router. El
+   certificado es el de `WA_SIP_HOST` (`make sip-cert`); `entrypoint.sh` lo copia al arrancar, así que una
+   renovación se toma con `make restart S=asterisk` (corta llamadas: antes `make calls-active`). Si la copia
+   vence, un teléfono que valida el certificado deja de registrar hasta ese reinicio (el cron renueva el archivo,
+   no la copia). En la UI, Equipo > la persona > Teléfono IP crea la cuenta y muestra servidor, puerto, TLS, SRTP
+   y la clave una sola vez; se cargan a mano en el teléfono (servidor `sip.atentina.com.ar` — el mismo
+   `WA_SIP_HOST` del certificado: por IP no valida —, 5062, TLS, SRTP/SDES, PCMA). Un equipo que no confíe en
+   Let's Encrypt se configura sin validar el certificado. Comprobar:
+   `make logs S=asterisk` ("telefonos: N telefonos, PJSIP recargado" y el REGISTER), `docker compose exec asterisk
+   asterisk -rx 'pjsip show transports'` (`transport-telefonos tls 5062`) y `phones/status` en el spool. Prueba en
+   local con un teléfono real de la LAN: `make e2e-sip-telefono` (la red del e2e, sin `network_mode: host`); con el
+   teléfono falso, `make e2e-sip`.
 
 Si cambia la IP pública: con `ASTERISK_PUBLIC_ADDRESS` vacío, `make up-pbx` la vuelve a detectar
 (`LIVEKIT_NODE_IP` y `PUBLIC_HOST` se cambian a mano; ver [`MIGRACION_SERVER.md`](MIGRACION_SERVER.md), 7).
@@ -198,7 +239,8 @@ Si cambia la IP pública: con `ASTERISK_PUBLIC_ADDRESS` vacío, `make up-pbx` la
 Cambios en `asterisk/conf/`: `make restart S=asterisk` (`entrypoint.sh` vuelve a renderizar, sin rebuild);
 si cambió `.env`, `make up-pbx` (`docker compose restart` no relee `.env`). Las dos cortan llamadas en
 curso: antes, `make calls-active`. Prueba aislada de la señalización, la grabación completa, la
-transferencia y las llamadas directas, sin puertos del host ni llamadas reales: `make e2e-sip`.
+transferencia, las llamadas directas y los teléfonos IP, sin puertos del host ni llamadas reales:
+`make e2e-sip`; con un teléfono real de la LAN, `make e2e-sip-telefono`.
 
 ## 6. Si algo falla
 
@@ -219,6 +261,10 @@ SIP crudo: `make pbx-cli` y `pjsip set logger on` (`off` para cortar). Durante u
 | Saliente: Anura responde 403/404 | Número o caller ID que Anura no acepta | Consultar a Anura. Si piden el `From` con el usuario de la cuenta: `from_user=${ANURA_USER}` en el endpoint `anura` |
 | Conecta sin audio o en un solo sentido | El RTP de Anura no pasa por el NAT | Reenvío de 10000–10199/udp, SIP ALG apagado, IP pública correcta en el log de arranque de Asterisk |
 | Se corta a los ~30 s | El ACK no llega (SIP ALG o NAT) | SIP ALG apagado |
+| El teléfono IP no registra | Sin cuenta en `phones/accounts`, sin certificado o sin el reenvío TCP 5062 | `make logs S=asterisk`: "telefonos: N telefonos, PJSIP recargado" o "apagados"; regenerar la cuenta en Equipo; `make restart S=asterisk` si se renovó el certificado |
+| El teléfono IP registra pero la derivación da 480 | Sin contacto: apagado, o el NAT no deja el qualify (30 s) | `pjsip show contacts` y `phones/status`; revisar el reenvío del puerto y el SIP ALG |
+| La derivación a `tel…` da 403 | El nombre no es `tel` + 12 hex o el endpoint no es un teléfono | El log de Asterisk dice "Derivacion a telefono IP RECHAZADA" |
+| El teléfono IP registra y no hay audio | El RTP del rango no llega al host | Reenvío 10000–10199/udp y SIP ALG apagado; `pjsip show channelstats` |
 
 Es normal ver `No matching endpoint found` con un 401 antes de cada saliente (el primer INVITE de
 LiveKit, sin credenciales), antes de cada llamada de WhatsApp (el primero de Meta) y con los escaneos de
@@ -231,6 +277,19 @@ internet, que no pasan del 401.
   `permit=127.0.0.0/8` y `192.168.1.0/24` en `pjsip.conf`). **Meta** (llamadas de WhatsApp): usuario y la
   clave de Meta, solo por TLS en el 5061; su contexto solo llega a LiveKit, nunca a Anura. Cualquier otro
   request recibe 401 y no llega al dialplan.
+- **Teléfonos IP del equipo**: solo TLS (transporte en 5062, un puerto propio reenviado) y SRTP (SDES). El endpoint
+  se identifica por el usuario del From y exige digest con `md5_cred`; la clave no se guarda en la base. Su contexto
+  es `from-telefono`, que solo corta con 403: un teléfono no puede sacar llamadas ni llegar a Anura, LiveKit o Meta.
+  La config de cada endpoint sale de una plantilla fija (transporte, contexto, códec, NAT); del archivo que escribe
+  la app solo se toman las líneas `<user> <md5>` validadas, y el trabajo va sin entorno: una app comprometida no
+  puede crear un endpoint con salida. Un REGISTER sin clave a otro endpoint no agrega contactos (`anura`, sin auth de
+  entrada, responde 403; `livekit` pide su clave). Los eventos SECURITY van a
+  `${RECORDINGS_DIR}/line-spool/security.log` (`logger.conf`).
+- **fail2ban de los teléfonos** (`deploy/fail2ban`, jail `asterisk-telefonos`): mira ese log y cuenta solo
+  `ChallengeResponseFailed` en el transporte TLS de 5062, la respuesta al challenge con credenciales inválidas.
+  El primer 401 sin credenciales (el INVITE de Meta, el de LiveKit, los escaneos) no deja ese evento y no cuenta,
+  ni el challenge de un registro bueno. 5 fallas en 10 min banean la IP 1 h en iptables (entrada 5062/tcp); no
+  se banean loopback ni la LAN. Filtro y jail fijan 5062: si cambia `PHONES_SIP_PORT`, cambian los dos.
 - El 5080 no se reenvía en el router: abierto, alguien podría probar claves del endpoint `livekit` y
   hacer salientes por Anura a nuestro cargo.
 - Las salientes solo aceptan números argentinos: aunque se filtre la clave de LiveKit, no hay llamadas
@@ -243,8 +302,12 @@ internet, que no pasan del 401.
 | Archivo | Qué tiene |
 |---|---|
 | `asterisk/Dockerfile` | Alpine 3.24 + Asterisk 22 (LTS) y asterisk-srtp; el `apk add` no fija versión (probado con 22.9.0-r0) |
-| `asterisk/entrypoint.sh` | Valida `.env`, detecta la IP pública, renderiza `asterisk/conf/*.conf` en `/etc/asterisk` y prepara el spool de la grabación completa |
-| `asterisk/conf/pjsip.conf` | Transportes, registro y endpoint de Anura, endpoint de LiveKit |
+| `asterisk/entrypoint.sh` | Valida `.env`, detecta la IP pública, renderiza `asterisk/conf/*.conf` en `/etc/asterisk`, copia el certificado de WhatsApp y el de los teléfonos IP y prepara el spool de la grabación completa (`rec/`, `done/`, `numbers/`, `phones/`) |
+| `asterisk/telefonos-sync.sh` | Bucle de los teléfonos IP: valida `phones/accounts`, renderiza `pjsip_telefonos.conf`, recarga PJSIP si cambió y escribe `phones/status` |
+| `asterisk/conf/telefonos/` | Plantilla fija del transporte TLS y los endpoints (contexto, códec, SRTP, NAT) y de cada cuenta |
+| `asterisk/conf/pjsip.conf` | Transportes, registro y endpoint de Anura, endpoint de LiveKit; `#tryinclude pjsip_telefonos.conf` |
+| `asterisk/conf/logger.conf` | Log de eventos SECURITY en `${RECORDINGS_DIR}/line-spool/security.log` (fail2ban de los teléfonos IP) |
+| `deploy/fail2ban/` | Filtro y jail que banean por IP las claves SIP erradas contra los teléfonos IP (5062) e `install-host.sh` para el host |
 | `asterisk/conf/whatsapp/pjsip_whatsapp.conf` | Transporte TLS y endpoint de Meta; se incluye solo con `WA_SIP_PASSWORD` y certificado |
 | `asterisk/letsencrypt/` | Certificado de `sip.atentina.com.ar` (`make sip-cert`, renovado por cron; no versionado) |
 | `asterisk/conf/extensions.conf` | Ruteo entrante y saliente, formatos de número, `whatsapp-predial`, grabación completa (`line-record`, `line-predial`) |
@@ -252,6 +315,9 @@ internet, que no pasan del 401.
 | `asterisk/conf/modules.conf` | Lista mínima de módulos |
 | `scripts/livekit_sip_setup.py` | Trunks y dispatch rule (`make livekit-sip`) |
 | `app/services/livekit.py` | Alta y baja de números en el inbound trunk en caliente |
+| `tests/e2e_sip/fake-telefono/` | Teléfono IP falso del e2e (Asterisk registrado por TLS/SRTP) y su AMI |
+| `tests/e2e_sip/telefonos.py`, `telefono_real.py` | Casos de `make e2e-sip` (registro, dialplan, estado) y la prueba con el teléfono real |
+| `docker-compose.e2e-sip-lan.yml` | Override para probar un teléfono real de la LAN: publica 5062/tcp y el RTP en el host, sin `network_mode: host` |
 
 ## Apéndice: LiveKit Cloud (respaldo, no se usa)
 

@@ -471,6 +471,9 @@ services:
     build: ./asterisk
     restart: unless-stopped
     network_mode: host
+    # init: el entrypoint deja el bucle de los telefonos IP en segundo plano (telefonos-sync.sh): tini
+    # cosecha los procesos y el contenedor frena con Asterisk.
+    init: true
     # Solo lo que usan los templates de asterisk/conf/ (no env_file: .env,
     # para no meterle al contenedor las claves de PostgreSQL/LiveKit/vLLM).
     environment:
@@ -486,6 +489,8 @@ services:
       ASTERISK_ANURA_SIP_PORT: ${ASTERISK_ANURA_SIP_PORT:-5081}
       ASTERISK_RTP_START: ${ASTERISK_RTP_START:-10000}
       ASTERISK_RTP_END: ${ASTERISK_RTP_END:-10199}
+      # Telefonos IP del equipo (docs/TELEFONIA_ANURA.md): SIP/TLS propio, reenviado en el router.
+      PHONES_SIP_PORT: ${PHONES_SIP_PORT:-5062}
       # Llamadas de WhatsApp por SIP/TLS (asterisk/conf/whatsapp/, docs/features/WHATSAPP.md fase 5).
       WA_SIP_HOST: ${WA_SIP_HOST:-sip.atentina.com.ar}
       WA_SIP_PORT: ${WA_SIP_PORT:-5061}

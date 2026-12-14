@@ -38,7 +38,7 @@ INFERENCE_SERVICES := vllm-llm stt-parakeet vllm-tts
         pbx-cli pbx-status livekit-sip livekit-sip-si-local \
         wa-calling-status wa-calling-enable wa-calling-disable wa-sip-password sip-cert \
         migrate migrate-down migrate-test agents-reference dev-agents-reference create-admin welcome-reset api-key dev-backend web-dev web-build web-check voces-retratos openapi legal-sync up-tools tools-runner-token tools-runner-test tools-runner-test-down test-tools-code e2e-tools eval-tools mcp-docs mcp-eval mcp-registry-key mcp-registry-publish landing-dev \
-        test e2e-sip e2e-sip-down eval-llm eval-llm-juez eval-llm-report loadtest-audio loadtest loadtest-report capacity capacity-monitor capacity-monitor-stop capacity-analyze gpubench stt-eval stt-corpus \
+        test e2e-sip e2e-sip-down e2e-sip-telefono e2e-sip-telefono-llamar e2e-sip-certs eval-llm eval-llm-juez eval-llm-report loadtest-audio loadtest loadtest-report capacity capacity-monitor capacity-monitor-stop capacity-analyze gpubench stt-eval stt-corpus \
         video-setup video-studio video-voces video-musica video-imagen video video-revisar video-cerrar doc doc-cerrar slides slides-abrir \
         imagenes-build imagenes-up imagenes-down imagenes-bench \
         backup backup-key backup-r2-setup backup-fetch backup-list cron-install \
@@ -532,13 +532,43 @@ registros-dev-down: ## Baja la app Registros de QA local y borra sus datos de pr
 	$(REGISTROS_DEV) down -v
 
 E2E_SIP := docker compose -f docker-compose.e2e-sip.yml
+E2E_SIP_LAN := $(E2E_SIP) -f docker-compose.e2e-sip-lan.yml
+LAN_IP ?= 192.168.1.99
+E2E_SIP_CERT := tests/e2e_sip/certs/live/sip.atentina.com.ar
 
-e2e-sip: ## Prueba SIP de punta a punta aislada: señalización, grabación completa, la transferencia y las llamadas directas reales (Anura falso, sin puertos del host ni llamadas reales)
-	$(E2E_SIP) up -d --build net redis livekit livekit-sip asterisk fake-anura
-	$(E2E_SIP) run --rm --build runner && $(E2E_SIP) run --rm runner-recording && $(E2E_SIP) run --rm runner-transfer && $(E2E_SIP) run --rm runner-direct; status=$$?; $(E2E_SIP) down -v; exit $$status
+# Certificado autofirmado del e2e (no versionado, tests/e2e_sip/certs en .gitignore): el transporte TLS de los
+# telefonos IP lo necesita; el telefono real del e2e se configura sin validarlo.
+e2e-sip-certs:
+	@mkdir -p $(E2E_SIP_CERT)
+	@if ! openssl x509 -checkend 2592000 -noout -in $(E2E_SIP_CERT)/fullchain.pem 2>/dev/null; then \
+		openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=sip.atentina.com.ar" \
+			-addext "subjectAltName=DNS:sip.atentina.com.ar" \
+			-keyout $(E2E_SIP_CERT)/privkey.pem -out $(E2E_SIP_CERT)/fullchain.pem 2>/dev/null; \
+	fi
+	@chmod 644 $(E2E_SIP_CERT)/fullchain.pem $(E2E_SIP_CERT)/privkey.pem
+
+e2e-sip: e2e-sip-certs ## Prueba SIP de punta a punta aislada: señalización, grabación completa, la transferencia, las llamadas directas y los teléfonos IP (Anura falso, sin puertos del host ni llamadas reales)
+	$(E2E_SIP) up -d --build net redis livekit livekit-sip asterisk fake-anura fake-telefono
+	$(E2E_SIP) run --rm phones-seed
+	$(E2E_SIP) run --rm --build runner
+	@status=0; for s in runner-recording runner-transfer runner-direct runner-telefonos; do \
+		$(E2E_SIP) run --rm $$s || status=1; \
+	done; $(E2E_SIP) down -v; exit $$status
 
 e2e-sip-down: ## Baja el entorno de la prueba SIP si quedó levantado
-	$(E2E_SIP) down -v
+	$(E2E_SIP_LAN) down -v
+
+e2e-sip-telefono: e2e-sip-certs ## Deja el e2e SIP con 5062/tcp y el RTP publicados en la LAN para registrar un teléfono IP real (192.168.1.15) y probarlo. Datos: servidor <LAN_IP>, puerto 5062, TLS, SRTP, usuario tel00000000000a, clave e2e-telefono-pass
+	LAN_IP=$(LAN_IP) $(E2E_SIP_LAN) up -d --build net redis livekit livekit-sip asterisk fake-anura
+	LAN_IP=$(LAN_IP) $(E2E_SIP_LAN) run --rm phones-seed
+	@echo ""
+	@echo "Telefono IP: servidor $(LAN_IP), puerto 5062, TLS, SRTP (SDES), codec PCMA (G.711 A-law)"
+	@echo "  usuario tel00000000000a   clave e2e-telefono-pass   (sin validar el certificado: es autofirmado)"
+	@echo "Cuando registre (make e2e-sip-telefono-llamar), atender y marcar 1."
+	@echo "Bajar: make e2e-sip-down"
+
+e2e-sip-telefono-llamar: ## Llama desde LiveKit al teléfono IP real registrado (make e2e-sip-telefono): atender, hablar y marcar 1
+	LAN_IP=$(LAN_IP) $(E2E_SIP_LAN) run --rm runner-telefonos-real
 
 eval-llm: ## Eval de calidad del LLM por tipo de agente y de cliente (scripts/eval, docs/eval/README.md). Ej: make eval-llm ARGS="--humo --cliente guion"
 	$(COMPOSE) run --rm --no-deps -v $(CURDIR)/scripts:/app/scripts -v $(CURDIR)/app/agents:/app/app/agents -e GIT_REV=$$(git rev-parse --short HEAD) app python -m scripts.eval.run $(ARGS)
