@@ -282,8 +282,9 @@ const agentHandoff = `"handoff": {
 }`;
 
 const handoffEndpoints = [
-  { path: "GET · POST /team", text: "Lista o suma personas: name, phone (para transferirle llamadas), active y whatsapp_notify (le avisamos por WhatsApp, a ese teléfono, de los pedidos de sus áreas)" },
+  { path: "GET · POST /team", text: "Lista o suma personas: name, phone (para transferirle llamadas), active y whatsapp_notify (le avisamos por WhatsApp, a ese teléfono, de los pedidos de sus áreas). Cada persona trae ip_phone: {user, status} si tiene un teléfono IP registrado en nuestro Asterisk (status online, offline o unknown); POST con ip_phone: true le crea la cuenta" },
   { path: "PATCH · DELETE /team/{id}", text: "Cambia o saca a una persona" },
+  { path: "POST · DELETE /team/{id}/ip-phone", text: "Crea o regenera el teléfono IP y devuelve una sola vez los datos para cargar en el equipo (host, port, transport tls, srtp, user, password, codec PCMA), o lo quita. Solo con la sesión de un Admin en el panel: la clave no va por API key" },
   { path: "GET · POST /handoff-areas", text: "Lista o crea áreas; cada una trae open_now, su horario en palabras (schedule_text) y used_by: los agentes que derivan a ella (con su when), sus números y, si el área tiene plantilla de rotación, sus cuentas de WhatsApp" },
   { path: "GET · PATCH · DELETE /handoff-areas/{id}", text: "Un área. Si un agente la usa no se borra (409 area_in_use)" },
   { path: "GET /handoff-areas/defaults", text: "Los textos que dice el agente al derivar, para cambiarlos por área en messages, y las variables que admite cada uno. Los de pre_accept_messages salen antes de que alguien acepte: solo admiten las de pre_accept_variables" },

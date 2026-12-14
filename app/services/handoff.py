@@ -33,6 +33,7 @@ from ..models import (
     User,
     WaAccount,
 )
+from . import ip_phones
 from . import limits as limits_service
 from . import phones
 from .errors import Conflict, Invalid, NotFound, QuotaExceeded
@@ -100,8 +101,9 @@ def normalize_phone(raw: str | None, *, argentina: bool) -> str | None:
 
 def _check_member(s: Session, client_id: str, member: TeamMember, *, with_access: bool = False) -> None:
     # Solo con usuario del panel tambien: le suenan las entrantes directas ahi (docs/features/EQUIPO_TELEFONIA.md).
-    if not with_access and not member.phone and not member.user_id:
-        raise Invalid("Cargá un teléfono o dale acceso al panel")
+    # Un telefono IP (docs/features/TELEFONOS_IP.md) tambien es un destino.
+    if not with_access and not member.phone and not member.user_id and not member.ip_phone_user:
+        raise Invalid("Cargá un teléfono, un teléfono IP o dale acceso al panel")
     if member.user_id:
         user = s.get(User, member.user_id)
         if user is None or user.client_id != client_id:
@@ -173,7 +175,8 @@ def get_member(s: Session, client_id: str | None, member_id: str) -> TeamMember:
 
 
 def create_member(s: Session, client: Client, *, name: str, phone: str | None = None,
-                  active: bool = True, whatsapp_notify: bool = False, with_access: bool = False) -> TeamMember:
+                  active: bool = True, whatsapp_notify: bool = False, with_access: bool = False,
+                  ip_phone: bool = False) -> TeamMember:
     # Con el lock del cliente: dos altas a la vez no pasan las dos el tope.
     s.execute(select(Client.id).where(Client.id == client.id).with_for_update(key_share=True, of=Client))
     cap = limits_service.effective_limits(s, client).max_team_members
@@ -185,6 +188,9 @@ def create_member(s: Session, client: Client, *, name: str, phone: str | None = 
             raise QuotaExceeded(message, "team_members_limit")
     member = TeamMember(client_id=client.id, name=name.strip(), phone=normalize_phone(phone, argentina=True),
                         active=active, whatsapp_notify=whatsapp_notify)
+    if ip_phone:
+        # Crea la cuenta (usuario y md5); la clave se entrega una sola vez desde /team/{id}/ip-phone.
+        ip_phones.provision(member)
     _check_member(s, client.id, member, with_access=with_access)
     s.add(member)
     s.flush()

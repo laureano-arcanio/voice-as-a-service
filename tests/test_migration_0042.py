@@ -50,6 +50,7 @@ def test_0042_upgrade_downgrade_upgrade(tmp_path):
              "handoff_retakes",     # este, de la 0049
              "connect_on_answer",   # de la 0063
              "client_role", "uq_team_members_user_id",   # de la 0064
+             "ip_phone_user", "ip_phone_md5", "uq_team_members_ip_phone_user",   # de la 0074
              "'phone_numbers'", "fk_phone_numbers_last_member")     # y estos, de la 0050 (la 0051, la 0053, la 0054 y la 0055 agregan columnas a la misma tabla)
     assert [d for d in diff if any(t in repr(d) for t in TABLES) and not any(c in repr(d) for c in later)] == []
     assert "whatsapp" not in _cols(engine, "team_members")
