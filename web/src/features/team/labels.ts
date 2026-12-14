@@ -1,4 +1,4 @@
-import type { HandoffArea } from '@/api/types';
+import type { HandoffArea, IpPhone, TeamMember } from '@/api/types';
 import type { Label } from '@/lib/labels';
 
 /**
@@ -169,6 +169,24 @@ export function areaStatus(area: Pick<HandoffArea, 'active' | 'open_now'>): Labe
   return area.open_now
     ? { label: 'Atiende ahora', color: 'green' }
     : { label: 'Fuera de horario', color: 'gray' };
+}
+
+/** Cómo se nombra el teléfono IP en lugar del celular (docs/features/TELEFONOS_IP.md). */
+export const IP_PHONE_LABEL = 'Teléfono IP';
+
+/** Adónde suena una llamada a la persona: su celular o, si no tiene, su teléfono IP. Null si no es llamable. */
+export function dialTarget(m: Pick<TeamMember, 'phone' | 'ip_phone'>): string | null {
+  return m.phone || (m.ip_phone ? IP_PHONE_LABEL : null);
+}
+
+/**
+ * Estado del teléfono IP de una persona (`ip_phone.status`): registrado en Asterisk (En línea), apagado (Fuera de
+ * línea: las derivaciones lo saltean) o sin datos porque Asterisk no lo reportó.
+ */
+export function ipPhoneStatus(ip: Pick<IpPhone, 'status'>): Label {
+  if (ip.status === 'online') return { label: 'En línea', color: 'green' };
+  if (ip.status === 'offline') return { label: 'Fuera de línea', color: 'yellow' };
+  return { label: 'Sin datos', color: 'gray' };
 }
 
 /** Tecla de vuelta a la IA: 1 a 4 digitos o #, sin * (la toma la central de Anura) y distinta de 1. */

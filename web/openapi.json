@@ -11594,7 +11594,7 @@
      "handoff"
     ],
     "summary": "Create Member",
-    "description": "Suma una persona al equipo. El teléfono (Argentina) sirve para transferirle llamadas y, con\n`whatsapp_notify`, para avisarle por WhatsApp. Cuenta para el tope del plan (`max_team_members`).\nCon `email` le da acceso al panel (rol `user` por defecto) y le manda la invitación.",
+    "description": "Suma una persona al equipo. El teléfono (Argentina) sirve para transferirle llamadas y, con\n`whatsapp_notify`, para avisarle por WhatsApp. Cuenta para el tope del plan (`max_team_members`).\nCon `email` le da acceso al panel (rol `user` por defecto) y le manda la invitación. Con `ip_phone` crea su\ncuenta de teléfono IP; los datos para cargar en el equipo se piden con `POST /team/{id}/ip-phone`.",
     "operationId": "create_member_api_v1_team_post",
     "security": [
      {
@@ -11716,6 +11716,93 @@
     "summary": "Delete Member",
     "description": "Saca a la persona. Si tiene usuario, borra también su acceso (las llamadas viejas quedan sin usuario);\npara conservarlo, quitale el acceso con `panel_access: false`.",
     "operationId": "delete_member_api_v1_team__member_id__delete",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "member_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Member Id"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/team/{member_id}/ip-phone": {
+   "post": {
+    "tags": [
+     "handoff"
+    ],
+    "summary": "Create Ip Phone",
+    "description": "Crea o regenera el teléfono IP de una persona: un equipo que se registra en nuestro Asterisk y recibe las\nderivaciones sin pasar por Anura (docs/features/TELEFONOS_IP.md). Devuelve los datos para cargar en el equipo\n**una sola vez**: la clave no se guarda. Regenerarla deja el teléfono fuera de línea hasta recargarla.",
+    "operationId": "create_ip_phone_api_v1_team__member_id__ip_phone_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "member_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Member Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/IpPhoneCredentialsOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "handoff"
+    ],
+    "summary": "Delete Ip Phone",
+    "description": "Quita el teléfono IP de una persona. Si no le queda celular ni acceso al panel, 422 `no_destination`.",
+    "operationId": "delete_ip_phone_api_v1_team__member_id__ip_phone_delete",
     "security": [
      {
       "HTTPBearer": []
@@ -25354,7 +25441,7 @@
        }
       ],
       "title": "No Answer Member Id",
-      "description": "Persona a la que se llama si nadie del área acepta; no entra en la rotación y tiene que tener teléfono. Excluyente con `no_answer_area_id`; sin ninguno, vuelve el agente y toma el mensaje"
+      "description": "Persona a la que se llama si nadie del área acepta; no entra en la rotación y tiene que tener teléfono o teléfono IP. Excluyente con `no_answer_area_id`; sin ninguno, vuelve el agente y toma el mensaje"
      },
      "delivery": {
       "type": "string",
@@ -25497,7 +25584,7 @@
        }
       ],
       "title": "No Answer Member Id",
-      "description": "Persona a la que se llama si nadie del área acepta; no entra en la rotación y tiene que tener teléfono. Excluyente con `no_answer_area_id`; sin ninguno, vuelve el agente y toma el mensaje"
+      "description": "Persona a la que se llama si nadie del área acepta; no entra en la rotación y tiene que tener teléfono o teléfono IP. Excluyente con `no_answer_area_id`; sin ninguno, vuelve el agente y toma el mensaje"
      },
      "delivery": {
       "type": "string",
@@ -25730,7 +25817,7 @@
        }
       ],
       "title": "No Answer Member Id",
-      "description": "Persona a la que se llama si nadie del área acepta; no entra en la rotación y tiene que tener teléfono. Excluyente con `no_answer_area_id`; sin ninguno, vuelve el agente y toma el mensaje"
+      "description": "Persona a la que se llama si nadie del área acepta; no entra en la rotación y tiene que tener teléfono o teléfono IP. Excluyente con `no_answer_area_id`; sin ninguno, vuelve el agente y toma el mensaje"
      },
      "delivery": {
       "anyOf": [
@@ -27094,6 +27181,81 @@
     ],
     "title": "InviteOut",
     "description": "Resultado del mail para crear la clave. disabled: el servidor no tiene RESEND_API_KEY."
+   },
+   "IpPhoneCredentialsOut": {
+    "properties": {
+     "host": {
+      "type": "string",
+      "title": "Host",
+      "description": "Servidor SIP (IP_PHONES_HOST)"
+     },
+     "port": {
+      "type": "integer",
+      "title": "Port",
+      "description": "Puerto TLS (IP_PHONES_PORT)"
+     },
+     "transport": {
+      "type": "string",
+      "const": "tls",
+      "title": "Transport",
+      "default": "tls"
+     },
+     "srtp": {
+      "type": "boolean",
+      "title": "Srtp",
+      "default": true
+     },
+     "user": {
+      "type": "string",
+      "title": "User"
+     },
+     "password": {
+      "type": "string",
+      "title": "Password",
+      "description": "Clave de 24 caracteres: se muestra solo en esta respuesta"
+     },
+     "codec": {
+      "type": "string",
+      "const": "PCMA",
+      "title": "Codec",
+      "default": "PCMA"
+     }
+    },
+    "type": "object",
+    "required": [
+     "host",
+     "port",
+     "user",
+     "password"
+    ],
+    "title": "IpPhoneCredentialsOut",
+    "description": "Los datos para cargar en el teléfono, una sola vez al crearlo o regenerarlo. La clave no se guarda."
+   },
+   "IpPhoneStatusOut": {
+    "properties": {
+     "user": {
+      "type": "string",
+      "title": "User",
+      "description": "Usuario SIP (tel + 12 hex)"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "online",
+       "offline",
+       "unknown"
+      ],
+      "title": "Status",
+      "description": "Registrado en Asterisk; `unknown` sin datos (Asterisk no lo reportó o la app no lo ve)"
+     }
+    },
+    "type": "object",
+    "required": [
+     "user",
+     "status"
+    ],
+    "title": "IpPhoneStatusOut",
+    "description": "El teléfono IP de una persona, como lo ve la API y el MCP: sin secretos."
    },
    "LegalAcceptIn": {
     "properties": {
@@ -36042,6 +36204,16 @@
       "type": "boolean",
       "title": "Whatsapp Notify"
      },
+     "ip_phone": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/IpPhoneStatusOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "created_at": {
       "type": "string",
       "format": "date-time",
@@ -36130,6 +36302,12 @@
       "type": "boolean",
       "title": "Whatsapp Notify",
       "description": "Recibe por WhatsApp, a su teléfono, los avisos de sus áreas",
+      "default": false
+     },
+     "ip_phone": {
+      "type": "boolean",
+      "title": "Ip Phone",
+      "description": "Crea la cuenta de teléfono IP (registrado en nuestro Asterisk). Los datos para cargar en el equipo se piden una sola vez con POST /team/{id}/ip-phone",
       "default": false
      }
     },
@@ -36226,6 +36404,16 @@
      "whatsapp_notify": {
       "type": "boolean",
       "title": "Whatsapp Notify"
+     },
+     "ip_phone": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/IpPhoneStatusOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "created_at": {
       "type": "string",

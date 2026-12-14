@@ -1,19 +1,24 @@
 import { Button, Group, Modal, SegmentedControl, Stack, Switch, Text, TextInput } from '@mantine/core';
 import { useForm } from '@mantine/form';
+import { useState } from 'react';
 import { ApiError } from '@/api/errors';
-import type { TeamMember } from '@/api/types';
+import type { IpPhoneCredentials, TeamMember } from '@/api/types';
 import { useCurrentUser } from '@/features/auth/api';
 import { notifyError, notifyInvite, notifySuccess } from '@/lib/notify';
-import { useInviteMember, useSaveMember } from './api';
+import { useInviteMember, useProvisionIpPhone, useSaveMember } from './api';
+import { IpPhoneDataModal } from './IpPhoneModal';
 
 /** Alta o edicion de una persona del equipo. Con "Acceso al panel" crea su usuario y le manda la invitación. */
 export function MemberModal({ member, onClose }: { member: TeamMember | null; onClose: () => void }) {
   const save = useSaveMember();
   const invite = useInviteMember();
+  const provision = useProvisionIpPhone();
   const me = useCurrentUser();
   const editing = !!member;
   const hasUser = !!member?.user_id;
   const self = member?.user_id === me.id;
+  // Datos del teléfono IP recién creado: se muestran una sola vez (docs/features/TELEFONOS_IP.md).
+  const [ipData, setIpData] = useState<{ name: string; credentials: IpPhoneCredentials } | null>(null);
   const form = useForm({
     initialValues: {
       name: member?.name ?? '',
@@ -23,11 +28,15 @@ export function MemberModal({ member, onClose }: { member: TeamMember | null; on
       panel_access: member?.panel_access ?? false,
       email: member?.email ?? '',
       role: (member?.role ?? 'user') as 'admin' | 'user',
+      // Solo al crear: una persona puede tener solo teléfono IP, sin celular.
+      ip_phone: false,
     },
     validate: {
       name: (v) => (v.trim() ? null : 'Poné un nombre'),
       phone: (v, values) =>
-        v.trim() || values.panel_access || (editing && hasUser) ? null : 'Cargá un teléfono o dale acceso al panel',
+        v.trim() || values.panel_access || (!editing && values.ip_phone) || (editing && (hasUser || !!member?.ip_phone))
+          ? null
+          : 'Cargá un teléfono, un teléfono IP o dale acceso al panel',
       email: (v, values) =>
         !values.panel_access || hasUser || /^\S+@\S+\.\S+$/.test(v.trim()) ? null : 'Email inválido',
     },
@@ -48,6 +57,7 @@ export function MemberModal({ member, onClose }: { member: TeamMember | null; on
         body.email = v.email.trim();
         body.role = v.role;
       }
+      if (v.ip_phone) body.ip_phone = true;
     } else if (hasUser) {
       body.role = v.role;
       body.panel_access = v.panel_access;
@@ -60,7 +70,18 @@ export function MemberModal({ member, onClose }: { member: TeamMember | null; on
       {
         onSuccess: (m) => {
           if (m.invite) notifyInvite(m.invite);
-          else notifySuccess(editing ? 'Persona guardada.' : `${m.name} se sumó al equipo.`);
+          // Con teléfono IP la cuenta se crea sin clave: se pide y se muestra una sola vez.
+          if (!editing && v.ip_phone) {
+            provision.mutate(m.id, {
+              onSuccess: (credentials) => setIpData({ name: m.name, credentials }),
+              onError: (e) => {
+                notifyError(e, 'Se creó la persona, pero no los datos del teléfono IP');
+                onClose();
+              },
+            });
+            return;
+          }
+          notifySuccess(editing ? 'Persona guardada.' : `${m.name} se sumó al equipo.`);
           onClose();
         },
         onError: (e) => {
@@ -71,6 +92,11 @@ export function MemberModal({ member, onClose }: { member: TeamMember | null; on
       },
     );
   });
+
+  if (ipData)
+    return (
+      <IpPhoneDataModal name={ipData.name} credentials={ipData.credentials} onClose={onClose} />
+    );
 
   return (
     <Modal opened onClose={onClose} title={member ? `Editar a ${member.name}` : 'Nueva persona del equipo'}>
@@ -84,6 +110,14 @@ export function MemberModal({ member, onClose }: { member: TeamMember | null; on
             maxLength={32}
             {...form.getInputProps('phone')}
           />
+          {!editing && (
+            <Switch
+              label="Teléfono IP"
+              description="Le da un teléfono IP (Fanvil, Grandstream) que se registra en Atestina y recibe las derivaciones y las entrantes sin pasar por Anura. Al guardar se muestran los datos para cargarlo. Solo recibe: no puede llamar."
+              checked={form.values.ip_phone}
+              onChange={(e) => form.setFieldValue('ip_phone', e.currentTarget.checked)}
+            />
+          )}
           <Switch
             label="Recibe WhatsApp"
             description={

@@ -141,6 +141,9 @@ export type TeamMember = S['TeamMemberOut'];
 export type TeamMemberCreated = S['TeamMemberCreatedOut'];
 export type TeamMemberIn = S['TeamMemberIn'];
 export type TeamMemberPatch = S['TeamMemberPatch'];
+// Teléfono IP de una persona del equipo (docs/features/TELEFONOS_IP.md).
+export type IpPhone = S['IpPhoneStatusOut'];
+export type IpPhoneCredentials = S['IpPhoneCredentialsOut'];
 export type HandoffArea = S['HandoffAreaOut'];
 export type HandoffAreaIn = S['HandoffAreaIn'];
 export type HandoffAreaPatch = S['HandoffAreaPatch'];

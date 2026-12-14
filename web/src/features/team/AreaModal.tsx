@@ -28,6 +28,8 @@ import { AreaWhatsapp } from './AreaWhatsapp';
 import {
   CONNECT_ON_ANSWER_AREA_HELP,
   DELIVERY_OPTIONS,
+  dialTarget,
+  IP_PHONE_LABEL,
   MESSAGE_FIELDS,
   type MessageField,
   messageFieldsFor,
@@ -306,10 +308,13 @@ export function AreaModal({
   const routeOptions = areas
     .filter((a) => a.id !== area?.id && (!area || a.client_id === area.client_id))
     .map((a) => ({ value: a.id, label: a.name }));
-  // A quién se puede llamar si nadie acepta: con teléfono, activas y fuera del área (la guardada se conserva).
+  // A quién se puede llamar si nadie acepta: con teléfono o teléfono IP, activas y fuera del área (la guardada se conserva).
   const personOptions = members
-    .filter((m) => m.id === v.no_answer_member_id || (m.phone && m.active && !v.member_ids.includes(m.id)))
-    .map((m) => ({ value: m.id, label: m.phone ? `${m.name} · ${m.phone}` : m.name }));
+    .filter((m) => m.id === v.no_answer_member_id || (dialTarget(m) && m.active && !v.member_ids.includes(m.id)))
+    .map((m) => {
+      const target = dialTarget(m);
+      return { value: m.id, label: target ? `${m.name} · ${target}` : m.name };
+    });
   // Un área de aviso no llama a nadie: la persona solo se ofrece si ya estaba guardada, para no perderla.
   const noAnswerDestinations: NoAnswerDestination[] = [
     {
@@ -345,7 +350,7 @@ export function AreaModal({
               options: personOptions,
               value: v.no_answer_member_id,
               onChange: (id: string | null) => form.setFieldValue('no_answer_member_id', id),
-              nothingFound: 'No hay personas con teléfono fuera del área',
+              nothingFound: 'No hay personas con teléfono o teléfono IP fuera del área',
               error: form.errors.no_answer_member_id,
             },
           },
@@ -408,7 +413,7 @@ export function AreaModal({
           <Text size="xs" c="dimmed">
             {notice
               ? 'Recibe el aviso la primera persona activa con teléfono y «Recibe WhatsApp»; si no se le puede enviar, la siguiente.'
-              : 'Se las llama en este orden. Solo reciben llamadas las activas con teléfono.'}
+              : 'Se las llama en este orden. Solo reciben llamadas las activas con teléfono o teléfono IP.'}
           </Text>
           <MemberPicker
             members={members}
@@ -428,6 +433,8 @@ export function AreaModal({
                     </Badge>
                   )}
                 </Group>
+              ) : m?.ip_phone ? (
+                <Badge color="gray">{IP_PHONE_LABEL}</Badge>
               ) : (
                 <Badge color="yellow">Sin teléfono</Badge>
               )
