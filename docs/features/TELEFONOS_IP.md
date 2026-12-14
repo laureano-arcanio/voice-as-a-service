@@ -44,9 +44,9 @@ En el spool de la grabación completa, bajo `RECORDINGS_DIR`: la app escribe
 `line-spool/phones/accounts`, y dentro del contenedor de Asterisk es `/var/spool/atentina/phones/accounts`.
 
 - Una línea por cuenta: `<user> <md5>`, solo de clientes **activos**. Vacío = ningún teléfono.
-- Se escribe **atómico** (tmp + `mv`) al cambiar el equipo y en el reconcile del minuto (`line_spool_loop`), como los
-  marcadores de grabación (`app/services/line_spool.py`). Si el spool no se puede escribir, se registra y el reconcile
-  reintenta; no corta el pedido.
+- Se escribe **atómico** (tmp + `mv`) al cambiar el equipo o el cliente (activarlo, desactivarlo o borrarlo) y en el
+  reconcile del minuto (`line_spool_loop`), como los marcadores de grabación (`app/services/line_spool.py`). Si el spool
+  no se puede escribir, se registra y el reconcile reintenta; no corta el pedido.
 - La app solo escribe líneas con el formato `^tel[0-9a-f]{12}$` y `^[0-9a-f]{32}$`. Asterisk valida lo mismo antes de
   renderizar `pjsip_telefonos.conf` y corre `pjsip reload` solo si el archivo cambió.
 - `phones/status` lo escribe el bucle de Asterisk: `<user> online|offline` por cuenta. La app lo lee y, si tiene más de

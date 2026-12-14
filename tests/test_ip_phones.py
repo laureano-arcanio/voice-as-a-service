@@ -150,6 +150,22 @@ def test_accounts_follow_the_database(api, admin, spool):
         assert three["ip_phone"]["user"] in accounts(spool)
 
 
+def test_deactivating_or_deleting_the_client_drops_the_account(api, admin, spool):
+    c = make_client(admin)
+    person = member(api, admin, c, phone="3516775617", ip_phone=True)
+    user = person["ip_phone"]["user"]
+    assert user in accounts(spool)
+    # Desactivar el cliente: la cuenta sale en la misma llamada, sin esperar el reconcile del minuto.
+    assert admin.patch(f"{V1}/clients/{c['id']}", json={"active": False}).status_code == 200
+    assert accounts(spool) == ""
+    # Reactivarlo la vuelve a escribir.
+    assert admin.patch(f"{V1}/clients/{c['id']}", json={"active": True}).status_code == 200
+    assert user in accounts(spool)
+    # Borrar el cliente: se va con él.
+    assert admin.delete(f"{V1}/clients/{c['id']}").status_code == 204
+    assert accounts(spool) == ""
+
+
 def test_status_online_offline_and_stale(api, admin, spool):
     c = make_client(admin)
     one = member(api, admin, c, ip_phone=True)
