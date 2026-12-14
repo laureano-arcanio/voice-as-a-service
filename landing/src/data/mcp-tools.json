@@ -1268,6 +1268,18 @@
    "api_key": false
   },
   {
+   "name": "send_whatsapp_template",
+   "toolset": "whatsapp",
+   "title": "Enviar una plantilla de WhatsApp a un número",
+   "description": "Manda una plantilla UTILITY aprobada de la cuenta propia del cliente a un número, fuera de un chat (confirmar una reserva o un pago). Llega a una persona real y Meta se lo cobra al cliente: confirmalo con el usuario antes de llamarla. Por MCP no hay idempotencia: no la repitas si dudás de si salió. Los números dados de baja de WhatsApp responden 409 recipient_opted_out; params son los valores de {{1}}..{{n}} del cuerpo, en orden.",
+   "kind": "confirmar",
+   "features": [
+    "whatsapp"
+   ],
+   "oauth": false,
+   "api_key": false
+  },
+  {
    "name": "close_whatsapp_thread",
    "toolset": "whatsapp",
    "title": "Cerrar una conversación de WhatsApp",

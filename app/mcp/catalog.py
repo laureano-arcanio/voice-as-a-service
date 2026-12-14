@@ -779,6 +779,14 @@ _WRITE: tuple[Tool, ...] = (
                  "force": {"type": "boolean", "description": "Borrar aunque la use una campaña o un área "
                                                               "(sin esto, un 409 template_in_use lo impide)."}},
          required=("account_id", "template_id"), features=("whatsapp",), destructive=True),
+    Tool("send_whatsapp_template", "whatsapp", "Enviar una plantilla de WhatsApp a un número",
+         "Manda una plantilla UTILITY aprobada de la cuenta propia del cliente a un número, fuera de un chat "
+         "(confirmar una reserva o un pago). Llega a una persona real y Meta se lo cobra al cliente: confirmalo "
+         "con el usuario antes de llamarla. Por MCP no hay idempotencia: no la repitas si dudás de si salió. "
+         "Los números dados de baja de WhatsApp responden 409 recipient_opted_out; params son los valores de "
+         "{{1}}..{{n}} del cuerpo, en orden.", method="POST",
+         path="/whatsapp/accounts/{account_id}/messages", params={"account_id": _s("ID de la cuenta.")},
+         required=("account_id",), body="WaSendIn", features=("whatsapp",), destructive=True),
     Tool("close_whatsapp_thread", "whatsapp", "Cerrar una conversación de WhatsApp",
          "Da por terminada una conversación de WhatsApp: el próximo mensaje del contacto empieza otra.",
          method="POST", path="/whatsapp/threads/{conversation_id}/close", params=_CONVERSATION,
@@ -1050,7 +1058,7 @@ ADMIN_ONLY = frozenset({
     "create_team_member", "update_team_member", "delete_team_member",
     "create_handoff_area", "update_handoff_area", "delete_handoff_area",
     # cuenta de WhatsApp
-    "update_whatsapp_account", "set_whatsapp_routes",
+    "update_whatsapp_account", "set_whatsapp_routes", "send_whatsapp_template",
 })
 
 # Por grupo, en el orden de TOOLSETS (y dentro de cada uno, lectura primero).

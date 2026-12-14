@@ -106,7 +106,8 @@ app/
                      attention.py (watchdog de silencio, turn_attention), listen.py (VAD + STT por frase), direct.py (llamadas directas)
   whatsapp/          webhook (firma), graph.py (Cloud API), store.py, service.py (turnos, barrido), audio.py (notas de voz),
                      signup.py (Embedded Signup), own_app.py (app de Meta del cliente), crypto.py, campaigns.py, sender.py,
-                     handoffs.py (derivación a personas por texto: rotación, entrega, reenvío), team_notify.py (plantillas al equipo)
+                     handoffs.py (derivación a personas por texto: rotación, entrega, reenvío), team_notify.py (plantillas al equipo),
+                     api_send.py (envío de una plantilla por API)
   campaigns/         loop.py (por canal), dialer.py (voz), voicemail.py (contestador), callbacks.py (webhook)
   billing/           service.py (ciclo del plan), mp.py (Mercado Pago), webhook.py, loop.py (vencimientos)
   legal/             texts/ (condiciones y privacidad con versión), sync.py (copia a la landing)
@@ -695,8 +696,8 @@ esta sección es lo que lo protege. Código en `app/api/http.py` y `app/api/deps
   consentimiento en `/oauth/consent`); un token OAuth solo vale para el MCP. Detalle en
   [`features/MCP.md`](features/MCP.md).
 - **Otros topes por hora:** conversaciones de texto y turnos
-  (`RATE_CONVERSATIONS_PER_HOUR`, `RATE_TURNS_PER_HOUR`), altas y plantillas de WhatsApp (`WA_SIGNUP_PER_HOUR`,
-  `WA_TEMPLATES_PER_HOUR`). Cuerpo de `/api` hasta `API_MAX_BODY_BYTES` (1 MiB, 413), salvo subidas de imagen y
+  (`RATE_CONVERSATIONS_PER_HOUR`, `RATE_TURNS_PER_HOUR`), altas, plantillas y envíos por API de WhatsApp (`WA_SIGNUP_PER_HOUR`,
+  `WA_TEMPLATES_PER_HOUR`, `WA_API_SENDS_PER_HOUR`). Cuerpo de `/api` hasta `API_MAX_BODY_BYTES` (1 MiB, 413), salvo subidas de imagen y
   STT.
 - **Loadtest:** `POST /calls {"loadtest": true}` solo para admin o `LOADTEST_CLIENT` (`atentina`); si no, 403
   `loadtest_forbidden`.
@@ -819,7 +820,7 @@ configura el admin en la ficha del cliente, pestaña "Marca blanca" (`app/servic
 | `web_widgets.py` | `/agents/{id}/web-widget*` (y `/public/web-widgets/{token}*`: sesión, mensajes SSE y transcripción) | [`CHAT_WEB.md`](features/CHAT_WEB.md) |
 | `web_chats.py` | `GET /web-chats` (filtros `client_id`, `agent_id`, `status`, fechas; `{items, total}`) y `GET /web-chats/{id}` | [`CHAT_WEB.md`](features/CHAT_WEB.md), "Panel: Chat web" |
 | `contacts.py`, `campaigns.py`, `wa_campaigns.py` | `/contacts` (y `optouts`, `import`, `archive`), `/campaigns` (y `plan`, `contacts`, `stats`, `report.csv`, `start|resume|pause|cancel`); `/whatsapp/campaigns` y `/whatsapp/optouts` son alias de lo mismo | [`CAMPANAS.md`](features/CAMPANAS.md) |
-| `whatsapp.py` | `/whatsapp`: `config`, `accounts` (alta, `own-app`, `routes`, `register`, `refresh`, `deactivate`, `templates`), `signup`, `threads/{id}/close` (también corta el reenvío al operador) | [`WHATSAPP.md`](features/WHATSAPP.md) |
+| `whatsapp.py` | `/whatsapp`: `config`, `accounts` (alta, `own-app`, `routes`, `register`, `refresh`, `deactivate`, `templates`, `messages`: envío de una plantilla por API), `signup`, `threads/{id}/close` (también corta el reenvío al operador) | [`WHATSAPP.md`](features/WHATSAPP.md) |
 | `tools.py` | `/tools/schema`, `/tools/code-template`, `/clients/{id}/tools*` (prueba, versiones), `/clients/{id}/secrets`, `/clients/{id}/credentials`, `/agents/{id}/secrets` | [`HERRAMIENTAS.md`](features/HERRAMIENTAS.md) |
 | `llm_connections.py` | `/clients/{id}/llm-connections` (prueba, modelos) | [`LLM_CONEXIONES.md`](features/LLM_CONEXIONES.md) |
 | `admin_llm.py` | `/admin/llm-servers` (y `/clients`: clientes habilitados y su key), `/admin/llm-models` (alta, edición, prueba, `used_by`) | ídem, "Modelos de Atentina" |

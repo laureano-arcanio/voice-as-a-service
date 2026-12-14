@@ -59,6 +59,11 @@ class GraphError(Exception):
                 f"subcode={self.subcode}): {self.message}")
 
     @property
+    def no_response(self) -> bool:
+        """Fallo de red o timeout de httpx: Meta no contesto y el pedido pudo haberse procesado igual."""
+        return self.status == 0
+
+    @property
     def is_auth_error(self) -> bool:
         """Token vencido, invalido o revocado: la cuenta queda desconectada. El 10
         (permiso no otorgado) no cuenta: mientras el App Review no este aprobado daria

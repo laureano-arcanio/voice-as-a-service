@@ -7,6 +7,8 @@
   y llamadas de WhatsApp, en vez del agente por defecto de la cuenta). Una cuenta de
   otro cliente da 404; registro, /refresh y plantillas en una cuenta sin token propio
   (alta manual, token de nuestro portafolio), 403.
+- Envío por API (POST /accounts/{id}/messages): Admin del cliente o API key, solo en un numero con token propio
+  (app/whatsapp/api_send.py).
 No hay DELETE (las conversaciones le hacen RESTRICT): se desactiva.
 El token y el PIN nunca salen en una respuesta (solo has_token y has_pin).
 Flujo de mensajes: app/whatsapp/service.py; alta: app/whatsapp/signup.py; plan en
@@ -14,16 +16,16 @@ docs/features/WHATSAPP.md.
 """
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Header, Response
 from sqlalchemy import select
 
 from ...config import settings
 from ...models import Agent, Campaign, Client, HandoffArea, WaAccount, WaRoute, WaThread
-from ...services import wa_routing
+from ...services import phones, wa_routing
 from ...services.errors import Conflict, Forbidden, Invalid, NotFound
 from ...services.ratelimit import Limit
 from ...services.security import Principal
-from ...whatsapp import handoffs, own_app, signup, store
+from ...whatsapp import api_send, handoffs, own_app, signup, store
 from ...whatsapp.service import WhatsAppService, get_service
 from ..deps import (
     DB,
@@ -42,6 +44,8 @@ from ..schemas import (
     WaRegisterIn,
     WaRouteIn,
     WaRouteOut,
+    WaSendIn,
+    WaSendOut,
     WaSignupIn,
     WaTemplateCreated,
     WaTemplateEditIn,
@@ -61,6 +65,9 @@ register_limit = rate_limit("wa_register", lambda: Limit(settings.wa_signup_per_
                             message="Demasiados reintentos de registro. Probá en una hora.")
 templates_limit = rate_limit("wa_templates", lambda: Limit(settings.wa_templates_per_hour, 3600), per="client",
                              message="Demasiadas operaciones con plantillas. Probá en una hora.")
+# Envíos por API: cuenta también los rechazados (un número inválido repetido es abuso igual).
+send_limit = rate_limit("wa_api_send", lambda: Limit(settings.wa_api_sends_per_hour, 3600), per="client",
+                        message="Demasiados envíos de WhatsApp por API. Probá en una hora.")
 
 
 def _route_out(db, r: WaRoute) -> WaRouteOut:
@@ -298,6 +305,26 @@ async def delete_template(account_id: str, template_id: str, p: CurrentPrincipal
                 f"{'campaña' if u['kind'] == 'campaign' else 'área'} {u['name']}" for u in usages),
                 code="template_in_use", details=usages)
     await signup.delete_template(db, a, template_id)
+
+
+@router.post("/accounts/{account_id}/messages", response_model=WaSendOut, status_code=201,
+             dependencies=[Depends(send_limit)])
+async def send_message(account_id: str, body: WaSendIn, p: ClientAdminPrincipal, db: DB, response: Response,
+                       idempotency_key: Annotated[str | None, Header(
+                           alias="Idempotency-Key", min_length=1, max_length=255, pattern=r"^[\x20-\x7e]+$")] = None):
+    """Envía una plantilla UTILITY aprobada de la cuenta a un número, fuera de una conversación (el sistema del
+    cliente confirma una reserva, un pago). Solo números conectados con la cuenta de Meta del cliente (403
+    account_not_own). 422 invalid_phone, template_not_utility o template_params; 409 recipient_opted_out (queda la
+    fila not_sent), account_unavailable o idempotency_conflict; 502 meta_rejected (Meta respondió con un error: fila
+    failed), meta_error (al listar plantillas) o meta_timeout (sin respuesta: pudo haber salido; sin fila).
+    Idempotency-Key: el mismo envío en 24 h devuelve el primero con 200 y replayed=true, sin mandarlo de nuevo."""
+    a = _get(db, account_id, p)
+    sent = await api_send.send(db, a, to=body.to, template=body.template, language=body.language,
+                               params=body.params, idempotency_key=idempotency_key)
+    m = sent.message
+    if sent.replayed:
+        response.status_code = 200
+    return WaSendOut(id=m.id, wamid=m.wamid, status=m.status, to=phones.from_wa_id(m.wa_id), replayed=sent.replayed)
 
 
 @router.post("/threads/{conversation_id}/close", status_code=204)

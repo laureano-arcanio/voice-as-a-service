@@ -23,7 +23,8 @@ def list_messages(
         direction: Literal["in", "out"] | None = None,
         type: Annotated[Literal["chat", "team_notice", "team_relay", "template", "app", "other"] | None, Query(
             description="chat: conversación; team_notice y team_relay: avisos y reenvíos al equipo; template: "
-                        "plantilla de campaña; app: escrito desde la app de WhatsApp Business; other: el resto")] = None,
+                        "plantilla de campaña o envío por API; app: escrito desde la app de WhatsApp Business; "
+                        "other: el resto")] = None,
         status: Annotated[Literal["active", "closed", "sent", "delivered", "read", "failed"] | None, Query(
             description="active y closed: chats; el resto, salientes (failed incluye los que no llegaron a Meta)")] = None,
         date_from: datetime.date | None = None, date_to: datetime.date | None = None,

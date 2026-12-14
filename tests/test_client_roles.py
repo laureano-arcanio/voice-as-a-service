@@ -85,6 +85,7 @@ ROUTES = [
     ("POST", "/whatsapp/signup", {"waba_id": "w", "phone_number_id": "p", "access_token": "t"}, False, True),
     ("POST", "/whatsapp/accounts/nope/register", {"pin": "123456"}, False, True),
     ("POST", "/whatsapp/accounts/nope/refresh", None, False, True),
+    ("POST", "/whatsapp/accounts/nope/messages", {"to": "+5491136716644", "template": "x"}, False, True),
 ]
 
 

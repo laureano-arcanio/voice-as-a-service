@@ -153,6 +153,22 @@ const campaign = `curl ${API}/campaigns \\
     "start": true
   }'`;
 
+const waSend = `curl ${API}/whatsapp/accounts/<id de la cuenta>/messages \\
+  -H "Authorization: Bearer $ATENTINA_KEY" \\
+  -H "Idempotency-Key: reserva-1042-confirmacion" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "to": "+54 9 351 555-1234",
+    "template": "reserva_confirmada",
+    "language": "es_AR",
+    "params": ["Ana", "12 de enero", "14:00"]
+  }'`;
+
+const waSendOut = `{
+  "id": "…", "wamid": "wamid.HBgM…", "status": "sent",
+  "to": "+5493515551234", "replayed": false
+}`;
+
 const poll = `curl ${API}/campaigns/<id> -H "Authorization: Bearer $ATENTINA_KEY"`;
 
 const pollOut = `{
@@ -754,6 +770,22 @@ const campaignEndpoints = [
         <li><strong>No se borran: se archivan</strong> (<code>POST /contacts/{"{"}id{"}"}/archive</code> o en lote por ids). Un archivado no entra en campañas nuevas y sale de las que están en curso. <code>GET /contacts?archived=true</code> los lista. Si lo volvés a cargar, se actualiza pero sigue archivado hasta que lo desarchives.</li>
         <li><strong>No contactar:</strong> <code>/contacts/optouts</code> guarda los teléfonos que pidieron no ser contactados, por canal (<code>voice</code>, <code>whatsapp</code> o <code>all</code>). Ninguna campaña los llama ni les escribe. También se cargan solos: cuando alguien responde "baja" por WhatsApp, o lo pide en la llamada si el agente tiene un resultado marcado como "no contactar".</li>
       </ul>
+    </section>
+
+    <section id="whatsapp-envio" class="grid gap-4">
+      <h2>Enviar un WhatsApp desde tu sistema</h2>
+      <p><code>POST /whatsapp/accounts/{"{"}id{"}"}/messages</code> manda una plantilla aprobada de tu número de WhatsApp a una persona, sin campaña: sirve para confirmar una reserva o un pago. Necesita una clave de Admin y un número conectado con tu propia cuenta de Meta; la plantilla tiene que ser de categoría <code>UTILITY</code>, estar aprobada y tener la misma cantidad de <code>params</code> que variables <code>{"{{n}}"}</code> en el cuerpo. El teléfono se normaliza (<code>+54 9 351 555-1234</code> o <code>351 555 1234</code>); si no se reconoce, 422 <code>invalid_phone</code>.</p>
+      <CodeBlock label="curl" code={waSend} />
+      <CodeBlock label="201" code={waSendOut} />
+      <ul>
+        <li><strong>Reintentos:</strong> <code>Idempotency-Key</code> acepta de 1 a 255 caracteres ASCII imprimibles. Si el envío ya fue aceptado y repetís el pedido con la misma clave dentro de las 24 horas, devuelve el mismo envío con <code>replayed: true</code> y no manda otro; con la misma clave y otros datos (cuenta, número, plantilla, idioma o <code>params</code>), 409 <code>idempotency_conflict</code>. La clave no protege después de un <code>meta_timeout</code>: ahí el mensaje pudo haber salido o no, y reintentar vuelve a enviarlo, así que puede llegar dos veces.</li>
+        <li><strong>Bajas:</strong> a un número dado de baja de WhatsApp no se le escribe: 409 <code>recipient_opted_out</code>, con el id del intento en <code>errors</code>.</li>
+        <li><strong>Seguimiento:</strong> el <code>id</code> de la respuesta es el de <code>GET /messages/{"{"}id{"}"}</code>; el envío aparece en Mensajes como "Envío por API" y suma a los reportes de WhatsApp. Lo cobra Meta a tu cuenta, no el plan de Atentina.</li>
+        <li><strong>Tope:</strong> 60 envíos por hora por cliente (429 al pasarlo, se cuentan también los rechazados).</li>
+        <li><strong>Respuesta de la persona:</strong> abre una conversación común con el agente de ese número, que no sabe qué plantilla se mandó.</li>
+        <li><strong>Plantillas:</strong> se leen de Meta en cada envío, hasta 100 por cuenta.</li>
+      </ul>
+      <p>Errores propios: <code>account_not_own</code> (403, el número no tiene token propio), <code>client_inactive</code> (403), <code>account_unavailable</code> (409, inactivo o desconectado), <code>whatsapp_not_in_plan</code> (429), <code>invalid_phone</code> (422), <code>invalid</code> (422, la plantilla no existe o no está aprobada), <code>template_not_utility</code> y <code>template_params</code> (422), <code>wa_token_key_missing</code> (503, el servidor no puede leer la credencial del número), <code>meta_rejected</code> (502, Meta respondió con un rechazo; trae su código en <code>errors</code>), <code>meta_error</code> (502, no se pudieron leer las plantillas) y <code>meta_timeout</code> (502, Meta no respondió a tiempo).</p>
     </section>
 
     <section id="campanas" class="grid gap-4">

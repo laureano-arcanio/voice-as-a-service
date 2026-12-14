@@ -777,6 +777,23 @@ class WaTemplateCreated(BaseModel):
     category: str | None = None
 
 
+class WaSendIn(BaseModel):
+    """Envío de una plantilla UTILITY aprobada de la cuenta a un número (docs/features/WHATSAPP.md)."""
+    to: str = Field(min_length=1, max_length=32, description="Teléfono: +54 9 11 3671-6644, 11 3671 6644, +34...")
+    template: str = Field(pattern=r"^[a-z0-9_]{1,512}$", description="Nombre de la plantilla")
+    language: str = Field(default="es_AR", pattern=r"^[a-z]{2,3}(_[A-Z]{2})?$")
+    params: list[Annotated[str, Field(min_length=1, max_length=1024)]] = Field(
+        default=[], max_length=20, description="Valores de {{1}}..{{n}} del cuerpo, en orden")
+
+
+class WaSendOut(BaseModel):
+    id: str = Field(description="Id del mensaje (GET /messages/{id})")
+    wamid: str | None = None
+    status: str = Field(description="sent, delivered, read o failed: el del mensaje al responder")
+    to: str = Field(description="E.164")
+    replayed: bool = Field(default=False, description="true: ya se había enviado con ese Idempotency-Key")
+
+
 class WaRecipientIn(BaseModel):
     phone: str = Field(min_length=3, max_length=32, examples=["+54 9 351 555-1234", "3515551234"])
     name: str | None = Field(default=None, max_length=128)

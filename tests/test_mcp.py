@@ -457,6 +457,18 @@ def test_whatsapp_template_tools(api, admin, meta):
     assert [t["name"] for t in listed] == ["promo"]
 
 
+def test_send_whatsapp_template_tool(api, admin):
+    c = make_client(admin, slug="acme", whatsapp=True)
+    tool = Mcp(api, new_key(admin, c), "whatsapp").tools()["send_whatsapp_template"]
+    assert tool["annotations"]["destructiveHint"] is True
+    assert set(tool["inputSchema"]["required"]) == {"account_id", "to", "template"}
+    assert set(tool["inputSchema"]["properties"]) == {"account_id", "to", "template", "language", "params"}
+    free = make_client(admin, slug="free", tier=make_tier(admin, **FREE))
+    out = Mcp(api, new_key(admin, free), "all").call("send_whatsapp_template", account_id="x", to="3515551234",
+                                                      template="aviso")
+    assert out["isError"] and out["structuredContent"]["code"] == "feature_not_in_plan"
+
+
 def test_free_plan_cannot_write_what_it_does_not_have(api, admin):
     c = make_client(admin, slug="free", tier=make_tier(admin, **FREE))
     agent = make_agent(admin, c)

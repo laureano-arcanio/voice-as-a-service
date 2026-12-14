@@ -309,6 +309,9 @@ class Settings(BaseSettings):
     wa_token_key: str = ""
     wa_signup_per_hour: int = 10      # por cliente
     wa_templates_per_hour: int = 20   # plantillas creadas, por cliente
+    # Envios por API (POST /whatsapp/accounts/{id}/messages), por cliente; cuenta tambien los rechazados. Sin medir:
+    # un hotel confirma decenas por noche; con una UTILITY a ~US$0,03 el peor caso es ~US$45/dia.
+    wa_api_sends_per_hour: int = 60
     # Altas e invitaciones al equipo del cliente (app/api/routers/handoff.py): mails a cualquier dirección.
     team_invites_per_hour: int = 20
     wa_sdk_locale: str = "es_LA"

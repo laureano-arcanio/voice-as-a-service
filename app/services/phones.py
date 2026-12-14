@@ -35,6 +35,18 @@ def normalize_phone(raw: str) -> str:
     raise ValueError("formato no reconocido: código de área + número sin el 15 (351 555-1234), o +54 9 ...")
 
 
+def normalize_strict(raw: str) -> str:
+    """normalize_phone sin los casos dudosos, para mandar a un numero que nadie eligio de la agenda
+    (envio por API, docs/features/WHATSAPP.md). ValueError tambien si el celular argentino sigue con 0 o con un 1
+    que no es el 11: ningun codigo de area empieza asi, y `15 3671 6644` sin area pasaria como +54915..."""
+    phone = normalize_phone(raw)
+    if phone.startswith(ARGENTINA_MOBILE):
+        national = phone.removeprefix(ARGENTINA_MOBILE)
+        if national.startswith("0") or (national.startswith("1") and not national.startswith("11")):
+            raise ValueError("número argentino sin código de área (¿el 15 sin el área?): código de área + número")
+    return phone
+
+
 def wa_id(phone: str) -> str:
     """El id de WhatsApp (el que manda Meta) de un E.164: el mismo numero sin el +."""
     return phone.removeprefix("+")

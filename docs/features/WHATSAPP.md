@@ -48,6 +48,7 @@ de una cuenta sin token propio (alta manual, WABA de Atentina) son solo de admin
 | `POST /accounts/{id}/refresh` | Relee de Meta nombre, calidad y límite |
 | `GET/POST /accounts/{id}/templates`, `PUT/DELETE /accounts/{id}/templates/{template_id}` | Plantillas en vivo contra Meta (sin tabla); alta, edición y borrado con tope `WA_TEMPLATES_PER_HOUR`. Borrar una que usa una campaña viva o un área de la cuenta: 409 `template_in_use` con los usos; `force=true` borra igual |
 | `PUT /accounts/{id}/routes` | Reemplaza la lista completa de reglas de ruteo |
+| `POST /accounts/{id}/messages` | Envía una plantilla `UTILITY` aprobada a un número, fuera de un chat (el sistema del cliente confirma una reserva o un pago). Admin del cliente o API key; tope `WA_API_SENDS_PER_HOUR` por cliente. Ver [Envío por API](#envío-por-api) |
 | `POST /threads/{conversation_id}/close` | Cierra la conversación: el próximo mensaje abre otra con la versión vigente del agente. También corta el reenvío al operador, aunque el hilo ya esté cerrado: es la salida manual de una emergencia tomada |
 
 ### Qué guarda cada envío saliente
@@ -63,6 +64,7 @@ Todo envío deja una fila en `wa_messages` con `client_id` y `detail`; nada de e
 | Acuse y datos de contacto al operador | `team_notice` | `acuse`, `contacto` |
 | Lo que escribe la persona, reenviado al operador | `team_relay` | `reenvio` |
 | Plantilla de campaña y de su seguimiento (`sender.py`) | `template` | `campana`, `seguimiento` |
+| Envío por API (`api_send.py`) | `template` | `api` (más `idempotency_key` si vino) |
 
 Las plantillas guardan `template` (`name`, `language`, `params` con `name` si la variable tiene nombre y su valor), más
 `area_id`/`area_name` y `team_member_id`/`person_name` (los nombres de ese momento); los textos libres, `body`; las
@@ -74,6 +76,42 @@ armar o releer) crea una fila `not_sent` con `error={"reason"}` y sin `wamid`, y
 los "Envíos fallidos" del chat. Si Meta ya respondió `failed` (`meta_failed`) la fila existe y no se crea otra. Las
 decisiones "¿salió un aviso?" (`recent_notice`, `_later_notice`) cuentan solo `sent`, `delivered` y `read`; el reporte de
 WhatsApp (`_wa_messages`) excluye `not_sent`.
+
+### Envío por API
+
+`POST /api/v1/whatsapp/accounts/{id}/messages` (`app/whatsapp/api_send.py`), cuerpo `{to, template, language
+(es_AR), params}` (hasta 20, de 1 a 1024 caracteres: `{{1}}..{{n}}` del cuerpo, en orden). Responde 201 `{id, wamid,
+status, to, replayed}`; `id` es el de `GET /messages/{id}` y `status` puede ser ya `delivered` o `failed` si el webhook
+llegó antes. Comprueba, en orden:
+
+| Comprobación | Error | Fila en `wa_messages` |
+|---|---|---|
+| Cuenta de otro cliente | 404 | no |
+| Número sin token propio o con alta `manual` (usaría el token y las plantillas de Atentina) | 403 `account_not_own` | no |
+| Número inactivo o no `connected`; cliente inactivo; plan sin WhatsApp | 409 `account_unavailable`; 403 `client_inactive`; 429 `whatsapp_not_in_plan` | no |
+| Teléfono: `phones.normalize_strict` (la de la plataforma, sin 8 dígitos sin área, sin el 15 y sin `+549` seguido de `0` o de un `1` que no sea `11`) | 422 `invalid_phone` con el motivo | no |
+| Dado de baja de WhatsApp en el cliente | 409 `recipient_opted_out`, `errors: [{message_id}]` | `not_sent`, `reason: optout` |
+| `WA_TOKEN_KEY` no descifra el token | 503 `wa_token_key_missing` | `not_sent`, `reason: token_key_missing` |
+| Plantilla inexistente, no aprobada, con variables fuera del cuerpo, no `UTILITY` o con otra cantidad de `params` | 422 (`template_not_utility`, `template_params`) | no |
+| Meta falla al listar las plantillas | 502 `meta_error` | no |
+| El envío queda sin respuesta de Meta: error de red, timeout de httpx (15 s), `SEND_DEADLINE` (20 s, listar y enviar) o un 2xx ilegible | 502 `meta_timeout` | no |
+| Meta responde el envío con un error (190: la cuenta queda `disconnected`) | 502 `meta_rejected`, `errors: [{message_id, meta_code, meta_subcode}]` | `failed` |
+
+- **Idempotencia:** header `Idempotency-Key` (1 a 255 caracteres imprimibles). Con un envío del mismo cliente con esa
+  clave en las últimas 24 h que Meta aceptó (con `wamid`), responde 200 con ese envío y `replayed: true`, sin mandar; si
+  cambian la cuenta, el número, la plantilla, el idioma o los `params`, 409 `idempotency_conflict`. Si los anteriores
+  no llegaron a Meta, vuelve a intentar. Un lock en memoria por clave serializa los pedidos en paralelo (la app corre
+  un solo worker). **Hueco:** si `app` se reinicia entre la respuesta de Meta y el registro (segundos), no queda fila y
+  el reintento vuelve a mandar.
+- **`meta_timeout` es ambiguo:** el mensaje pudo haber salido, y no queda fila. Un reintento con la misma clave vuelve
+  a enviar (al menos una vez): para una confirmación, un duplicado a la persona correcta es menos grave que un mensaje
+  perdido. Si salió, el status del webhook crea una fila `other` sin detalle.
+- El tope `WA_API_SENDS_PER_HOUR` (60 por cliente, sin medir) cuenta también los rechazados; está en memoria y se
+  reinicia con `app`.
+- Si la persona responde, abre un chat normal con el agente de la cuenta, sin contexto del envío (`reply_target` solo
+  mira campañas), y escribir "baja" no la da de baja (solo vale tras una campaña).
+- Las plantillas se leen de Meta en cada envío (la categoría de hoy) y solo las primeras 100 de la WABA
+  (`graph.list_templates`): en una WABA con más, una existente puede dar "No existe".
 
 ### Mensajes (`GET /api/v1/messages`)
 
@@ -117,7 +155,7 @@ Webhook (`app/whatsapp/webhook.py`, fuera de `/api/v1`):
 
 MCP: `list_whatsapp_accounts`, `update_whatsapp_account`, `set_whatsapp_routes`, `list_whatsapp_templates`,
 `create_whatsapp_template`, `edit_whatsapp_template`, `delete_whatsapp_template` (con `force`;
-`destructive`), `close_whatsapp_thread` ([MCP_HERRAMIENTAS.md](../MCP_HERRAMIENTAS.md)).
+`destructive`), `send_whatsapp_template` (envío por API; `destructive`, solo Admin, sin idempotencia), `close_whatsapp_thread` ([MCP_HERRAMIENTAS.md](../MCP_HERRAMIENTAS.md)).
 
 ## Flujo
 
@@ -499,7 +537,7 @@ Apagar: `make wa-calling-disable` (Meta borra la config SIP y el ícono desapare
 | Grupo | Variables |
 |---|---|
 | App y webhook | `WA_APP_ID`, `WA_APP_SECRET`, `WA_VERIFY_TOKEN`, `WA_ACCESS_TOKEN` (system user de Atentina), `WA_PUBLIC_URL` (`https://wa.atentina.com.ar`), `WA_GRAPH_VERSION`, `WA_REGISTRATION_PIN`, `WA_PHONE_NUMBER_ID` (solo `scripts/wa.py`) |
-| Embedded Signup y cifrado | `WA_EMBEDDED_SIGNUP` (false), `WA_CONFIG_ID`, `WA_TOKEN_KEY`, `WA_SIGNUP_PER_HOUR`, `WA_TEMPLATES_PER_HOUR`, `WA_SDK_LOCALE`, `WA_COEXISTENCE` (true) |
+| Embedded Signup y cifrado | `WA_EMBEDDED_SIGNUP` (false), `WA_CONFIG_ID`, `WA_TOKEN_KEY`, `WA_SIGNUP_PER_HOUR`, `WA_TEMPLATES_PER_HOUR`, `WA_API_SENDS_PER_HOUR` (60, envío por API), `WA_SDK_LOCALE`, `WA_COEXISTENCE` (true) |
 | Conversación | `WA_SESSION_HOURS`, `WA_DEBOUNCE_SECONDS`, `WA_UNSUPPORTED_REPLY`, `WA_MAX_REPLY_CHARS`, `WA_MAX_TURN_CHARS`, `WA_MAX_TURNS` |
 | Audios | `WA_AUDIO_REPLY`, `WA_AUDIO_MAX_BYTES`, `WA_AUDIO_MAX_SECONDS`, `WA_AUDIO_MAX_REPLY_CHARS`, `WA_AUDIO_CONCURRENCY`, `WA_AUDIO_VOICE_FLAG`, `WA_AUDIO_TOO_LONG_REPLY`, `WA_AUDIO_EMPTY_REPLY`, `WA_AUDIO_ERROR_REPLY` |
 | Campañas | `WA_CAMPAIGN_TICK_SECONDS`, `WA_CAMPAIGN_REPLY_DAYS`, `WA_CAMPAIGN_MAX_RECIPIENTS`, `WA_OPTOUT_REPLY` ([CAMPANAS.md](CAMPANAS.md)) |
@@ -524,7 +562,7 @@ Al editar `.env`: diff enmascarado contra el backup antes de reiniciar.
   (sin medir).
 - Cambios del ruteo de llamadas o de Asterisk: `make livekit-sip` y `make up-pbx` (corta las llamadas en curso).
 - Tests (`make test`, Meta, STT y TTS simulados): `tests/test_whatsapp_*.py` (webhook, service, audio, signup,
-  own_app, templates, prompt, graph, api, handoffs, team_notify) con payloads en `tests/fixtures/wa/` y
+  own_app, templates, prompt, graph, api, api_send, handoffs, team_notify) con payloads en `tests/fixtures/wa/` y
   `tests/fixtures/wa_button_webhook.json` (el toque de un botón).
 - A mano: `make wa-send TO=54351… TEXT="hola"`; escribirle al número y ver la conversación en Conversaciones
   (origen "WhatsApp").

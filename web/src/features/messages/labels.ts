@@ -10,6 +10,7 @@ export const PURPOSE: Record<string, string> = {
   reenvio: 'Reenvío al operador',
   campana: 'Campaña',
   seguimiento: 'Seguimiento de campaña',
+  api: 'Envío por API',
 };
 
 /** Respaldo cuando la fila no tiene propósito (envíos viejos o sin detalle). */
@@ -42,6 +43,7 @@ export const NOT_SENT_REASON: Record<string, string> = {
   account_disconnected: 'El número de WhatsApp está desconectado',
   client_inactive: 'El cliente está inactivo',
   whatsapp_not_in_plan: 'El plan no incluye WhatsApp',
+  optout: 'El contacto pidió la baja de WhatsApp',
   token_key_missing: 'Falta la clave para usar el token de WhatsApp',
   token_rejected: 'Meta rechazó el token del número',
   area_missing: 'El área ya no existe',

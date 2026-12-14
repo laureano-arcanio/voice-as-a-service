@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ADMIN, CLIENT_USER, jsonResponse, renderWithProviders } from '@/test/render';
 import type { MessageDetail, MessageItem } from './api';
+import { errorText } from './labels';
 import { MessageDetailPage } from './MessageDetailPage';
 import { MessagesPage } from './MessagesPage';
 
@@ -90,6 +91,17 @@ function mockRequests(routes: Record<string, () => Response>) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('lista de Mensajes', () => {
+  it('etiqueta el envío por API', async () => {
+    const API: MessageItem = { ...BASE, id: 'm-3', type: 'template', purpose: 'api' };
+    const OPTOUT: MessageItem = {
+      ...BASE, id: 'm-4', type: 'template', purpose: 'api', status: 'not_sent', error: { reason: 'optout' },
+    };
+    mockApi({ '/api/v1/messages': () => jsonResponse({ items: [API, OPTOUT], total: 2 }) });
+    renderWithProviders(<MessagesPage />, { me: CLIENT_USER });
+    expect(await screen.findAllByText('Envío por API')).toHaveLength(2);
+    expect(errorText({ reason: 'optout' }, () => '')).toBe('El contacto pidió la baja de WhatsApp');
+  });
+
   it('mezcla chats y salientes: ícono por dirección, etiqueta y link de cada tipo', async () => {
     mockApi({ '/api/v1/messages': () => jsonResponse({ items: [CHAT, BASE, FAILED], total: 3 }) });
     renderWithProviders(<MessagesPage />, { me: CLIENT_USER });

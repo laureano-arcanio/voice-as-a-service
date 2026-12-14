@@ -104,8 +104,8 @@ class TemplateInfo:
 
 
 def template_info(templates: list[dict], name: str, language: str) -> TemplateInfo:
-    """La plantilla aprobada de la lista de Meta. Invalid si no esta, no esta aprobada o
-    usa algo que la campaña no sabe completar (variables fuera del cuerpo, encabezado con
+    """La plantilla aprobada de la lista de Meta (campañas y envio por API). Invalid si no esta, no esta aprobada o
+    usa algo que no se sabe completar (variables fuera del cuerpo, encabezado con
     imagen o documento)."""
     found = next((t for t in templates if t.get("name") == name and t.get("language") == language), None)
     if found is None:
@@ -121,13 +121,13 @@ def template_info(templates: list[dict], name: str, language: str) -> TemplateIn
             body = str(c.get("text") or "")
         elif kind == "HEADER":
             if str(c.get("format") or "TEXT").upper() != "TEXT":
-                raise Invalid("Las campañas todavía no mandan plantillas con imagen, video o documento")
+                raise Invalid("Todavía no se mandan plantillas con imagen, video o documento")
             if "{{" in str(c.get("text") or ""):
-                raise Invalid("Las campañas todavía no completan variables en el encabezado")
+                raise Invalid("Todavía no se completan variables en el encabezado")
         elif kind == "BUTTONS":
             for b in c.get("buttons") or []:
                 if isinstance(b, dict) and "{{" in str(b.get("url") or ""):
-                    raise Invalid("Las campañas todavía no completan variables en los botones")
+                    raise Invalid("Todavía no se completan variables en los botones")
     if not body:
         raise Invalid(f"La plantilla {name} no tiene cuerpo")
     return TemplateInfo(name=name, language=language, category=str(found.get("category") or "").upper(),
