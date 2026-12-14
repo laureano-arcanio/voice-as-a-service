@@ -17,7 +17,8 @@ y minutos por mes. Son los efectivos (tier mas los ajustes del cliente, services
   La saliente directa (una persona del equipo, sin agente) cuenta como saliente. El Estudio y las pruebas de voz
   no gastan minutos de llamadas: descuentan de los cupos de inferencia (api_usage.studio_seconds).
 - Canales de Anura (globales, no por cliente): llamadas por Anura en curso mas tramos de
-  derivacion abiertos, contra settings.anura_channels (handoff_check).
+  derivacion por celular abiertos, contra settings.anura_channels (busy_channels, channels_full); un tramo
+  a un telefono IP del equipo no ocupa canal.
 
 Corte duro: admit() rechaza la llamada nueva si no hay lugar o minutos, y devuelve
 cuantos segundos le quedan (tope de duracion). Durante la llamada el worker vuelve a
@@ -184,29 +185,33 @@ ANURA_MODES = (CallMode.entrante, CallMode.saliente, CallMode.directa, CallMode.
 
 def busy_channels(s: Session, now: datetime.datetime | None = None) -> int:
     """Canales de Anura ocupados ahora, de todos los clientes: llamadas activas por Anura y tramos de
-    derivacion sin cerrar (sonando o conectados)."""
+    derivacion por celular sin cerrar (sonando o conectados). Un tramo a un telefono IP del equipo no ocupa
+    canal (handoff_legs.ip_phone)."""
     now = now or utcnow()
     stale = now - datetime.timedelta(seconds=settings.call_max_duration_seconds + STALE_MARGIN_SECONDS)
     calls = s.scalar(select(func.count()).select_from(CallRow).where(
         CallRow.mode.in_(ANURA_MODES), CallRow.status.in_(ACTIVE_CALL_STATUSES), CallRow.created_at >= stale)) or 0
     legs = s.scalar(select(func.count()).select_from(HandoffLeg).where(
-        HandoffLeg.ended_at.is_(None), HandoffLeg.created_at >= stale)) or 0
+        HandoffLeg.ended_at.is_(None), HandoffLeg.created_at >= stale, HandoffLeg.ip_phone.is_(False))) or 0
     return calls + legs
 
 
+def channels_full(s: Session, now: datetime.datetime | None = None) -> bool:
+    """No queda canal de Anura libre. Un tramo a un telefono IP se puede intentar igual."""
+    return busy_channels(s, now) >= settings.anura_channels
+
+
 def handoff_check(s: Session, client_id: str, running_exact: bool = False) -> str | None:
-    """Si se puede intentar una derivacion ahora: None, o el motivo por el que no (sin minutos en el
-    plan o sin canal libre en Anura). El tramo es saliente: con 0 minutos en el plan no se deriva; en
-    unificado controla la bolsa compartida. `running_exact`: el corte del tramo conectado, que no puede
-    contar redondeada la entrante en curso de la misma llamada."""
+    """Si se puede intentar una derivacion por minutos: None, o el motivo por el que no (sin minutos en el
+    plan o cliente inactivo). El tramo es saliente: con 0 minutos en el plan no se deriva, tampoco a un telefono
+    IP; en unificado controla la bolsa compartida. Los canales se miran aparte (`channels_full`). `running_exact`:
+    el corte del tramo conectado, que no puede contar redondeada la entrante en curso de la misma llamada."""
     client = s.get(Client, client_id)
     if client is None or not client.active:
         return "client_inactive"
     remaining = remaining_seconds(s, client, CallMode.saliente, running_exact=running_exact)
     if remaining is not None and remaining <= 0:
         return "outbound_minutes"
-    if busy_channels(s) >= settings.anura_channels:
-        return "no_channel"
     return None
 
 

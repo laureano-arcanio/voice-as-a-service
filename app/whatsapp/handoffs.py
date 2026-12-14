@@ -360,7 +360,8 @@ class TextHandoffs:
                                     HandoffLeg.created_at >= thread.handoff_started_at)).all()
             # Nadie sabe si le llego un envio interrumpido, y sin wamid no pudo tocar: se le vuelve a intentar.
             tried = {leg.team_member_id for leg in legs if leg.result != "interrupted" or leg.wamid}
-            members = [m for m in handoff.candidates(s, area) if m.whatsapp_notify and m.id not in tried]
+            # Por WhatsApp se le escribe al celular: un telefono IP solo no es destino.
+            members = [m for m in handoff.candidates(s, area) if m.whatsapp_notify and m.phone and m.id not in tried]
             step = _Step(area, members, any(leg.area_id == area.id for leg in legs),
                          {leg.area_id for leg in legs if leg.area_id})
             s.expunge(area)

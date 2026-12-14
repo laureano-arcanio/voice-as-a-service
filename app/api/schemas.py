@@ -3082,8 +3082,8 @@ class HandoffWhatsapp(BaseModel):
 
 
 NO_ANSWER_MEMBER = (
-    "Persona a la que se llama si nadie del área acepta; no entra en la rotación y tiene que tener teléfono. "
-    "Excluyente con `no_answer_area_id`; sin ninguno, vuelve el agente y toma el mensaje")
+    "Persona a la que se llama si nadie del área acepta; no entra en la rotación y tiene que tener teléfono o "
+    "teléfono IP. Excluyente con `no_answer_area_id`; sin ninguno, vuelve el agente y toma el mensaje")
 
 CONNECT_ON_ANSWER = (
     "Conectar al atender, para una centralita o IVR: los miembros se conectan apenas atienden, sin whisper, "
