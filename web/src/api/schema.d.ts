@@ -1475,7 +1475,8 @@ export interface paths {
         };
         /**
          * Get Config
-         * @description Datos publicos para lanzar Embedded Signup (app_id y config_id no son secretos).
+         * @description Datos publicos para lanzar Embedded Signup (app_id y config_id no son secretos) y si WhatsApp por QR
+         *     (no oficial) esta disponible.
          */
         get: operations["get_config_api_v1_whatsapp_config_get"];
         put?: never;
@@ -1541,7 +1542,8 @@ export interface paths {
         put?: never;
         /**
          * Deactivate Account
-         * @description Deja de responder los mensajes que lleguen a ese numero (quedan ignored).
+         * @description Deja de responder los mensajes que lleguen a ese numero (quedan ignored). En una cuenta QR pide el DELETE
+         *     de la sesion al sidecar (si no responde, se loguea).
          */
         post: operations["deactivate_account_api_v1_whatsapp_accounts__account_id__deactivate_post"];
         delete?: never;
@@ -1755,6 +1757,89 @@ export interface paths {
          *     si sigue vigente: es la salida manual de una emergencia ya tomada.
          */
         post: operations["close_thread_api_v1_whatsapp_threads__conversation_id__close_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/whatsapp/accounts/qr": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Qr Account
+         * @description Alta de una cuenta por QR: queda pending (vinculación desde la UI). 201 también si el sidecar no responde
+         *     (status_reason wa_qr_unavailable, se reintenta con renew). 404 si el agente o el cliente no son; 429 si el plan
+         *     no incluye WhatsApp.
+         */
+        post: operations["create_qr_account_api_v1_whatsapp_accounts_qr_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/whatsapp/accounts/{account_id}/qr": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Qr
+         * @description Estado de la sesión en el sidecar (QR en PNG data URL o código) y sincroniza el estado de la cuenta.
+         */
+        get: operations["get_qr_api_v1_whatsapp_accounts__account_id__qr_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/whatsapp/accounts/{account_id}/qr/renew": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Renew Qr
+         * @description Borra la sesión en el sidecar y crea una nueva: la cuenta vuelve a pending y la UI espera otro QR.
+         */
+        post: operations["renew_qr_api_v1_whatsapp_accounts__account_id__qr_renew_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/whatsapp/accounts/{account_id}/qr/pairing-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pairing Code
+         * @description Código de 8 caracteres para vincular con el teléfono (en vez de escanear el QR). 409 si la sesión no está
+         *     esperando el QR.
+         */
+        post: operations["pairing_code_api_v1_whatsapp_accounts__account_id__qr_pairing_code_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -13417,7 +13502,7 @@ export interface components {
              * @default manual
              * @enum {string}
              */
-            source?: "manual" | "embedded_signup" | "coexistence" | "own_app";
+            source?: "manual" | "embedded_signup" | "coexistence" | "own_app" | "qr";
             /** Webhook Url */
             webhook_url?: string | null;
             /** Verify Token */
@@ -13663,6 +13748,12 @@ export interface components {
              * @default true
              */
             coexistence?: boolean;
+            /**
+             * Qr
+             * @description WhatsApp por QR (no oficial) disponible
+             * @default false
+             */
+            qr?: boolean;
         };
         /** WaOptoutIn */
         WaOptoutIn: {
@@ -13734,6 +13825,59 @@ export interface components {
              * @enum {string}
              */
             attendance?: "agent" | "owner";
+        };
+        /**
+         * WaQrAccountIn
+         * @description Alta de una cuenta por QR (no oficial): el número se vincula después escaneando el QR o con un código.
+         */
+        WaQrAccountIn: {
+            /**
+             * Client Id
+             * @description Solo admin; a un usuario de cliente se le fuerza el suyo
+             */
+            client_id?: string | null;
+            /**
+             * Agent Id
+             * @description Agente del cliente que atiende los mensajes
+             */
+            agent_id: string;
+            /**
+             * Name
+             * @default
+             */
+            name?: string;
+        };
+        /**
+         * WaQrOut
+         * @description Estado de la sesión en el sidecar wa-qr.
+         */
+        WaQrOut: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "starting" | "qr" | "connected" | "disconnected";
+            /** Qr Png */
+            qr_png?: string | null;
+            /** Pairing Code */
+            pairing_code?: string | null;
+            /** Phone */
+            phone?: string | null;
+            /** Reason */
+            reason?: string | null;
+        };
+        /** WaQrPairingCodeIn */
+        WaQrPairingCodeIn: {
+            /**
+             * Phone
+             * @example 5491155551234
+             */
+            phone: string;
+        };
+        /** WaQrPairingCodeOut */
+        WaQrPairingCodeOut: {
+            /** Code */
+            code: string;
         };
         /** WaRecipientIn */
         WaRecipientIn: {
@@ -18096,6 +18240,136 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_qr_account_api_v1_whatsapp_accounts_qr_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WaQrAccountIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaAccountOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_qr_api_v1_whatsapp_accounts__account_id__qr_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaQrOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    renew_qr_api_v1_whatsapp_accounts__account_id__qr_renew_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaQrOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pairing_code_api_v1_whatsapp_accounts__account_id__qr_pairing_code_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WaQrPairingCodeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaQrPairingCodeOut"];
+                };
             };
             /** @description Validation Error */
             422: {

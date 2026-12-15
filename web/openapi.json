@@ -5115,7 +5115,7 @@
      "whatsapp"
     ],
     "summary": "Get Config",
-    "description": "Datos publicos para lanzar Embedded Signup (app_id y config_id no son secretos).",
+    "description": "Datos publicos para lanzar Embedded Signup (app_id y config_id no son secretos) y si WhatsApp por QR\n(no oficial) esta disponible.",
     "operationId": "get_config_api_v1_whatsapp_config_get",
     "responses": {
      "200": {
@@ -5303,7 +5303,7 @@
      "whatsapp"
     ],
     "summary": "Deactivate Account",
-    "description": "Deja de responder los mensajes que lleguen a ese numero (quedan ignored).",
+    "description": "Deja de responder los mensajes que lleguen a ese numero (quedan ignored). En una cuenta QR pide el DELETE\nde la sesion al sidecar (si no responde, se loguea).",
     "operationId": "deactivate_account_api_v1_whatsapp_accounts__account_id__deactivate_post",
     "security": [
      {
@@ -5941,6 +5941,207 @@
     "responses": {
      "204": {
       "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/whatsapp/accounts/qr": {
+   "post": {
+    "tags": [
+     "whatsapp"
+    ],
+    "summary": "Create Qr Account",
+    "description": "Alta de una cuenta por QR: queda pending (vinculación desde la UI). 201 también si el sidecar no responde\n(status_reason wa_qr_unavailable, se reintenta con renew). 404 si el agente o el cliente no son; 429 si el plan\nno incluye WhatsApp.",
+    "operationId": "create_qr_account_api_v1_whatsapp_accounts_qr_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/WaQrAccountIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WaAccountOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ]
+   }
+  },
+  "/api/v1/whatsapp/accounts/{account_id}/qr": {
+   "get": {
+    "tags": [
+     "whatsapp"
+    ],
+    "summary": "Get Qr",
+    "description": "Estado de la sesión en el sidecar (QR en PNG data URL o código) y sincroniza el estado de la cuenta.",
+    "operationId": "get_qr_api_v1_whatsapp_accounts__account_id__qr_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "account_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Account Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WaQrOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/whatsapp/accounts/{account_id}/qr/renew": {
+   "post": {
+    "tags": [
+     "whatsapp"
+    ],
+    "summary": "Renew Qr",
+    "description": "Borra la sesión en el sidecar y crea una nueva: la cuenta vuelve a pending y la UI espera otro QR.",
+    "operationId": "renew_qr_api_v1_whatsapp_accounts__account_id__qr_renew_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "account_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Account Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WaQrOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/whatsapp/accounts/{account_id}/qr/pairing-code": {
+   "post": {
+    "tags": [
+     "whatsapp"
+    ],
+    "summary": "Pairing Code",
+    "description": "Código de 8 caracteres para vincular con el teléfono (en vez de escanear el QR). 409 si la sesión no está\nesperando el QR.",
+    "operationId": "pairing_code_api_v1_whatsapp_accounts__account_id__qr_pairing_code_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "account_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Account Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/WaQrPairingCodeIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WaQrPairingCodeOut"
+        }
+       }
+      }
      },
      "422": {
       "description": "Validation Error",
@@ -40304,7 +40505,8 @@
        "manual",
        "embedded_signup",
        "coexistence",
-       "own_app"
+       "own_app",
+       "qr"
       ],
       "title": "Source",
       "default": "manual"
@@ -40960,6 +41162,12 @@
       "title": "Coexistence",
       "description": "El alta ofrece conectar un número que ya está en la app",
       "default": true
+     },
+     "qr": {
+      "type": "boolean",
+      "title": "Qr",
+      "description": "WhatsApp por QR (no oficial) disponible",
+      "default": false
      }
     },
     "type": "object",
@@ -41097,6 +41305,134 @@
     ],
     "title": "WaOwnAppIn",
     "description": "Alta con la app de Meta propia del cliente. Con el mismo phone_number_id de una cuenta own_app del\ncliente, cambia el token y el secret (la URL de webhook y el verify token siguen iguales)."
+   },
+   "WaQrAccountIn": {
+    "properties": {
+     "client_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Client Id",
+      "description": "Solo admin; a un usuario de cliente se le fuerza el suyo"
+     },
+     "agent_id": {
+      "type": "string",
+      "title": "Agent Id",
+      "description": "Agente del cliente que atiende los mensajes"
+     },
+     "name": {
+      "type": "string",
+      "maxLength": 128,
+      "title": "Name",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "agent_id"
+    ],
+    "title": "WaQrAccountIn",
+    "description": "Alta de una cuenta por QR (no oficial): el número se vincula después escaneando el QR o con un código."
+   },
+   "WaQrOut": {
+    "properties": {
+     "status": {
+      "type": "string",
+      "enum": [
+       "starting",
+       "qr",
+       "connected",
+       "disconnected"
+      ],
+      "title": "Status"
+     },
+     "qr_png": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Qr Png"
+     },
+     "pairing_code": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Pairing Code"
+     },
+     "phone": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Phone"
+     },
+     "reason": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reason"
+     }
+    },
+    "type": "object",
+    "required": [
+     "status"
+    ],
+    "title": "WaQrOut",
+    "description": "Estado de la sesión en el sidecar wa-qr."
+   },
+   "WaQrPairingCodeIn": {
+    "properties": {
+     "phone": {
+      "type": "string",
+      "maxLength": 24,
+      "minLength": 8,
+      "title": "Phone",
+      "examples": [
+       "5491155551234"
+      ]
+     }
+    },
+    "type": "object",
+    "required": [
+     "phone"
+    ],
+    "title": "WaQrPairingCodeIn"
+   },
+   "WaQrPairingCodeOut": {
+    "properties": {
+     "code": {
+      "type": "string",
+      "title": "Code"
+     }
+    },
+    "type": "object",
+    "required": [
+     "code"
+    ],
+    "title": "WaQrPairingCodeOut"
    },
    "WaRecipientIn": {
     "properties": {

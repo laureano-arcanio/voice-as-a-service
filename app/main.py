@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.staticfiles import StaticFiles
 
-from .api import call_link_host, errors, internal_metrics, phone_app_host, web_chat_host
+from .api import call_link_host, errors, internal_metrics, internal_wa_qr, phone_app_host, web_chat_host
 from .api import oauth as oauth_routes
 from .api.deps import _bearer, get_db, get_principal, require_admin
 from .api.http import (
@@ -65,6 +65,7 @@ from .api.routers import (
     web_chats,
     web_widgets,
     whatsapp,
+    whatsapp_qr,
 )
 from .billing import webhook as mp_webhook
 from .billing.loop import billing_loop
@@ -157,7 +158,7 @@ def create_app() -> FastAPI:
 
     api = APIRouter(prefix=API_PREFIX)
     for module in (auth, tiers, clients, phone_numbers, agents, agent_tests, users, api_keys, calls, messages, conversations, voices, studio,
-                   whatsapp, wa_campaigns, campaigns, contacts, inference, demo, billing, llm_connections,
+                   whatsapp, whatsapp_qr, wa_campaigns, campaigns, contacts, inference, demo, billing, llm_connections,
                    llm_params, admin_llm, call_links, blocked_numbers, api_requests, handoff, plan, mcp_usage,
                    consumer_requests, legal_versions, tools, branding, reports, direct_calls, system, onboarding,
                    variables, web_widgets, web_chats):
@@ -179,6 +180,8 @@ def create_app() -> FastAPI:
     app.include_router(oauth_routes.router)
     # Metricas de la plataforma para Prometheus (docs/OBSERVABILIDAD.md), con MONITORING_TOKEN.
     app.include_router(internal_metrics.router)
+    # Eventos del sidecar wa-qr (docs/features/WHATSAPP_QR.md), con WA_QR_TOKEN.
+    app.include_router(internal_wa_qr.router)
 
     @app.get("/health", include_in_schema=False)
     def health():

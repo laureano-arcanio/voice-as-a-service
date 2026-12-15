@@ -665,7 +665,7 @@ class WaAccountOut(BaseModel):
     status_changed_at: UTCDateTime | None = None
     quality_rating: str | None = Field(default=None, description="GREEN, YELLOW, RED, NA o UNKNOWN (Meta)")
     messaging_limit: str | None = Field(default=None, description="current_limit de phone_number_quality_update")
-    source: Literal["manual", "embedded_signup", "coexistence", "own_app"] = "manual"
+    source: Literal["manual", "embedded_signup", "coexistence", "own_app", "qr"] = "manual"
     # own_app (la app de Meta del cliente): lo que pega en su app (Webhooks -> WhatsApp Business Account).
     webhook_url: str | None = None
     verify_token: str | None = None
@@ -701,6 +701,31 @@ class WaConfigOut(BaseModel):
     graph_version: str
     sdk_locale: str
     coexistence: bool = Field(default=True, description="El alta ofrece conectar un número que ya está en la app")
+    qr: bool = Field(default=False, description="WhatsApp por QR (no oficial) disponible")
+
+
+class WaQrAccountIn(BaseModel):
+    """Alta de una cuenta por QR (no oficial): el número se vincula después escaneando el QR o con un código."""
+    client_id: str | None = Field(default=None, description="Solo admin; a un usuario de cliente se le fuerza el suyo")
+    agent_id: str = Field(description="Agente del cliente que atiende los mensajes")
+    name: str = Field(default="", max_length=128)
+
+
+class WaQrOut(BaseModel):
+    """Estado de la sesión en el sidecar wa-qr."""
+    status: Literal["starting", "qr", "connected", "disconnected"]
+    qr_png: str | None = None
+    pairing_code: str | None = None
+    phone: str | None = None
+    reason: str | None = None
+
+
+class WaQrPairingCodeIn(BaseModel):
+    phone: str = Field(min_length=8, max_length=24, examples=["5491155551234"])
+
+
+class WaQrPairingCodeOut(BaseModel):
+    code: str
 
 
 class WaSignupIn(BaseModel):

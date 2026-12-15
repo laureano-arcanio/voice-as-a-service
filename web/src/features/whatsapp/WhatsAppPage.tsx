@@ -21,6 +21,7 @@ import {
   IconPlayerPause,
   IconPlayerPlay,
   IconPlus,
+  IconQrcode,
   IconRefresh,
   IconRepeat,
   IconRoute,
@@ -48,6 +49,7 @@ import {
 import {
   WA_ATTENDANCE,
   WA_MANAGER_URL,
+  WA_QR_STATUS_HELP,
   WA_QUALITY,
   WA_SOURCE,
   WA_STATUS,
@@ -55,6 +57,7 @@ import {
   waStatusReason,
 } from './labels';
 import { OwnAppModal, WebhookDataModal } from './OwnAppModal';
+import { QrModal } from './QrModal';
 import { RegisterModal } from './RegisterModal';
 import { WaRoutesModal } from './RoutesModal';
 import { SignupModal } from './SignupModal';
@@ -62,6 +65,7 @@ import { TemplatesCard } from './Templates';
 
 type Dialog =
   | { kind: 'signup' }
+  | { kind: 'qr'; account?: WaAccount }
   | { kind: 'manual' }
   | { kind: 'own-app' }
   | { kind: 'own-app-update'; account: WaAccount }
@@ -81,7 +85,8 @@ function dash() {
 
 function StatusCell({ account }: { account: WaAccount }) {
   const st = WA_STATUS[account.status] ?? { label: account.status, color: 'gray' };
-  const help = [waStatusReason(account.status_reason), WA_STATUS_HELP[account.status]]
+  const statusHelp = account.source === 'qr' ? WA_QR_STATUS_HELP : WA_STATUS_HELP;
+  const help = [waStatusReason(account.status_reason, account.source), statusHelp[account.status]]
     .filter(Boolean)
     .join(' · ');
   return (
@@ -176,8 +181,9 @@ export function WhatsAppPage() {
 
   const list = accounts.data ?? [];
   // Registro, datos de Meta y plantillas: el cliente solo en numeros con su propio token. Los de
-  // alta manual usan el token de nuestro portafolio (la API da 403, salvo en soporte).
-  const canManage = (a: WaAccount) => support || a.has_token;
+  // alta manual usan el token de nuestro portafolio (la API da 403, salvo en soporte). Las cuentas
+  // por QR no usan la API de Meta: no tienen plantillas ni registro.
+  const canManage = (a: WaAccount) => a.source !== 'qr' && (support || a.has_token);
   const manageable = list.filter(canManage);
   // Sin elegir, las plantillas son las del primer numero.
   const templatesAccount =
@@ -224,11 +230,11 @@ export function WhatsAppPage() {
   };
 
   // Deshabilitado con data-disabled: un boton disabled no dispara el tooltip con el motivo.
-  const gated = (label: string, kind: 'signup' | 'own-app', primary: boolean) => (
+  const gated = (label: string, kind: 'signup' | 'own-app' | 'qr', primary: boolean) => (
     <Tooltip label={planReason} multiline w={260} withArrow disabled={!waLock.locked}>
       <Button
         variant={primary ? 'filled' : 'default'}
-        leftSection={<IconBrandWhatsapp size={18} />}
+        leftSection={kind === 'qr' ? <IconQrcode size={18} /> : <IconBrandWhatsapp size={18} />}
         data-disabled={waLock.locked || undefined}
         onClick={(e) => (waLock.locked ? e.preventDefault() : setDialog({ kind }))}
       >
@@ -254,6 +260,7 @@ export function WhatsAppPage() {
               </Button>
             )}
             {config.data?.enabled && gated('Conectar WhatsApp', 'signup', false)}
+            {config.data?.qr && gated('Conectar por QR (no oficial)', 'qr', false)}
             {gated('Conectar con mi app de Meta', 'own-app', true)}
           </>
         }
@@ -285,7 +292,7 @@ export function WhatsAppPage() {
                       <Table.Tr key={a.id}>
                         <Table.Td>
                           <Text size="sm" className="mono">
-                            {a.display_phone_number}
+                            {a.display_phone_number || 'Sin vincular'}
                           </Text>
                           {a.name && <Text size="xs">{a.name}</Text>}
                           {support && (
@@ -302,6 +309,10 @@ export function WhatsAppPage() {
                           {a.source === 'own_app' ? (
                             <Badge color="blue" variant="light" mt={4}>
                               App propia
+                            </Badge>
+                          ) : a.source === 'qr' ? (
+                            <Badge color="yellow" variant="light" mt={4}>
+                              No oficial
                             </Badge>
                           ) : (
                             <Text size="xs" c="dimmed" mt={2}>
@@ -325,7 +336,7 @@ export function WhatsAppPage() {
                                 <ActionIcon
                                   variant="subtle"
                                   color="gray"
-                                  aria-label={`Acciones de ${a.display_phone_number}`}
+                                  aria-label={`Acciones de ${a.display_phone_number || a.name || 'la cuenta'}`}
                                 >
                                   <IconDots size={16} />
                                 </ActionIcon>
@@ -346,6 +357,22 @@ export function WhatsAppPage() {
                                     : 'Ruteo por contacto'}
                                 </Menu.Item>
                                 <Menu.Divider />
+                                {a.source === 'qr' && a.status === 'pending' && (
+                                  <Menu.Item
+                                    leftSection={<IconQrcode size={16} />}
+                                    onClick={() => setDialog({ kind: 'qr', account: a })}
+                                  >
+                                    Ver QR
+                                  </Menu.Item>
+                                )}
+                                {a.source === 'qr' && a.status === 'disconnected' && (
+                                  <Menu.Item
+                                    leftSection={<IconQrcode size={16} />}
+                                    onClick={() => setDialog({ kind: 'qr', account: a })}
+                                  >
+                                    Volver a vincular
+                                  </Menu.Item>
+                                )}
                                 {a.source === 'own_app' && (
                                   <>
                                     <Menu.Item
@@ -396,7 +423,7 @@ export function WhatsAppPage() {
                                     Editar
                                   </Menu.Item>
                                 )}
-                                {canManage(a) && <Menu.Divider />}
+                                {(canManage(a) || a.source === 'qr') && <Menu.Divider />}
                                 {a.active ? (
                                   <Menu.Item
                                     color="red"
@@ -439,6 +466,7 @@ export function WhatsAppPage() {
       {dialog?.kind === 'signup' && config.data && (
         <SignupModal config={config.data} onClose={() => setDialog(null)} />
       )}
+      {dialog?.kind === 'qr' && <QrModal account={dialog.account} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'own-app' && <OwnAppModal onClose={() => setDialog(null)} />}
       {dialog?.kind === 'own-app-update' && (
         <OwnAppModal account={dialog.account} onClose={() => setDialog(null)} />

@@ -909,6 +909,8 @@ el cliente solo ve el historial. Detalle: [`features/ESTUDIO.md`](features/ESTUD
 Conectá tu número de WhatsApp Business para que lo atienda uno de tus agentes, por texto y notas de voz. Se conecta
 con el registro de Facebook («Conectar WhatsApp», Embedded Signup) o con **tu propia app de Meta**
 ([`WHATSAPP.md`](features/WHATSAPP.md)); el registro de Facebook se oculta con `WA_EMBEDDED_SIGNUP=false`.
+Si el servidor tiene `WA_QR_ENABLED=true` (PoC no oficial, solo desarrollo) aparece **Conectar por QR (no oficial)**:
+ver [`WHATSAPP_QR.md`](features/WHATSAPP_QR.md).
 
 1. **Conectar WhatsApp** (Embedded Signup, hacia el final de esta sección): en la ventana de Meta podés conectar
    un número nuevo o el que ya usás en la app de WhatsApp Business; ese sigue en el teléfono (coexistencia). Elegí

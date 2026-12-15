@@ -89,7 +89,10 @@ def create_account(s: Session, *, client_id: str, agent_id: str, phone_number_id
     limits.check_whatsapp(s, client_id)
     check_agent(s, client_id, agent_id)
     phone_number_id = phone_number_id.strip()
-    if not re.fullmatch(r"\d{1,32}", phone_number_id):
+    if extra.get("source") == "qr":
+        if not re.fullmatch(r"qr[0-9a-f]{30}", phone_number_id):
+            raise Invalid("phone_number_id: sesion QR invalida")
+    elif not re.fullmatch(r"\d{1,32}", phone_number_id):
         raise Invalid("phone_number_id: solo digitos (el ID del numero en Meta)")
     if account_by_pnid(s, phone_number_id) is not None:
         raise Conflict(f"El numero {phone_number_id} ya esta conectado")

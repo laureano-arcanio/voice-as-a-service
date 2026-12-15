@@ -1,0 +1,18 @@
+{
+  "name": "atentina-wa-qr",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "description": "Sidecar de WhatsApp por QR (PoC, Baileys) para Atentina",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "baileys": "7.2.3",
+    "qrcode": "1.5.4"
+  }
+}
