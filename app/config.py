@@ -311,6 +311,10 @@ class Settings(BaseSettings):
     wa_coexistence: bool = True
     # Claves Fernet separadas por coma (la primera cifra; las otras solo descifran, para rotar).
     wa_token_key: str = ""
+    # WhatsApp por QR (no oficial, sidecar wa-qr con Baileys; docs/features/WHATSAPP_QR.md). Apagado en produccion.
+    wa_qr_enabled: bool = False
+    wa_qr_url: str = "http://wa-qr:8090"
+    wa_qr_token: str = ""
     wa_signup_per_hour: int = 10      # por cliente
     wa_templates_per_hour: int = 20   # plantillas creadas, por cliente
     # Envios por API (POST /whatsapp/accounts/{id}/messages), por cliente; cuenta tambien los rechazados. Sin medir:

@@ -25,7 +25,7 @@ from ...services import phones, wa_routing
 from ...services.errors import Conflict, Forbidden, Invalid, NotFound
 from ...services.ratelimit import Limit
 from ...services.security import Principal
-from ...whatsapp import api_send, handoffs, own_app, signup, store
+from ...whatsapp import api_send, handoffs, own_app, qr, signup, store
 from ...whatsapp.service import WhatsAppService, get_service
 from ..deps import (
     DB,
@@ -105,9 +105,16 @@ def _get_managed(db, account_id: str, p: Principal) -> WaAccount:
     WA_ACCESS_TOKEN, el de nuestro portafolio (WABA compartida, PIN de .env): solo admin (o un admin
     que entró como el cliente)."""
     a = _get(db, account_id, p)
+    if a.source == qr.SOURCE:
+        raise Conflict("Las cuentas de WhatsApp por QR (no oficial) no se administran con Meta", code="account_is_qr")
     if not (p.is_admin or p.support) and not store.has_own_token(a):
         raise Forbidden("Este número usa la cuenta de WhatsApp de la plataforma: lo administra un admin")
     return a
+
+
+def _managed_account(account_id: str, p: ClientAdminPrincipal, db: DB) -> WaAccount:
+    """Dependencia: corre _get_managed antes de que FastAPI valide el body del endpoint."""
+    return _get_managed(db, account_id, p)
 
 
 # Campañas que pueden enviar con la plantilla en cualquier momento (models/campaigns.py).
@@ -135,11 +142,12 @@ def _template_usages(db, account: WaAccount, name: str, language: str) -> list[d
 
 @router.get("/config", response_model=WaConfigOut)
 def get_config(_: UserPrincipal):
-    """Datos publicos para lanzar Embedded Signup (app_id y config_id no son secretos)."""
+    """Datos publicos para lanzar Embedded Signup (app_id y config_id no son secretos) y si WhatsApp por QR
+    (no oficial) esta disponible."""
     problem = signup.config_problem()
     return WaConfigOut(enabled=problem is None, reason=problem, app_id=settings.wa_app_id or None,
                        config_id=settings.wa_config_id or None, graph_version=settings.wa_graph_version,
-                       sdk_locale=settings.wa_sdk_locale, coexistence=settings.wa_coexistence)
+                       sdk_locale=settings.wa_sdk_locale, coexistence=settings.wa_coexistence, qr=qr.enabled())
 
 
 @router.get("/accounts", response_model=list[WaAccountOut])
@@ -178,11 +186,17 @@ def update_account(account_id: str, body: WaAccountPatch, p: ClientAdminPrincipa
 
 
 @router.post("/accounts/{account_id}/deactivate", response_model=WaAccountOut)
-def deactivate_account(account_id: str, p: ClientAdminPrincipal, db: DB):
-    """Deja de responder los mensajes que lleguen a ese numero (quedan ignored)."""
+async def deactivate_account(account_id: str, p: ClientAdminPrincipal, db: DB):
+    """Deja de responder los mensajes que lleguen a ese numero (quedan ignored). En una cuenta QR pide el DELETE
+    de la sesion al sidecar (si no responde, se loguea)."""
     a = _get(db, account_id, p)
     store.update_account(db, a, active=False)
+    if a.source == qr.SOURCE:
+        # La sesion se cierra en el sidecar (el DELETE): el estado queda desconectado, no "Inactivo" con sesion viva.
+        store.mark_status(db, a, "disconnected", "account_deactivated")
     db.commit()
+    if a.source == qr.SOURCE:
+        await qr.close_session_quiet(a.phone_number_id)
     return _out(db, a)
 
 
@@ -232,10 +246,9 @@ async def signup_account(body: WaSignupIn, p: ClientAdminPrincipal, db: DB):
 
 @router.post("/accounts/{account_id}/register", response_model=WaAccountOut,
              dependencies=[Depends(register_limit)])
-async def register_account(account_id: str, body: WaRegisterIn, p: ClientAdminPrincipal, db: DB):
+async def register_account(body: WaRegisterIn, a: Annotated[WaAccount, Depends(_managed_account)], db: DB):
     """Reintenta la suscripcion y el registro (cuenta pending). PIN: el pedido, el
     guardado o uno nuevo."""
-    a = _get_managed(db, account_id, p)
     await signup.retry_register(db, a, body.pin)
     return _out(db, a)
 

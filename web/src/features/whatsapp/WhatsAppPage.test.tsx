@@ -32,6 +32,23 @@ const ACCOUNT: WaAccount = {
   updated_at: '2026-10-01T12:00:00Z',
 };
 
+const QR_ACCOUNT: WaAccount = {
+  ...ACCOUNT,
+  id: 'wa-qr-1',
+  phone_number_id: `qr${'a'.repeat(30)}`,
+  waba_id: '',
+  business_id: null,
+  display_phone_number: '',
+  name: 'Ventas QR',
+  has_token: false,
+  has_pin: false,
+  status: 'pending',
+  status_reason: null,
+  quality_rating: null,
+  messaging_limit: null,
+  source: 'qr',
+};
+
 const SUPPORT: Me = { ...CLIENT_USER, support: true };
 
 const ENABLED: WaConfig = {
@@ -87,6 +104,7 @@ describe('WhatsAppPage', () => {
     expect(await screen.findByText('+54 351 555 0000')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Conectar con mi app de Meta/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Conectar WhatsApp/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Conectar por QR/ })).not.toBeInTheDocument();
     expect(screen.queryByText(/Falta configurar WA_CONFIG_ID/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Alta manual/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('columnheader', { name: 'Cliente' })).not.toBeInTheDocument();
@@ -492,6 +510,127 @@ describe('WhatsAppPage', () => {
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('textbox', { name: /Identificador del número/ })).toHaveValue('111');
     expect(within(dialog).getByRole('textbox', { name: /Identificador de la cuenta/ })).toHaveValue('222');
+  });
+
+  it('QR: el boton no aparece sin config.qr', async () => {
+    mockApi({
+      'GET /api/v1/whatsapp/accounts': () => jsonResponse([]),
+      'GET /api/v1/whatsapp/config': () => jsonResponse({ ...ENABLED, qr: false }),
+      'GET /api/v1/agents': () => jsonResponse([]),
+    });
+    renderWithProviders(<WhatsAppPage />, { me: CLIENT_USER });
+    expect(await screen.findByRole('button', { name: /Conectar con mi app de Meta/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Conectar por QR/ })).not.toBeInTheDocument();
+  });
+
+  it('QR: crea la cuenta, muestra el QR, pide codigo y pasa a conectado', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const QR_PNG = 'data:image/png;base64,AAAA';
+      let qrCalls = 0;
+      const calls = mockApi({
+        'GET /api/v1/whatsapp/accounts': () => jsonResponse([]),
+        'GET /api/v1/whatsapp/config': () => jsonResponse({ ...ENABLED, qr: true }),
+        'GET /api/v1/agents': () => jsonResponse([{ id: 'ag-1', name: 'Turnos' }]),
+        'POST /api/v1/whatsapp/accounts/qr': () => jsonResponse(QR_ACCOUNT, 201),
+        'GET /api/v1/whatsapp/accounts/wa-qr-1/qr': () => {
+          qrCalls += 1;
+          return jsonResponse(
+            qrCalls === 1
+              ? { status: 'qr', qr_png: QR_PNG, pairing_code: null, phone: null, reason: null }
+              : {
+                  status: 'connected',
+                  qr_png: null,
+                  pairing_code: null,
+                  phone: '5491155551234',
+                  reason: null,
+                },
+          );
+        },
+        'POST /api/v1/whatsapp/accounts/wa-qr-1/qr/pairing-code': () =>
+          jsonResponse({ code: 'ABCD1234' }),
+      });
+
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      renderWithProviders(<WhatsAppPage />, { me: CLIENT_USER });
+      await user.click(await screen.findByRole('button', { name: /Conectar por QR \(no oficial\)/ }));
+      const dialog = await screen.findByRole('dialog');
+      expect(within(dialog).getByText(/puede bloquear el número/)).toBeInTheDocument();
+      await user.click(within(dialog).getByRole('textbox', { name: 'Agente que responde' }));
+      await user.click(await screen.findByRole('option', { name: 'Turnos', hidden: true }));
+      await user.type(within(dialog).getByRole('textbox', { name: /Nombre/ }), 'Ventas QR');
+      await user.click(within(dialog).getByRole('button', { name: 'Generar QR' }));
+
+      const img = await within(dialog).findByRole('img', { name: 'Código QR de WhatsApp' });
+      expect(img).toHaveAttribute('src', QR_PNG);
+      expect(calls.find((c) => c.method === 'POST')).toMatchObject({
+        path: '/api/v1/whatsapp/accounts/qr',
+        body: { agent_id: 'ag-1', name: 'Ventas QR', client_id: null },
+      });
+
+      await user.click(within(dialog).getByRole('tab', { name: 'Con código' }));
+      await user.type(
+        within(dialog).getByRole('textbox', { name: /Teléfono del número a vincular/ }),
+        '5491155551234',
+      );
+      await user.click(within(dialog).getByRole('button', { name: 'Pedir código' }));
+      expect(await within(dialog).findByText('ABCD-1234')).toBeInTheDocument();
+      expect(calls.find((c) => c.path.endsWith('/pairing-code'))?.body).toEqual({
+        phone: '5491155551234',
+      });
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2100);
+      });
+      expect(await within(dialog).findByText('Número conectado')).toBeInTheDocument();
+      expect(qrCalls).toBeGreaterThanOrEqual(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('QR: insignia No oficial, sin plantillas ni registro, y Volver a vincular con QR vencido', async () => {
+    const calls = mockApi({
+      'GET /api/v1/whatsapp/accounts': () =>
+        jsonResponse([{ ...QR_ACCOUNT, status: 'disconnected', status_reason: 'qr_timeout' }]),
+      'GET /api/v1/whatsapp/config': () => jsonResponse({ ...ENABLED, qr: true }),
+      'GET /api/v1/agents': () => jsonResponse([{ id: 'ag-1', name: 'Turnos' }]),
+      'GET /api/v1/whatsapp/accounts/wa-qr-1/qr': () =>
+        jsonResponse({ status: 'disconnected', qr_png: null, pairing_code: null, phone: null, reason: 'qr_timeout' }),
+      'POST /api/v1/whatsapp/accounts/wa-qr-1/qr/renew': () =>
+        jsonResponse({ status: 'starting', qr_png: null, pairing_code: null, phone: null, reason: null }),
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<WhatsAppPage />, { me: CLIENT_USER });
+    expect(await screen.findByText('No oficial')).toBeInTheDocument();
+    expect(screen.queryByText('App propia')).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: /Acciones de Ventas QR/ }));
+    await user.click(await screen.findByRole('menuitem', { name: /^Volver a vincular/, hidden: true }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText(/El QR venció/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Generar otro' }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/qr/renew'))).toBe(true),
+    );
+  });
+
+  it('cuenta QR: sin plantillas ni registro en el menu', async () => {
+    const calls = mockApi({
+      'GET /api/v1/whatsapp/accounts': () =>
+        jsonResponse([{ ...QR_ACCOUNT, status: 'connected', display_phone_number: '+54 351 555 1111' }]),
+      'GET /api/v1/whatsapp/config': () => jsonResponse({ ...ENABLED, qr: true }),
+      'GET /api/v1/agents': () => jsonResponse([{ id: 'ag-1', name: 'Turnos' }]),
+      'GET /api/v1/whatsapp/accounts/wa-qr-1/templates': () => jsonResponse([]),
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<WhatsAppPage />, { me: SUPPORT });
+    expect(await screen.findByText('No oficial')).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: /Acciones de \+54 351 555 1111/ }));
+    expect(screen.queryByRole('menuitem', { name: /Plantillas/, hidden: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /Reintentar registro/, hidden: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /Releer datos/, hidden: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /Volver a vincular/, hidden: true })).not.toBeInTheDocument();
+    expect(calls.some((c) => c.path.endsWith('/templates'))).toBe(false);
   });
 
   it('ruteo por contacto: muestra las reglas y guarda los cambios', async () => {

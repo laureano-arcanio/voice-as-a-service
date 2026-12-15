@@ -233,7 +233,7 @@ class TextHandoffs:
         if info is None:
             logger.warning("derivacion %s: la cuenta del hilo no puede enviar", thread.conversation_id)
             return
-        graph = self.service._graph(info.token)
+        graph = self.service._client(info)
         state = self.engine.store.get(thread.conversation_id)
         if (thread.handoff_voice_note and state is not None and len(text) <= settings.wa_audio_max_reply_chars
                 and await self.service._send_audio(graph, info, thread.wa_id, state, text)):
@@ -631,7 +631,7 @@ class TextHandoffs:
                 return False
             leg_id, conversation_id, created_at, area_id = leg.id, leg.conversation_id, leg.created_at, leg.area_id
             member_id = leg.team_member_id
-        await self.service._mark_read(self.service._graph(info.token), info, wamid)
+        await self.service._mark_read(self.service._client(info), info, wamid)
         with self.sessions() as s:
             store.set_inbound(s, [wamid], status="answered")
             s.commit()

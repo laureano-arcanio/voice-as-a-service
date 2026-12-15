@@ -12,6 +12,26 @@ export const WA_STATUS_HELP: Record<string, string> = {
   disconnected: 'Meta rechazó el token o se quitó el acceso. Volvé a conectar con "Conectar WhatsApp".',
 };
 
+/** Ayuda de estado de una cuenta QR (no oficial). */
+export const WA_QR_STATUS_HELP: Record<string, string> = {
+  connected: 'Recibe y responde mensajes.',
+  pending: 'Vinculá el número con el QR o un código desde "Ver QR".',
+  disconnected: 'La vinculación se cortó. Usá "Volver a vincular" para generar otro QR.',
+};
+
+/** Motivos de estado de una cuenta QR (sidecar wa-qr). */
+export const WA_QR_REASON: Record<string, string> = {
+  wa_qr_unavailable: 'El servicio de WhatsApp por QR no responde. Probá "Volver a vincular" en unos minutos.',
+  numero_ya_conectado: 'Ese número ya está conectado en otra cuenta de Atentina.',
+  logged_out: 'El número se desvinculó desde el celular.',
+  qr_timeout: 'El QR venció sin escanearse.',
+  connection_replaced: 'Otra sesión reemplazó esta vinculación.',
+  forbidden: 'WhatsApp bloqueó esta sesión.',
+  multidevice_mismatch: 'La sesión de WhatsApp no es compatible.',
+  start_failed: 'No se pudo iniciar la sesión en el servicio de QR.',
+  account_deactivated: 'Desactivada.',
+};
+
 /** Quién atiende el número (coexistencia): el agente o el dueño desde su app. */
 export const WA_ATTENDANCE: Record<string, Label> = {
   agent: { label: 'Agente', color: 'blue' },
@@ -24,8 +44,9 @@ export const WA_INACTIVITY: Record<string, string> = {
   COMPANION_INACTIVITY: 'la app de WhatsApp Business del teléfono dejó de estar activa',
 };
 
-export function waStatusReason(reason: string | null | undefined): string | null {
+export function waStatusReason(reason: string | null | undefined, source?: string | null): string | null {
   if (!reason) return null;
+  if (source === 'qr') return WA_QR_REASON[reason] ?? reason;
   const why = Object.entries(WA_INACTIVITY).find(([code]) => reason.includes(code))?.[1];
   return why
     ? `Meta desconectó el número porque ${why}. Volvé a conectarlo con "Conectar WhatsApp".`
@@ -46,6 +67,7 @@ export const WA_SOURCE: Record<string, string> = {
   embedded_signup: 'Conectado por el cliente',
   own_app: 'App propia de Meta',
   coexistence: 'Coexistencia (app de WhatsApp Business)',
+  qr: 'No oficial (QR)',
 };
 
 export const TEMPLATE_STATUS: Record<string, Label> = {

@@ -14,6 +14,9 @@ import type {
 
 /** Cuerpo de la conexion con la app propia (aun no esta en `@/api/types`). */
 export type WaOwnAppIn = components['schemas']['WaOwnAppIn'];
+/** Alta y estado de una cuenta por QR (no oficial). */
+export type WaQrAccountIn = components['schemas']['WaQrAccountIn'];
+export type WaQrOut = components['schemas']['WaQrOut'];
 
 export const waKeys = {
   all: ['wa-accounts'] as const,
@@ -21,6 +24,7 @@ export const waKeys = {
   listFor: (clientId?: string) => ['wa-accounts', 'list', clientId ?? null] as const,
   config: ['wa-config'] as const,
   templates: (accountId: string) => ['wa-templates', accountId] as const,
+  qr: (accountId: string) => ['wa-qr', accountId] as const,
 };
 
 /** Numeros de WhatsApp del cliente (o del cliente en soporte). El token, el PIN y el app secret
@@ -102,6 +106,54 @@ export function useWaSignup() {
   return useMutation({
     mutationFn: (body: WaSignupIn) => unwrap(api.POST('/api/v1/whatsapp/signup', { body })),
     onSuccess: invalidate,
+  });
+}
+
+/** Alta de una cuenta por QR (canal no oficial): queda pendiente hasta vincular el numero. */
+export function useCreateWaQrAccount() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: (body: WaQrAccountIn) =>
+      unwrap(api.POST('/api/v1/whatsapp/accounts/qr', { body })),
+    onSuccess: invalidate,
+  });
+}
+
+/** Estado de la sesion QR en el sidecar. Mientras el modal esta abierto se consulta cada 2 s;
+ * al conectar se queda quieta. */
+export function useWaQrState(accountId: string | null | undefined) {
+  return useQuery({
+    queryKey: waKeys.qr(accountId ?? ''),
+    queryFn: () =>
+      unwrap(api.GET('/api/v1/whatsapp/accounts/{account_id}/qr', accountPath(accountId ?? ''))),
+    enabled: !!accountId,
+    refetchInterval: (query) => (query.state.data?.status === 'connected' ? false : 2000),
+  });
+}
+
+/** Borra la sesion vieja y crea una nueva: otro QR y la cuenta vuelve a pendiente. */
+export function useRenewWaQr() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.POST('/api/v1/whatsapp/accounts/{account_id}/qr/renew', accountPath(id))),
+    onSuccess: (data, id) => {
+      qc.setQueryData(waKeys.qr(id), data);
+      void qc.invalidateQueries({ queryKey: waKeys.list });
+    },
+  });
+}
+
+/** Codigo de 8 caracteres para vincular con el telefono en vez de escanear el QR. */
+export function useWaQrPairingCode() {
+  return useMutation({
+    mutationFn: ({ id, phone }: { id: string; phone: string }) =>
+      unwrap(
+        api.POST('/api/v1/whatsapp/accounts/{account_id}/qr/pairing-code', {
+          ...accountPath(id),
+          body: { phone },
+        }),
+      ),
   });
 }
 

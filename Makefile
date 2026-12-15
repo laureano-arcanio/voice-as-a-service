@@ -46,6 +46,7 @@ INFERENCE_SERVICES := vllm-llm stt-parakeet vllm-tts
         server2-ssh server2-setup server2-discos replica-host-disable solo-principal crm-tunnel \
         registros-db registros-migrate registros-up registros-down registros-restore registros-logs registros-psql registros-cli registros-test registros-dev registros-dev-down registros-ops-test \
         dev-env dev-up dev-down dev-restart dev-ps dev-logs dev-migrate dev-psql dev-web dev-health dev-login dev-reset deploy-status \
+        dev-wa-qr-up dev-wa-qr-logs wa-qr-test \
         db-reset clean
 
 help: ## Muestra esta ayuda
@@ -218,6 +219,21 @@ dev-reset: ## Borra la base y los audios de desarrollo (pide confirmar) y recrea
 	@read -p "Borra la base y los audios de desarrollo. Escribi 'borrar': " r; [ "$$r" = borrar ]
 	$(DEV_COMPOSE) down -v
 	@$(MAKE) --no-print-directory dev-up
+
+dev-wa-qr-up: dev-env ## Levanta el sidecar de WhatsApp por QR (docs/DESARROLLO.md); usa WA_QR_TOKEN de .env.dev
+	@grep -q '^WA_QR_TOKEN=.' .env.dev || { echo "Falta WA_QR_TOKEN en .env.dev: agregalo a mano (scripts/dev_env.sh solo lo genera al crear uno nuevo)"; exit 1; }
+	$(DEV_COMPOSE) up -d --build wa-qr
+
+dev-wa-qr-logs: ## Logs del sidecar de WhatsApp por QR
+	$(DEV_COMPOSE) logs -f --tail=200 wa-qr
+
+wa-qr-test: ## Tests del sidecar de WhatsApp por QR (node --test en node:22-alpine)
+	docker run --rm \
+		-v $(CURDIR)/wa-qr/package.json:/app/package.json:ro \
+		-v $(CURDIR)/wa-qr/package-lock.json:/app/package-lock.json:ro \
+		-v $(CURDIR)/wa-qr/src:/app/src:ro \
+		-v $(CURDIR)/wa-qr/test:/app/test:ro \
+		-w /app node:22-alpine sh -c 'npm ci --no-audit --no-fund && node --test'
 
 deploy-status: ## Rama, commit y cambios de server2 frente a origin/main (solo lectura; desplegar: agente deploy)
 	@ssh server2 'cd voice-as-a-service && git fetch -q origin && git status -sb && echo "desplegado: $$(git log -1 --format="%h %s" | cut -c1-90)" && echo "pendiente:" && git log --format="  %h %s" HEAD..origin/main | cut -c1-90'
