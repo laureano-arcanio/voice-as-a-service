@@ -5,6 +5,7 @@
 import Button from "../../../components/Button.astro";
 import CodeBlock from "../../../components/CodeBlock.astro";
 import Cta from "../../../components/Cta.astro";
+import DocsHeading from "../../../components/DocsHeading.astro";
 import mcp from "../../../data/mcp-tools.json";
 import YouTube from "../../../components/YouTube.astro";
 import DocsPage from "../../../layouts/DocsPage.astro";
@@ -60,7 +61,7 @@ const toolsets = mcp.toolsets.map((ts) => ({ ...ts, tools: mcp.tools.filter((t) 
   <YouTube id="uROA76sZ-Mc" title="Cómo conectar Atentina a Claude Code con MCP" />
 
   <section id="que-es" class="grid gap-4">
-    <h2>Qué es</h2>
+    <DocsHeading level={2} id="que-es">Qué es</DocsHeading>
     <p>
       MCP (Model Context Protocol) es el estándar con el que los agentes de IA usan herramientas de otros servicios. El servidor MCP de Atentina le da a tu agente {mcp.tools.length} herramientas: las mismas cosas que hacés en el panel, para que se las pidas con tus palabras.
     </p>
@@ -73,41 +74,41 @@ const toolsets = mcp.toolsets.map((ts) => ({ ...ts, tools: mcp.tools.filter((t) 
   </section>
 
   <section id="conectar" class="grid gap-4">
-    <h2>Conectar tu agente</h2>
+    <DocsHeading level={2} id="conectar">Conectar tu agente</DocsHeading>
     <p>La dirección del servidor es siempre la misma. Al conectar, se abre el login de Atentina y aprobás el acceso; no hace falta copiar ninguna clave.</p>
     <CodeBlock label="URL del servidor" code={URL_MCP} />
 
-    <h3>Claude (web y escritorio)</h3>
+    <DocsHeading level={3} id="claude">Claude (web y escritorio)</DocsHeading>
     <ol>
       <li>Configuración → Conectores → Agregar conector personalizado.</li>
       <li>Nombre: Atentina. URL: <code>{URL_MCP}</code>.</li>
       <li>Conectar: iniciá sesión con tu usuario de Atentina y tocá Permitir acceso.</li>
     </ol>
 
-    <h3>ChatGPT</h3>
+    <DocsHeading level={3} id="chatgpt">ChatGPT</DocsHeading>
     <ol>
       <li>Configuración → Conectores, con el modo de desarrollador activado (en los planes que permiten conectores propios).</li>
       <li>Crear un conector con la URL <code>{URL_MCP}</code> y autenticación OAuth.</li>
       <li>Iniciá sesión con tu usuario de Atentina y permití el acceso.</li>
     </ol>
 
-    <h3>Claude Code</h3>
+    <DocsHeading level={3} id="claude-code">Claude Code</DocsHeading>
     <CodeBlock label="Terminal" code={claudeCode} />
 
-    <h3>Cursor y VS Code</h3>
+    <DocsHeading level={3} id="cursor-vs-code">Cursor y VS Code</DocsHeading>
     <div class="flex flex-wrap gap-3">
       <Button href={cursor} variant="ghost" size="sm">Agregar a Cursor</Button>
       <Button href={vscode} variant="ghost" size="sm">Agregar a VS Code</Button>
     </div>
     <p>Los botones abren la app con el servidor ya cargado; al usarlo por primera vez te pide iniciar sesión.</p>
 
-    <h3>Otros agentes</h3>
+    <DocsHeading level={3} id="otros-agentes">Otros agentes</DocsHeading>
     <p>Los que solo aceptan servidores locales se conectan con el puente estándar <code>mcp-remote</code>:</p>
     <CodeBlock label="Configuración" code={mcpRemote} />
   </section>
 
   <section id="api-key" class="grid gap-4">
-    <h2>Con una API key</h2>
+    <DocsHeading level={2} id="api-key">Con una API key</DocsHeading>
     <p>
       Para un agente que corre sin una persona que inicie sesión (un script, un servidor), creá en el panel, en Desarrolladores, una API key con el alcance <strong>Agentes de IA (MCP)</strong> y mandala en el header:
     </p>
@@ -121,7 +122,7 @@ const toolsets = mcp.toolsets.map((ts) => ({ ...ts, tools: mcp.tools.filter((t) 
   </section>
 
   <section id="planes" class="grid gap-4">
-    <h2>Qué incluye cada plan</h2>
+    <DocsHeading level={2} id="planes">Qué incluye cada plan</DocsHeading>
     <p>
       Las herramientas son las mismas en todos los planes; cada una hace lo que tu plan incluye. La herramienta <code>get_plan_tools</code> le dice a tu agente cuáles puede usar con tu plan, cuánto te queda del mes y qué plan haría falta para el resto. Si tu agente pide algo que tu plan no tiene, recibe el motivo y te lo explica.
     </p>
@@ -149,7 +150,7 @@ const toolsets = mcp.toolsets.map((ts) => ({ ...ts, tools: mcp.tools.filter((t) 
   </section>
 
   <section id="herramientas" class="grid gap-4">
-    <h2>Herramientas</h2>
+    <DocsHeading level={2} id="herramientas">Herramientas</DocsHeading>
     <p>
       Están en {toolsets.length} grupos y el servidor ofrece todos menos <code>inference</code> (los motores sueltos, que se piden aparte). Si tu agente anda justo de contexto, elegí solo los grupos que usás agregando <code>?toolsets=</code> a la URL: por ejemplo <code>{URL_MCP}?toolsets=core</code> (cuenta, agentes y llamadas) o <code>?toolsets=agents,campaigns</code>; <code>?toolsets=all</code> suma <code>inference</code>. Tipo <strong>confirmar</strong>: llama, manda mensajes, corta o borra, y tu agente te pide confirmación antes.
     </p>
@@ -187,7 +188,7 @@ const toolsets = mcp.toolsets.map((ts) => ({ ...ts, tools: mcp.tools.filter((t) 
   </section>
 
   <section id="seguridad" class="grid gap-4">
-    <h2>Seguridad y datos</h2>
+    <DocsHeading level={2} id="seguridad">Seguridad y datos</DocsHeading>
     <ul>
       <li><strong>Con tu usuario:</strong> el agente se conecta por OAuth, con el login de Atentina. El acceso vale solo para el servidor MCP: no sirve para entrar al panel ni a la API.</li>
       <li><strong>Lo desconectás cuando quieras:</strong> en el panel, Desarrolladores → Agentes de IA (MCP) → Desconectar. Cambiar la clave o cerrar sesión también lo desconecta.</li>
@@ -198,7 +199,7 @@ const toolsets = mcp.toolsets.map((ts) => ({ ...ts, tools: mcp.tools.filter((t) 
   </section>
 
   <section id="guias" class="grid gap-4">
-    <h2>Guías y prompts</h2>
+    <DocsHeading level={2} id="guias">Guías y prompts</DocsHeading>
     <p>El servidor trae guías cortas que tu agente puede leer y prompts listos para empezar:</p>
     <div class="table-wrap"><table>
       <thead><tr><th>Nombre</th><th>Qué es</th></tr></thead>

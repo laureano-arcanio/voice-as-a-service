@@ -3,6 +3,7 @@
 // en data/docs-nav.ts). "Cómo funciona": la plataforma vista de afuera (docs/ARQUITECTURA.md). Hasta el 25-oct-2026
 // la API estaba en esta URL: los links viejos con ancla (#byok, #campanas...) se mandan a /docs/api, y #mcp a /docs/mcp.
 import Cta from "../../../components/Cta.astro";
+import DocsHeading from "../../../components/DocsHeading.astro";
 import YouTube from "../../../components/YouTube.astro";
 import { docsGroup } from "../../../data/docs-nav";
 import DocsPage from "../../../layouts/DocsPage.astro";
@@ -22,15 +23,15 @@ const apiIds = api.sections.map((s) => s.id);
   lead="Atentina se usa desde el panel, desde tu agente de IA por MCP o desde tu sistema por API. Las tres formas hacen lo mismo, con tu cuenta y dentro de tu plan."
 >
   <section id="formas" class="grid gap-4">
-    <h2>MCP o API</h2>
+    <DocsHeading level={2} id="formas">MCP o API</DocsHeading>
     <YouTube id="CjHwklFYP0M" title="Atentina para desarrolladores: panel, MCP o API" />
     <p>¿Ya tenés tu propio agente de IA y le querés dar voz y teléfono? Mirá <a href="/desarrolladores/docs/tu-propio-agente">Tu propio agente</a>: lo conectás con un endpoint compatible con OpenAI y atiende llamadas y WhatsApp.</p>
   </section>
 
   <section id="como-funciona" class="grid gap-4">
-    <h2>Cómo funciona</h2>
+    <DocsHeading level={2} id="como-funciona">Cómo funciona</DocsHeading>
     <p>Atentina es una plataforma para armar agentes con IA que atienden a tus clientes por teléfono, WhatsApp y la web. Vos definís el agente en el panel; la plataforma pone el número, los minutos y los motores de IA, y deja registrada cada conversación.</p>
-    <h3>Las piezas</h3>
+    <DocsHeading level={3} id="las-piezas">Las piezas</DocsHeading>
     <ul>
       <li><strong>Cuenta y plan:</strong> el plan fija los minutos por mes, las llamadas a la vez, los números y qué funciones tenés (ver <a href="/desarrolladores/docs/api#planes">Qué incluye cada plan</a>).</li>
       <li><strong>Agente:</strong> qué hace, cómo saluda, qué datos pide, sus reglas y su voz. Cada cambio es una versión nueva, y cada conversación guarda la versión con la que se hizo.</li>
@@ -40,7 +41,7 @@ const apiIds = api.sections.map((s) => s.id);
       <li><strong>Contactos y campañas:</strong> la agenda de tu cuenta y las llamadas o mensajes salientes programados a una lista.</li>
       <li><strong>Equipo:</strong> las personas de tu negocio a las que el agente le pasa la llamada cuando hace falta. También llaman y atienden ellas, sin agente, con el número de la empresa (<a href="/desarrolladores/docs/api#directas">llamadas directas</a>).</li>
     </ul>
-    <h3>Una llamada, paso a paso</h3>
+    <DocsHeading level={3} id="una-llamada-paso-a-paso">Una llamada, paso a paso</DocsHeading>
     <ol>
       <li>Entra una llamada a tu número, o la hace el agente desde la API o una campaña. La plataforma busca el agente de ese número y lo conecta.</li>
       <li>Mientras la persona habla, el reconocimiento de voz la transcribe. Cuando termina, el modelo de lenguaje arma la respuesta siguiendo la definición del agente (o la arma <a href="/desarrolladores/docs/tu-propio-agente">tu propio agente</a>), y la síntesis la dice con una voz argentina, frase por frase, sin esperar la respuesta completa. Así en cada turno.</li>
@@ -48,7 +49,7 @@ const apiIds = api.sections.map((s) => s.id);
       <li>Al cortar, la conversación queda en el panel. Los <a href="/desarrolladores/docs/api#eventos">eventos</a> y el <a href="/desarrolladores/docs/api#webhook">webhook</a> le avisan a tu sistema.</li>
     </ol>
     <p>Por WhatsApp atiende el mismo agente, por texto o por audio.</p>
-    <h3>Los motores</h3>
+    <DocsHeading level={3} id="los-motores">Los motores</DocsHeading>
     <p>El reconocimiento de voz, el modelo de lenguaje y la síntesis corren en nuestros servidores, no en proveedores externos. Los usa el agente en cada conversación, y también podés usarlos sueltos en tu sistema. Si preferís otro modelo de lenguaje, el agente puede usar <a href="/desarrolladores/docs/api#byok">tu propio proveedor</a> con tu API key; la voz y la transcripción siguen siendo nuestras. Y si el agente entero es tuyo, conectalo como <a href="/desarrolladores/docs/tu-propio-agente">tu propio agente</a>.</p>
   </section>
 
