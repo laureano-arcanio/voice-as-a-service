@@ -73,7 +73,7 @@ const groups = docsNav.map((g) => ({
 </Base>
 
 <script is:inline>
-  // Clic en el "#" de un título: copia la URL con el ancla y avisa "Copiado"; sin clipboard, sigue el link.
+  // Clic en el título (o en su "#"): copia la URL con el ancla y avisa "Copiado"; sin clipboard, sigue el link.
   (() => {
     const copied = document.querySelector("[data-docs-copied]");
     let timer;

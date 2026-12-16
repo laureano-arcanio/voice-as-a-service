@@ -36,7 +36,8 @@ Canónico `https://atentina.com.ar/`. `www.atentina.com.ar` (Render), `atentina.
 - Navegación de la documentación: `DocsPage.astro` + `src/data/docs-nav.ts` (los `id` son los de cada `<section>`);
   al sumar o renombrar una sección, cambiarla ahí.
 - Anclas de la documentación: todos los `h2` y `h3` de las cuatro páginas usan `DocsHeading` (`level`, `id`), que
-  agrega el link `#` (copia la URL con el ancla y avisa "Copiado"; el script está en `DocsPage.astro`). El `id` de un
+  hace de todo el título un link al ancla (con cursor de link) y suma el `#` visible al pasar el mouse, con foco o
+  en pantallas táctiles; el link copia la URL con el ancla y avisa "Copiado" (script en `DocsPage.astro`). El `id` de un
   `h2` es el de su `<section>` y el de un `h3` es explícito, único en la página, en español y sin acentos; si el
   título es genérico o choca, lleva el prefijo de la sección (`campanas-limites`, `campanas-reporte`). Los `id` de
   las `<section>` publicadas no cambian: son las anclas viejas y las que usa el redirect de `docs/index.astro#<id>`
