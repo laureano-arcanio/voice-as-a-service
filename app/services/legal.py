@@ -47,11 +47,30 @@ def record(s: Session, user: User, client: Client | None, accepted: list[legal.V
     para el mail."""
     now = utcnow()
     for v in accepted:
-        s.add(LegalAcceptance(created_at=now, user_id=user.id, client_id=user.client_id, email=user.email,
+        s.add(LegalAcceptance(created_at=now, user_id=user.id,
+                              client_id=client.id if client is not None else user.client_id, email=user.email,
                               client_name=client.name if client else "", document=v.doc.id, version=v.version,
                               sha256=v.sha256, statement=statement, channel=channel, ip=ip[:45],
                               user_agent=user_agent[:512]))
     return now
+
+
+WHATSAPP_QR_STATEMENT = ("Acepto los riesgos de vincular un número por WhatsApp por QR (no oficial): WhatsApp puede "
+                         "bloquear el número o cerrar la cuenta sin apelación.")
+WHATSAPP_QR_CHANNEL = "whatsapp_qr"
+
+
+def whatsapp_qr_version() -> legal.Version:
+    """Version vigente del aviso de riesgo de WhatsApp por QR (texto borrador, D1)."""
+    return legal.current(legal.WHATSAPP_QR.id)
+
+
+def record_whatsapp_qr(s: Session, user: User, client: Client | None, ip: str,
+                       user_agent: str) -> datetime.datetime:
+    """Registra la aceptacion del aviso de WhatsApp por QR en cada alta (sin commit). No es un documento
+    pendiente del panel: la aceptacion se pide solo al crear una cuenta por QR."""
+    return record(s, user, client, [whatsapp_qr_version()], WHATSAPP_QR_STATEMENT, WHATSAPP_QR_CHANNEL,
+                  ip, user_agent)
 
 
 def pending(s: Session, user: User) -> list[legal.Version]:

@@ -126,3 +126,27 @@ def test_web_chat_by_plan(api, admin):
     assert r.status_code == 200 and r.json()["max_web_widgets"] == 0
     assert not features(admin, client_id=c2["id"])["features"]["web_chat"]["enabled"]
 
+
+def test_whatsapp_qr_by_plan(api, admin):
+    """WhatsApp por QR (docs/features/WHATSAPP_QR.md): ningun plan lo incluye por defecto (0); se habilita
+    por plan o con un ajuste del cliente."""
+    c = make_client(admin, tier=make_tier(admin, **FREE))
+    free = admin.get(f"{V1}/tiers/{c['tier']['id']}").json()
+    assert free["max_wa_qr_accounts"] == 0
+    assert features(admin, client_id=c["id"])["features"]["whatsapp_qr"] == {
+        "enabled": False, "reason": "Escribinos y la sumamos a tu plan."}
+    make_tier(admin, name="Mostrador", price_ars=29000, public=True, sort=1, max_wa_qr_accounts=1)
+    f = features(admin, client_id=c["id"])["features"]["whatsapp_qr"]
+    assert f == {"enabled": False, "reason": "Disponible en el plan Mostrador."}
+    paid = make_tier(admin, name="Sucursal", price_ars=99000, max_wa_qr_accounts=None)
+    assert paid["max_wa_qr_accounts"] is None
+    c2 = make_client(admin, slug="pago", tier=paid)
+    assert features(admin, client_id=c2["id"])["features"]["whatsapp_qr"]["enabled"]
+    r = admin.patch(f"{V1}/tiers/{paid['id']}", json={"max_wa_qr_accounts": 0})
+    assert r.status_code == 200 and r.json()["max_wa_qr_accounts"] == 0
+    assert not features(admin, client_id=c2["id"])["features"]["whatsapp_qr"]["enabled"]
+    r = admin.post(f"{V1}/clients/{c['id']}/limit-adjustments",
+                   json={"field": "max_wa_qr_accounts", "mode": "set", "value": 1})
+    assert r.status_code == 201, r.text
+    assert features(admin, client_id=c["id"])["features"]["whatsapp_qr"]["enabled"]
+

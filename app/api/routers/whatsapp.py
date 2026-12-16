@@ -21,7 +21,8 @@ from sqlalchemy import select
 
 from ...config import settings
 from ...models import Agent, Campaign, Client, HandoffArea, WaAccount, WaRoute, WaThread
-from ...services import phones, wa_routing
+from ...services import legal as legal_service
+from ...services import limits, phones, wa_routing
 from ...services.errors import Conflict, Forbidden, Invalid, NotFound
 from ...services.ratelimit import Limit
 from ...services.security import Principal
@@ -145,9 +146,12 @@ def get_config(_: UserPrincipal):
     """Datos publicos para lanzar Embedded Signup (app_id y config_id no son secretos) y si WhatsApp por QR
     (no oficial) esta disponible."""
     problem = signup.config_problem()
+    qr_risk = legal_service.whatsapp_qr_version() if qr.enabled() else None
     return WaConfigOut(enabled=problem is None, reason=problem, app_id=settings.wa_app_id or None,
                        config_id=settings.wa_config_id or None, graph_version=settings.wa_graph_version,
-                       sdk_locale=settings.wa_sdk_locale, coexistence=settings.wa_coexistence, qr=qr.enabled())
+                       sdk_locale=settings.wa_sdk_locale, coexistence=settings.wa_coexistence, qr=qr.enabled(),
+                       qr_risk_url=qr_risk.url if qr_risk else None,
+                       qr_risk_statement=legal_service.WHATSAPP_QR_STATEMENT if qr_risk else None)
 
 
 @router.get("/accounts", response_model=list[WaAccountOut])
@@ -171,15 +175,40 @@ def create_account(body: WaAccountIn, p: ClientAdminPrincipal, db: DB):
 
 
 @router.patch("/accounts/{account_id}", response_model=WaAccountOut)
-def update_account(account_id: str, body: WaAccountPatch, p: ClientAdminPrincipal, db: DB):
+async def update_account(account_id: str, body: WaAccountPatch, p: ClientAdminPrincipal, db: DB):
     """access_token "" o null lo borra (vuelve a WA_ACCESS_TOKEN). Usuario del cliente:
-    solo agent_id, name, attendance y active."""
+    solo agent_id, name, attendance y active. En una cuenta QR los campos de admin dan 409 account_is_qr;
+    active=false cierra la sesion en el sidecar y active=true vuelve a chequear el cupo y queda disconnected."""
     a = _get(db, account_id, p)
     changes = body.model_dump(exclude_unset=True)
+    if a.source == qr.SOURCE and set(changes) - CLIENT_PATCH_FIELDS:
+        raise Conflict("Las cuentas de WhatsApp por QR (no oficial) no se administran con Meta", code="account_is_qr")
     if not (p.is_admin or p.support) and set(changes) - CLIENT_PATCH_FIELDS:
         raise Forbidden("Solo un admin puede cambiar " + ", ".join(sorted(set(changes) - CLIENT_PATCH_FIELDS)))
     # Columnas NOT NULL: null es "sin cambio". El token si se puede borrar.
     changes = {k: v for k, v in changes.items() if v is not None or k == "access_token"}
+    if a.source != qr.SOURCE:
+        # Reactivar o cambiar el numero visible no puede dejar el mismo numero activo en una cuenta QR.
+        number = changes.get("display_phone_number", a.display_phone_number)
+        if (not a.active and changes.get("active") is True) or "display_phone_number" in changes:
+            store.check_number_free(db, number, exclude_id=a.id)
+    if a.source == qr.SOURCE:
+        if changes.get("active") is False:
+            changes.pop("active")
+            if changes:
+                store.update_account(db, a, **changes)
+            await qr.deactivate(db, a)
+            return _out(db, a)
+        if changes.get("active") is True:
+            limits.check_wa_qr(db, a.client_id, exclude_account_id=a.id)
+            changes.pop("active")
+            reactivated = not a.active
+            store.update_account(db, a, active=True, **changes)
+            if reactivated:
+                # La sesion en el sidecar se cerro al desactivar: queda desconectada hasta volver a vincular.
+                store.mark_status(db, a, "disconnected", None)
+            db.commit()
+            return _out(db, a)
     store.update_account(db, a, **changes)
     db.commit()
     return _out(db, a)
@@ -190,13 +219,11 @@ async def deactivate_account(account_id: str, p: ClientAdminPrincipal, db: DB):
     """Deja de responder los mensajes que lleguen a ese numero (quedan ignored). En una cuenta QR pide el DELETE
     de la sesion al sidecar (si no responde, se loguea)."""
     a = _get(db, account_id, p)
-    store.update_account(db, a, active=False)
     if a.source == qr.SOURCE:
-        # La sesion se cierra en el sidecar (el DELETE): el estado queda desconectado, no "Inactivo" con sesion viva.
-        store.mark_status(db, a, "disconnected", "account_deactivated")
-    db.commit()
-    if a.source == qr.SOURCE:
-        await qr.close_session_quiet(a.phone_number_id)
+        await qr.deactivate(db, a)
+    else:
+        store.update_account(db, a, active=False)
+        db.commit()
     return _out(db, a)
 
 

@@ -64,7 +64,7 @@ class PasswordResetIn(BaseModel):
 
 
 class LegalVersionOut(BaseModel):
-    document: Literal["terms", "privacy"]
+    document: Literal["terms", "privacy", "whatsapp_qr"]
     title: str
     version: str = Field(description="Fecha de publicacion, AAAA-MM-DD")
     sha256: str = Field(description="Huella del texto exacto de esa version")
@@ -192,6 +192,8 @@ class TierIn(BaseModel):
     max_contacts: int | None = Field(default=None, ge=0, description="Contactos activos en la agenda (los archivados no cuentan)")
     max_call_links: int | None = Field(default=None, ge=0, description="Links publicos para llamar a un agente (uno por agente)")
     max_team_members: int | None = Field(default=None, ge=0, description="Personas del equipo para derivar llamadas y WhatsApp")
+    max_wa_qr_accounts: int | None = Field(default=0, ge=0,
+                                           description="Cuentas de WhatsApp por QR activas (no oficial). null: sin tope; 0: no incluido")
     campaign_followup: bool = Field(default=False, description="Puede activar el seguimiento por WhatsApp de las campañas de voz")
     whatsapp: bool = Field(default=True, description="Incluye WhatsApp: cuentas, mensajes y llamadas")
     external_agent: bool = Field(default=False, description="Incluye tu propio agente: el agente del cliente "
@@ -243,6 +245,7 @@ class TierUpdate(BaseModel):
     max_contacts: int | None = Field(default=None, ge=0)
     max_call_links: int | None = Field(default=None, ge=0)
     max_team_members: int | None = Field(default=None, ge=0)
+    max_wa_qr_accounts: int | None = Field(default=None, ge=0)
     campaign_followup: bool | None = None
     whatsapp: bool | None = None
     external_agent: bool | None = None
@@ -286,6 +289,7 @@ class TierOut(ORM):
     max_contacts: int | None
     max_call_links: int | None
     max_team_members: int | None
+    max_wa_qr_accounts: int | None
     campaign_followup: bool
     whatsapp: bool
     external_agent: bool
@@ -370,6 +374,7 @@ LimitField = Literal[
     "max_campaigns_per_month", "max_campaign_contacts", "max_campaign_concurrency", "max_contacts",
     "max_call_links", "max_team_members", "max_tools",
     "max_web_widgets", "web_chat_conversations_month", "web_chat_max_concurrent", "web_chat_turns_month",
+    "max_wa_qr_accounts",
 ]
 
 
@@ -702,6 +707,10 @@ class WaConfigOut(BaseModel):
     sdk_locale: str
     coexistence: bool = Field(default=True, description="El alta ofrece conectar un número que ya está en la app")
     qr: bool = Field(default=False, description="WhatsApp por QR (no oficial) disponible")
+    qr_risk_url: str | None = Field(default=None, description="Link a la versión vigente del aviso de riesgo de "
+                                                              "WhatsApp por QR")
+    qr_risk_statement: str | None = Field(default=None, description="Texto de la casilla que se acepta al crear una "
+                                                                     "cuenta por QR")
 
 
 class WaQrAccountIn(BaseModel):
@@ -709,6 +718,8 @@ class WaQrAccountIn(BaseModel):
     client_id: str | None = Field(default=None, description="Solo admin; a un usuario de cliente se le fuerza el suyo")
     agent_id: str = Field(description="Agente del cliente que atiende los mensajes")
     name: str = Field(default="", max_length=128)
+    accept_risk: bool = Field(default=False, description="Acepta el aviso de riesgo de WhatsApp por QR (obligatorio; "
+                                                          "sin esto, 422 wa_qr_risk_required)")
 
 
 class WaQrOut(BaseModel):
@@ -2953,7 +2964,7 @@ class CampaignStatsOut(BaseModel):
 
 PlanFeatureKey = Literal["outbound_calls", "campaigns_voice", "campaigns_whatsapp", "whatsapp", "contacts",
                          "team", "call_links", "external_agent", "custom_tools", "code_tools", "white_label",
-                         "advanced_reports", "direct_calls", "web_chat"]
+                         "advanced_reports", "direct_calls", "web_chat", "whatsapp_qr"]
 
 
 class PlanFeatureOut(BaseModel):

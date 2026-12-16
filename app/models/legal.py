@@ -20,11 +20,11 @@ class LegalAcceptance(IdMixin, Base):
     client_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     email: Mapped[str] = mapped_column(String(254))
     client_name: Mapped[str] = mapped_column(String(120), default="", server_default="")
-    document: Mapped[str] = mapped_column(String(16))     # terms | privacy (app/legal.DOCS)
+    document: Mapped[str] = mapped_column(String(16))     # terms | privacy | whatsapp_qr (app/legal.ALL_DOCS)
     version: Mapped[str] = mapped_column(String(16))      # AAAA-MM-DD
     sha256: Mapped[str] = mapped_column(String(64))       # del archivo de esa version
     statement: Mapped[str] = mapped_column(Text)          # el texto de la casilla, tal cual
-    channel: Mapped[str] = mapped_column(String(16))      # signup | panel
+    channel: Mapped[str] = mapped_column(String(16))      # signup | panel | whatsapp_qr
     ip: Mapped[str] = mapped_column(String(45), default="", server_default="")
     user_agent: Mapped[str] = mapped_column(String(512), default="", server_default="")
 

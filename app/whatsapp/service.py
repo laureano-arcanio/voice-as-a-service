@@ -99,6 +99,21 @@ def _ban_states(value: dict) -> set[str]:
     return {str(x).upper() for x in states if x}
 
 
+def block_reason(s: Session, account: WaAccount) -> str | None:
+    """Motivo por cliente o plan para no atender ni conectar una cuenta (WhatsApp, o QR para source=qr), o None.
+    El endpoint interno de wa-qr lo usa para cerrar la sesión de una cuenta QR bloqueada."""
+    client = s.get(Client, account.client_id)
+    if client is None or not client.active:
+        # TODO: consumo por mensajes del tier (a definir en el plan); hoy solo se exige cliente activo.
+        return "cliente inactivo"
+    lim = limits.effective_limits(s, client)
+    if not lim.whatsapp:
+        return "plan sin WhatsApp"
+    if account.source == qr.SOURCE and lim.max_wa_qr_accounts == 0:
+        return "plan sin WhatsApp por QR"
+    return None
+
+
 @dataclass
 class Item:
     """Un mensaje que espera su turno. voice_note: el texto es la transcripcion de un audio.
@@ -631,13 +646,7 @@ class WhatsAppService:
             return "cuenta inactiva"
         if account.status == "disconnected":
             return "cuenta desconectada"
-        client = s.get(Client, account.client_id)
-        if client is None or not client.active:
-            # TODO: consumo por mensajes del tier (a definir en el plan); hoy solo se exige cliente activo.
-            return "cliente inactivo"
-        if not limits.effective_limits(s, client).whatsapp:
-            return "plan sin WhatsApp"
-        return None
+        return block_reason(s, account)
 
     async def _fixed_reply(self, info: AccountInfo, wa_id: str, wamid: str, body: str | None,
                            inbox: Inbox) -> None:

@@ -5,8 +5,10 @@ import { pathToFileURL } from 'node:url';
 import { createEventSender } from './events.mjs';
 import { isValidSid, normalizePhone } from './messages.mjs';
 import { createSessionManager, SessionError } from './sessions.mjs';
+import { createStore, waitForDb } from './store.mjs';
 
 const MAX_BODY_BYTES = 64 * 1024;
+export const DEFAULT_MAX_AUDIO_BYTES = 4 * 1024 * 1024;
 
 export function isAuthorized(header, token) {
   if (!token || typeof header !== 'string') return false;
@@ -29,11 +31,17 @@ function sendEmpty(res, status) {
   res.end();
 }
 
-class BadRequestError extends Error {
-  constructor(code = 'invalid_request') {
+class HttpError extends Error {
+  constructor(status, code) {
     super(code);
-    this.status = 400;
+    this.status = status;
     this.code = code;
+  }
+}
+
+class BadRequestError extends HttpError {
+  constructor(code = 'invalid_request') {
+    super(400, code);
   }
 }
 
@@ -67,23 +75,63 @@ function readJson(req) {
   });
 }
 
-export function createServer({ token, manager }) {
+function readBinary(req, maxBytes) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    let failed = false;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      if (failed) return;
+      size += chunk.length;
+      if (size > maxBytes) {
+        failed = true;
+        reject(new HttpError(413, 'audio_too_large'));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (!failed) resolve(Buffer.concat(chunks));
+    });
+    req.on('error', () => {
+      if (!failed) {
+        failed = true;
+        reject(new BadRequestError('invalid_request'));
+      }
+    });
+  });
+}
+
+function parseByteLimit(raw, fallback) {
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
+}
+
+export function createServer({ token, manager, maxAudioBytes = DEFAULT_MAX_AUDIO_BYTES }) {
   return http.createServer(async (req, res) => {
     try {
+      let url;
+      let pathname;
+      try {
+        url = new URL(req.url, 'http://wa-qr.internal');
+        pathname = url.pathname;
+      } catch {
+        sendJson(res, 404, { error: 'not_found' });
+        return;
+      }
+      // Healthcheck sin token y sin datos.
+      if (pathname === '/health' && (req.method || 'GET') === 'GET') {
+        sendJson(res, 200, { status: 'ok' });
+        return;
+      }
+
       if (!isAuthorized(req.headers.authorization, token)) {
         sendJson(res, 401, { error: 'unauthorized' });
         return;
       }
 
-      let pathname;
-      try {
-        pathname = new URL(req.url, 'http://wa-qr.internal').pathname;
-      } catch {
-        sendJson(res, 404, { error: 'not_found' });
-        return;
-      }
       const parts = pathname.split('/').filter(Boolean);
-      if (parts[0] !== 'sessions' || parts.length < 2 || parts.length > 3) {
+      if (parts[0] !== 'sessions' || parts.length < 2 || parts.length > 4) {
         sendJson(res, 404, { error: 'not_found' });
         return;
       }
@@ -94,6 +142,36 @@ export function createServer({ token, manager }) {
       }
       const action = parts[2] ?? null;
       const method = req.method || 'GET';
+
+      // Media entrante (audio): bytes del mensaje guardado en memoria.
+      if (parts.length === 4) {
+        if (action !== 'media') {
+          sendJson(res, 404, { error: 'not_found' });
+          return;
+        }
+        if (method !== 'GET') {
+          sendJson(res, 405, { error: 'method_not_allowed' });
+          return;
+        }
+        let mediaId;
+        try {
+          mediaId = decodeURIComponent(parts[3]);
+        } catch {
+          sendJson(res, 400, { error: 'invalid_request' });
+          return;
+        }
+        if (!mediaId || mediaId.length > 256) {
+          sendJson(res, 400, { error: 'invalid_request' });
+          return;
+        }
+        const result = await manager.downloadMedia(sid, mediaId, maxAudioBytes);
+        res.writeHead(200, {
+          'content-type': result.mimeType,
+          'content-length': result.data.length,
+        });
+        res.end(result.data);
+        return;
+      }
 
       if (!action) {
         if (method === 'POST') {
@@ -169,9 +247,30 @@ export function createServer({ token, manager }) {
         return;
       }
 
+      if (action === 'audio') {
+        if (method !== 'POST') {
+          sendJson(res, 405, { error: 'method_not_allowed' });
+          return;
+        }
+        const to = url.searchParams.get('to');
+        if (typeof to !== 'string' || !to.trim()) {
+          sendJson(res, 400, { error: 'invalid_request' });
+          return;
+        }
+        const data = await readBinary(req, maxAudioBytes);
+        if (data.length === 0) {
+          sendJson(res, 400, { error: 'invalid_request' });
+          return;
+        }
+        const voice = url.searchParams.get('voice') !== '0';
+        const result = await manager.sendAudio(sid, to.trim(), data, { voice });
+        sendJson(res, 200, { id: result.id });
+        return;
+      }
+
       sendJson(res, 404, { error: 'not_found' });
     } catch (error) {
-      if (error instanceof SessionError || error instanceof BadRequestError) {
+      if (error instanceof SessionError || error instanceof HttpError) {
         sendJson(res, error.status || 400, { error: error.code || 'invalid_request' });
         return;
       }
@@ -184,22 +283,47 @@ export function createServer({ token, manager }) {
 
 async function main() {
   const token = process.env.WA_QR_TOKEN || '';
+  const storeKey = process.env.WA_QR_STORE_KEY || '';
+  const dsn = process.env.WA_QR_DB_DSN || '';
   if (!token) {
     console.error('wa-qr: falta WA_QR_TOKEN');
     process.exit(1);
   }
+  if (!storeKey) {
+    console.error('wa-qr: falta WA_QR_STORE_KEY');
+    process.exit(1);
+  }
+  if (!dsn) {
+    console.error('wa-qr: falta WA_QR_DB_DSN');
+    process.exit(1);
+  }
   const appUrl = process.env.APP_URL || 'http://app:8011';
-  const sessionsDir = process.env.SESSIONS_DIR || '/data';
   const port = Number(process.env.PORT || 8090);
+  const maxAudioBytes = parseByteLimit(process.env.WA_AUDIO_MAX_BYTES, DEFAULT_MAX_AUDIO_BYTES);
+
+  let store;
+  try {
+    store = createStore({ dsn, storeKey });
+  } catch (error) {
+    console.error(`wa-qr: configuracion invalida (${error?.name || 'error'})`);
+    process.exit(1);
+  }
+  await waitForDb(() => store.ping());
+
   const emit = createEventSender({ appUrl, token });
-  const manager = createSessionManager({ dir: sessionsDir, emit });
+  const manager = createSessionManager({ store, emit });
   await manager.resume();
-  const server = createServer({ token, manager });
+  const server = createServer({ token, manager, maxAudioBytes });
   server.listen(port, '0.0.0.0', () => {
     console.log(`wa-qr: escuchando en :${port}`);
   });
+  let shuttingDown = false;
   const shutdown = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     server.close();
+    await manager.shutdown().catch(() => {});
+    await store.close().catch(() => {});
     process.exit(0);
   };
   process.on('SIGTERM', shutdown);

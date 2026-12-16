@@ -204,7 +204,7 @@ class CampaignSender:
                 return 0
             info = {"campaign_id": c.id, "client_id": c.client_id, "account_id": account.id,
                     "pnid": account.phone_number_id, "own_token": store.has_own_token(account),
-                    "template": c.template_name, "language": c.template_language,
+                    "source": account.source, "template": c.template_name, "language": c.template_language,
                     "param_names": c.template_param_names or []}
             ids = [r.id for r in batch]
         sent = 0
@@ -241,6 +241,8 @@ class CampaignSender:
             r.status = "in_progress"
             params = r.params
             s.commit()
+        if info.get("source") == "qr":
+            return self._refused_qr(info, recipient_id, wa_id, params)
         try:
             data = await self._graph(token).send_template(info["pnid"], recipient(wa_id), info["template"],
                                                           info["language"], params)
@@ -257,6 +259,25 @@ class CampaignSender:
                                   detail=_detail("campana", info, recipient_id, params))
             s.commit()
         return "sent"
+
+    def _refused_qr(self, info: dict, recipient_id: str, wa_id: str, params: list | None = None,
+                    *, followup: bool = False) -> str:
+        """La cuenta QR no admite plantillas: no se llama a Meta; fila not_sent y el contacto queda fallido."""
+        logger.warning("wa: plantilla no enviada por cuenta QR campaign=%s pnid=%s", info["campaign_id"], info["pnid"])
+        error = {"message": "WhatsApp por QR (no oficial) no admite plantillas", "reason": "account_is_qr"}
+        with self.sessions() as s:
+            r = s.get(CampaignContact, recipient_id)
+            c = s.get(Campaign, info["campaign_id"])
+            if followup:
+                self._close_followup(s, c, r, "failed", error)
+            else:
+                r.status, r.error = "failed", error
+                callbacks.enqueue(s, c, "contact.finished", r)
+            store.record_not_sent(s, client_id=info["client_id"], account_id=info["account_id"], wa_id=wa_id,
+                                  type="template", conversation_id=None, reason="account_is_qr",
+                                  detail=_detail("seguimiento" if followup else "campana", info, recipient_id, params))
+            s.commit()
+        return "failed"
 
     def _failed(self, info: dict, recipient_id: str, wa_id: str, e: GraphError, params: list | None = None) -> str:
         error = {"code": e.code, "subcode": e.subcode, "message": e.message}
@@ -337,6 +358,7 @@ class CampaignSender:
                           CampaignContact.id).limit(n)))
             info = {"campaign_id": c.id, "key": key, "client_id": c.client_id, "account_id": account.id,
                     "pnid": account.phone_number_id, "own_token": store.has_own_token(account),
+                    "source": account.source,
                     "template": f.get("template_name"), "language": f.get("template_language"),
                     "template_params": int(f.get("template_params") or 0),
                     "param_names": list(f.get("params") or [])}
@@ -383,6 +405,8 @@ class CampaignSender:
                 return "skipped"
             r.followup_status = "in_progress"
             s.commit()
+        if info.get("source") == "qr":
+            return self._refused_qr(info, recipient_id, wa_id, params, followup=True)
         try:
             data = await self._graph(token).send_template(info["pnid"], recipient(wa_id), info["template"],
                                                           info["language"], params)

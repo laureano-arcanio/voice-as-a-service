@@ -1,29 +1,61 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import test from 'node:test';
 import { createServer } from '../src/server.mjs';
 import { createSessionManager } from '../src/sessions.mjs';
+import { createStore, StoreUnreadableError } from '../src/store.mjs';
+import {
+  dbQuery,
+  ensureSchema,
+  newSid,
+  TEST_DSN,
+  TEST_STORE_KEY,
+} from './db.mjs';
+
+await ensureSchema();
 
 const TOKEN = 'tok-test';
-const SID = `qr${'b'.repeat(30)}`;
-const OTHER_SID = `qr${'c'.repeat(30)}`;
+const SID = newSid();
+const OTHER_SID = newSid();
 
-async function startServer(t, { fakeSocket } = {}) {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'wa-qr-test-'));
+async function startServer(t, { fakeSocket, managerOptions = {}, serverOptions = {} } = {}) {
+  const store = createStore({
+    dsn: TEST_DSN,
+    storeKey: TEST_STORE_KEY,
+    log: { warn: () => {}, error: () => {} },
+  });
+  await store.deleteSession(SID);
+  await store.deleteSession(OTHER_SID);
   const sockets = [];
   const emitted = [];
   const emit = (sessionId, event) => { emitted.push({ sessionId, event }); };
   const openSocket = fakeSocket || (async (handlers) => {
     const socket = {
       handlers,
+      mediaTooLarge: false,
+      downloaded: null,
       driver: {
         registered: () => false,
         calls: [],
         sendText: async (jid, text) => {
           socket.driver.calls.push(['sendText', jid, text]);
           return { id: 'OUT1', key: { id: 'OUT1', remoteJid: jid, fromMe: true } };
+        },
+        sendAudio: async (jid, data, opts) => {
+          socket.driver.calls.push(['sendAudio', jid, Buffer.from(data).toString('utf8'), opts?.voice]);
+          return { id: 'OUTA1', key: { id: 'OUTA1', remoteJid: jid, fromMe: true } };
+        },
+        downloadMedia: async (message, maxBytes) => {
+          socket.driver.calls.push(['downloadMedia', message?.key?.id, maxBytes]);
+          if (socket.mediaTooLarge) {
+            const error = new Error('media_too_large');
+            error.code = 'media_too_large';
+            throw error;
+          }
+          socket.downloaded = message;
+          return {
+            data: Buffer.from('OggS-entrante'),
+            mimeType: 'audio/ogg; codecs=opus',
+          };
         },
         markRead: async (keys) => { socket.driver.calls.push(['markRead', keys]); },
         requestPairingCode: async (phone) => {
@@ -38,32 +70,34 @@ async function startServer(t, { fakeSocket } = {}) {
     return socket.driver;
   });
   const manager = createSessionManager({
-    dir,
+    store,
     emit,
     openSocket,
     qrToDataUrl: async () => 'data:image/png;base64,QR',
     reconnectDelay: () => 60_000,
+    ...managerOptions,
   });
-  const server = createServer({ token: TOKEN, manager });
+  const server = createServer({ token: TOKEN, manager, ...serverOptions });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
   t.after(async () => {
     await new Promise((resolve) => server.close(resolve));
-    await fs.rm(dir, { recursive: true, force: true });
+    await manager.shutdown().catch(() => {});
+    await store.deleteSession(SID).catch(() => {});
+    await store.deleteSession(OTHER_SID).catch(() => {});
+    await store.close();
   });
-  const request = async (method, route, { body, token = TOKEN } = {}) => {
-    const headers = {};
+  const request = async (method, route, { body, raw, token = TOKEN, headers: extraHeaders = {} } = {}) => {
+    const headers = { ...extraHeaders };
     if (token !== null) headers.authorization = `Bearer ${token}`;
     if (body !== undefined) headers['content-type'] = 'application/json';
-    const response = await fetch(`${base}${route}`, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    const text = await response.text();
+    const payload = raw !== undefined ? raw : (body === undefined ? undefined : JSON.stringify(body));
+    const response = await fetch(`${base}${route}`, { method, headers, body: payload });
+    const buffer = Buffer.from(await response.arrayBuffer());
+    const text = buffer.toString('utf8');
     let json = null;
-    try { json = text ? JSON.parse(text) : null; } catch { /* vacío */ }
-    return { status: response.status, json };
+    try { json = text ? JSON.parse(text) : null; } catch { /* vacío o binario */ }
+    return { status: response.status, json, text, buffer, headers: response.headers };
   };
   const waitFor = async (predicate) => {
     for (let i = 0; i < 50; i++) {
@@ -72,8 +106,15 @@ async function startServer(t, { fakeSocket } = {}) {
     }
     throw new Error('condición no cumplida');
   };
-  return { request, sockets, emitted, manager, waitFor };
+  return { request, sockets, emitted, manager, store, waitFor };
 }
+
+test('GET /health sin token y sin datos', async (t) => {
+  const { request } = await startServer(t);
+  const health = await request('GET', '/health', { token: null });
+  assert.equal(health.status, 200);
+  assert.deepEqual(health.json, { status: 'ok' });
+});
 
 test('401 sin token o con otro token, 400 con sid inválido', async (t) => {
   const { request } = await startServer(t);
@@ -84,7 +125,7 @@ test('401 sin token o con otro token, 400 con sid inválido', async (t) => {
 });
 
 test('404 si la sesión no existe, 409 not_connected sin conectar', async (t) => {
-  const { request, waitFor } = await startServer(t);
+  const { request } = await startServer(t);
   const missing = await request('GET', `/sessions/${OTHER_SID}`);
   assert.equal(missing.status, 404);
   assert.equal(missing.json.error, 'session_not_found');
@@ -175,8 +216,12 @@ test('flujo QR, pairing-code, envío, eco propio descartado y conexión', async 
   assert.equal(sockets[0].driver.calls.at(-1)[0], 'markRead');
 });
 
-test('desvinculado (logged_out) borra la carpeta y pasa a disconnected', async (t) => {
-  const { request, sockets, emitted, waitFor } = await startServer(t);
+test('desvinculado (logged_out) borra las filas del store y pasa a disconnected', async (t) => {
+  const { request, sockets, emitted, store, waitFor } = await startServer(t);
+  const auth = await store.authState(SID);
+  auth.state.creds.registered = true;
+  await auth.saveCreds();
+  await auth.state.keys.set({ 'pre-key': { x: { public: Buffer.from('a') } } });
   assert.equal((await request('POST', `/sessions/${SID}`)).status, 202);
   await waitFor(() => sockets.length === 1);
   sockets[0].handlers.onOpen({ phone: '5493510001111' });
@@ -185,6 +230,10 @@ test('desvinculado (logged_out) borra la carpeta y pasa a disconnected', async (
   const get = await request('GET', `/sessions/${SID}`);
   assert.equal(get.json.status, 'disconnected');
   assert.equal(get.json.reason, 'logged_out');
+  await waitFor(async () => {
+    const { rows } = await dbQuery('SELECT count(*)::int AS n FROM wa_qr_auth WHERE session_id = $1', [SID]);
+    return rows[0].n === 0;
+  });
 });
 
 test('QR vencido pasa a disconnected/qr_timeout y POST lo renueva', async (t) => {
@@ -200,4 +249,188 @@ test('QR vencido pasa a disconnected/qr_timeout y POST lo renueva', async (t) =>
   await waitFor(() => sockets.length === 2);
   get = await request('GET', `/sessions/${SID}`);
   assert.equal(get.json.status, 'starting');
+});
+
+test('resume retoma sesiones con creds y contactos del store tras un reinicio', async (t) => {
+  const seen = [];
+  const sent = [];
+  const handlersList = [];
+  const { request, manager, store, waitFor } = await startServer(t, {
+    fakeSocket: async (handlers) => {
+      seen.push(handlers.sessionId);
+      handlersList.push(handlers);
+      return {
+        registered: () => true,
+        sendText: async (jid) => { sent.push(jid); return { id: 'OUT2', key: null }; },
+        markRead: async () => {},
+        requestPairingCode: async () => 'ABCD1234',
+        logout: async () => {},
+        close: async () => {},
+      };
+    },
+  });
+  const auth = await store.authState(SID);
+  auth.state.creds.registered = true;
+  auth.state.creds.me = { id: '5493510001111:1@s.whatsapp.net' };
+  await auth.saveCreds();
+  await store.saveContacts(SID, {
+    upserts: new Map([['123456789012345', '123456789012345@lid']]),
+  });
+  await manager.resume();
+  await waitFor(() => seen.includes(SID));
+  handlersList.find((h) => h.sessionId === SID).onOpen({ phone: '5493510001111' });
+  assert.equal((await request('GET', `/sessions/${SID}`)).json.status, 'connected');
+  const res = await request('POST', `/sessions/${SID}/messages`, { body: { to: '123456789012345', text: 'hola' } });
+  assert.equal(res.status, 200);
+  assert.deepEqual(sent, ['123456789012345@lid']);
+});
+
+test('store ilegible al retomar: disconnected/store_unreadable sin borrar filas', async (t) => {
+  const { request, emitted, manager, store, waitFor } = await startServer(t, {
+    fakeSocket: async () => { throw new StoreUnreadableError(); },
+  });
+  const auth = await store.authState(SID);
+  await auth.saveCreds();
+  await manager.resume();
+  await waitFor(() => emitted.some((e) => e.sessionId === SID && e.event.type === 'connection'
+    && e.event.status === 'disconnected' && e.event.reason === 'store_unreadable'));
+  const get = await request('GET', `/sessions/${SID}`);
+  assert.equal(get.status, 200);
+  assert.equal(get.json.status, 'disconnected');
+  assert.equal(get.json.reason, 'store_unreadable');
+  const { rows } = await dbQuery('SELECT count(*)::int AS n FROM wa_qr_auth WHERE session_id = $1', [SID]);
+  assert.equal(rows[0].n, 1);
+});
+
+test('shutdown cierra sockets y vacía contactos pendientes', async (t) => {
+  const { request, sockets, manager, store, waitFor } = await startServer(t);
+  assert.equal((await request('POST', `/sessions/${SID}`)).status, 202);
+  await waitFor(() => sockets.length === 1);
+  const now = Math.floor(Date.now() / 1000);
+  sockets[0].handlers.onUpsert({
+    type: 'notify',
+    messages: [{
+      key: { id: 'IN2', remoteJid: '5493511234567@s.whatsapp.net', fromMe: false },
+      messageTimestamp: now,
+      pushName: 'Ana',
+      message: { conversation: 'hola' },
+    }],
+  });
+  await manager.shutdown();
+  assert.ok(sockets[0].driver.calls.some(([name]) => name === 'close'));
+  assert.equal((await store.loadContacts(SID)).get('5493511234567'), '5493511234567@s.whatsapp.net');
+});
+
+test('audio entrante: se guarda en memoria acotada, se sirve por GET /media/{id} y vence', async (t) => {
+  let clock = 100_000;
+  const { request, sockets, emitted, waitFor } = await startServer(t, {
+    managerOptions: { maxMedia: 2, mediaTtlMs: 1000, nowMs: () => clock },
+    serverOptions: { maxAudioBytes: 1024 },
+  });
+  assert.equal((await request('POST', `/sessions/${SID}`)).status, 202);
+  await waitFor(() => sockets.length === 1);
+  sockets[0].handlers.onOpen({ phone: '5493510001111' });
+
+  const now = Math.floor(Date.now() / 1000);
+  const audio = (id, extra = {}) => ({
+    key: { id, remoteJid: '5493511234567@s.whatsapp.net', fromMe: false },
+    messageTimestamp: now,
+    pushName: 'Ana',
+    message: { audioMessage: { mimetype: 'audio/ogg; codecs=opus' } },
+    ...extra,
+  });
+  sockets[0].handlers.onUpsert({
+    type: 'notify',
+    messages: [
+      audio('A1'),
+      audio('A2'),
+      { key: { id: 'T1', remoteJid: '5493511234567@s.whatsapp.net', fromMe: false }, messageTimestamp: now, message: { conversation: 'hola' } },
+      audio('E1', { key: { id: 'E1', remoteJid: '5493511234567@s.whatsapp.net', fromMe: true } }),
+      audio('A3'),
+    ],
+  });
+  await waitFor(() => emitted.length >= 4);
+  assert.ok(emitted.some((e) => e.event.type === 'message' && e.event.message_type === 'audio' && e.event.id === 'A3'));
+
+  // Tope de cantidad: A1 se descartó, ni los textos ni el eco propio se guardan.
+  assert.equal((await request('GET', `/sessions/${SID}/media/A1`)).status, 404);
+  assert.equal((await request('GET', `/sessions/${SID}/media/T1`)).json.error, 'media_not_found');
+  assert.equal((await request('GET', `/sessions/${SID}/media/E1`)).status, 404);
+
+  const got = await request('GET', `/sessions/${SID}/media/A3`);
+  assert.equal(got.status, 200);
+  assert.equal(got.text, 'OggS-entrante');
+  assert.equal(got.headers.get('content-type'), 'audio/ogg; codecs=opus');
+  assert.deepEqual(sockets[0].driver.calls.filter(([name]) => name === 'downloadMedia'), [
+    ['downloadMedia', 'A3', 1024],
+  ]);
+  assert.equal(sockets[0].downloaded?.key?.id, 'A3');
+
+  // Sin token no se sirve; sesión inexistente da 404.
+  assert.equal((await request('GET', `/sessions/${SID}/media/A3`, { token: null })).status, 401);
+  assert.equal((await request('GET', `/sessions/${OTHER_SID}/media/A3`)).status, 404);
+
+  // Vencimiento: pasados mediaTtlMs ya no está.
+  clock += 1001;
+  assert.equal((await request('GET', `/sessions/${SID}/media/A2`)).status, 404);
+  assert.equal((await request('GET', `/sessions/${SID}/media/A3`)).status, 404);
+});
+
+test('GET /media: 409 sin conectar y 413 si pasa el tope', async (t) => {
+  const { request, sockets, waitFor } = await startServer(t, { serverOptions: { maxAudioBytes: 8 } });
+  assert.equal((await request('GET', `/sessions/${SID}/media/A1`)).status, 404);
+  assert.equal((await request('GET', `/sessions/${SID}/media/A1`)).json.error, 'session_not_found');
+
+  assert.equal((await request('POST', `/sessions/${SID}`)).status, 202);
+  await waitFor(() => sockets.length === 1);
+  const now = Math.floor(Date.now() / 1000);
+  sockets[0].handlers.onUpsert({
+    type: 'notify',
+    messages: [{
+      key: { id: 'A1', remoteJid: '5493511234567@s.whatsapp.net', fromMe: false },
+      messageTimestamp: now,
+      message: { audioMessage: {} },
+    }],
+  });
+  // Todavía no conectó: no se puede bajar.
+  const notConnected = await request('GET', `/sessions/${SID}/media/A1`);
+  assert.equal(notConnected.status, 409);
+  assert.equal(notConnected.json.error, 'not_connected');
+
+  sockets[0].handlers.onOpen({ phone: '5493510001111' });
+  sockets[0].mediaTooLarge = true;
+  const tooLarge = await request('GET', `/sessions/${SID}/media/A1`);
+  assert.equal(tooLarge.status, 413);
+  assert.equal(tooLarge.json.error, 'media_too_large');
+});
+
+test('POST /audio manda nota de voz con tope propio y valida la sesión', async (t) => {
+  const { request, sockets, waitFor } = await startServer(t, { serverOptions: { maxAudioBytes: 8 } });
+  const body = Buffer.from('OggS-res');
+  // Sin conectar: 409.
+  assert.equal((await request('POST', `/sessions/${SID}`, { body: {} })).status, 202);
+  await waitFor(() => sockets.length === 1);
+  const early = await request('POST', `/sessions/${SID}/audio?to=5493511234567`, { raw: body });
+  assert.equal(early.status, 409);
+  assert.equal(early.json.error, 'not_connected');
+
+  sockets[0].handlers.onOpen({ phone: '5493510001111' });
+  // Falta `to`, cuerpo vacío o de más: 400 / 413.
+  assert.equal((await request('POST', `/sessions/${SID}/audio`, { raw: body })).status, 400);
+  assert.equal((await request('POST', `/sessions/${SID}/audio?to=5493511234567`, { raw: Buffer.alloc(0) })).status, 400);
+  const tooLong = await request('POST', `/sessions/${SID}/audio?to=5493511234567`, { raw: Buffer.from('123456789') });
+  assert.equal(tooLong.status, 413);
+  assert.equal(tooLong.json.error, 'audio_too_large');
+
+  const sent = await request('POST', `/sessions/${SID}/audio?to=5493511234567`, { raw: body });
+  assert.equal(sent.status, 200);
+  assert.deepEqual(sent.json, { id: 'OUTA1' });
+  assert.deepEqual(sockets[0].driver.calls.at(-1), [
+    'sendAudio', '5493511234567@s.whatsapp.net', 'OggS-res', true,
+  ]);
+
+  const silent = await request('POST', `/sessions/${SID}/audio?to=5493511234567&voice=0`, { raw: body });
+  assert.equal(silent.status, 200);
+  assert.equal(sockets[0].driver.calls.at(-1)[3], false);
+  assert.equal((await request('POST', `/sessions/${SID}/audio?to=5493511234567`, { raw: body, token: null })).status, 401);
 });

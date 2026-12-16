@@ -29,6 +29,7 @@ from ..models import (
     ClientLimitAdjustment,
     Contact,
     Tier,
+    WaAccount,
 )
 from .errors import QuotaExceeded
 
@@ -58,6 +59,7 @@ LIMIT_FIELDS = (
     "web_chat_conversations_month",
     "web_chat_max_concurrent",
     "web_chat_turns_month",
+    "max_wa_qr_accounts",
 )
 MODES = ("add", "set")
 
@@ -96,6 +98,8 @@ class Limits:
     web_chat_conversations_month: int | None = None
     web_chat_max_concurrent: int | None = None
     web_chat_turns_month: int | None = None
+    # WhatsApp por QR (no oficial, docs/features/WHATSAPP_QR.md). None = ilimitado, 0 = no incluido.
+    max_wa_qr_accounts: int | None = None
     # No son numericos, asi que no se ajustan por cliente: salen del tier.
     campaign_channels: tuple[str, ...] = ()
     campaign_followup: bool = False
@@ -186,6 +190,34 @@ def check_whatsapp(s: Session, client_id: str) -> None:
     client = s.get(Client, client_id)
     if client is not None and not effective_limits(s, client).whatsapp:
         raise QuotaExceeded("Tu plan no incluye WhatsApp.", "whatsapp_not_in_plan")
+
+
+def wa_qr_active_accounts(s: Session, client_id: str | None = None, exclude_id: str | None = None) -> int:
+    """Cuentas de WhatsApp por QR activas (de un cliente o de todos)."""
+    q = select(func.count()).select_from(WaAccount).where(
+        WaAccount.source == "qr", WaAccount.active.is_(True))
+    if client_id is not None:
+        q = q.where(WaAccount.client_id == client_id)
+    if exclude_id is not None:
+        q = q.where(WaAccount.id != exclude_id)
+    return s.scalar(q) or 0
+
+
+def check_wa_qr(s: Session, client_id: str, exclude_account_id: str | None = None) -> None:
+    """WhatsApp por QR (no oficial): cupo del plan (`max_wa_qr_accounts`, 0 = no incluido, None = sin tope)
+    y tope global de sesiones (`WA_QR_MAX_SESSIONS`) por la memoria del sidecar."""
+    client = s.get(Client, client_id)
+    if client is None:
+        return
+    cap = effective_limits(s, client).max_wa_qr_accounts
+    if cap == 0:
+        raise QuotaExceeded("Tu plan no incluye WhatsApp por QR.", "whatsapp_qr_not_in_plan")
+    if cap is not None and wa_qr_active_accounts(s, client_id, exclude_account_id) >= cap:
+        raise QuotaExceeded(f"Tu plan permite {cap} cuenta{'s' if cap != 1 else ''} de WhatsApp por QR.",
+                            "whatsapp_qr_limit")
+    if wa_qr_active_accounts(s, exclude_id=exclude_account_id) >= settings.wa_qr_max_sessions:
+        raise QuotaExceeded("No hay cupo de sesiones de WhatsApp por QR en este momento. Probá más tarde.",
+                            "wa_qr_capacity")
 
 
 def check_direct_calls(s: Session, client_id: str) -> None:

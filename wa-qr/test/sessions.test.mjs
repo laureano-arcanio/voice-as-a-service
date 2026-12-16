@@ -1,0 +1,279 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createSessionManager } from '../src/sessions.mjs';
+import { createStore, StoreUnreadableError } from '../src/store.mjs';
+import {
+  dbQuery,
+  ensureSchema,
+  newSid,
+  TEST_DSN,
+  TEST_STORE_KEY,
+} from './db.mjs';
+
+await ensureSchema();
+
+function makeDriver() {
+  return {
+    registered: () => true,
+    sendText: async () => ({ id: 'OUT', key: null }),
+    markRead: async () => {},
+    requestPairingCode: async () => 'ABCD1234',
+    logout: async () => {},
+    close: async () => {},
+    resolvePn: async () => null,
+  };
+}
+
+async function setup(t, { openSocket, reconnectDelay = () => 1, nowMs = () => 0 } = {}) {
+  const sid = newSid();
+  const store = createStore({
+    dsn: TEST_DSN,
+    storeKey: TEST_STORE_KEY,
+    log: { warn: () => {}, error: () => {} },
+  });
+  await store.deleteSession(sid);
+  const emitted = [];
+  const emit = (sessionId, event) => { emitted.push({ sessionId, event }); };
+  const manager = createSessionManager({
+    store,
+    emit,
+    openSocket,
+    qrToDataUrl: async () => 'data:image/png;base64,QR',
+    reconnectDelay,
+    nowMs,
+    log: { warn: () => {}, error: () => {} },
+  });
+  t.after(async () => {
+    await manager.shutdown().catch(() => {});
+    await store.deleteSession(sid).catch(() => {});
+    await store.close();
+  });
+  const waitFor = async (predicate, message = 'condición no cumplida') => {
+    for (let i = 0; i < 200; i++) {
+      if (await predicate()) return;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    throw new Error(message);
+  };
+  const seedCreds = async () => {
+    const auth = await store.authState(sid);
+    auth.state.creds.registered = true;
+    auth.state.creds.me = { id: '5493510001111:1@s.whatsapp.net' };
+    await auth.saveCreds();
+    await auth.state.keys.set({ 'pre-key': { x: { public: Buffer.from('a') } } });
+  };
+  const rowCount = async () => {
+    const { rows } = await dbQuery('SELECT count(*)::int AS n FROM wa_qr_auth WHERE session_id = $1', [sid]);
+    return rows[0].n;
+  };
+  return { sid, store, emitted, manager, waitFor, seedCreds, rowCount };
+}
+
+test('error transitorio al reconectar: reintenta con espera creciente y no borra filas', async (t) => {
+  const handlersList = [];
+  let calls = 0;
+  const { sid, emitted, manager, waitFor, seedCreds, rowCount } = await setup(t, {
+    reconnectDelay: () => 1,
+    openSocket: async (handlers) => {
+      calls += 1;
+      if (calls === 1 || calls >= 4) {
+        handlersList.push(handlers);
+        return makeDriver();
+      }
+      throw new Error('base temporalmente caida');
+    },
+  });
+  await seedCreds();
+  await manager.resume();
+  await waitFor(() => handlersList.length === 1);
+  handlersList[0].onOpen({ phone: '5493510001111' });
+  await waitFor(() => emitted.some((e) => e.event.type === 'connection' && e.event.status === 'connected'));
+
+  handlersList[0].onClose({ code: 'connection_lost', qrExhausted: false });
+  await waitFor(() => calls >= 4);
+  await waitFor(() => handlersList.length === 2);
+  handlersList[1].onOpen({ phone: '5493510001111' });
+  await waitFor(() => emitted.filter((e) => e.event.type === 'connection' && e.event.status === 'connected').length >= 2);
+
+  assert.equal(manager.get(sid).status, 'connected');
+  assert.ok(!emitted.some((e) => e.event.type === 'connection'
+    && (e.event.reason === 'start_failed' || e.event.reason === 'connection_lost')));
+  assert.equal(await rowCount(), 2);
+});
+
+test('corte largo: un solo connection_lost, sigue reintentando y vuelve a connected', async (t) => {
+  const handlersList = [];
+  let calls = 0;
+  let allow = false;
+  const { sid, emitted, manager, waitFor, seedCreds, rowCount } = await setup(t, {
+    reconnectDelay: () => 1,
+    openSocket: async (handlers) => {
+      calls += 1;
+      if (calls === 1 || allow) {
+        handlersList.push(handlers);
+        return makeDriver();
+      }
+      throw new Error('sin red');
+    },
+  });
+  await seedCreds();
+  await manager.resume();
+  await waitFor(() => handlersList.length === 1);
+  handlersList[0].onOpen({ phone: '5493510001111' });
+  handlersList[0].onClose({ code: 'connection_lost', qrExhausted: false });
+
+  await waitFor(() => emitted.some((e) => e.event.type === 'connection'
+    && e.event.status === 'disconnected' && e.event.reason === 'connection_lost'));
+  assert.equal(manager.get(sid).status, 'disconnected');
+  assert.equal(manager.get(sid).reason, 'connection_lost');
+  assert.ok(calls >= 5);
+  // Sigue reintentando después de avisar, sin repetir connection_lost.
+  await waitFor(() => calls >= 6);
+  assert.equal(emitted.filter((e) => e.event.type === 'connection'
+    && e.event.reason === 'connection_lost').length, 1);
+  assert.equal(await rowCount(), 2);
+
+  allow = true;
+  await waitFor(() => handlersList.length === 2);
+  handlersList[1].onOpen({ phone: '5493510001111' });
+  await waitFor(() => emitted.some((e) => e.event.type === 'connection'
+    && e.event.status === 'connected'
+    && emitted.indexOf(e) > emitted.findIndex((x) => x.event.reason === 'connection_lost')));
+  assert.equal(manager.get(sid).status, 'connected');
+  assert.equal(emitted.filter((e) => e.event.type === 'connection'
+    && e.event.reason === 'connection_lost').length, 1);
+});
+
+test('store_unreadable es terminal: no reintenta y no borra filas', async (t) => {
+  const h = await setup(t, {
+    reconnectDelay: () => 1,
+    openSocket: async () => { throw new StoreUnreadableError(); },
+  });
+  await h.seedCreds();
+  await h.manager.resume();
+  await h.waitFor(() => h.emitted.some((e) => e.event.type === 'connection'
+    && e.event.status === 'disconnected' && e.event.reason === 'store_unreadable'));
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(h.manager.get(h.sid).status, 'disconnected');
+  assert.equal(h.manager.get(h.sid).reason, 'store_unreadable');
+  assert.equal(await h.rowCount(), 2);
+});
+
+test('logged_out es terminal: no reintenta y borra las filas', async (t) => {
+  const handlersList = [];
+  let calls = 0;
+  const h = await setup(t, {
+    reconnectDelay: () => 1,
+    openSocket: async (handlers) => {
+      calls += 1;
+      handlersList.push(handlers);
+      return makeDriver();
+    },
+  });
+  await h.seedCreds();
+  await h.manager.resume();
+  await h.waitFor(() => handlersList.length === 1);
+  handlersList[0].onOpen({ phone: '5493510001111' });
+  handlersList[0].onClose({ code: 'logged_out', qrExhausted: false });
+  await h.waitFor(() => h.emitted.some((e) => e.event.type === 'connection'
+    && e.event.status === 'disconnected' && e.event.reason === 'logged_out'));
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(calls, 1);
+  assert.equal(h.manager.get(h.sid).status, 'disconnected');
+  assert.equal(h.manager.get(h.sid).reason, 'logged_out');
+  await h.waitFor(async () => (await h.rowCount()) === 0);
+});
+
+test('start_failed queda solo para una sesión nueva sin creds que no puede ni empezar', async (t) => {
+  let calls = 0;
+  const h = await setup(t, {
+    reconnectDelay: () => 1,
+    openSocket: async () => {
+      calls += 1;
+      throw new Error('no arranca');
+    },
+  });
+  await h.manager.create(h.sid);
+  await h.waitFor(() => h.emitted.some((e) => e.event.type === 'connection'
+    && e.event.status === 'disconnected' && e.event.reason === 'start_failed'));
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(calls, 1);
+  assert.equal(h.manager.get(h.sid).status, 'disconnected');
+  assert.equal(h.manager.get(h.sid).reason, 'start_failed');
+});
+
+test('upsert por LID: resuelve el teléfono, guarda teléfono→LID y responde al LID', async (t) => {
+  const types = [];
+  let sentJid = null;
+  const handlersList = [];
+  const h = await setup(t, {
+    reconnectDelay: () => 1,
+    openSocket: async (handlers) => {
+      handlersList.push(handlers);
+      return {
+        ...makeDriver(),
+        resolvePn: async (lid) => (lid === '123456789012345@lid' ? '5493511234567@s.whatsapp.net' : null),
+        sendText: async (jid) => { sentJid = jid; return { id: 'OUTLID', key: null }; },
+      };
+    },
+  });
+  await h.manager.create(h.sid);
+  await h.waitFor(() => handlersList.length === 1);
+  handlersList[0].onOpen({ phone: '5493510001111' });
+  const now = Math.floor(Date.now() / 1000);
+  handlersList[0].onUpsert({
+    type: 'notify',
+    messages: [
+      {
+        key: { id: 'L1', remoteJid: '123456789012345@lid', fromMe: false },
+        messageTimestamp: now,
+        message: { conversation: 'hola' },
+      },
+      {
+        key: { id: 'L2', remoteJid: '999999999999999@lid', fromMe: false },
+        messageTimestamp: now,
+        message: { conversation: 'sin telefono' },
+      },
+    ],
+  });
+  await h.waitFor(() => h.emitted.some((e) => e.event.type === 'message' && e.event.id === 'L1'));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  types.push(...h.emitted.filter((e) => e.event.type === 'message').map((e) => e.event));
+  assert.equal(types.length, 1);
+  assert.equal(types[0].from, '5493511234567');
+  assert.notEqual(types[0].from, '123456789012345');
+  await h.manager.sendText(h.sid, '5493511234567', 'respuesta');
+  assert.equal(sentJid, '123456789012345@lid');
+});
+
+test('create() en medio de un reintento no abre otra conexión y devuelve el estado', async (t) => {
+  const handlersList = [];
+  let calls = 0;
+  const h = await setup(t, {
+    // Después de intento 5 el siguiente timer queda lejos para mirar el create().
+    reconnectDelay: (attempt) => (attempt >= 5 ? 1000 : 1),
+    openSocket: async (handlers) => {
+      calls += 1;
+      if (calls === 1) {
+        handlersList.push(handlers);
+        return makeDriver();
+      }
+      throw new Error('sin red');
+    },
+  });
+  await h.seedCreds();
+  await h.manager.resume();
+  await h.waitFor(() => handlersList.length === 1);
+  handlersList[0].onOpen({ phone: '5493510001111' });
+  handlersList[0].onClose({ code: 'connection_lost', qrExhausted: false });
+  await h.waitFor(() => h.emitted.some((e) => e.event.type === 'connection'
+    && e.event.reason === 'connection_lost'));
+  assert.equal(calls, 5);
+  const before = calls;
+  const created = await h.manager.create(h.sid);
+  assert.deepEqual(created, { status: 'disconnected' });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(calls, before);
+  assert.equal(h.manager.get(h.sid).status, 'disconnected');
+  assert.equal(h.manager.get(h.sid).reason, 'connection_lost');
+});

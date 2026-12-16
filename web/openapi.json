@@ -5961,7 +5961,7 @@
      "whatsapp"
     ],
     "summary": "Create Qr Account",
-    "description": "Alta de una cuenta por QR: queda pending (vinculación desde la UI). 201 también si el sidecar no responde\n(status_reason wa_qr_unavailable, se reintenta con renew). 404 si el agente o el cliente no son; 429 si el plan\nno incluye WhatsApp.",
+    "description": "Alta de una cuenta por QR: queda pending (vinculación desde la UI). 201 también si el sidecar no responde\n(status_reason wa_qr_unavailable, se reintenta con renew). 403 en modo soporte (acepta el cliente, D1);\n422 wa_qr_risk_required sin la casilla; 404 si el agente o el cliente no son; 429 por plan, cupo o tope\nglobal; 429 rate_limited por el tope por hora.",
     "operationId": "create_qr_account_api_v1_whatsapp_accounts_qr_post",
     "requestBody": {
      "content": {
@@ -12934,7 +12934,8 @@
       "schema": {
        "enum": [
         "terms",
-        "privacy"
+        "privacy",
+        "whatsapp_qr"
        ],
        "type": "string",
        "title": "Document"
@@ -27608,7 +27609,8 @@
       "type": "string",
       "enum": [
        "terms",
-       "privacy"
+       "privacy",
+       "whatsapp_qr"
       ],
       "title": "Document"
      },
@@ -27660,7 +27662,8 @@
       "type": "string",
       "enum": [
        "terms",
-       "privacy"
+       "privacy",
+       "whatsapp_qr"
       ],
       "title": "Document"
      },
@@ -27700,7 +27703,8 @@
       "type": "string",
       "enum": [
        "terms",
-       "privacy"
+       "privacy",
+       "whatsapp_qr"
       ],
       "title": "Document"
      },
@@ -27780,7 +27784,8 @@
        "max_web_widgets",
        "web_chat_conversations_month",
        "web_chat_max_concurrent",
-       "web_chat_turns_month"
+       "web_chat_turns_month",
+       "max_wa_qr_accounts"
       ],
       "title": "Field"
      },
@@ -27877,7 +27882,8 @@
        "max_web_widgets",
        "web_chat_conversations_month",
        "web_chat_max_concurrent",
-       "web_chat_turns_month"
+       "web_chat_turns_month",
+       "max_wa_qr_accounts"
       ],
       "title": "Field"
      },
@@ -27996,7 +28002,8 @@
        "max_web_widgets",
        "web_chat_conversations_month",
        "web_chat_max_concurrent",
-       "web_chat_turns_month"
+       "web_chat_turns_month",
+       "max_wa_qr_accounts"
       ],
       "title": "Field"
      },
@@ -31112,7 +31119,8 @@
         "white_label",
         "advanced_reports",
         "direct_calls",
-        "web_chat"
+        "web_chat",
+        "whatsapp_qr"
        ]
       },
       "type": "object",
@@ -38099,6 +38107,20 @@
       "title": "Max Team Members",
       "description": "Personas del equipo para derivar llamadas y WhatsApp"
      },
+     "max_wa_qr_accounts": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Max Wa Qr Accounts",
+      "description": "Cuentas de WhatsApp por QR activas (no oficial). null: sin tope; 0: no incluido",
+      "default": 0
+     },
      "campaign_followup": {
       "type": "boolean",
       "title": "Campaign Followup",
@@ -38484,6 +38506,17 @@
       ],
       "title": "Max Team Members"
      },
+     "max_wa_qr_accounts": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Max Wa Qr Accounts"
+     },
      "campaign_followup": {
       "type": "boolean",
       "title": "Campaign Followup"
@@ -38627,6 +38660,7 @@
      "max_contacts",
      "max_call_links",
      "max_team_members",
+     "max_wa_qr_accounts",
      "campaign_followup",
      "whatsapp",
      "external_agent",
@@ -38929,6 +38963,18 @@
        }
       ],
       "title": "Max Team Members"
+     },
+     "max_wa_qr_accounts": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Max Wa Qr Accounts"
      },
      "campaign_followup": {
       "anyOf": [
@@ -41168,6 +41214,30 @@
       "title": "Qr",
       "description": "WhatsApp por QR (no oficial) disponible",
       "default": false
+     },
+     "qr_risk_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Qr Risk Url",
+      "description": "Link a la versión vigente del aviso de riesgo de WhatsApp por QR"
+     },
+     "qr_risk_statement": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Qr Risk Statement",
+      "description": "Texto de la casilla que se acepta al crear una cuenta por QR"
      }
     },
     "type": "object",
@@ -41330,6 +41400,12 @@
       "maxLength": 128,
       "title": "Name",
       "default": ""
+     },
+     "accept_risk": {
+      "type": "boolean",
+      "title": "Accept Risk",
+      "description": "Acepta el aviso de riesgo de WhatsApp por QR (obligatorio; sin esto, 422 wa_qr_risk_required)",
+      "default": false
      }
     },
     "type": "object",

@@ -36,11 +36,14 @@ FEATURES: dict[str, tuple[str, dict[str, str]]] = {
                      {"Mostrador": "", "Sucursal": "", "Red": ""}),
     "web_chat": ("Chat web en tu sitio", {"Free": "1 sitio, 30 conversaciones", "Mostrador": "300 conversaciones",
                                           "Sucursal": "1.200 conversaciones", "Red": "a medida"}),
+    "whatsapp_qr": ("WhatsApp por QR (no oficial)", {}),
 }
 
 
 def _plans_text(plans: dict[str, str]) -> str:
     parts = [f"{p} ({plans[p]})" if plans[p] else p for p in PLANS if p in plans]
+    if not parts:
+        return "no incluido por defecto"
     return parts[0] if len(parts) == 1 else f"{', '.join(parts[:-1])} y {parts[-1]}"
 
 

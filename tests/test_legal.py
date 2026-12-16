@@ -38,11 +38,13 @@ PUBLISHED = {
     # Minutos por minuto iniciado, 0800 y 0810 como cualquier otra (app/services/quota.py).
     ("terms", "2026-10-28"): "f7b19230679d90ade4be724d4e428de8fcd1af5b8e935630e6253f2da716be58",
     ("privacy", "2026-10-28"): "563d800a0b95561d236bfff2a7a49deb7c442069c1bd16c7376056111683a213",
+    # WhatsApp por QR (docs/features/WHATSAPP_QR.md): aviso de riesgo borrador (D1), pendiente de revision legal.
+    ("whatsapp_qr", "2026-12-15"): "a7d1845e873df3aae6fa8f1f95375c99968ca081b6ace38cc272977f6e391f5e",
 }
 
 
 def test_published_versions_are_not_edited():
-    for doc in legal.DOCS:
+    for doc in legal.ALL_DOCS:
         for v in legal.versions(doc.id):
             assert PUBLISHED.get((doc.id, v.version)) == v.sha256, (
                 f"{doc.slug}/{v.version}.md cambio o es nueva: una version publicada no se edita (agregar una nueva "
@@ -225,11 +227,11 @@ def test_admin_sees_every_version_with_text_and_acceptances(landing, admin):
     assert register(landing).status_code == 201
     rows = admin.get(f"{V1}/legal/versions").json()
     assert [(r["document"], r["version"]) for r in rows] == [
-        (d.id, v.version) for d in legal.DOCS for v in reversed(legal.versions(d.id))]
-    current = {v.doc.id: v.version for v in legal.current_all()}
+        (d.id, v.version) for d in legal.ALL_DOCS for v in reversed(legal.versions(d.id))]
+    current = {d.id: legal.current(d.id).version for d in legal.ALL_DOCS}
     for r in rows:
         assert r["current"] == (r["version"] == current[r["document"]])
-        assert r["acceptances"] == (1 if r["current"] else 0)
+        assert r["acceptances"] == (1 if r["current"] and r["document"] in {d.id for d in legal.DOCS} else 0)
     r = admin.get(f"{V1}/legal/versions/terms/2026-10-01")
     assert r.status_code == 200
     old = legal.versions("terms")[0]

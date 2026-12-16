@@ -1775,8 +1775,9 @@ export interface paths {
         /**
          * Create Qr Account
          * @description Alta de una cuenta por QR: queda pending (vinculación desde la UI). 201 también si el sidecar no responde
-         *     (status_reason wa_qr_unavailable, se reintenta con renew). 404 si el agente o el cliente no son; 429 si el plan
-         *     no incluye WhatsApp.
+         *     (status_reason wa_qr_unavailable, se reintenta con renew). 403 en modo soporte (acepta el cliente, D1);
+         *     422 wa_qr_risk_required sin la casilla; 404 si el agente o el cliente no son; 429 por plan, cupo o tope
+         *     global; 429 rate_limited por el tope por hora.
          */
         post: operations["create_qr_account_api_v1_whatsapp_accounts_qr_post"];
         delete?: never;
@@ -8714,7 +8715,7 @@ export interface components {
              * Document
              * @enum {string}
              */
-            document: "terms" | "privacy";
+            document: "terms" | "privacy" | "whatsapp_qr";
             /** Title */
             title: string;
             /**
@@ -8749,7 +8750,7 @@ export interface components {
              * Document
              * @enum {string}
              */
-            document: "terms" | "privacy";
+            document: "terms" | "privacy" | "whatsapp_qr";
             /** Title */
             title: string;
             /**
@@ -8774,7 +8775,7 @@ export interface components {
              * Document
              * @enum {string}
              */
-            document: "terms" | "privacy";
+            document: "terms" | "privacy" | "whatsapp_qr";
             /** Title */
             title: string;
             /**
@@ -8818,7 +8819,7 @@ export interface components {
              * Field
              * @enum {string}
              */
-            field: "max_concurrent_calls" | "max_calls_per_hour" | "max_calls_per_day" | "max_calls_per_month" | "call_minutes" | "inbound_minutes" | "outbound_minutes" | "max_phone_numbers" | "api_llm_input_tokens" | "api_llm_output_tokens" | "api_tts_minutes" | "api_stt_minutes" | "api_rate_limit" | "max_campaigns_per_month" | "max_campaign_contacts" | "max_campaign_concurrency" | "max_contacts" | "max_call_links" | "max_team_members" | "max_tools" | "max_web_widgets" | "web_chat_conversations_month" | "web_chat_max_concurrent" | "web_chat_turns_month";
+            field: "max_concurrent_calls" | "max_calls_per_hour" | "max_calls_per_day" | "max_calls_per_month" | "call_minutes" | "inbound_minutes" | "outbound_minutes" | "max_phone_numbers" | "api_llm_input_tokens" | "api_llm_output_tokens" | "api_tts_minutes" | "api_stt_minutes" | "api_rate_limit" | "max_campaigns_per_month" | "max_campaign_contacts" | "max_campaign_concurrency" | "max_contacts" | "max_call_links" | "max_team_members" | "max_tools" | "max_web_widgets" | "web_chat_conversations_month" | "web_chat_max_concurrent" | "web_chat_turns_month" | "max_wa_qr_accounts";
             /**
              * Mode
              * @enum {string}
@@ -8848,7 +8849,7 @@ export interface components {
              * Field
              * @enum {string}
              */
-            field: "max_concurrent_calls" | "max_calls_per_hour" | "max_calls_per_day" | "max_calls_per_month" | "call_minutes" | "inbound_minutes" | "outbound_minutes" | "max_phone_numbers" | "api_llm_input_tokens" | "api_llm_output_tokens" | "api_tts_minutes" | "api_stt_minutes" | "api_rate_limit" | "max_campaigns_per_month" | "max_campaign_contacts" | "max_campaign_concurrency" | "max_contacts" | "max_call_links" | "max_team_members" | "max_tools" | "max_web_widgets" | "web_chat_conversations_month" | "web_chat_max_concurrent" | "web_chat_turns_month";
+            field: "max_concurrent_calls" | "max_calls_per_hour" | "max_calls_per_day" | "max_calls_per_month" | "call_minutes" | "inbound_minutes" | "outbound_minutes" | "max_phone_numbers" | "api_llm_input_tokens" | "api_llm_output_tokens" | "api_tts_minutes" | "api_stt_minutes" | "api_rate_limit" | "max_campaigns_per_month" | "max_campaign_contacts" | "max_campaign_concurrency" | "max_contacts" | "max_call_links" | "max_team_members" | "max_tools" | "max_web_widgets" | "web_chat_conversations_month" | "web_chat_max_concurrent" | "web_chat_turns_month" | "max_wa_qr_accounts";
             /**
              * Mode
              * @enum {string}
@@ -8881,7 +8882,7 @@ export interface components {
              * Field
              * @enum {string}
              */
-            field: "max_concurrent_calls" | "max_calls_per_hour" | "max_calls_per_day" | "max_calls_per_month" | "call_minutes" | "inbound_minutes" | "outbound_minutes" | "max_phone_numbers" | "api_llm_input_tokens" | "api_llm_output_tokens" | "api_tts_minutes" | "api_stt_minutes" | "api_rate_limit" | "max_campaigns_per_month" | "max_campaign_contacts" | "max_campaign_concurrency" | "max_contacts" | "max_call_links" | "max_team_members" | "max_tools" | "max_web_widgets" | "web_chat_conversations_month" | "web_chat_max_concurrent" | "web_chat_turns_month";
+            field: "max_concurrent_calls" | "max_calls_per_hour" | "max_calls_per_day" | "max_calls_per_month" | "call_minutes" | "inbound_minutes" | "outbound_minutes" | "max_phone_numbers" | "api_llm_input_tokens" | "api_llm_output_tokens" | "api_tts_minutes" | "api_stt_minutes" | "api_rate_limit" | "max_campaigns_per_month" | "max_campaign_contacts" | "max_campaign_concurrency" | "max_contacts" | "max_call_links" | "max_team_members" | "max_tools" | "max_web_widgets" | "web_chat_conversations_month" | "web_chat_max_concurrent" | "web_chat_turns_month" | "max_wa_qr_accounts";
             /**
              * Tier
              * @description Valor del tier (null = ilimitado)
@@ -12599,6 +12600,12 @@ export interface components {
              */
             max_team_members?: number | null;
             /**
+             * Max Wa Qr Accounts
+             * @description Cuentas de WhatsApp por QR activas (no oficial). null: sin tope; 0: no incluido
+             * @default 0
+             */
+            max_wa_qr_accounts?: number | null;
+            /**
              * Campaign Followup
              * @description Puede activar el seguimiento por WhatsApp de las campañas de voz
              * @default false
@@ -12741,6 +12748,8 @@ export interface components {
             max_call_links: number | null;
             /** Max Team Members */
             max_team_members: number | null;
+            /** Max Wa Qr Accounts */
+            max_wa_qr_accounts: number | null;
             /** Campaign Followup */
             campaign_followup: boolean;
             /** Whatsapp */
@@ -12832,6 +12841,8 @@ export interface components {
             max_call_links?: number | null;
             /** Max Team Members */
             max_team_members?: number | null;
+            /** Max Wa Qr Accounts */
+            max_wa_qr_accounts?: number | null;
             /** Campaign Followup */
             campaign_followup?: boolean | null;
             /** Whatsapp */
@@ -13754,6 +13765,16 @@ export interface components {
              * @default false
              */
             qr?: boolean;
+            /**
+             * Qr Risk Url
+             * @description Link a la versión vigente del aviso de riesgo de WhatsApp por QR
+             */
+            qr_risk_url?: string | null;
+            /**
+             * Qr Risk Statement
+             * @description Texto de la casilla que se acepta al crear una cuenta por QR
+             */
+            qr_risk_statement?: string | null;
         };
         /** WaOptoutIn */
         WaOptoutIn: {
@@ -13846,6 +13867,12 @@ export interface components {
              * @default
              */
             name?: string;
+            /**
+             * Accept Risk
+             * @description Acepta el aviso de riesgo de WhatsApp por QR (obligatorio; sin esto, 422 wa_qr_risk_required)
+             * @default false
+             */
+            accept_risk?: boolean;
         };
         /**
          * WaQrOut
@@ -22390,7 +22417,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                document: "terms" | "privacy";
+                document: "terms" | "privacy" | "whatsapp_qr";
                 version: string;
             };
             cookie?: never;

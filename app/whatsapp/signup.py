@@ -153,6 +153,10 @@ async def connect(s: Session, *, client_id: str, agent_id: str, code: str, waba_
         number = next((n for n in numbers if str(n.get("id")) == phone_number_id), None)
         if number is None:
             raise ServiceError("El número no pertenece a esa cuenta de WhatsApp Business", code="signup_mismatch")
+        # Antes de escribir en Meta (suscripcion y registro): si otra cuenta activa ya tiene este numero (por
+        # ejemplo, una cuenta QR), no se conecta el mismo numero en dos cuentas.
+        store.check_number_free(s, str(number.get("display_phone_number") or ""),
+                                exclude_id=existing.id if existing is not None else None)
 
         status, reason = "connected", None
         # 3. Suscripcion de la app a la WABA.
@@ -285,6 +289,8 @@ async def refresh(s: Session, account: WaAccount,
 
 async def list_templates(s: Session, account: WaAccount,
                          graph_factory: Callable[[str], GraphClient] | None = None) -> list[dict]:
+    if account.source == "qr":
+        raise Conflict("Las cuentas de WhatsApp por QR (no oficial) no tienen plantillas en Meta", code="account_is_qr")
     graph = (graph_factory or graph_for)(store.token_for(account))
     try:
         return await graph.list_templates(account.waba_id)

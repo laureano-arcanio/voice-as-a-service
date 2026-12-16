@@ -5,7 +5,7 @@
 import json
 import pathlib
 
-from . import DOCS, versions
+from . import ALL_DOCS, versions
 
 LANDING_DIR = "landing/src/data/legal"
 
@@ -14,7 +14,7 @@ def render() -> dict[str, str]:
     """{path relativo a LANDING_DIR: contenido}: cada version tal cual y el indice."""
     files: dict[str, str] = {}
     index = {}
-    for doc in DOCS:
+    for doc in ALL_DOCS:
         vs = versions(doc.id)
         for v in vs:
             files[f"{doc.slug}/{v.version}.md"] = v.text
@@ -30,4 +30,4 @@ if __name__ == "__main__":
         path = out / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content)
-    print(f"{LANDING_DIR}: " + ", ".join(f"{d.slug} {versions(d.id)[-1].version}" for d in DOCS))
+    print(f"{LANDING_DIR}: " + ", ".join(f"{d.slug} {versions(d.id)[-1].version}" for d in ALL_DOCS))

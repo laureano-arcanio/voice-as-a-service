@@ -99,17 +99,13 @@ services:
       - "7881:7881"
       - "7882:7882/udp"
 
-  # Sidecar de WhatsApp por QR (PoC, docs/DESARROLLO.md): solo en desarrollo, sin puerto al host.
+  # Sidecar de WhatsApp por QR (docs/DESARROLLO.md): hereda el servicio de producción (perfil wa-qr,
+  # read_only, sin .env ni volumen) y usa la base de desarrollo y .env.dev; lo levanta make dev-wa-qr-up
+  # (corre antes wa_qr_db.sh para el rol wa_qr).
   wa-qr:
-    build:
-      context: ./wa-qr
-    restart: unless-stopped
-    environment:
-      WA_QR_TOKEN: ${WA_QR_TOKEN}
-      APP_URL: http://app:8011
-      SESSIONS_DIR: /data
-    volumes:
-      - dev_wa_qr:/data
+    extends:
+      file: docker-compose.yml
+      service: wa-qr
 
   tools-runner:
     extends:
@@ -128,4 +124,3 @@ networks:
 volumes:
   dev_postgres:
   dev_storage:
-  dev_wa_qr:

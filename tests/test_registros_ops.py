@@ -148,6 +148,44 @@ def test_env_example_sin_compose_profiles_y_con_las_claves():
     assert "BACKUP_S3_BUCKET" not in text
 
 
+# --- Compose: wa-qr ---
+
+
+def test_wa_qr_tiene_perfil_endurecido_y_sin_secretos_de_la_plataforma():
+    services = _compose_services()
+    service = services["wa-qr"]
+    assert service["profiles"] == ["wa-qr"]
+    assert service["build"] == "./wa-qr"
+    for key in ("env_file", "ports", "volumes"):
+        assert key not in service
+    assert set(service["environment"]) == {"WA_QR_TOKEN", "WA_QR_STORE_KEY", "WA_QR_DB_DSN", "APP_URL"}
+    assert service["read_only"] is True
+    assert service["tmpfs"]
+    assert service["cap_drop"] == ["ALL"]
+    assert "no-new-privileges:true" in service["security_opt"]
+    assert service["mem_limit"] and service["pids_limit"]
+    assert service["healthcheck"]["test"][-1].endswith("127.0.0.1:8090/health")
+    for name, other in services.items():
+        assert "wa-qr" not in (other.get("depends_on") or {}), name
+
+
+def test_wa_qr_de_desarrollo_hereda_el_de_produccion():
+    dev = yaml.safe_load((ROOT / "docker-compose.dev.yml").read_text())["services"]["wa-qr"]
+    assert dev == {"extends": {"file": "docker-compose.yml", "service": "wa-qr"}}
+
+
+def test_dockerfile_wa_qr_fija_base_por_digest_y_no_guarda_sesiones():
+    lines = (ROOT / "wa-qr" / "Dockerfile").read_text().splitlines()
+    from_lines = [line for line in lines if line.startswith("FROM ")]
+    assert len(from_lines) == 1
+    image, digest = from_lines[0][5:].split("@", 1)
+    assert image == "node:22-alpine"
+    assert digest.startswith("sha256:") and len(digest) == 71
+    text = "\n".join(lines)
+    assert "npm ci" in text
+    assert "mkdir -p /data" not in text
+
+
 # --- boot.sh ---
 
 

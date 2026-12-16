@@ -423,6 +423,9 @@ def validate_whatsapp(s: Session, client_id: str, raw: dict | None, delivery: st
     account = s.get(WaAccount, raw.get("account_id") or "")
     if account is None or account.client_id != client_id:
         raise Invalid("whatsapp.account_id: la cuenta no existe o es de otro cliente")
+    if account.source == "qr":
+        raise Invalid("whatsapp.account_id: una cuenta de WhatsApp por QR (no oficial) no sirve para áreas: "
+                      "conectá el número con la API de Meta")
     out: dict = {"account_id": account.id}
     for key in ("template", "call_template", "accept_template"):
         if raw.get(key) is not None:

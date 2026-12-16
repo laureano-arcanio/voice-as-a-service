@@ -27,7 +27,8 @@ def test_0034_upgrade_downgrade_upgrade(tmp_path):
             and "'call_minutes'" not in repr(d) and "'unified_minutes'" not in repr(d)
             and "'max_web_widgets'" not in repr(d) and "'web_chat_conversations_month'" not in repr(d)
             and "'web_chat_max_concurrent'" not in repr(d) and "'web_chat_turns_month'" not in repr(d)
-            and "ck_tiers_web_" not in repr(d)] == []   # 0036, 0037, 0039, 0062 y 0071
+            and "ck_tiers_web_" not in repr(d)
+            and "'max_wa_qr_accounts'" not in repr(d) and "ck_tiers_wa_qr" not in repr(d)] == []   # 0036, 0037, 0039, 0062, 0071 y 0076
     assert rows == {"Free": 0, "Mostrador": 0, "Sucursal": 0, "Central": 1, "Interno": 1}
     _run(engine, command.downgrade, "0033")
     assert "white_label" not in {c["name"] for c in sa.inspect(engine).get_columns("tiers")}

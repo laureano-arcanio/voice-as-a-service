@@ -31,8 +31,8 @@ SENT_STATUSES = ("sent", "delivered", "read")
 MIN_PHONE_DIGITS = 8
 # No dependen de la persona: probar con la siguiente solo repetiria la falla.
 ACCOUNT_REASONS = frozenset({"no_template", "account_missing", "account_other_client", "account_inactive",
-                             "account_disconnected", "client_inactive", "whatsapp_not_in_plan", "token_key_missing",
-                             "token_rejected"})
+                             "account_disconnected", "account_is_qr", "client_inactive", "whatsapp_not_in_plan",
+                             "token_key_missing", "token_rejected"})
 
 # Tope total de un envio (graph.py da 15 s por operacion mas 5 de conexion): tiene que ser menor al lease de la rotacion,
 # para que un paso vencido signifique que el proceso murio y no que el envio sigue en curso. Sin medir.
@@ -107,6 +107,8 @@ def _check_account(s: Session, client_id: str, area: HandoffArea, member: TeamMe
         raise _Refused("account_missing")
     if account.client_id != client_id:
         raise _Refused("account_other_client")
+    if account.source == "qr":
+        raise _Refused("account_is_qr")
     if not account.active:
         raise _Refused("account_inactive")
     if account.status != "connected":

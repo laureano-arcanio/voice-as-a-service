@@ -184,6 +184,7 @@ const planFeatures = [
   { feature: "Minutos del plan por mes (entrantes y salientes)", free: "20", mostrador: "300", sucursal: "1.200", red: "A medida" },
   { feature: "Llamadas salientes (POST /calls)", free: "No", mostrador: "Sí", sucursal: "Sí", red: "Sí" },
   { feature: "WhatsApp", free: "No", mostrador: "Sí", sucursal: "Sí", red: "Sí" },
+  { feature: "WhatsApp por QR (no oficial)", free: "No", mostrador: "No", sucursal: "No", red: "A medida" },
   { feature: "Chat web", free: "1 sitio, 30 conversaciones", mostrador: "300 conversaciones", sucursal: "1.200 conversaciones", red: "A medida" },
   { feature: "Contactos activos", free: "No", mostrador: "500", sucursal: "5.000", red: "Sin tope" },
   { feature: "Campañas de WhatsApp", free: "No", mostrador: "No", sucursal: "Sí", red: "Sí" },
@@ -201,6 +202,9 @@ const planErrors = [
   { code: "outbound_minutes", text: "Se acabaron los minutos del plan del mes (o el plan no tiene)" },
   { code: "concurrency_limit", text: "Ya tenés todas las llamadas a la vez que permite el plan" },
   { code: "whatsapp_not_in_plan", text: "El plan no incluye WhatsApp" },
+  { code: "whatsapp_qr_not_in_plan", text: "El plan no incluye WhatsApp por QR (no oficial)" },
+  { code: "whatsapp_qr_limit", text: "Ya tenés todas las cuentas de WhatsApp por QR que permite el plan" },
+  { code: "wa_qr_capacity", text: "No hay cupo de sesiones de WhatsApp por QR en este momento" },
   { code: "contacts_limit", text: "La agenda está llena: archivá contactos para desarchivar otros. En una carga, los que no entran vuelven en invalid con el motivo" },
   { code: "campaign_channel_not_in_plan", text: "El plan no incluye campañas por ese canal" },
   { code: "campaign_concurrency", text: "concurrency pasa el tope del plan" },
@@ -259,7 +263,8 @@ const featuresOut = `{
     "contacts": {"enabled": true, "reason": null},
     "team": {"enabled": true, "reason": null},
     "direct_calls": {"enabled": true, "reason": null},
-    "call_links": {"enabled": true, "reason": null}
+    "call_links": {"enabled": true, "reason": null},
+    "whatsapp_qr": {"enabled": false, "reason": "Escribinos y la sumamos a tu plan."}
   }
 }`;
 

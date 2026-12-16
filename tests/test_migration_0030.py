@@ -26,7 +26,8 @@ def test_0030_upgrade_downgrade_upgrade(tmp_path):
              "'call_minutes'", "'unified_minutes'",
              # 0071 (chat web).
              "'max_web_widgets'", "'web_chat_conversations_month'", "'web_chat_max_concurrent'",
-             "'web_chat_turns_month'", "ck_tiers_web_")      # 0032, 0034, 0036, 0037, 0039, 0062 y 0071
+             "'web_chat_turns_month'", "ck_tiers_web_",
+             "'max_wa_qr_accounts'", "ck_tiers_wa_qr")      # 0032, 0034, 0036, 0037, 0039, 0062, 0071 y 0076
     assert [d for d in diff if "tiers" in repr(d) and not any(c in repr(d) for c in later)] == []
     assert rows == {"Free": 0, "Mostrador": 0, "Sucursal": 0, "Central": 1, "Interno": 1}
     _run(engine, command.downgrade, "0029")

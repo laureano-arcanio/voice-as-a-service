@@ -34,6 +34,7 @@ export const LIMIT_META: Record<LimitField, { label: string; unit: string; group
     group: 'Campañas y agenda',
   },
   max_contacts: { label: 'Contactos en la agenda', unit: '', group: 'Campañas y agenda' },
+  max_wa_qr_accounts: { label: 'Números por QR', unit: '', group: 'WhatsApp' },
 };
 
 /** Campos en el orden del selector (agrupados). */

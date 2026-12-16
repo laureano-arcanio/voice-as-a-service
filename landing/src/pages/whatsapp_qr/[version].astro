@@ -1,0 +1,14 @@
+---
+// Aviso de riesgo de WhatsApp por QR (no oficial, docs/features/LEGAL.md). Se llega por el link exacto de la
+// casilla del panel; cada versión publicada queda en su URL (make legal-sync copia los textos a data/legal/).
+import LegalDoc from "../../components/LegalDoc.astro";
+import { legal } from "../../data/legal";
+
+export function getStaticPaths() {
+  return legal.whatsapp_qr.versions.map((v) => ({ params: { version: v.version } }));
+}
+
+const { version } = Astro.params;
+---
+
+<LegalDoc slug="whatsapp_qr" version={version} description={legal.whatsapp_qr.title} />

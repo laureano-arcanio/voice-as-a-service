@@ -3,26 +3,27 @@
 POST con `Authorization: Bearer $WA_QR_TOKEN`; sin WA_QR_ENABLED o sin token, 404. No se sirve a lo que llega por
 Cloudflare (el túnel trae CF-Connecting-IP): solo al sidecar, por la red de compose. Los mensajes, ecos y status se
 traducen al payload de Meta y van directo a handle_payload (sin base ni red); `connection` actualiza el estado de la
-cuenta. Sin textos, teléfonos, QR, códigos ni tokens en los logs.
+cuenta. Si la cuenta QR está inactiva o su cliente o plan ya no la admiten, la sesión se cierra en el sidecar y la
+cuenta queda `disconnected` con ese motivo. Sin textos, teléfonos, QR, códigos ni tokens en los logs.
 """
 from __future__ import annotations
 
 import hmac
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from fastapi.responses import Response
 
 from ..config import settings
 from ..whatsapp import qr, store
-from ..whatsapp.service import WhatsAppService, get_service
+from ..whatsapp.service import WhatsAppService, block_reason, get_service
 from .deps import DB
 
 router = APIRouter(include_in_schema=False)
 
 
 @router.post("/internal/wa-qr/events")
-async def wa_qr_events(request: Request, db: DB,
+async def wa_qr_events(request: Request, background: BackgroundTasks, db: DB,
                        service: Annotated[WhatsAppService, Depends(get_service)]):
     token = settings.wa_qr_token
     auth = request.headers.get("authorization", "")
@@ -44,14 +45,34 @@ async def wa_qr_events(request: Request, db: DB,
         if not isinstance(status, str):
             return Response(status_code=400)
         account = store.account_by_pnid(db, session_id)
-        if account is None or account.source != qr.SOURCE or not account.active:
-            # Sesión sin cuenta activa: si igual quedó conectada, se cierra en el sidecar.
-            if status == "connected":
-                await qr.close_session_quiet(session_id)
+        if account is None or account.source != qr.SOURCE:
+            # Sesión sin cuenta QR: si igual quedó viva, se cierra en el sidecar.
+            if status != "disconnected":
+                qr.close_later(background, session_id)
+            return Response(status_code=204)
+        blocked = block_reason(db, account)
+        if blocked:
+            store.mark_status(db, account, "disconnected", blocked)
+            db.commit()
+            if status != "disconnected":
+                qr.close_later(background, session_id)
+            return Response(status_code=204)
+        if not account.active:
+            if status != "disconnected":
+                qr.close_later(background, session_id)
             return Response(status_code=204)
         await qr.sync_connection(db, account, status=status, phone=data.get("phone"),
                                  reason=data.get("reason"))
         return Response(status_code=204)
+    if kind != "connection":
+        account = store.account_by_pnid(db, session_id)
+        if account is not None and account.source == qr.SOURCE:
+            blocked = block_reason(db, account)
+            if blocked:
+                store.mark_status(db, account, "disconnected", blocked)
+                db.commit()
+            if not account.active or blocked:
+                qr.close_later(background, session_id)
     payload = qr.translate_event(event)
     if payload is not None:
         service.handle_payload(payload)

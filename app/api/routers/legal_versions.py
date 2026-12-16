@@ -23,11 +23,11 @@ def _admin_out(v: legal_docs.Version, counts: dict[tuple[str, str], int]) -> dic
 def list_versions(_: AdminPrincipal, db: DB):
     """Todas las versiones de cada documento, la mas nueva primero."""
     counts = legal.acceptance_counts(db)
-    return [_admin_out(v, counts) for d in legal_docs.DOCS for v in reversed(legal_docs.versions(d.id))]
+    return [_admin_out(v, counts) for d in legal_docs.ALL_DOCS for v in reversed(legal_docs.versions(d.id))]
 
 
 @router.get("/versions/{document}/{version}", response_model=LegalVersionTextOut)
-def get_version(document: Literal["terms", "privacy"], version: str, _: AdminPrincipal, db: DB):
+def get_version(document: Literal["terms", "privacy", "whatsapp_qr"], version: str, _: AdminPrincipal, db: DB):
     """Una version con su texto exacto."""
     v = legal.find_version(document, version)
     return {**_admin_out(v, legal.acceptance_counts(db)), "text": v.text}

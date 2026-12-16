@@ -27,6 +27,7 @@ const TIER = {
   max_campaign_contacts: 500,
   max_campaign_concurrency: null,
   max_contacts: 1000,
+  max_wa_qr_accounts: 0,
   campaign_followup: true,
   created_at: '2026-10-01T00:00:00Z',
   clients_count: 0,
@@ -146,6 +147,19 @@ describe('TiersPage', () => {
       max_contacts: null,
       campaign_followup: true,
     });
+  });
+
+  it('números por QR: 0 en un tier nuevo y se guarda el campo', async () => {
+    const created = mockApi();
+    renderWithProviders(<TiersPage />, { me: ADMIN });
+    await userEvent.click(await screen.findByRole('button', { name: /Nuevo tier/ }));
+    await userEvent.type(screen.getByLabelText(/Nombre/), 'Pro');
+    expect(screen.getByLabelText('Números por QR')).toHaveValue('0');
+    await userEvent.clear(screen.getByLabelText('Números por QR'));
+    await userEvent.type(screen.getByLabelText('Números por QR'), '2');
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+    await waitFor(() => expect(created).toHaveLength(1));
+    expect(created[0]).toMatchObject({ max_wa_qr_accounts: 2 });
   });
 
   it('chat web: apagado en un tier nuevo y se guardan sus límites', async () => {

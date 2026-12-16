@@ -97,6 +97,7 @@ ilimitado y 0, que el plan no lo incluye. La lista de tiers muestra solo nombre,
 | | Llamadas directas (teléfono del equipo) | Que las personas llamen desde el panel y el equipo atienda las entrantes de un número. Apagado (el Free), esas pantallas muestran el aviso de plan y las entrantes de un número del equipo van a su agente. La saliente además necesita minutos del plan. |
 | | Marca blanca | El panel con el logo y los colores del cliente (se configuran en su ficha). |
 | | Reportes completos | Resultados, Mensajes, Transferencias, Reparto y Campañas; sin esto, solo Resumen y Llamadas. |
+| WhatsApp por QR (no oficial) | Números por QR | Cuentas de WhatsApp vinculadas por QR (`max_wa_qr_accounts`). 0 (el valor de un tier nuevo): el plan no lo incluye y no se ofrece conectar por QR; vacío: sin tope. |
 | Herramientas de los agentes | Herramientas | Cuántas (0: no incluye). |
 | | Herramientas de código | Además de llamar a una API, una función en JavaScript. |
 | Venta por el dashboard | Precio por mes ($) | Vacío: no se vende por el dashboard; 0: gratis (el del registro). |
@@ -137,7 +138,7 @@ estas pestañas: Consumo y datos, Números, Agentes, Usuarios, Modelos, API keys
   origen del alta) y los datos del cliente:
   - **Cambiar el tier:** se rechaza si el tier nuevo permite menos números de los que tiene. Los ajustes del cliente se conservan.
   - **Ajustes de límites:** para darle algo distinto a un solo cliente sin tocar su tier (que comparten otros) ni
-    armar uno nuevo. **Nuevo ajuste**: elegí el límite (con bolsa unificada, el de minutos es **Minutos del plan**), si **suma** al del tier (ej. 10 minutos más, una línea más) o lo
+    armar uno nuevo (entre los límites está **Números por QR**, en el grupo WhatsApp). **Nuevo ajuste**: elegí el límite (con bolsa unificada, el de minutos es **Minutos del plan**), si **suma** al del tier (ej. 10 minutos más, una línea más) o lo
     **reemplaza** (un tope propio; vacío = ilimitado), la cantidad, la vigencia (permanente, solo este mes o hasta una
     fecha) y un motivo. El modal muestra cómo queda ("Hoy: 100 min → 110 min"). Rige desde ya y los vencidos dejan de
     aplicar solos. Varios ajustes del mismo límite se suman. En la lista de clientes aparece "Ajustado". Quitar un ajuste
@@ -909,8 +910,13 @@ el cliente solo ve el historial. Detalle: [`features/ESTUDIO.md`](features/ESTUD
 Conectá tu número de WhatsApp Business para que lo atienda uno de tus agentes, por texto y notas de voz. Se conecta
 con el registro de Facebook («Conectar WhatsApp», Embedded Signup) o con **tu propia app de Meta**
 ([`WHATSAPP.md`](features/WHATSAPP.md)); el registro de Facebook se oculta con `WA_EMBEDDED_SIGNUP=false`.
-Si el servidor tiene `WA_QR_ENABLED=true` (PoC no oficial, solo desarrollo) aparece **Conectar por QR (no oficial)**:
-ver [`WHATSAPP_QR.md`](features/WHATSAPP_QR.md).
+Con `WA_QR_ENABLED=true` y un plan con **Números por QR** aparece **Conectar por QR (no oficial)**. Si el plan no
+lo incluye no se muestra nada de QR (ni botón ni aviso): si una cuenta QR pierde el cupo, el motivo se ve en su
+estado. El modal pide agente, nombre opcional y la casilla del aviso de riesgo (desmarcada, con link a la versión
+exacta del texto): sin la casilla el alta está deshabilitada. En soporte el alta está oculta y se explica el
+motivo; ver el QR, renovarlo o pedir código sí. Los motivos de estado de una cuenta QR y los errores 429/409 se
+muestran traducidos; en `connection_lost` la cuenta se reconecta sola y **Volver a vincular** pide confirmación
+antes de borrar la vinculación. Ver [`WHATSAPP_QR.md`](features/WHATSAPP_QR.md).
 
 1. **Conectar WhatsApp** (Embedded Signup, hacia el final de esta sección): en la ventana de Meta podés conectar
    un número nuevo o el que ya usás en la app de WhatsApp Business; ese sigue en el teléfono (coexistencia). Elegí

@@ -173,7 +173,7 @@ incluido.
 
 | Tabla | Claves y reglas |
 |---|---|
-| `tiers` | Límites de llamadas: `max_concurrent_calls`, `max_calls_per_hour`/`_day`/`_month`, `call_minutes` (bolsa unificada, `unified_minutes=true`) o `inbound_minutes`/`outbound_minutes` (`unified_minutes=false`), `max_phone_numbers`. Campañas y agenda: `campaign_channels` (`[]`, `whatsapp`, `voice`), `max_campaigns_per_month`, `max_campaign_contacts`, `max_campaign_concurrency`, `max_contacts`, `campaign_followup`. Inferencia: `api_llm_input_tokens`, `api_llm_output_tokens`, `api_tts_minutes`, `api_stt_minutes`, `api_rate_limit`. Funciones: `max_call_links`, `max_team_members`, `max_tools`, `code_tools`, `whatsapp`, `external_agent`, `white_label`, `advanced_reports`, `direct_calls`. Chat web: `max_web_widgets`, `web_chat_conversations_month`, `web_chat_max_concurrent`, `web_chat_turns_month`. Venta: `price_ars` (NULL = no se vende por el dashboard, 0 = el gratis del registro), `public` (se ofrece en el registro y en Plan), `sort`. `internal`: el tier de Atentina, no se ofrece ni cuenta en las estadísticas. Ver "Funciones por plan". |
+| `tiers` | Límites de llamadas: `max_concurrent_calls`, `max_calls_per_hour`/`_day`/`_month`, `call_minutes` (bolsa unificada, `unified_minutes=true`) o `inbound_minutes`/`outbound_minutes` (`unified_minutes=false`), `max_phone_numbers`. Campañas y agenda: `campaign_channels` (`[]`, `whatsapp`, `voice`), `max_campaigns_per_month`, `max_campaign_contacts`, `max_campaign_concurrency`, `max_contacts`, `campaign_followup`. Inferencia: `api_llm_input_tokens`, `api_llm_output_tokens`, `api_tts_minutes`, `api_stt_minutes`, `api_rate_limit`. Funciones: `max_call_links`, `max_team_members`, `max_tools`, `code_tools`, `whatsapp`, `max_wa_qr_accounts` (0 = no incluido, NULL = sin tope), `external_agent`, `white_label`, `advanced_reports`, `direct_calls`. Chat web: `max_web_widgets`, `web_chat_conversations_month`, `web_chat_max_concurrent`, `web_chat_turns_month`. Venta: `price_ars` (NULL = no se vende por el dashboard, 0 = el gratis del registro), `public` (se ofrece en el registro y en Plan), `sort`. `internal`: el tier de Atentina, no se ofrece ni cuenta en las estadísticas. Ver "Funciones por plan". |
 | `clients` | `slug` único, `tier_id` (RESTRICT), `active`, `created_via`, datos fiscales (`legal_name`, `tax_id`, `tax_condition`), `call_emails` y `call_emails_to` (sin uso desde 0064), `direct_recording_notice`, `industry` y `website` (asistente de primera vez, [`features/PRIMERA_VEZ.md`](features/PRIMERA_VEZ.md)), contenido de la API (`store_api_content`, `true`; `api_content_retention_days`, 30, NULL = indefinido). |
 | `client_limit_adjustments` | Ajuste de un límite numérico del tier para un cliente: `field`, `mode` (`add`/`set`), `value`, `starts_on`/`ends_on` (inclusive, `BILLING_TIMEZONE`), `note`, `created_by`. Ver "Límites por tier". |
 | `client_branding` | 1:1 con el cliente (PK `client_id`): `enabled`, `logo`, `logo_ratio`, `color_primary`, `color_header`, `color_accent`, `powered_by`, `updated_by`. Ver "Marca blanca". |
@@ -615,6 +615,7 @@ Uno solo (`app/conversation/engine.py`, `ConversationEngine`), igual para voz, W
 | Números | `phone_numbers.assign`, cambio de tier o de tope | Números asignados; asignar toma el lock del cliente y el del número. |
 | Campañas | `limits.check_campaign_*` | Canal en `campaign_channels`, campañas iniciadas en el mes, contactos por campaña, `concurrency` de voz, seguimiento. Al perder un canal, sus campañas pasan a `paused`. |
 | Agenda, equipo, links, herramientas | `contacts.py`, `handoff.py`, `call_links.py`, `tools.py` | `max_contacts` (activos), `max_team_members`, `max_call_links`, `max_tools` y `code_tools`. |
+| WhatsApp por QR (no oficial) | `limits.check_wa_qr` (`app/whatsapp/qr.py`, reactivación en `whatsapp.py`) | `max_wa_qr_accounts` (cuentas QR activas del cliente; 0 = no incluido, NULL = sin tope) y tope global `WA_QR_MAX_SESSIONS` de cuentas QR activas de todos: 429 `whatsapp_qr_not_in_plan`, `whatsapp_qr_limit` y `wa_qr_capacity`. |
 | Funciones sí/no | `limits.check_*`, `features.py` | Ver "Funciones por plan". |
 | API de inferencia | `deps.inference_access` + `InferenceGateway` | Tokens de entrada y salida, minutos de TTS y STT por mes y pedidos por minuto (`api_limiter`, en memoria); solo el uso por API key ([`API_INFERENCIA.md`](API_INFERENCIA.md)). |
 
@@ -635,8 +636,9 @@ Qué incluye un plan sale de los campos del tier, nunca del nombre.
 
 - **`TIER_HAS`** (`app/services/features.py`): una clave por función (`outbound_calls`, `campaigns_voice`,
   `campaigns_whatsapp`, `whatsapp`, `contacts`, `team`, `call_links`, `external_agent`, `custom_tools`,
-  `code_tools`, `white_label`, `advanced_reports`, `direct_calls`, `web_chat`) con la condición sobre el tier. `plan_features`
-  aplica lo mismo a los límites efectivos del cliente; `outbound_calls` pide además un número asignado.
+  `code_tools`, `white_label`, `advanced_reports`, `direct_calls`, `web_chat`, `whatsapp_qr`) con la condición
+  sobre el tier. `plan_features` aplica lo mismo a los límites efectivos del cliente; `outbound_calls` pide además
+  un número asignado.
 - **`GET /api/v1/plan/features`:** `{tier_name, free, features: {clave: {enabled, reason}}}`; `reason` dice en qué
   planes está ("Disponible en los planes Mostrador y Sucursal", de los tiers no internos y no gratis).
 - **UI:** `PlanGate`/`PlanAlert` (`web/src/components/PlanGate.tsx`; aviso con borde amarillo, planes que la
@@ -646,7 +648,7 @@ Qué incluye un plan sale de los campos del tier, nunca del nombre.
   quedan `ignored` y la llamada de WhatsApp se rechaza), `direct_calls_not_in_plan`, `external_agent_not_in_plan`,
   `campaign_channel_not_in_plan`, `campaign_followup_not_in_plan`, `campaign_concurrency`, `tools_not_in_plan`,
   `code_tools_not_in_plan`, `contacts_limit`, `team_members_limit`, `call_links_limit`, `web_chat_not_in_plan`,
-  `web_widgets_limit`. Reportes completos: 403
+  `web_widgets_limit`, `whatsapp_qr_not_in_plan`, `whatsapp_qr_limit`, `wa_qr_capacity`. Reportes completos: 403
   `advanced_reports_not_in_plan`. La marca blanca no corta: sin `white_label` no se aplica (`branding.available`).
 - Una saliente sin número propio no se corta en la API (las campañas y los tests marcan con `ANURA_DID`); solo la
   UI la bloquea.
@@ -725,9 +727,9 @@ esta sección es lo que lo protege. Código en `app/api/http.py` y `app/api/deps
   consentimiento en `/oauth/consent`); un token OAuth solo vale para el MCP. Detalle en
   [`features/MCP.md`](features/MCP.md).
 - **Otros topes por hora:** conversaciones de texto y turnos
-  (`RATE_CONVERSATIONS_PER_HOUR`, `RATE_TURNS_PER_HOUR`), altas, plantillas y envíos por API de WhatsApp (`WA_SIGNUP_PER_HOUR`,
-  `WA_TEMPLATES_PER_HOUR`, `WA_API_SENDS_PER_HOUR`). Cuerpo de `/api` hasta `API_MAX_BODY_BYTES` (1 MiB, 413), salvo subidas de imagen y
-  STT.
+  (`RATE_CONVERSATIONS_PER_HOUR`, `RATE_TURNS_PER_HOUR`), altas, plantillas, envíos por API y vinculación por QR de WhatsApp
+  (`WA_SIGNUP_PER_HOUR`, `WA_TEMPLATES_PER_HOUR`, `WA_API_SENDS_PER_HOUR`, `WA_QR_LINKS_PER_HOUR`). Cuerpo de `/api`
+  hasta `API_MAX_BODY_BYTES` (1 MiB, 413), salvo subidas de imagen y STT.
 - **Loadtest:** `POST /calls {"loadtest": true}` solo para admin o `LOADTEST_CLIENT` (`atentina`); si no, 403
   `loadtest_forbidden`.
 - **Permisos:** un recurso de otro cliente responde 404, no 403.
@@ -738,6 +740,7 @@ esta sección es lo que lo protege. Código en `app/api/http.py` y `app/api/deps
 | Números: cargar, asignar, liberar, borrar | Sí | No | No | No |
 | Conversaciones: borrar (una o en bulk) | Sí | No | No | No |
 | Agentes, herramientas, secretos, conexiones de LLM, WhatsApp, campañas, contactos en lote y bajas, equipo y áreas, links | Entrando como el cliente | Sí | Lee y usa (valida agentes, prueba herramientas guardadas, contactos de a uno) | Sí |
+| WhatsApp por QR (no oficial): ver QR, renovar, código | Sí, en soporte; el alta da 403 `support_read_only` (la aceptación del riesgo es del cliente) | Sí, con sesión del panel | No (403 `client_admin_required`) | No (403; pide sesión del panel) |
 | Números: agente, etiqueta, quién atiende | Entrando como el cliente | Sí | No (403 `client_admin_required`) | Sí |
 | Llamadas, conversaciones, reportes, consumo, voces, Estudio | Todo (vistas de todos en `/admin`) | Lo suyo | Lo suyo | Lo suyo |
 | Reportes `technical` y `platform` | Sí | No | No | No |

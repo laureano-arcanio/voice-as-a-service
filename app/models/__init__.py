@@ -38,6 +38,7 @@ from .whatsapp import (
     WaAccount,
     WaAccountStatusLog,
     WaMessage,
+    WaQrAuth,
     WaRoute,
     WaThread,
 )
@@ -101,6 +102,7 @@ __all__ = [
     "WaAccount",
     "WaAccountStatusLog",
     "WaMessage",
+    "WaQrAuth",
     "WaRoute",
     "WaThread",
     "WebChat",

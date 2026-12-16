@@ -48,7 +48,7 @@ en el `.env` de server2: todos los targets de `make` usan el compose principal (
 La réplica usa `docker-compose.yml:docker-compose.gpu-3080ti.yml:docker-compose.replica.yml`
 y `STACK_ROLE=replica`: solo levanta los modelos y `make up*` se niega. En server2, `make up` levanta todo y
 termina con `make livekit-sip`. Por partes: `make up-agent`, `make up-app`, `make up-inference`, `make up-stt`,
-`make up-nginx`, `make up-pbx`, `make up-tools`, `make up-tunnel`, `make up-monitoring`, `make crm-up`,
+`make up-nginx`, `make up-pbx`, `make up-wa-qr`, `make up-tools`, `make up-tunnel`, `make up-monitoring`, `make crm-up`,
 `make registros-up`.
 
 | Servicio | Qué es | Imagen | Puerto host | GPU |
@@ -59,6 +59,7 @@ termina con `make livekit-sip`. Por partes: `make up-agent`, `make up-app`, `mak
 | `agent` | Worker de LiveKit Agents (STT → LLM → TTS) contra el LiveKit propio | build | — | — |
 | `crm` | CRM de ventas: API y UI ([`features/CRM.md`](features/CRM.md)) | build | 127.0.0.1:8030 | — |
 | `registros` | App de fichas (`apps/registros/`, [`features/REGISTROS.md`](features/REGISTROS.md)): perfil de compose `registros`, sin `.env` de la plataforma, rol y base propios, pool de 7 conexiones | build (`apps/registros/`) | 127.0.0.1:8040 | — |
+| `wa-qr` | Sidecar de WhatsApp por QR no oficial (Baileys, [`features/WHATSAPP_QR.md`](features/WHATSAPP_QR.md)): perfil de compose `wa-qr`, sin `.env` de la plataforma, rol `wa_qr`, sesiones cifradas en `wa_qr_auth`, sin puerto ni volumen; `read_only`, `cap_drop: ALL`, 512 MB / 128 pids (provisorio, ver abajo) | build (`wa-qr/`) | — | — |
 | `tools-runner` | Sandbox de las herramientas de código: un proceso Deno por función, solo en la red interna `atentina-tools` | build (`tools-runner/`) | — | — |
 | `tools-egress` | Única salida de `tools-runner`: Smokescreen, niega IPs privadas, loopback y metadata | build | — | — |
 | `vllm-llm` | LLM `RedHatAI/Qwen3.5-9B-quantized.w4a16`, parser de herramientas `qwen3_coder` | vllm/vllm-openai:latest | 127.0.0.1:8101 | 0 |
@@ -79,6 +80,22 @@ termina con `make livekit-sip`. Por partes: `make up-agent`, `make up-app`, `mak
   rangos privados (otra IP, 403): un loadtest por la IP pública no pasa. Es HTTP plano con `VLLM_API_KEY`; el 8100 no se
   reenvía en el router ([`MIGRACION_SERVER.md`](MIGRACION_SERVER.md), 6). `make up-nginx` lo recrea (relee el config) sin
   cortar llamadas: `app` y `agent` no pasan por él.
+
+**WhatsApp por QR (`wa-qr`).** Perfil de compose `wa-qr` (opt-in): `make up-wa-qr` (se niega sin
+`WA_QR_TOKEN`, `WA_QR_STORE_KEY` o `WA_QR_DB_PASSWORD`; corre antes `make wa-qr-db`) o `COMPOSE_PROFILES=wa-qr` en el
+`.env`, con lo que `make up`, `deploy/boot.sh` y `scripts/ops/healthcheck.sh` lo incluyen. Sin `ports`, `env_file` ni
+volumen: recibe solo `WA_QR_TOKEN`, `WA_QR_STORE_KEY`, `APP_URL` y el DSN del rol `wa_qr`; las sesiones se cifran en
+`wa_qr_auth` (va en el `pg_dump` de la base; la clave `WA_QR_STORE_KEY` está en el `.env` del backup; el rol no viaja en
+el dump). Rotar `WA_QR_DB_PASSWORD` es cambiar la clave en `.env`, correr `make wa-qr-db` (actualiza el rol por
+stdin) y después `make up-wa-qr`; el sidecar indica el rechazo `28P01` sin la clave si arranca con la vieja.
+`read_only`, `cap_drop: ALL`, `no-new-privileges`, `/tmp` en tmpfs, `mem_limit` 512 MB y `pids_limit` 128.
+Memoria: RSS en reposo 39 MiB y 47 MiB con una sesión esperando QR (medido el 15-dic-2026, `docker stats`); **con
+sesión vinculada queda PENDIENTE DE MEDIR**: fijar `mem_limit` y `WA_QR_MAX_SESSIONS` (hoy 4, provisorio) con
+`docker stats --no-stream voice-as-a-service-wa-qr-1` tras vincular una cuenta de prueba; el número va también en el
+comentario de `docker-compose.yml`. Recrear `wa-qr` (`make up-wa-qr` o `make up`) corta las sesiones unos segundos, no
+llamadas. Apagar: `WA_QR_ENABLED=false` y `make up-app`; antes de revertir la migración 0076 o retirar el sidecar,
+desactivar las cuentas QR (logout, `DELETE` de la sesión): el downgrade borra `wa_qr_auth` y los celulares quedan
+mostrando el dispositivo vinculado sin servicio.
 
 **Overrides en la raíz** (se suman a `COMPOSE_FILE` o con `-f`):
 

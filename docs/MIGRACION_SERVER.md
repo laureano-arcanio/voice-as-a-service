@@ -9,6 +9,10 @@ Reglas del corte, que valen en todo el runbook:
 - **Nunca dos Asterisk registrados con la misma terminal de Anura** (las entrantes se reparten o se
   pierden) **ni dos `cloudflared` con el mismo token** (Cloudflare reparte dashboard, demo y webhook
   de WhatsApp entre los dos hosts, con bases distintas).
+- **Nunca dos `wa-qr` con la misma base** (ni con la misma tabla `wa_qr_auth` restaurada): dos sidecars con
+  las mismas credenciales se pisan las sesiones (`connection_replaced` y ambas quedan `disconnected`,
+  [`features/WHATSAPP_QR.md`](features/WHATSAPP_QR.md)). Como Asterisk y `cloudflared`, parar el del viejo
+  antes de levantar el nuevo.
 - **Nunca dos `agent` contra el mismo LiveKit.** El `.env` copiado del viejo trae
   `LIVEKIT_URL=ws://192.168.1.99:7880`: si el nuevo está en otra IP de la LAN y se levanta con ese
   `.env`, su agente atiende llamadas del LiveKit del viejo. Ajustar el `.env` (paso 3.2) antes del
@@ -32,7 +36,7 @@ Clonar el repo no alcanza. Lo que está fuera de git:
 
 | Dato | Dónde (server viejo) | Tamaño | En `backup.sh` | Cómo se recupera en el nuevo |
 |---|---|---|---|---|
-| `.env` (todos los secretos; `WA_TOKEN_KEY`) | `~/voice-as-a-service/.env` | — | sí: `~/atentina-backups/env/env-AAAAMMDD-HHMM` | copiar (paso 3.2) |
+| `.env` (todos los secretos; `WA_TOKEN_KEY`, `WA_QR_STORE_KEY`) | `~/voice-as-a-service/.env` | — | sí: `~/atentina-backups/env/env-AAAAMMDD-HHMM` | copiar (paso 3.2) |
 | `secrets/` (Google Analytics del CRM y clave privada del registro MCP; no versionado) | `~/voice-as-a-service/secrets/` | KB | sí: `~/atentina-backups/secrets/secrets-AAAAMMDD-HHMM.tar.gz` y cifrado en R2 | `tar -xzf` |
 | Base PostgreSQL (clientes, tiers, agentes y sus versiones, números y su ruteo, cuentas de WhatsApp, usuarios, conversaciones) | volumen `voice-as-a-service_postgres_data` | MB | sí: `~/atentina-backups/db/db-AAAAMMDD-HHMM.sql.gz` | paso 4.2 |
 | Base `registros` (fichas de personas, con datos sensibles: [`features/REGISTROS.md`](features/REGISTROS.md)) | misma instancia de Postgres, volumen `voice-as-a-service_postgres_data` | MB | sí, con `BACKUP_EXTRA_DBS=registros` en el `.env`: `~/atentina-backups/db/registros-AAAAMMDD-HHMM.sql.gz` | paso 4.2 (`make registros-restore`) |
@@ -157,6 +161,7 @@ Con backup: `cp ~/atentina-backups/env/env-<último> ~/voice-as-a-service/.env &
 | Variable | Valor actual | Cambia si… |
 |---|---|---|
 | `COMPOSE_FILE` | `docker-compose.yml:docker-compose.livekit.yml` más los overrides de [`INFRA.md`](INFRA.md) (LiveKit propio vigente; el LLM Qwen3.5-9B viene en el compose principal) | no cambia. Con Gemma, si el usuario o la ruta de `~/Models` cambian, ajustar el volumen de su override (ruta fija `/home/laureano/Models`) |
+| `COMPOSE_PROFILES` | `wa-qr` (o `registros,wa-qr`) si WhatsApp por QR está activo | agregar `wa-qr` al migrar si está activo: con el perfil, `make up`, `deploy/boot.sh` y `healthcheck.sh` lo incluyen; sin él, `make up-wa-qr` lo levanta aparte |
 | `LIVEKIT_URL` | `ws://192.168.1.99:7880` | cambia la IP de la LAN. **Si el nuevo convive con el viejo en otra IP, poner la del nuevo antes del primer arranque** |
 | `LIVEKIT_LOCAL_NODE_IP` | `192.168.1.99` | cambia la IP de la LAN |
 | `LIVEKIT_NODE_IP`, `PUBLIC_HOST` | `181.104.113.28` | cambia la IP pública |
@@ -198,6 +203,7 @@ Sin backup (`.env` desde cero, `make setup`): completar cada secreto según esta
 | `ALERT_NTFY_TOPIC` | `make alert-ntfy-setup` (activo: alertas del chequeo y de Alertmanager) | conservar: el celular ya está suscripto al tema |
 | `HEALTHCHECKS_PING_URL` | healthchecks.io, pendiente | — |
 | `BACKUP_EXTRA_DBS`, `REGISTROS_DB_PASSWORD`, `REGISTROS_SESSION_SECRET`, `REGISTROS_PUBLIC_URL`, `REGISTROS_HEALTH_URL` | Registros ([`features/REGISTROS.md`](features/REGISTROS.md)); las claves con `openssl rand -hex 32` | `REGISTROS_DB_PASSWORD` se puede regenerar (`make registros-db` crea el rol con ella y el volcado no trae roles) y `REGISTROS_SESSION_SECRET`, también (cierra las sesiones). La ruta `registros.` del túnel (a `http://127.0.0.1:8040`) viene con el túnel. Sin `REGISTROS_HEALTH_URL`, `boot.sh` no levanta Registros |
+| `WA_QR_ENABLED`, `WA_QR_TOKEN`, `WA_QR_STORE_KEY`, `WA_QR_DB_PASSWORD`, `WA_QR_MAX_SESSIONS`, `WA_QR_LINKS_PER_HOUR` | WhatsApp por QR ([`features/WHATSAPP_QR.md`](features/WHATSAPP_QR.md)); `WA_QR_TOKEN` `openssl rand -hex 24`, `WA_QR_STORE_KEY` `openssl rand -base64 32`, `WA_QR_DB_PASSWORD` `openssl rand -hex 24` (solo letras, números, `_` y `-`) | **`WA_QR_STORE_KEY` no se regenera**: sin ella hay que volver a vincular todas las cuentas. `WA_QR_DB_PASSWORD` se puede regenerar con `make wa-qr-db` y `WA_QR_TOKEN` también (app y sidecar lo leen del mismo `.env`). `WA_QR_ENABLED=false` hasta resolver D1 y habilitar `max_wa_qr_accounts` en un plan |
 
 Variables del `.env` actual que el código no usa: `AGENT_NAME`, `COMPANY_NAME`, `VLLM_TTS_SPEED`. Se
 pueden omitir.
@@ -241,6 +247,11 @@ make psql   # verificar: select version_num from alembic_version;  (la última d
 **Registros** (si hay `registros-*.sql.gz` en el backup), después de la base principal y de `make migrate`:
 `make registros-restore DUMP=<volcado>` (la base de Registros tiene que estar vacía). Se conecta como el rol `registros` para que quede dueño de las tablas; restaurado
 con el superusuario, la app da `permission denied`. `make registros-up` lo levanta. `backup-fetch.sh` imprime el comando.
+
+**WhatsApp por QR:** el rol `wa_qr` y sus permisos no viajan en el dump. Después de restaurar la base (si el dump
+trae `wa_qr_auth` o se va a usar WhatsApp por QR), correr `make wa-qr-db`; es idempotente y le da `CONNECT` explícito
+aunque `registros_db.sh` haya quitado el de `PUBLIC`. El sidecar no se levanta en el host nuevo mientras siga el del
+viejo (regla del corte).
 
 Antes del corte, anotar en el viejo los conteos para comparar después de restaurar:
 `make psql` → `select count(*) from clients; select count(*) from agents; select e164, agent_id from phone_numbers; select count(*) from wa_accounts; select count(*) from users;`.
@@ -438,7 +449,7 @@ llamadas de WhatsApp. Verificar a mano una vez: `scripts/ops/backup.sh` (dice "b
 
 Ventana: avisar, elegir un horario sin campañas; 15–30 min sin servicio.
 
-1. **En el viejo:** `docker compose stop asterisk app agent` y
+1. **En el viejo:** `docker compose stop asterisk app agent` (y `wa-qr` si corre) y
    `docker compose -f docker-compose.tunnel.yml stop tunnel`. Asterisk se desregistra de Anura y
    cloudflared deja el túnel. `sudo systemctl disable atentina-stack` para que no vuelvan si se reinicia.
 2. **Dump final en el viejo:** `scripts/ops/backup.sh`; copiar el `.sql.gz` nuevo al nuevo.

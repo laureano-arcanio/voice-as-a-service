@@ -192,6 +192,7 @@ export function WhatsAppPage() {
       : (manageable[0]?.id ?? null);
   const waLock = useFeatureLock('whatsapp');
   const planReason = waLock.locked ? `Tu plan ${waLock.tierName} no incluye WhatsApp.` : '';
+  const qrLock = useFeatureLock('whatsapp_qr');
 
   const doDeactivate = async (a: WaAccount) => {
     const ok = await confirmAction({
@@ -229,6 +230,21 @@ export function WhatsAppPage() {
     document.getElementById('wa-templates')?.scrollIntoView({ behavior: 'smooth' });
   };
 
+  // En connection_lost la sesión se reconecta sola: confirmar antes de borrar la vinculación.
+  const openQr = async (a: WaAccount) => {
+    if (a.status_reason === 'connection_lost') {
+      const ok = await confirmAction({
+        title: 'Volver a vincular',
+        message:
+          'Se borra la vinculación actual y hay que escanear otro QR. Si esperás, WhatsApp se reconecta sola.',
+        confirmLabel: 'Volver a vincular',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    setDialog({ kind: 'qr', account: a });
+  };
+
   // Deshabilitado con data-disabled: un boton disabled no dispara el tooltip con el motivo.
   const gated = (label: string, kind: 'signup' | 'own-app' | 'qr', primary: boolean) => (
     <Tooltip label={planReason} multiline w={260} withArrow disabled={!waLock.locked}>
@@ -260,7 +276,7 @@ export function WhatsAppPage() {
               </Button>
             )}
             {config.data?.enabled && gated('Conectar WhatsApp', 'signup', false)}
-            {config.data?.qr && gated('Conectar por QR (no oficial)', 'qr', false)}
+            {config.data?.qr && !qrLock.locked && gated('Conectar por QR (no oficial)', 'qr', false)}
             {gated('Conectar con mi app de Meta', 'own-app', true)}
           </>
         }
@@ -360,7 +376,7 @@ export function WhatsAppPage() {
                                 {a.source === 'qr' && a.status === 'pending' && (
                                   <Menu.Item
                                     leftSection={<IconQrcode size={16} />}
-                                    onClick={() => setDialog({ kind: 'qr', account: a })}
+                                    onClick={() => void openQr(a)}
                                   >
                                     Ver QR
                                   </Menu.Item>
@@ -368,7 +384,7 @@ export function WhatsAppPage() {
                                 {a.source === 'qr' && a.status === 'disconnected' && (
                                   <Menu.Item
                                     leftSection={<IconQrcode size={16} />}
-                                    onClick={() => setDialog({ kind: 'qr', account: a })}
+                                    onClick={() => void openQr(a)}
                                   >
                                     Volver a vincular
                                   </Menu.Item>
@@ -466,7 +482,9 @@ export function WhatsAppPage() {
       {dialog?.kind === 'signup' && config.data && (
         <SignupModal config={config.data} onClose={() => setDialog(null)} />
       )}
-      {dialog?.kind === 'qr' && <QrModal account={dialog.account} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'qr' && config.data && (
+        <QrModal account={dialog.account} config={config.data} onClose={() => setDialog(null)} />
+      )}
       {dialog?.kind === 'own-app' && <OwnAppModal onClose={() => setDialog(null)} />}
       {dialog?.kind === 'own-app-update' && (
         <OwnAppModal account={dialog.account} onClose={() => setDialog(null)} />

@@ -97,6 +97,7 @@ function TierModal({ tier, onClose }: { tier: Tier | null; onClose: () => void }
     web_chat_conversations_month: Limit;
     web_chat_max_concurrent: Limit;
     web_chat_turns_month: Limit;
+    max_wa_qr_accounts: Limit;
     code_tools: boolean;
     campaign_followup: boolean;
     whatsapp: boolean;
@@ -142,6 +143,8 @@ function TierModal({ tier, onClose }: { tier: Tier | null; onClose: () => void }
       web_chat_conversations_month: tier?.web_chat_conversations_month ?? '',
       web_chat_max_concurrent: tier?.web_chat_max_concurrent ?? '',
       web_chat_turns_month: tier?.web_chat_turns_month ?? '',
+      // Un tier nuevo no incluye WhatsApp por QR (como en la API).
+      max_wa_qr_accounts: tier ? (tier.max_wa_qr_accounts ?? '') : 0,
       code_tools: tier?.code_tools ?? false,
       campaign_followup: tier?.campaign_followup ?? false,
       whatsapp: tier?.whatsapp ?? true,
@@ -197,6 +200,7 @@ function TierModal({ tier, onClose }: { tier: Tier | null; onClose: () => void }
                 web_chat_conversations_month: toLimit(v.web_chat_conversations_month),
                 web_chat_max_concurrent: toLimit(v.web_chat_max_concurrent),
                 web_chat_turns_month: toLimit(v.web_chat_turns_month),
+                max_wa_qr_accounts: toLimit(v.max_wa_qr_accounts),
                 code_tools: v.code_tools,
                 campaign_followup: v.campaign_followup,
                 whatsapp: v.whatsapp,
@@ -331,6 +335,13 @@ function TierModal({ tier, onClose }: { tier: Tier | null; onClose: () => void }
               description="Resultados, Mensajes, Transferencias, Reparto y Campañas en Reportes. Sin esto, solo Resumen y Llamadas."
               mt="md"
               {...form.getInputProps('advanced_reports', { type: 'checkbox' })}
+            />
+          </Section>
+          <Section title="WhatsApp por QR (no oficial)" cols={3}>
+            <LimitInput
+              label="Números por QR"
+              description="Cuentas de WhatsApp vinculadas por QR. 0: no incluye (no se ofrece conectar por QR)."
+              {...form.getInputProps('max_wa_qr_accounts')}
             />
           </Section>
           <Section title="Herramientas de los agentes" cols={3}>

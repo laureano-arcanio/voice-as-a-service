@@ -58,7 +58,20 @@ const ENABLED: WaConfig = {
   config_id: '999',
   graph_version: 'v25.0',
   sdk_locale: 'es_LA',
+  qr_risk_url: 'https://atentina.com.ar/whatsapp_qr/2026-12-15',
+  qr_risk_statement:
+    'Acepto los riesgos de vincular un número por WhatsApp por QR (no oficial): WhatsApp puede bloquear el número o cerrar la cuenta sin apelación.',
 };
+
+const PLAN_FEATURES = (qr: boolean, reason: string | null = null) => ({
+  client_id: 'c-1',
+  tier_name: 'Free',
+  free: true,
+  features: {
+    whatsapp: { enabled: true, reason: null },
+    whatsapp_qr: { enabled: qr, reason },
+  },
+});
 
 type Route = (url: URL, init: Request) => Response | Promise<Response>;
 
@@ -531,6 +544,7 @@ describe('WhatsAppPage', () => {
       const calls = mockApi({
         'GET /api/v1/whatsapp/accounts': () => jsonResponse([]),
         'GET /api/v1/whatsapp/config': () => jsonResponse({ ...ENABLED, qr: true }),
+        'GET /api/v1/plan/features': () => jsonResponse(PLAN_FEATURES(true)),
         'GET /api/v1/agents': () => jsonResponse([{ id: 'ag-1', name: 'Turnos' }]),
         'POST /api/v1/whatsapp/accounts/qr': () => jsonResponse(QR_ACCOUNT, 201),
         'GET /api/v1/whatsapp/accounts/wa-qr-1/qr': () => {
@@ -555,17 +569,26 @@ describe('WhatsAppPage', () => {
       renderWithProviders(<WhatsAppPage />, { me: CLIENT_USER });
       await user.click(await screen.findByRole('button', { name: /Conectar por QR \(no oficial\)/ }));
       const dialog = await screen.findByRole('dialog');
-      expect(within(dialog).getByText(/puede bloquear el número/)).toBeInTheDocument();
+      expect(within(dialog).getByText(/Usá solo un número de prueba descartable/)).toBeInTheDocument();
       await user.click(within(dialog).getByRole('textbox', { name: 'Agente que responde' }));
       await user.click(await screen.findByRole('option', { name: 'Turnos', hidden: true }));
       await user.type(within(dialog).getByRole('textbox', { name: /Nombre/ }), 'Ventas QR');
-      await user.click(within(dialog).getByRole('button', { name: 'Generar QR' }));
+      // Sin la casilla del aviso de riesgo, el alta está deshabilitada.
+      const submit = within(dialog).getByRole('button', { name: 'Generar QR' });
+      expect(submit).toBeDisabled();
+      expect(within(dialog).getByRole('link', { name: 'Leer el aviso de riesgo completo' })).toHaveAttribute(
+        'href',
+        ENABLED.qr_risk_url,
+      );
+      await user.click(within(dialog).getByRole('checkbox', { name: /Acepto los riesgos/ }));
+      expect(submit).toBeEnabled();
+      await user.click(submit);
 
       const img = await within(dialog).findByRole('img', { name: 'Código QR de WhatsApp' });
       expect(img).toHaveAttribute('src', QR_PNG);
       expect(calls.find((c) => c.method === 'POST')).toMatchObject({
         path: '/api/v1/whatsapp/accounts/qr',
-        body: { agent_id: 'ag-1', name: 'Ventas QR', client_id: null },
+        body: { agent_id: 'ag-1', name: 'Ventas QR', client_id: null, accept_risk: true },
       });
 
       await user.click(within(dialog).getByRole('tab', { name: 'Con código' }));
@@ -589,11 +612,171 @@ describe('WhatsAppPage', () => {
     }
   });
 
+  it('QR: sin la funcion en el plan el boton queda oculto y no se muestra aviso de plan', async () => {
+    mockApi({
+      'GET /api/v1/whatsapp/accounts': () => jsonResponse([]),
+      'GET /api/v1/whatsapp/config': () => jsonResponse({ ...ENABLED, qr: true }),
+      'GET /api/v1/plan/features': () =>
+        jsonResponse(PLAN_FEATURES(false, 'Disponible en el plan Pro.')),
+      'GET /api/v1/agents': () => jsonResponse([]),
+    });
+    renderWithProviders(<WhatsAppPage />, { me: CLIENT_USER });
+    expect(await screen.findByRole('button', { name: /Conectar con mi app de Meta/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Conectar por QR/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Tu plan Free no incluye WhatsApp por QR/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Disponible en el plan Pro/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Mejorar mi plan')).not.toBeInTheDocument();
+  });
+
+  it('QR: los motivos de conexion estados se ven en la fila', async () => {
+    mockApi({
+      'GET /api/v1/whatsapp/accounts': () =>
+        jsonResponse([{ ...QR_ACCOUNT, status: 'disconnected', status_reason: 'connection_lost' }]),
+      'GET /api/v1/whatsapp/config': () => jsonResponse({ ...ENABLED, qr: true }),
+      'GET /api/v1/plan/features': () => jsonResponse(PLAN_FEATURES(true)),
+      'GET /api/v1/agents': () => jsonResponse([{ id: 'ag-1', name: 'Turnos' }]),
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<WhatsAppPage />, { me: CLIENT_USER });
+    await user.hover(await screen.findByText('Desconectado'));
+    expect(await screen.findByText(/Se perdió la conexión con WhatsApp; se reconecta sola/)).toBeInTheDocument();
+  });
+
+  it('QR: start_failed no pide volver a vincular', async () => {
+    mockApi({
+      'GET /api/v1/whatsapp/accounts': () =>
+        jsonResponse([{ ...QR_ACCOUNT, status: 'disconnected', status_reason: 'start_failed' }]),
+      'GET /api/v1/whatsapp/config': () => jsonResponse({ ...ENABLED, qr: true }),
+      'GET /api/v1/plan/features': () => jsonResponse(PLAN_FEATURES(true)),
+      'GET /api/v1/agents': () => jsonResponse([{ id: 'ag-1', name: 'Turnos' }]),
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<WhatsAppPage />, { me: CLIENT_USER });
+    await user.hover(await screen.findByText('Desconectado'));
+    expect(await screen.findByText(/No se pudo iniciar la sesión en el servicio de QR/)).toBeInTheDocument();
+    expect(screen.queryByText(/No se pudo iniciar la sesión.*Volver a vincular/)).not.toBeInTheDocument();
+  });
+
+  it('QR: en connection_lost Volver a vincular pide confirmacion', async () => {
+    const calls = mockApi({
+      'GET /api/v1/whatsapp/accounts': () =>
+        jsonResponse([{ ...QR_ACCOUNT, status: 'disconnected', status_reason: 'connection_lost' }]),
+      'GET /api/v1/whatsapp/config': () => jsonResponse({ ...ENABLED, qr: true }),
+      'GET /api/v1/plan/features': () => jsonResponse(PLAN_FEATURES(true)),
+      'GET /api/v1/agents': () => jsonResponse([{ id: 'ag-1', name: 'Turnos' }]),
+      'GET /api/v1/whatsapp/accounts/wa-qr-1/qr': () =>
+        jsonResponse({
+          status: 'disconnected',
+          qr_png: null,
+          pairing_code: null,
+          phone: null,
+          reason: 'connection_lost',
+        }),
+      'POST /api/v1/whatsapp/accounts/wa-qr-1/qr/renew': () =>
+        jsonResponse({ status: 'starting', qr_png: null, pairing_code: null, phone: null, reason: null }),
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<WhatsAppPage />, { me: CLIENT_USER });
+    await user.click(await screen.findByRole('button', { name: /Acciones de Ventas QR/ }));
+    await user.click(await screen.findByRole('menuitem', { name: /^Volver a vincular/, hidden: true }));
+    const confirm = await screen.findByRole('dialog');
+    expect(within(confirm).getByText(/Se borra la vinculación actual y hay que escanear otro QR/)).toBeInTheDocument();
+    // Cancelar no abre el QR ni renueva la sesión.
+    await user.click(within(confirm).getByRole('button', { name: 'Cancelar' }));
+    expect(screen.queryByRole('button', { name: 'Generar otro' })).not.toBeInTheDocument();
+    expect(calls.some((c) => c.method === 'POST')).toBe(false);
+    // Confirmar abre la vinculación de la cuenta.
+    await user.click(await screen.findByRole('button', { name: /Acciones de Ventas QR/ }));
+    await user.click(await screen.findByRole('menuitem', { name: /^Volver a vincular/, hidden: true }));
+    const confirm2 = await screen.findByRole('dialog');
+    await user.click(within(confirm2).getByRole('button', { name: 'Volver a vincular' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText(/Se perdió la conexión con WhatsApp; se reconecta sola/)).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Generar otro' })).toBeInTheDocument();
+  });
+
+  it('QR: en soporte el alta esta oculta con el motivo', async () => {
+    mockApi({
+      'GET /api/v1/whatsapp/accounts': () => jsonResponse([]),
+      'GET /api/v1/whatsapp/config': () => jsonResponse({ ...ENABLED, qr: true }),
+      'GET /api/v1/plan/features': () => jsonResponse(PLAN_FEATURES(true)),
+      'GET /api/v1/agents': () => jsonResponse([{ id: 'ag-1', name: 'Turnos' }]),
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<WhatsAppPage />, { me: SUPPORT });
+    await user.click(await screen.findByRole('button', { name: /Conectar por QR \(no oficial\)/ }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/el alta de WhatsApp por QR \(no oficial\) es de solo lectura/)).toBeInTheDocument();
+    expect(within(dialog).queryByRole('textbox', { name: /Agente/ })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'Generar QR' })).not.toBeInTheDocument();
+  });
+
+  it('QR: errores 429 y 409 se explican en lenguaje del cliente', async () => {
+    let attempt = 0;
+    const bodies = [
+      { detail: 'cupo', code: 'whatsapp_qr_limit' },
+      { detail: 'inactiva', code: 'account_inactive' },
+    ];
+    mockApi({
+      'GET /api/v1/whatsapp/accounts': () => jsonResponse([]),
+      'GET /api/v1/whatsapp/config': () => jsonResponse({ ...ENABLED, qr: true }),
+      'GET /api/v1/plan/features': () => jsonResponse(PLAN_FEATURES(true)),
+      'GET /api/v1/agents': () => jsonResponse([{ id: 'ag-1', name: 'Turnos' }]),
+      'POST /api/v1/whatsapp/accounts/qr': () => {
+        const body = bodies[attempt++]!;
+        return jsonResponse(body, attempt === 1 ? 429 : 409);
+      },
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<WhatsAppPage />, { me: CLIENT_USER });
+    await user.click(await screen.findByRole('button', { name: /Conectar por QR \(no oficial\)/ }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('textbox', { name: 'Agente que responde' }));
+    await user.click(await screen.findByRole('option', { name: 'Turnos', hidden: true }));
+    await user.click(within(dialog).getByRole('checkbox', { name: /Acepto los riesgos/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Generar QR' }));
+    expect(await within(dialog).findByText(/Ya tenés todas las cuentas de WhatsApp por QR/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Generar QR' }));
+    expect(
+      await within(dialog).findByText(/La cuenta está desactivada: activala antes de vincularla/),
+    ).toBeInTheDocument();
+  });
+
+  it('QR: motivo store_unreadable traducido al reabrir la vinculacion', async () => {
+    mockApi({
+      'GET /api/v1/whatsapp/accounts': () =>
+        jsonResponse([{ ...QR_ACCOUNT, status: 'disconnected', status_reason: 'store_unreadable' }]),
+      'GET /api/v1/whatsapp/config': () => jsonResponse({ ...ENABLED, qr: true }),
+      'GET /api/v1/plan/features': () => jsonResponse(PLAN_FEATURES(true)),
+      'GET /api/v1/agents': () => jsonResponse([{ id: 'ag-1', name: 'Turnos' }]),
+      'GET /api/v1/whatsapp/accounts/wa-qr-1/qr': () =>
+        jsonResponse({
+          status: 'disconnected',
+          qr_png: null,
+          pairing_code: null,
+          phone: null,
+          reason: 'store_unreadable',
+        }),
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<WhatsAppPage />, { me: CLIENT_USER });
+    await user.click(await screen.findByRole('button', { name: /Acciones de Ventas QR/ }));
+    await user.click(
+      await screen.findByRole('menuitem', { name: /^Volver a vincular/, hidden: true }),
+    );
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      await within(dialog).findByText(/No se pudo leer la sesión guardada de WhatsApp/),
+    ).toBeInTheDocument();
+  });
+
   it('QR: insignia No oficial, sin plantillas ni registro, y Volver a vincular con QR vencido', async () => {
     const calls = mockApi({
       'GET /api/v1/whatsapp/accounts': () =>
         jsonResponse([{ ...QR_ACCOUNT, status: 'disconnected', status_reason: 'qr_timeout' }]),
       'GET /api/v1/whatsapp/config': () => jsonResponse({ ...ENABLED, qr: true }),
+      'GET /api/v1/plan/features': () => jsonResponse(PLAN_FEATURES(true)),
       'GET /api/v1/agents': () => jsonResponse([{ id: 'ag-1', name: 'Turnos' }]),
       'GET /api/v1/whatsapp/accounts/wa-qr-1/qr': () =>
         jsonResponse({ status: 'disconnected', qr_png: null, pairing_code: null, phone: null, reason: 'qr_timeout' }),

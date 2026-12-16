@@ -10,6 +10,7 @@ import {
   normalizePhone,
   resolveContact,
   statusFromCode,
+  unresolvedLid,
 } from '../src/messages.mjs';
 
 const NOW = 1_800_000_000;
@@ -88,7 +89,7 @@ test('fromMe propio (enviado por el sidecar) no se emite; otro fromMe es echo', 
   }]);
 });
 
-test('LID: usa remoteJidAlt de teléfono si viene, si no el LID', () => {
+test('LID con remoteJidAlt de teléfono usa el teléfono como wa_id', () => {
   assert.deepEqual(resolveContact('123456789012345@lid', '5493511234567@s.whatsapp.net'), {
     waId: '5493511234567',
     jid: '5493511234567@s.whatsapp.net',
@@ -97,10 +98,8 @@ test('LID: usa remoteJidAlt de teléfono si viene, si no el LID', () => {
     waId: '5493511234567',
     jid: '5493511234567@s.whatsapp.net',
   });
-  assert.deepEqual(resolveContact('123456789012345@lid'), {
-    waId: '123456789012345',
-    jid: '123456789012345@lid',
-  });
+  // Sin alt de teléfono no usa los dígitos del LID como wa_id.
+  assert.equal(resolveContact('123456789012345@lid'), null);
   assert.equal(jidDigits('5493511234567:12@s.whatsapp.net'), '5493511234567');
 
   const lid = message({
@@ -113,6 +112,61 @@ test('LID: usa remoteJidAlt de teléfono si viene, si no el LID', () => {
   });
   assert.equal(events[0].from, '5493511234567');
   assert.deepEqual(contacts, [['5493511234567', '5493511234567@s.whatsapp.net']]);
+});
+
+test('LID resuelto por el mapeo: wa_id es el teléfono y se responde al LID', () => {
+  const lidJid = '123456789012345@lid';
+  const pnJid = '5493511234567@s.whatsapp.net';
+  assert.equal(unresolvedLid(lidJid, undefined), lidJid);
+  assert.equal(unresolvedLid(lidJid, pnJid), null);
+  assert.deepEqual(resolveContact(lidJid, null, pnJid), {
+    waId: '5493511234567',
+    jid: lidJid,
+  });
+
+  const lid = message({
+    key: { id: 'L2', remoteJid: lidJid, fromMe: false },
+  });
+  const contacts = [];
+  const events = eventsFromUpsert({ type: 'notify', messages: [lid] }, {
+    nowSeconds: NOW,
+    lidPhones: new Map([[lidJid, pnJid]]),
+    onContact: (waId, jid) => contacts.push([waId, jid]),
+  });
+  assert.equal(events.length, 1);
+  assert.equal(events[0].from, '5493511234567');
+  assert.notEqual(events[0].from, '123456789012345');
+  assert.deepEqual(contacts, [['5493511234567', lidJid]]);
+});
+
+test('LID sin teléfono no emite mensaje, eco ni estado y avisa sin datos', () => {
+  const lidJid = '123456789012345@lid';
+  const unresolved = [];
+  const contacts = [];
+  const entries = [
+    message({ key: { id: 'L3', remoteJid: lidJid, fromMe: false }, message: { conversation: 'privado' } }),
+    message({ key: { id: 'L4', remoteJid: lidJid, fromMe: true }, message: { conversation: 'eco privado' } }),
+  ];
+  const upsertEvents = eventsFromUpsert({ type: 'notify', messages: entries }, {
+    nowSeconds: NOW,
+    lidPhones: new Map(),
+    onUnresolved: () => unresolved.push(1),
+    onContact: (waId, jid) => contacts.push([waId, jid]),
+  });
+  assert.deepEqual(upsertEvents, []);
+  assert.equal(unresolved.length, 2);
+  assert.deepEqual(contacts, []);
+
+  const updateEvents = eventsFromUpdates([
+    { key: { id: 'L5', remoteJid: lidJid }, update: { status: 3 } },
+  ], {
+    lidPhones: new Map(),
+    onUnresolved: () => unresolved.push(1),
+    onContact: (waId, jid) => contacts.push([waId, jid]),
+  });
+  assert.deepEqual(updateEvents, []);
+  assert.equal(unresolved.length, 3);
+  assert.deepEqual(contacts, []);
 });
 
 test('tipos de mensaje', () => {

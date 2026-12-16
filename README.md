@@ -80,6 +80,7 @@ Otro admin: `make create-admin EMAIL=...`; API key de un cliente: `make api-key 
 | `make up-stt` | solo el STT |
 | `make up-nginx` | `proxy` (inferencia por la LAN en `PROXY_PORT`, solo rutas de la API; lo recrea sin cortar llamadas) |
 | `make up-pbx` | `asterisk` (lo recrea para releer `.env` y `asterisk/conf/`) |
+| `make up-wa-qr` | sidecar de WhatsApp por QR (`wa-qr/`, perfil de compose `wa-qr`: sin `COMPOSE_PROFILES`, `make up` no lo levanta; crea el rol `wa_qr` y no corta llamadas; [`docs/features/WHATSAPP_QR.md`](docs/features/WHATSAPP_QR.md)) |
 | `make up-tunnel`, `make up-monitoring`, `make crm-up` | túnel de Cloudflare, observabilidad, CRM |
 | `make registros-up` | app de fichas Registros (`apps/registros/`, perfil de compose aparte: `make up` no la levanta; [`docs/features/REGISTROS.md`](docs/features/REGISTROS.md)) |
 
@@ -98,7 +99,7 @@ Tests: `make test` (LLM falso, sin servicios reales; en paralelo con pytest-xdis
    saliente por nombre.
 3. `VLLM_API_KEY` (clave real siempre) y `PUBLIC_HOST`; `INFERENCE_INTERNAL_HOSTS` (opcional) es la lista de hosts
    internos que puede tener un servidor del catálogo de inferencia.
-4. Telefonía (`ANURA_*`, `LIVEKIT_SIP_*`, `PHONES_SIP_PORT` de los teléfonos IP), demo, WhatsApp (`WA_*`; WhatsApp por QR en desarrollo suma `WA_QR_*`, apagado por defecto; la derivación al equipo suma `WA_HANDOFF_*`,
+4. Telefonía (`ANURA_*`, `LIVEKIT_SIP_*`, `PHONES_SIP_PORT` de los teléfonos IP), demo, WhatsApp (`WA_*`; WhatsApp por QR agrega `WA_QR_ENABLED`, `WA_QR_TOKEN`, `WA_QR_STORE_KEY`, `WA_QR_DB_PASSWORD`, `WA_QR_MAX_SESSIONS` y `WA_QR_LINKS_PER_HOUR`, apagado por defecto y con `WA_QR_STORE_KEY` que no se regenera sin volver a vincular; la derivación al equipo suma `WA_HANDOFF_*`,
    `WA_TEAM_*`, `WORKFLOW_TICK_SECONDS`, `POST_CALL_WAIT_SECONDS` y `AGENT_TESTS_CONCURRENCY`, opcionales), Registros (`REGISTROS_*` y
    `BACKUP_EXTRA_DBS`, opcionales), túnel, correo (Resend), Mercado Pago, backup y monitoreo: tabla completa (de dónde sale cada una y cuál no se puede regenerar, como `WA_TOKEN_KEY`) en
    [`docs/MIGRACION_SERVER.md`](docs/MIGRACION_SERVER.md), 3.2.

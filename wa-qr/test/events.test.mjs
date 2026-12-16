@@ -1,45 +1,243 @@
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import test from 'node:test';
-import { createEventSender } from '../src/events.mjs';
+import {
+  createEventSender,
+  MAX_EVENTS,
+  RETRY_WINDOW_MS,
+} from '../src/events.mjs';
 
-test('reintenta con espera creciente y manda el Bearer', async () => {
-  const calls = [];
+const SID = `qr${'a'.repeat(30)}`;
+
+function fakeClock() {
+  let current = 0;
   const sleeps = [];
-  const fetchImpl = async (url, options) => {
-    calls.push({ url, options });
-    return { ok: calls.length >= 3, status: calls.length >= 3 ? 200 : 503 };
+  return {
+    sleeps,
+    now: () => current,
+    sleep: async (ms) => {
+      sleeps.push(ms);
+      current += ms;
+    },
   };
-  const emit = createEventSender({
-    appUrl: 'http://app:8011/',
-    token: 'secret',
-    fetchImpl,
-    sleep: async (ms) => { sleeps.push(ms); },
+}
+
+// App HTTP real en 127.0.0.1 para no depender de un fetch falso.
+async function startApp(t, handler) {
+  const requests = [];
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (chunk) => chunks.push(chunk));
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8');
+      let body = null;
+      try { body = JSON.parse(raw); } catch { /* cuerpo inválido */ }
+      const entry = { method: req.method, url: req.url, headers: req.headers, body, raw };
+      requests.push(entry);
+      handler(entry, res, requests);
+    });
   });
-  const ok = await emit('qrabc', { type: 'message', id: '1' });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  return { url: `http://127.0.0.1:${server.address().port}`, requests };
+}
+
+function respond(res, status) {
+  res.writeHead(status, { 'content-type': 'application/json' });
+  res.end('{}');
+}
+
+test('reintenta con espera creciente y manda el Bearer', async (t) => {
+  const { url, requests } = await startApp(t, (_entry, res, all) => {
+    respond(res, all.length >= 3 ? 200 : 503);
+  });
+  const clock = fakeClock();
+  const emit = createEventSender({
+    appUrl: `${url}/`,
+    token: 'secret',
+    sleep: clock.sleep,
+    now: clock.now,
+  });
+  const ok = await emit(SID, { type: 'message', id: '1' });
   assert.equal(ok, true);
-  assert.equal(calls.length, 3);
-  assert.deepEqual(sleeps, [500, 1500]);
-  assert.equal(calls[0].url, 'http://app:8011/internal/wa-qr/events');
-  assert.equal(calls[0].options.headers.authorization, 'Bearer secret');
-  assert.equal(JSON.parse(calls[0].options.body).session_id, 'qrabc');
-  assert.equal(JSON.parse(calls[0].options.body).type, 'message');
+  assert.equal(requests.length, 3);
+  assert.deepEqual(clock.sleeps, [500, 1000]);
+  assert.equal(requests[0].url, '/internal/wa-qr/events');
+  assert.equal(requests[0].headers.authorization, 'Bearer secret');
+  assert.equal(requests[0].body.session_id, SID);
+  assert.equal(requests[0].body.type, 'message');
 });
 
-test('tras 3 reintentos descarta y loguea sin contenido', async () => {
-  const sleeps = [];
+test('reintenta hasta ~10 min y descarta sin loguear contenido', async (t) => {
+  assert.equal(MAX_EVENTS, 1000);
+  assert.equal(RETRY_WINDOW_MS, 10 * 60 * 1000);
+  const { url, requests } = await startApp(t, (_entry, res) => respond(res, 503));
+  const clock = fakeClock();
   const warnings = [];
   const emit = createEventSender({
-    appUrl: 'http://app:8011',
+    appUrl: url,
     token: 'secret',
-    retries: 3,
-    fetchImpl: async () => { throw new Error('sin red'); },
-    sleep: async (ms) => { sleeps.push(ms); },
+    sleep: clock.sleep,
+    now: clock.now,
     log: { warn: (line) => warnings.push(line) },
   });
-  const ok = await emit('qrabc', { type: 'echo', text: 'texto privado', to: '5493511234567' });
+  const ok = await emit(SID, { type: 'echo', text: 'texto privado', to: '5493511234567' });
   assert.equal(ok, false);
-  assert.deepEqual(sleeps, [500, 1500, 3000]);
+  assert.ok(requests.length > 5, `reintentos cortos: ${requests.length}`);
+  assert.ok(clock.now() >= RETRY_WINDOW_MS);
+  assert.ok(clock.now() <= RETRY_WINDOW_MS + 60000, `ventana: ${clock.now()}`);
   assert.equal(warnings.length, 1);
   assert.ok(!warnings[0].includes('texto privado'));
   assert.ok(!warnings[0].includes('5493511234567'));
+});
+
+test('4xx distinto de 429 descarta en un intento y el siguiente evento sale', async (t) => {
+  const { url, requests } = await startApp(t, (entry, res) => {
+    const id = entry.body?.id;
+    if (id === '404') respond(res, 404);
+    else if (id === '400') respond(res, 400);
+    else respond(res, 200);
+  });
+  const clock = fakeClock();
+  const warnings = [];
+  const emit = createEventSender({
+    appUrl: url,
+    token: 'secret',
+    sleep: clock.sleep,
+    now: clock.now,
+    log: { warn: (line) => warnings.push(line) },
+  });
+  const results = await Promise.all([
+    emit(SID, { type: 'message', id: '404', text: 'privado-404', to: '5493510000001' }),
+    emit(SID, { type: 'message', id: '400', text: 'privado-400', to: '5493510000002' }),
+    emit(SID, { type: 'status', id: 'ok', status: 'read', to: '5493510000003' }),
+  ]);
+  assert.deepEqual(results, [false, false, true]);
+  assert.equal(requests.length, 3);
+  assert.deepEqual(requests.map((r) => r.body.id), ['404', '400', 'ok']);
+  assert.deepEqual(clock.sleeps, []);
+  assert.equal(warnings.length, 2);
+  assert.ok(warnings[0].includes('message'));
+  assert.ok(warnings[0].includes('404'));
+  assert.ok(warnings[1].includes('400'));
+  for (const line of warnings) {
+    assert.ok(!line.includes('privado-'));
+    assert.ok(!line.includes('549351'));
+  }
+});
+
+test('500 y 429 reintentan', async (t) => {
+  const counts = new Map();
+  const { url } = await startApp(t, (entry, res) => {
+    const id = entry.body?.id;
+    const n = (counts.get(id) || 0) + 1;
+    counts.set(id, n);
+    if (id === '500' && n === 1) respond(res, 500);
+    else if (id === '429' && n === 1) respond(res, 429);
+    else respond(res, 200);
+  });
+  const clock = fakeClock();
+  const emit = createEventSender({
+    appUrl: url,
+    token: 'secret',
+    sleep: clock.sleep,
+    now: clock.now,
+  });
+  const results = await Promise.all([
+    emit(SID, { type: 'message', id: '500' }),
+    emit(SID, { type: 'status', id: '429' }),
+  ]);
+  assert.deepEqual(results, [true, true]);
+  assert.equal(counts.get('500'), 2);
+  assert.equal(counts.get('429'), 2);
+  assert.deepEqual(clock.sleeps, [500, 500]);
+});
+
+test('servidor caído reintenta', async () => {
+  const closed = http.createServer();
+  await new Promise((resolve) => closed.listen(0, '127.0.0.1', resolve));
+  const port = closed.address().port;
+  await new Promise((resolve) => closed.close(resolve));
+  const clock = fakeClock();
+  const warnings = [];
+  const emit = createEventSender({
+    appUrl: `http://127.0.0.1:${port}`,
+    token: 'secret',
+    sleep: clock.sleep,
+    now: clock.now,
+    retryWindowMs: 2000,
+    initialRetryMs: 100,
+    maxRetryMs: 500,
+    log: { warn: (line) => warnings.push(line) },
+  });
+  const ok = await emit(SID, { type: 'message', id: 'caido', text: 'privado', to: '5493511234567' });
+  assert.equal(ok, false);
+  assert.ok(clock.now() >= 2000);
+  assert.ok(clock.sleeps.length > 1);
+  assert.equal(warnings.length, 1);
+  assert.ok(!warnings[0].includes('privado'));
+  assert.ok(!warnings[0].includes('549351'));
+});
+
+test('cola por sesión en orden y recupera cuando vuelve la app', async (t) => {
+  const order = [];
+  const { url, requests } = await startApp(t, (entry, res) => {
+    if (requests.length <= 2) respond(res, 503);
+    else {
+      order.push(entry.body.id);
+      respond(res, 200);
+    }
+  });
+  const clock = fakeClock();
+  const emit = createEventSender({
+    appUrl: url,
+    token: 'secret',
+    sleep: clock.sleep,
+    now: clock.now,
+  });
+  const results = await Promise.all([
+    emit(SID, { type: 'message', id: '1' }),
+    emit(SID, { type: 'message', id: '2' }),
+    emit(SID, { type: 'status', id: '1', status: 'read' }),
+  ]);
+  assert.deepEqual(results, [true, true, true]);
+  assert.deepEqual(order, ['1', '2', '1']);
+  assert.equal(requests.length, 5);
+});
+
+test('al llenarse descarta el más viejo con un aviso sin datos', async (t) => {
+  const delivered = [];
+  const { url } = await startApp(t, (entry, res) => {
+    const id = entry.body?.id;
+    if (id === '3' || id === '4' || id === '5') {
+      delivered.push(id);
+      respond(res, 200);
+    } else {
+      respond(res, 503);
+    }
+  });
+  const clock = fakeClock();
+  const warnings = [];
+  const emit = createEventSender({
+    appUrl: url,
+    token: 'secret',
+    maxEvents: 3,
+    retryWindowMs: 60_000,
+    now: clock.now,
+    sleep: clock.sleep,
+    log: { warn: (line) => warnings.push(line) },
+  });
+  const promises = [1, 2, 3, 4, 5].map((n) => emit(SID, {
+    type: 'message',
+    id: String(n),
+    text: `privado-${n}`,
+  }));
+  const results = await Promise.all(promises);
+  assert.deepEqual(results, [false, false, true, true, true]);
+  assert.deepEqual(delivered, ['3', '4', '5']);
+  assert.equal(warnings.length, 2);
+  for (const line of warnings) {
+    assert.ok(!line.includes('privado-'));
+    assert.ok(!line.includes('549351'));
+  }
 });

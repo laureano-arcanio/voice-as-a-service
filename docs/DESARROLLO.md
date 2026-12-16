@@ -21,8 +21,9 @@ y el admin. Volver a verlos: `make dev-login`. Es **http://192.168.1.99:8211** (
 | `make dev-restart S=agent` | Toma cambios en el worker de voz. La API (`app/`) se recarga sola |
 | `make dev-migrate` | Migraciones y seed |
 | `make dev-agents-reference` | Como `make agents-reference` (agentes de `atentina` con la referencia reescrita) sobre la base local: `SLUG=`, `APPLY=1` |
-| `make dev-wa-qr-up`, `dev-wa-qr-logs` | Sidecar de WhatsApp por QR (`wa-qr/`, Baileys) en desarrollo; usa `WA_QR_TOKEN` de `.env.dev` |
-| `make wa-qr-test` | Tests del sidecar de WhatsApp por QR (`node --test` en `node:22-alpine`) |
+| `make dev-wa-qr-up`, `dev-wa-qr-logs` | Crea el rol `wa_qr` y levanta el sidecar de WhatsApp por QR (`wa-qr/`, Baileys) en desarrollo; usa `.env.dev` (requiere `make dev-up` antes) |
+| `make wa-qr-db` | Crea o actualiza el rol `wa_qr` (solo `wa_qr_auth`) en la base de la plataforma; idempotente |
+| `make wa-qr-test` | Tests del sidecar de WhatsApp por QR (`node --test` en `node:22-alpine` con un `postgres:16-alpine` temporal) |
 | `make dev-health`, `dev-ps`, `dev-logs S=app`, `dev-psql` | Estado y diagnóstico |
 | `make dev-down`, `make dev-reset` | Para el stack; borra base y audios |
 | `make test`, `make web-check` | Tests sin modelo real, como siempre |
@@ -42,10 +43,11 @@ de `app/models/`, constantes, `Settings`) corre al importar y no queda atribuido
 el mapa ⇒ suite completa. El cierre de cada tarea sigue siendo la suite completa.
 
 **Qué corre** (`docker-compose.dev.yml`, proyecto `atentina-dev`): `db`, `migrate`, `app`, `agent`, `tools-runner`,
-`tools-egress` y `livekit`, con base, audios, red y LiveKit propios. El sidecar `wa-qr` (WhatsApp por QR) está en el
-compose y se levanta aparte con `make dev-wa-qr-up`; guarda sus sesiones en el volumen `dev_wa_qr`. En un `.env.dev`
-existente hay que agregar a mano `WA_QR_ENABLED=true`, `WA_QR_URL=http://wa-qr:8090` y `WA_QR_TOKEN` (al azar):
-`scripts/dev_env.sh` solo los genera al crear uno nuevo.
+`tools-egress` y `livekit`, con base, audios, red y LiveKit propios. El sidecar `wa-qr` (WhatsApp por QR) hereda con
+`extends` el servicio de producción (`docker-compose.yml`: perfil `wa-qr`, `read_only`, sin `env_file` ni volumen) y
+se levanta aparte con `make dev-wa-qr-up`; guarda sus sesiones cifradas en `wa_qr_auth` (Postgres, rol `wa_qr`). En un `.env.dev` existente hay que agregar a mano `WA_QR_ENABLED=true`,
+`WA_QR_URL=http://wa-qr:8090`, `WA_QR_TOKEN` (al azar), `WA_QR_STORE_KEY` (`openssl rand -base64 32`) y
+`WA_QR_DB_PASSWORD` (al azar): `scripts/dev_env.sh` solo los genera al crear uno nuevo.
 
 **Qué no se puede probar:** teléfono (no hay Asterisk ni SIP; nunca dos Asterisk), WhatsApp Cloud API (Meta), cobros y
 mails (sin clave, no se envían: los mails quedan en `make dev-logs S=app`), túnel ni monitoreo. Eso se valida en

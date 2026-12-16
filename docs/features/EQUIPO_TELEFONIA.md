@@ -275,7 +275,9 @@ texto).
   las cuatro plantillas, también antes de aceptar, para que la persona del equipo pueda devolver el llamado; con menos
   de 8 dígitos (caller oculto), va `-`. El resumen del LLM
   (hasta 4 s) solo se pide si una plantilla lo lleva. El envío usa la cuenta del área, que tiene que ser del cliente, estar
-  activa y conectada, con plan con WhatsApp; tope de 20 s. Si falla,
+  activa y conectada, con plan con WhatsApp, y no puede ser una cuenta de WhatsApp por QR (no oficial): al guardar el área
+  `validate_whatsapp` la rechaza con 422, y si un aviso llega a una cuenta QR no llama a Meta y queda `not_sent` con
+  `account_is_qr`. Tope de 20 s. Si falla,
   queda `handoff.whatsapp_failed` con el motivo y la derivación sigue: nada de esto lanza.
   Cada envío (aviso, rotación, complemento, acuse, contacto, respuesta al toque y reenvío) queda en `wa_messages` con
   cliente, área, persona y lo enviado; una falla previa a Meta queda como `not_sent` con su motivo. Se ve en Mensajes

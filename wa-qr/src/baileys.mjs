@@ -1,6 +1,21 @@
 // Único módulo que conoce Baileys. El resto del sidecar sólo ve este adaptador.
-import makeWASocket, { Browsers, DisconnectReason, useMultiFileAuthState } from 'baileys';
+import makeWASocket, {
+  Browsers,
+  DisconnectReason,
+  makeCacheableSignalKeyStore,
+  normalizeMessageContent,
+} from 'baileys';
 import { jidDigits } from './messages.mjs';
+import { isStoreUnreadable } from './store.mjs';
+
+export const DEFAULT_AUDIO_MIME = 'audio/ogg; codecs=opus';
+
+export class MediaTooLargeError extends Error {
+  constructor() {
+    super('media_too_large');
+    this.code = 'media_too_large';
+  }
+}
 
 // Logger en warn sin objetos: los escritos de Baileys pueden traer jids o texto.
 function quietLogger() {
@@ -38,11 +53,36 @@ function closeCode(info) {
   }
 }
 
-// Abre un socket para la carpeta de auth. Devuelve las operaciones que usa sessions.mjs.
-export async function openSocket({ dir, onQr, onOpen, onClose, onUpsert, onUpdate }) {
-  const { state, saveCreds } = await useMultiFileAuthState(dir);
+// Abre un socket con el estado de auth del store (Postgres cifrado). Devuelve las operaciones que usa
+// sessions.mjs.
+export async function openSocket({
+  sessionId,
+  store,
+  onQr,
+  onOpen,
+  onClose,
+  onUpsert,
+  onUpdate,
+  onStoreUnreadable,
+}) {
+  const { state, saveCreds } = await store.authState(sessionId);
+  const cachedKeys = makeCacheableSignalKeyStore(state.keys, quietLogger());
+  const keys = {
+    ...cachedKeys,
+    async get(type, ids) {
+      try {
+        return await cachedKeys.get(type, ids);
+      } catch (error) {
+        if (isStoreUnreadable(error)) {
+          try { onStoreUnreadable?.(error); } catch { /* ya notificado */ }
+        }
+        throw error;
+      }
+    },
+  };
+  let closed = false;
   const sock = makeWASocket({
-    auth: state,
+    auth: { creds: state.creds, keys },
     logger: quietLogger(),
     browser: Browsers.macOS('Atentina'),
     markOnlineOnConnect: false,
@@ -50,7 +90,12 @@ export async function openSocket({ dir, onQr, onOpen, onClose, onUpsert, onUpdat
     shouldSyncHistoryMessage: () => false,
   });
 
-  sock.ev.on('creds.update', saveCreds);
+  sock.ev.on('creds.update', () => {
+    if (closed) return;
+    saveCreds().catch((error) => {
+      console.warn(`[wa-qr] no se pudieron guardar las credenciales (${error?.name || 'error'})`);
+    });
+  });
   sock.ev.on('connection.update', (update) => {
     if (update.qr) onQr?.(update.qr);
     if (update.connection === 'open') {
@@ -75,8 +120,50 @@ export async function openSocket({ dir, onQr, onOpen, onClose, onUpsert, onUpdat
       const sent = await sock.sendMessage(jid, { text });
       return { id: sent?.key?.id ?? null, key: sent?.key ?? null };
     },
-    async markRead(keys) {
-      await sock.readMessages(keys);
+    async sendAudio(jid, data, { voice = true } = {}) {
+      const sent = await sock.sendMessage(jid, {
+        audio: data,
+        mimetype: DEFAULT_AUDIO_MIME,
+        ptt: voice,
+      });
+      return { id: sent?.key?.id ?? null, key: sent?.key ?? null };
+    },
+    // Baja el audio del mensaje guardado, cortando en maxBytes sin acumular el resto.
+    async downloadMedia(message, maxBytes) {
+      const stream = await sock.downloadMediaMessage(message, 'stream', { logger: quietLogger() });
+      const chunks = [];
+      let size = 0;
+      try {
+        for await (const chunk of stream) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          size += buf.length;
+          if (size > maxBytes) throw new MediaTooLargeError();
+          chunks.push(buf);
+        }
+      } finally {
+        try {
+          stream.destroy?.();
+        } catch {
+          // ya cerrado
+        }
+      }
+      const content = normalizeMessageContent(message.message);
+      const mime = content?.audioMessage?.mimetype;
+      return {
+        data: Buffer.concat(chunks),
+        mimeType: typeof mime === 'string' && mime ? mime : DEFAULT_AUDIO_MIME,
+      };
+    },
+    async resolvePn(lid) {
+      try {
+        const pn = await sock.signalRepository?.lidMapping?.getPNForLID?.(lid);
+        return typeof pn === 'string' && pn ? pn : null;
+      } catch {
+        return null;
+      }
+    },
+    async markRead(keysToRead) {
+      await sock.readMessages(keysToRead);
     },
     async requestPairingCode(phone) {
       return await sock.requestPairingCode(phone);
@@ -85,6 +172,7 @@ export async function openSocket({ dir, onQr, onOpen, onClose, onUpsert, onUpdat
       await sock.logout();
     },
     async close() {
+      closed = true;
       try {
         await sock.end(undefined);
       } catch {

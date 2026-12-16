@@ -11,6 +11,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -69,6 +70,18 @@ class WaAccount(IdMixin, TimestampMixin, Base):
     connected_by: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("users.id", ondelete="SET NULL", name="fk_wa_accounts_connected_by_users"),
         nullable=True)
+
+
+class WaQrAuth(Base):
+    """Store cifrado del sidecar de WhatsApp por QR (docs/features/WHATSAPP_QR.md): credenciales de Baileys y mapa
+    de contactos (`kind=contact`) por sesion (`session_id` = phone_number_id), cifrados con AES-256-GCM en el
+    sidecar con `WA_QR_STORE_KEY`. `key_id` identifica la clave usada y permite rotarla."""
+    __tablename__ = "wa_qr_auth"
+    session_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(32), primary_key=True)
+    key_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    value: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    updated_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 
 class WaRoute(IdMixin, TimestampMixin, Base):

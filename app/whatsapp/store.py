@@ -14,7 +14,7 @@ from ..config import settings
 from ..db import utcnow
 from ..models import Agent, Client, WaAccount, WaAccountStatusLog, WaMessage, WaThread
 from ..models._common import new_id
-from ..services import limits
+from ..services import limits, wa_routing
 from ..services.errors import Conflict, Invalid, NotFound
 from . import crypto
 
@@ -79,6 +79,26 @@ def check_agent(s: Session, client_id: str, agent_id: str) -> None:
         raise Invalid("El agente esta archivado")
 
 
+def number_in_use(s: Session, number: str | None, exclude_id: str | None = None) -> WaAccount | None:
+    """La cuenta activa (de cualquier cliente y source) con el mismo numero visible, comparando sin el 9
+    argentino: Meta puede darlo con 9 y el jid de Baileys sin el (o al reves)."""
+    target = digits(number)
+    if not target:
+        return None
+    for other in s.scalars(select(WaAccount).where(WaAccount.active.is_(True))):
+        if other.id != exclude_id and wa_routing.same_number(other.display_phone_number, target):
+            return other
+    return None
+
+
+def check_number_free(s: Session, number: str | None, exclude_id: str | None = None) -> None:
+    """409 numero_en_qr si una cuenta QR activa ya tiene este numero visible (alta oficial y manual)."""
+    other = number_in_use(s, number, exclude_id)
+    if other is not None and other.source == "qr":
+        raise Conflict("Ese número ya está conectado con WhatsApp por QR (no oficial): desactivalo antes de "
+                       "conectarlo con la API de Meta", "numero_en_qr")
+
+
 def create_account(s: Session, *, client_id: str, agent_id: str, phone_number_id: str, waba_id: str,
                    display_phone_number: str, name: str = "", access_token: str | None = None,
                    **extra) -> WaAccount:
@@ -96,6 +116,7 @@ def create_account(s: Session, *, client_id: str, agent_id: str, phone_number_id
         raise Invalid("phone_number_id: solo digitos (el ID del numero en Meta)")
     if account_by_pnid(s, phone_number_id) is not None:
         raise Conflict(f"El numero {phone_number_id} ya esta conectado")
+    check_number_free(s, display_phone_number)
     account = WaAccount(client_id=client_id, agent_id=agent_id, phone_number_id=phone_number_id,
                         waba_id=waba_id.strip(), display_phone_number=display_phone_number.strip(),
                         name=name, access_token=crypto.encrypt(access_token) if access_token else None,

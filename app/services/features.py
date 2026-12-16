@@ -50,6 +50,7 @@ TIER_HAS: dict[str, Callable[[Tier], bool]] = {
     "advanced_reports": lambda t: bool(t.advanced_reports),
     "direct_calls": lambda t: bool(t.direct_calls),
     "web_chat": lambda t: t.max_web_widgets != 0,
+    "whatsapp_qr": lambda t: t.max_wa_qr_accounts != 0,
 }
 
 
@@ -91,6 +92,7 @@ def plan_features(s: Session, client: Client) -> PlanFeatures:
         "advanced_reports": lim.advanced_reports,
         "direct_calls": lim.direct_calls,
         "web_chat": lim.max_web_widgets != 0,
+        "whatsapp_qr": lim.max_wa_qr_accounts != 0,
     }
     tiers = _upgrade_tiers(s, client) if not all(enabled.values()) else []
     features = {}

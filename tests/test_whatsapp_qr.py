@@ -1,22 +1,42 @@
 """WhatsApp por QR (no oficial, PoC): alta, API, eventos internos, transporte QrClient y flujo de mensajes.
 El sidecar se simula con httpx.MockTransport; Graph y LLM falsos. Sin red ni contenedores."""
+import asyncio
 import json
 import logging
 import re
 
 import httpx
 import pytest
+from fastapi import BackgroundTasks
 from sqlalchemy import select
 
+from app import legal
+from app.api.deps import MCP_INTERNAL_HEADER, MCP_INTERNAL_SECRET
 from app.config import settings
 from app.conversation.models import AgentTurn
-from app.models import WaAccount, WaMessage
-from app.whatsapp import qr, store
-from app.whatsapp.graph import GraphError
+from app.models import (
+    Campaign,
+    CampaignContact,
+    Contact,
+    HandoffArea,
+    HandoffAreaMember,
+    LegalAcceptance,
+    TeamMember,
+    User,
+    WaAccount,
+    WaMessage,
+)
+from app.services import legal as legal_service
+from app.whatsapp import own_app, qr, signup, store, team_notify
+from app.whatsapp.graph import GraphError, MediaTooLarge
+from app.whatsapp.sender import CampaignSender
 from app.whatsapp.service import WhatsAppService, get_service
 
 from .helpers import FakeLLM
+from .test_whatsapp_audio import FakeAudio
 from .test_api import V1, admin, client_user, make_agent, make_client  # noqa: F401  (fixture admin)
+from .test_oauth import connect, register
+from .test_whatsapp_signup import WABA, body as signup_body, meta  # noqa: F401  (meta: fixture)
 
 TOKEN = "qr-token-secreto"
 QR_PNG = "data:image/png;base64,iVBORw0KGgo="
@@ -34,6 +54,9 @@ class Sidecar:
         self.calls: list[tuple[str, str, dict | None]] = []
         self.down = False
         self.message_seq = 0
+        self.media: dict[tuple[str, str], bytes] = {}
+        self.too_large_media: set[tuple[str, str]] = set()
+        self.audio_posts: list[dict] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if self.down:
@@ -75,6 +98,25 @@ class Sidecar:
                 return httpx.Response(409, json={"error": "not_connected"})
             self.message_seq += 1
             return httpx.Response(200, json={"id": f"MSG{self.message_seq}"})
+        if request.method == "GET" and sub.startswith("media/"):
+            media_id = sub.split("/", 1)[1]
+            if (sid, media_id) in self.too_large_media:
+                return httpx.Response(413, json={"error": "media_too_large"})
+            data = self.media.get((sid, media_id))
+            if data is None:
+                return httpx.Response(404, json={"error": "media_not_found"})
+            return httpx.Response(200, content=data, headers={"content-type": "audio/ogg; codecs=opus"})
+        if request.method == "POST" and sub == "audio":
+            state = self.sessions.get(sid)
+            if state is None or state["status"] != "connected":
+                return httpx.Response(409, json={"error": "not_connected"})
+            to = request.url.params.get("to")
+            if not to or not request.content:
+                return httpx.Response(400, json={"error": "invalid_request"})
+            self.audio_posts.append({"sid": sid, "to": to, "voice": request.url.params.get("voice"),
+                                     "data": request.content, "mime": request.headers.get("content-type")})
+            self.message_seq += 1
+            return httpx.Response(200, json={"id": f"MSG{self.message_seq}"})
         if request.method == "POST" and sub == "read":
             return httpx.Response(204)
         return httpx.Response(404)
@@ -104,14 +146,14 @@ def sidecar(monkeypatch):
 
 
 def setup_client(api, admin):
-    c = make_client(admin)
+    c = make_client(admin, max_wa_qr_accounts=5)
     agent = make_agent(admin, c, template="demo_booking")
     return c, agent
 
 
 def create_qr(admin, client, agent, name="QR") -> dict:
     r = admin.post(f"{V1}/whatsapp/accounts/qr",
-                   json={"client_id": client["id"], "agent_id": agent["id"], "name": name})
+                   json={"client_id": client["id"], "agent_id": agent["id"], "name": name, "accept_risk": True})
     assert r.status_code == 201, r.text
     return r.json()
 
@@ -165,7 +207,7 @@ def test_create_qr_sidecar_down_then_renew(api, admin, sidecar):
     c, agent = setup_client(api, admin)
     sidecar.down = True
     r = admin.post(f"{V1}/whatsapp/accounts/qr",
-                   json={"client_id": c["id"], "agent_id": agent["id"], "name": "QR"})
+                   json={"client_id": c["id"], "agent_id": agent["id"], "name": "QR", "accept_risk": True})
     assert r.status_code == 201, r.text
     acc = r.json()
     sid = acc["phone_number_id"]
@@ -190,7 +232,8 @@ def test_qr_flag_off_404(api, admin, sidecar, monkeypatch):
     acc = create_qr(admin, c, agent)
     monkeypatch.setattr(settings, "wa_qr_enabled", False)
     assert admin.post(f"{V1}/whatsapp/accounts/qr",
-                      json={"client_id": c["id"], "agent_id": agent["id"], "name": "QR"}).status_code == 404
+                      json={"client_id": c["id"], "agent_id": agent["id"], "name": "QR",
+                            "accept_risk": True}).status_code == 404
     assert admin.get(f"{V1}/whatsapp/accounts/{acc['id']}/qr").status_code == 404
     assert admin.post(f"{V1}/whatsapp/accounts/{acc['id']}/qr/renew").status_code == 404
     assert admin.post(f"{V1}/whatsapp/accounts/{acc['id']}/qr/pairing-code",
@@ -205,7 +248,8 @@ def test_qr_security_other_client_user_and_no_secrets_in_logs(api, admin, sideca
 
     # Usuario del cliente: 403 en todos los endpoints QR.
     user = client_user(api, admin, c, client_role="user")
-    assert user.post(f"{V1}/whatsapp/accounts/qr", json={"agent_id": agent["id"], "name": "x"}).status_code == 403
+    assert user.post(f"{V1}/whatsapp/accounts/qr",
+                     json={"agent_id": agent["id"], "name": "x", "accept_risk": True}).status_code == 403
     assert user.get(f"{V1}/whatsapp/accounts/{acc['id']}/qr").status_code == 403
     assert user.post(f"{V1}/whatsapp/accounts/{acc['id']}/qr/renew").status_code == 403
     assert user.post(f"{V1}/whatsapp/accounts/{acc['id']}/qr/pairing-code",
@@ -221,7 +265,8 @@ def test_qr_security_other_client_user_and_no_secrets_in_logs(api, admin, sideca
     other_agent = make_agent(admin, other)
     # Agente de otro cliente en el alta: 404 (check_agent).
     assert admin.post(f"{V1}/whatsapp/accounts/qr",
-                      json={"client_id": c["id"], "agent_id": other_agent["id"]}).status_code == 404
+                      json={"client_id": c["id"], "agent_id": other_agent["id"],
+                            "accept_risk": True}).status_code == 404
 
     # Código de vinculación: sólo se devuelve al cliente dueño, sin guardarse ni loguearse.
     caplog.set_level(logging.DEBUG)
@@ -280,6 +325,132 @@ def test_qr_account_routes_meta_409_and_deactivate_deletes_sidecar(api, admin, s
     r = admin.post(f"{V1}/whatsapp/accounts/{acc2['id']}/deactivate")
     assert r.status_code == 200 and r.json()["active"] is False
     assert r.json()["status"] == "disconnected" and r.json()["status_reason"] == "account_deactivated"
+
+
+def test_qr_routes_only_the_panel_session_of_a_client_admin(api, admin, sidecar):
+    c, agent = setup_client(api, admin)
+    acc = create_qr(admin, c, agent)
+    # API key (Admin del cliente): 403 en todas las rutas QR.
+    key = admin.post(f"{V1}/clients/{c['id']}/api-keys", json={"name": "crm"}).json()["key"]
+    auth = {"Authorization": f"Bearer {key}"}
+    r = api.client.post(f"{V1}/whatsapp/accounts/qr", headers=auth,
+                        json={"client_id": c["id"], "agent_id": agent["id"], "accept_risk": True})
+    assert r.status_code == 403, r.text
+    assert api.client.get(f"{V1}/whatsapp/accounts/{acc['id']}/qr", headers=auth).status_code == 403
+    assert api.client.post(f"{V1}/whatsapp/accounts/{acc['id']}/qr/renew", headers=auth).status_code == 403
+    assert api.client.post(f"{V1}/whatsapp/accounts/{acc['id']}/qr/pairing-code", headers=auth,
+                           json={"phone": "5491155551234"}).status_code == 403
+    # Token OAuth del MCP (por dentro, con el secreto interno): 403 en todas las rutas QR.
+    cadmin = client_user(api, admin, c, email="oauth-admin@acme.com", client_role="admin")
+    access = connect(api, (c, agent, cadmin, register(api)))["access_token"]
+    oauth = {"Authorization": f"Bearer {access}", MCP_INTERNAL_HEADER: MCP_INTERNAL_SECRET}
+    r = api.client.post(f"{V1}/whatsapp/accounts/qr", headers=oauth,
+                        json={"client_id": c["id"], "agent_id": agent["id"], "accept_risk": True})
+    assert r.status_code == 403, r.text
+    assert api.client.get(f"{V1}/whatsapp/accounts/{acc['id']}/qr", headers=oauth).status_code == 403
+    assert api.client.post(f"{V1}/whatsapp/accounts/{acc['id']}/qr/renew", headers=oauth).status_code == 403
+    assert api.client.post(f"{V1}/whatsapp/accounts/{acc['id']}/qr/pairing-code", headers=oauth,
+                           json={"phone": "5491155551234"}).status_code == 403
+
+
+def test_qr_support_sees_and_renews_but_cannot_create(api, admin, sidecar):
+    c, agent = setup_client(api, admin)
+    acc = create_qr(admin, c, agent)
+    support = {"X-Atentina-Client": c["id"]}
+    r = admin.post(f"{V1}/whatsapp/accounts/qr", headers=support,
+                   json={"agent_id": agent["id"], "name": "x", "accept_risk": True})
+    assert (r.status_code, r.json()["code"]) == (403, "support_read_only")
+    r = admin.get(f"{V1}/whatsapp/accounts/{acc['id']}/qr", headers=support)
+    assert r.status_code == 200 and r.json()["status"] == "qr", r.text
+    assert admin.post(f"{V1}/whatsapp/accounts/{acc['id']}/qr/renew", headers=support).status_code == 200
+    r = admin.post(f"{V1}/whatsapp/accounts/{acc['id']}/qr/pairing-code", headers=support,
+                   json={"phone": "5491155551234"})
+    assert r.status_code == 200 and r.json() == {"code": "ABCD1234"}, r.text
+    # El admin en soporte no acepto el riesgo por el cliente: no hay fila nueva y hay una sola cuenta.
+    with api.sessions() as s:
+        assert len(list(s.scalars(select(LegalAcceptance)))) == 1   # la del alta de setup, hecha por el admin
+
+
+def test_qr_create_requires_risk_acceptance(api, admin, sidecar):
+    c, agent = setup_client(api, admin)
+    for extra in ({}, {"accept_risk": False}):
+        r = admin.post(f"{V1}/whatsapp/accounts/qr",
+                       json={"client_id": c["id"], "agent_id": agent["id"], **extra})
+        assert (r.status_code, r.json()["code"]) == (422, "wa_qr_risk_required"), r.text
+    with api.sessions() as s:
+        assert s.scalar(select(WaAccount)) is None
+        assert s.scalar(select(LegalAcceptance)) is None
+
+
+def test_qr_create_records_the_risk_acceptance_and_is_not_pending(api, admin, sidecar):
+    c, agent = setup_client(api, admin)
+    cadmin = client_user(api, admin, c, email="admin-qr@acme.com", client_role="admin")
+    r = cadmin.post(f"{V1}/whatsapp/accounts/qr", headers={"user-agent": "Prueba/1.0"},
+                    json={"agent_id": agent["id"], "name": "QR", "accept_risk": True})
+    assert r.status_code == 201, r.text
+    version = legal.current(legal.WHATSAPP_QR.id)
+    with api.sessions() as s:
+        row = s.scalar(select(LegalAcceptance).where(LegalAcceptance.document == "whatsapp_qr"))
+        user = s.scalar(select(User).where(User.email == "admin-qr@acme.com"))
+    assert row is not None
+    assert (row.version, row.sha256, row.channel, row.user_agent, row.statement) == (
+        version.version, version.sha256, "whatsapp_qr", "Prueba/1.0", legal_service.WHATSAPP_QR_STATEMENT)
+    assert (row.user_id, row.client_id, row.email) == (user.id, c["id"], "admin-qr@acme.com")
+    assert row.ip
+    # No aparece en legal_pending del propio usuario ni de otro usuario del cliente.
+    pending = cadmin.get(f"{V1}/auth/me").json()["legal_pending"]
+    assert "whatsapp_qr" not in {p["document"] for p in pending}
+    other = client_user(api, admin, c, email="otro-qr@acme.com", client_role="user")
+    assert "whatsapp_qr" not in {p["document"] for p in other.get(f"{V1}/auth/me").json()["legal_pending"]}
+    # El config da el link a la version exacta del texto y el texto de la casilla.
+    config = cadmin.get(f"{V1}/whatsapp/config").json()
+    assert config["qr_risk_url"] == version.url and config["qr_risk_statement"] == legal_service.WHATSAPP_QR_STATEMENT
+
+
+def test_qr_limits_by_plan_client_quota_and_global_capacity(api, admin, sidecar, monkeypatch):
+    # Plan por defecto (0): no incluido.
+    c0 = make_client(admin, slug="sinqr")
+    a0 = make_agent(admin, c0)
+    r = admin.post(f"{V1}/whatsapp/accounts/qr",
+                   json={"client_id": c0["id"], "agent_id": a0["id"], "accept_risk": True})
+    assert (r.status_code, r.json()["code"]) == (429, "whatsapp_qr_not_in_plan"), r.text
+    # Cupo del cliente (1 activa).
+    c1 = make_client(admin, slug="cupo", max_wa_qr_accounts=1)
+    a1 = make_agent(admin, c1)
+    create_qr(admin, c1, a1)
+    r = admin.post(f"{V1}/whatsapp/accounts/qr",
+                   json={"client_id": c1["id"], "agent_id": a1["id"], "accept_risk": True})
+    assert (r.status_code, r.json()["code"]) == (429, "whatsapp_qr_limit"), r.text
+    # Tope global de sesiones (las activas de todos).
+    monkeypatch.setattr(settings, "wa_qr_max_sessions", 1)
+    c2 = make_client(admin, slug="capacidad", max_wa_qr_accounts=5)
+    a2 = make_agent(admin, c2)
+    r = admin.post(f"{V1}/whatsapp/accounts/qr",
+                   json={"client_id": c2["id"], "agent_id": a2["id"], "accept_risk": True})
+    assert (r.status_code, r.json()["code"]) == (429, "wa_qr_capacity"), r.text
+
+
+def test_qr_link_rate_limit_per_client(api, admin, sidecar, monkeypatch):
+    monkeypatch.setattr(settings, "wa_qr_links_per_hour", 2)
+    c, agent = setup_client(api, admin)
+    cadmin = client_user(api, admin, c, email="admin-rate@acme.com", client_role="admin")
+    r = cadmin.post(f"{V1}/whatsapp/accounts/qr",
+                    json={"agent_id": agent["id"], "name": "QR", "accept_risk": True})
+    assert r.status_code == 201, r.text
+    acc = r.json()
+    assert cadmin.post(f"{V1}/whatsapp/accounts/{acc['id']}/qr/renew").status_code == 200
+    # El tercer pedido de vinculacion del cliente (codigo) ya esta limitado.
+    r = cadmin.post(f"{V1}/whatsapp/accounts/{acc['id']}/qr/pairing-code",
+                    json={"phone": "5491155551234"})
+    assert r.status_code == 429 and r.json()["code"] == "rate_limited", r.text
+    assert r.headers.get("retry-after")
+    # Otro cliente no queda afectado por el tope del primero.
+    c2 = make_client(admin, slug="otrorate", max_wa_qr_accounts=5)
+    a2 = make_agent(admin, c2)
+    c2admin = client_user(api, admin, c2, email="admin-rate2@otro.com", client_role="admin")
+    r = c2admin.post(f"{V1}/whatsapp/accounts/qr",
+                     json={"agent_id": a2["id"], "name": "QR", "accept_risk": True})
+    assert r.status_code == 201, r.text
 
 
 # ---------- endpoint interno ----------
@@ -362,7 +533,7 @@ def test_internal_connection_sync_duplicate_and_session_without_account(api, adm
         assert row.status == "connected" and row.display_phone_number == "+5493515551234"
 
     # Mismo número en otra cuenta (otro cliente): la nueva queda disconnected/numero_ya_conectado y se borra su sesión.
-    c2 = make_client(admin, slug="otro")
+    c2 = make_client(admin, slug="otro", max_wa_qr_accounts=5)
     agent2 = make_agent(admin, c2)
     a2 = create_qr(admin, c2, agent2, name="Dos")
     sid2 = a2["phone_number_id"]
@@ -409,20 +580,62 @@ def test_internal_connection_sync_duplicate_and_session_without_account(api, adm
     assert any(c[0] == "DELETE" and c[1] == f"/sessions/{ghost}" for c in sidecar.calls)
 
 
+def test_event_view_solo_acepta_el_contrato_documentado():
+    sid = "qr" + "a" * 30
+    event = {"session_id": sid, "type": "message", "message_type": "audio", "id": "W1", "from": WA_ID,
+             "timestamp": 1700000000, "text": None}
+    assert qr.event_view(event) == ("message", event)
+    assert qr.translate_event(event)["entry"][0]["changes"][0]["value"]["messages"][0]["type"] == "audio"
+    # Sin `type` de evento, con el tipo de contenido en su lugar o anidado: no se reconocen.
+    assert qr.event_view({"from": WA_ID, "id": "W1", "text": "hola"})[0] is None
+    assert qr.event_view({"session_id": sid, "type": "text", "id": "W1", "from": WA_ID})[0] is None
+    nested = {"session_id": sid, "type": "message", "message": {"id": "W1", "from": WA_ID, "message_type": "text"}}
+    assert qr.translate_event(nested) is None
+
+
 # ---------- QrClient y flujo de mensajes ----------
 
-async def test_qr_client_media_and_templates_501(monkeypatch):
+async def test_qr_client_media_audio_and_template_501(monkeypatch):
     sidecar = Sidecar()
     make_real(monkeypatch, sidecar)
-    client = qr.make_client("qr" + "c" * 30)
+    sid = "qr" + "c" * 30
+    client = qr.make_client(sid)
     try:
         assert (await client.create())["status"] == "qr"
-        for call in (client.get_media("m"), client.download_media("https://x", 10),
-                     client.upload_media("qr" + "c" * 30, b"x"), client.send_audio("qr" + "c" * 30, "549", "m"),
-                     client.send_template("qr" + "c" * 30, "549", "t", "es_AR")):
-            with pytest.raises(GraphError) as err:
-                await call
-            assert err.value.status == 501
+        sidecar.sessions[sid]["status"] = "connected"
+        sidecar.media[(sid, "A1")] = b"OggS-entrante"
+        meta = await client.get_media("A1")
+        assert meta == {"id": "A1", "url": f"http://wa-qr:8090/sessions/{sid}/media/A1",
+                        "mime_type": "audio/ogg; codecs=opus"}
+        assert await client.download_media(meta["url"], 100) == b"OggS-entrante"
+        with pytest.raises(MediaTooLarge):
+            await client.download_media(meta["url"], 4)
+        with pytest.raises(GraphError):
+            await client.download_media("https://evil.example/x", 100)
+        # 413 del sidecar también es MediaTooLarge.
+        sidecar.too_large_media.add((sid, "A2"))
+        with pytest.raises(MediaTooLarge):
+            await client.download_media((await client.get_media("A2"))["url"], 100)
+        # 404 (media vencido o sin guardar).
+        with pytest.raises(GraphError) as err:
+            await client.download_media((await client.get_media("NOPE"))["url"], 100)
+        assert err.value.status == 404
+
+        media_id = await client.upload_media(sid, b"OggS-respuesta")
+        assert isinstance(media_id, str) and media_id
+        sent = await client.send_audio(sid, "5493511234567", media_id)
+        assert sent["messages"][0]["id"] == f"{sid}:MSG1"
+        assert len(sidecar.audio_posts) == 1
+        post = sidecar.audio_posts[0]
+        assert (post["sid"], post["to"], post["voice"], post["data"]) == (
+            sid, "5493511234567", "1", b"OggS-respuesta")
+        # Un media local ya consumido no se puede reenviar.
+        with pytest.raises(GraphError):
+            await client.send_audio(sid, "5493511234567", media_id)
+
+        with pytest.raises(GraphError) as err:
+            await client.send_template(sid, "549", "t", "es_AR")
+        assert err.value.status == 501
     finally:
         await client.aclose()
 
@@ -488,22 +701,522 @@ async def test_qr_message_reply_dedupe_echo_and_status(api, admin, sidecar):
         await svc.aclose()
 
 
-async def test_qr_audio_incoming_gets_fixed_reply(api, admin, sidecar):
+async def test_qr_audio_incoming_transcribed_and_replies_voice_note(api, admin, sidecar, monkeypatch):
+    monkeypatch.setattr(settings, "wa_audio_reply", "mirror")
     c, agent = setup_client(api, admin)
     acc = create_qr(admin, c, agent)
     sid = acc["phone_number_id"]
     sidecar.sessions[sid].update(status="connected", qr_png=None, phone="+54 9 351 555 1234")
     admin.get(f"{V1}/whatsapp/accounts/{acc['id']}/qr")
-    svc = WhatsAppService(api.engine, api.sessions, graph_factory=lambda token: None, debounce_seconds=0.01)
+    sidecar.media[(sid, "A1")] = b"OggS-entrante"
+    audio = FakeAudio("quiero un turno para el lunes")
+    reply = "Perfecto, te anoto para el lunes a las diez."
+
+    def graph_factory(token):
+        raise AssertionError("una cuenta QR no debe llamar a Graph")
+
+    api.llm.turns.append(AgentTurn(assistant_message=reply))
+    svc = WhatsAppService(api.engine, api.sessions, graph_factory=graph_factory, debounce_seconds=0.01,
+                          audio=audio)
+    api.app.dependency_overrides[get_service] = lambda: svc
+    try:
+        event = {"session_id": sid, "type": "message", "message_type": "audio", "id": "A1", "from": WA_ID,
+                 "name": "Juan", "timestamp": 1700000000, "text": None}
+        payload = qr.translate_event(event)
+        msg = payload["entry"][0]["changes"][0]["value"]["messages"][0]
+        assert msg["type"] == "audio" and msg["audio"] == {
+            "id": "A1", "mime_type": "audio/ogg; codecs=opus"}
+        svc.handle_payload(payload)
+        await svc.drain()
+
+        assert sidecar.calls_to("GET", f"/sessions/{sid}/media/A1")
+        assert audio.heard == [(b"OggS-entrante", "audio/ogg; codecs=opus")]
+        assert api.llm.calls[-1][0] == "quiero un turno para el lunes"
+        assert [text for text, _ in audio.spoken] == [reply]
+        assert sidecar.calls_to("POST", f"/sessions/{sid}/messages") == []
+        assert len(sidecar.audio_posts) == 1
+        post = sidecar.audio_posts[0]
+        assert (post["sid"], post["to"], post["voice"], post["data"]) == (
+            sid, WA_ID, "1", b"OggS-respuesta")
+        with api.sessions() as s:
+            inbound = s.scalar(select(WaMessage).where(WaMessage.wamid == f"{sid}:A1"))
+            assert inbound is not None and inbound.status == "answered" and inbound.type == "audio"
+            outbound = s.scalar(select(WaMessage).where(WaMessage.wamid == f"{sid}:MSG1"))
+            assert outbound is not None and outbound.status == "sent" and outbound.type == "audio"
+            assert outbound.direction == "out" and outbound.wa_id == WA_ID
+    finally:
+        await svc.aclose()
+
+
+async def test_qr_audio_too_large_gets_fixed_reply(api, admin, sidecar, monkeypatch):
+    monkeypatch.setattr(settings, "wa_audio_reply", "mirror")
+    monkeypatch.setattr(settings, "wa_audio_max_bytes", 4)
+    c, agent = setup_client(api, admin)
+    acc = create_qr(admin, c, agent)
+    sid = acc["phone_number_id"]
+    sidecar.sessions[sid].update(status="connected", qr_png=None, phone="+54 9 351 555 1234")
+    admin.get(f"{V1}/whatsapp/accounts/{acc['id']}/qr")
+    sidecar.media[(sid, "A1")] = b"OggS-entrante"
+    audio = FakeAudio("no deberia transcribirse")
+    api.llm.turns.append(AgentTurn(assistant_message="no deberia responder el LLM"))
+
+    def graph_factory(token):
+        raise AssertionError("una cuenta QR no debe llamar a Graph")
+
+    svc = WhatsAppService(api.engine, api.sessions, graph_factory=graph_factory, debounce_seconds=0.01,
+                          audio=audio)
+    api.app.dependency_overrides[get_service] = lambda: svc
     try:
         event = {"session_id": sid, "type": "message", "message_type": "audio", "id": "A1", "from": WA_ID,
                  "name": "Juan", "timestamp": 1700000000, "text": None}
         svc.handle_payload(qr.translate_event(event))
         await svc.drain()
+        assert audio.heard == [] and audio.spoken == []
         sent = sidecar.calls_to("POST", f"/sessions/{sid}/messages")
-        assert len(sent) == 1 and sent[0][2] == {"to": WA_ID, "text": settings.wa_audio_error_reply}
+        assert len(sent) == 1 and sent[0][2] == {"to": WA_ID, "text": settings.wa_audio_too_long_reply}
+        assert sidecar.audio_posts == []
         with api.sessions() as s:
             inbound = s.scalar(select(WaMessage).where(WaMessage.wamid == f"{sid}:A1"))
-            assert inbound.status == "answered"
+            assert inbound is not None and inbound.status == "answered"
     finally:
         await svc.aclose()
+
+
+# ---------- ciclo de vida, bloqueos y coexistencia (T3b) ----------
+
+def test_qr_patch_closes_session_admin_fields_and_inactive_renew(api, admin, sidecar):
+    c, agent = setup_client(api, admin)
+    acc = create_qr(admin, c, agent)
+    sid = acc["phone_number_id"]
+    sidecar.sessions[sid].update(status="connected", qr_png=None, phone="5493515551234")
+    assert admin.get(f"{V1}/whatsapp/accounts/{acc['id']}/qr").json()["status"] == "connected"
+
+    # Campos de admin en una cuenta QR: 409 account_is_qr.
+    for field in ({"display_phone_number": "+54 351 000-0000"}, {"access_token": ""}, {"access_token": None}):
+        r = admin.patch(f"{V1}/whatsapp/accounts/{acc['id']}", json=field)
+        assert (r.status_code, r.json()["code"]) == (409, "account_is_qr"), (field, r.text)
+    assert admin.patch(f"{V1}/whatsapp/accounts/{acc['id']}", json={"name": "Nuevo"}).json()["name"] == "Nuevo"
+
+    # PATCH active=false: cierra la sesión en el sidecar y deja disconnected/account_deactivated.
+    sidecar.calls.clear()
+    r = admin.patch(f"{V1}/whatsapp/accounts/{acc['id']}", json={"active": False})
+    assert r.status_code == 200, r.text
+    assert r.json()["active"] is False
+    assert (r.json()["status"], r.json()["status_reason"]) == ("disconnected", "account_deactivated")
+    assert any(call[0] == "DELETE" and call[1] == f"/sessions/{sid}" for call in sidecar.calls)
+    assert sid not in sidecar.sessions
+    with api.sessions() as s:
+        row = s.get(WaAccount, acc["id"])
+        assert row.active is False and (row.status, row.status_reason) == ("disconnected", "account_deactivated")
+
+    # Cuenta inactiva: renovar y pedir código dan 409 account_inactive.
+    r = admin.post(f"{V1}/whatsapp/accounts/{acc['id']}/qr/renew")
+    assert (r.status_code, r.json()["code"]) == (409, "account_inactive"), r.text
+    r = admin.post(f"{V1}/whatsapp/accounts/{acc['id']}/qr/pairing-code", json={"phone": "5491155551234"})
+    assert (r.status_code, r.json()["code"]) == (409, "account_inactive"), r.text
+
+    # Reactivar con cupo: queda activa pero disconnected (sin sesión) hasta volver a vincular.
+    r = admin.patch(f"{V1}/whatsapp/accounts/{acc['id']}", json={"active": True})
+    assert r.status_code == 200, r.text
+    assert r.json()["active"] is True and r.json()["status"] == "disconnected"
+    assert not sidecar.calls_to("POST", f"/sessions/{sid}")
+
+
+def test_qr_reactivate_without_quota_is_429(api, admin, sidecar):
+    c = make_client(admin, slug="cupo_reactivar", max_wa_qr_accounts=1)
+    agent = make_agent(admin, c, template="demo_booking")
+    a1 = create_qr(admin, c, agent, name="Uno")
+    assert admin.patch(f"{V1}/whatsapp/accounts/{a1['id']}", json={"active": False}).status_code == 200
+    a2 = create_qr(admin, c, agent, name="Dos")
+    r = admin.patch(f"{V1}/whatsapp/accounts/{a1['id']}", json={"active": True})
+    assert (r.status_code, r.json()["code"]) == (429, "whatsapp_qr_limit"), r.text
+    with api.sessions() as s:
+        row = s.get(WaAccount, a1["id"])
+        assert row.active is False and row.status == "disconnected"
+
+    # Plan sin WhatsApp por QR: tampoco se reactiva.
+    assert admin.patch(f"{V1}/whatsapp/accounts/{a2['id']}", json={"active": False}).status_code == 200
+    admin.patch(f"{V1}/tiers/{c['tier']['id']}", json={"max_wa_qr_accounts": 0}).raise_for_status()
+    r = admin.patch(f"{V1}/whatsapp/accounts/{a1['id']}", json={"active": True})
+    assert (r.status_code, r.json()["code"]) == (429, "whatsapp_qr_not_in_plan"), r.text
+
+
+def _mcp_call(api, key: str, name: str, **arguments) -> dict:
+    r = api.client.post("/mcp", headers={"Authorization": f"Bearer {key}"},
+                        json={"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                              "params": {"name": name, "arguments": arguments}})
+    assert r.status_code == 200, r.text
+    return r.json()["result"]
+
+
+def test_qr_patch_foreign_404_and_mcp_update_closes_own_session(api, admin, sidecar):
+    c, agent = setup_client(api, admin)
+    other = make_client(admin, slug="otro", max_wa_qr_accounts=5)
+    make_agent(admin, other)
+    accs = [create_qr(admin, c, agent, name) for name in ("Panel", "MCP")]
+    for acc, phone in zip(accs, ("5493515551234", "5493515555678")):
+        sid = acc["phone_number_id"]
+        sidecar.sessions[sid].update(status="connected", qr_png=None, phone=phone)
+        assert admin.get(f"{V1}/whatsapp/accounts/{acc['id']}/qr").json()["status"] == "connected"
+
+    # Otro cliente (panel y MCP): 404 y no toca la sesión ajena.
+    other_user = client_user(api, admin, other, email="b@otro.com", client_role="admin")
+    assert other_user.patch(f"{V1}/whatsapp/accounts/{accs[0]['id']}", json={"active": False}).status_code == 404
+    other_key = admin.post(f"{V1}/clients/{other['id']}/api-keys",
+                           json={"name": "agente", "scopes": ["mcp"]}).json()["key"]
+    out = _mcp_call(api, other_key, "update_whatsapp_account", account_id=accs[1]["id"], active=False)
+    assert out["isError"] and out["structuredContent"]["http_status"] == 404, out
+    for acc in accs:
+        assert acc["phone_number_id"] in sidecar.sessions
+        with api.sessions() as s:
+            row = s.get(WaAccount, acc["id"])
+            assert row.active is True and row.status == "connected"
+
+    # Panel: PATCH active=false cierra la sesión propia.
+    r = admin.patch(f"{V1}/whatsapp/accounts/{accs[0]['id']}", json={"active": False})
+    assert r.status_code == 200 and r.json()["active"] is False
+    assert accs[0]["phone_number_id"] not in sidecar.sessions
+    assert any(call[0] == "DELETE" and call[1] == f"/sessions/{accs[0]['phone_number_id']}"
+               for call in sidecar.calls)
+
+    # MCP update_whatsapp_account: igual sobre la propia.
+    key = admin.post(f"{V1}/clients/{c['id']}/api-keys",
+                     json={"name": "agente", "scopes": ["mcp"]}).json()["key"]
+    out = _mcp_call(api, key, "update_whatsapp_account", account_id=accs[1]["id"], active=False)
+    assert not out.get("isError"), out
+    assert out["structuredContent"]["active"] is False
+    assert accs[1]["phone_number_id"] not in sidecar.sessions
+    with api.sessions() as s:
+        row = s.get(WaAccount, accs[1]["id"])
+        assert row.active is False and (row.status, row.status_reason) == ("disconnected", "account_deactivated")
+
+
+@pytest.mark.parametrize(("scenario", "reason"), [("cliente", "cliente inactivo"),
+                                                  ("plan_qr", "plan sin WhatsApp por QR")])
+def test_internal_message_blocked_is_forwarded_and_closes_once(api, admin, sidecar, scenario, reason):
+    c, agent = setup_client(api, admin)
+    acc = create_qr(admin, c, agent)
+    sid = acc["phone_number_id"]
+    sidecar.sessions[sid].update(status="connected", qr_png=None, phone="5493515551234")
+    assert admin.get(f"{V1}/whatsapp/accounts/{acc['id']}/qr").json()["status"] == "connected"
+    if scenario == "cliente":
+        admin.patch(f"{V1}/clients/{c['id']}", json={"active": False}).raise_for_status()
+    else:
+        admin.patch(f"{V1}/tiers/{c['tier']['id']}", json={"max_wa_qr_accounts": 0}).raise_for_status()
+    with api.sessions() as s:
+        assert WhatsAppService._why_ignore(None, s, s.get(WaAccount, acc["id"]), WA_ID) == reason
+
+    stub = StubService()
+    api.app.dependency_overrides[get_service] = lambda: stub
+    sidecar.calls.clear()
+    event = {"session_id": sid, "type": "message", "message_type": "text", "id": "W1", "from": WA_ID,
+             "name": "Juan", "timestamp": 1700000000, "text": "hola"}
+    r = api.client.post("/internal/wa-qr/events", json=event, headers=EVENT_HEADERS)
+    assert r.status_code == 204
+    # Se sigue a handle_payload (la registra ignored, como en Meta) y se programa un solo cierre.
+    assert len(stub.payloads) == 1
+    assert sid not in sidecar.sessions
+    assert len(sidecar.calls_to("DELETE", f"/sessions/{sid}")) == 1
+    with api.sessions() as s:
+        row = s.get(WaAccount, acc["id"])
+        assert (row.status, row.status_reason) == ("disconnected", reason)
+
+
+async def test_qr_area_is_422_and_notify_is_not_sent_without_graph(api, admin, sidecar):
+    c, agent = setup_client(api, admin)
+    acc = create_qr(admin, c, agent)
+    sid = acc["phone_number_id"]
+    sidecar.sessions[sid].update(status="connected", qr_png=None, phone="5493515551234")
+    assert admin.get(f"{V1}/whatsapp/accounts/{acc['id']}/qr").json()["status"] == "connected"
+
+    # Guardar un área con una cuenta QR: 422 (validate_whatsapp).
+    r = admin.post(f"{V1}/handoff-areas", params={"client_id": c["id"]}, json={
+        "name": "Area QR", "delivery": "call",
+        "whatsapp": {"account_id": acc["id"],
+                     "template": {"name": "equipo", "language": "es_AR", "params": ["area"]}}})
+    assert r.status_code == 422 and "QR" in r.text, r.text
+
+    # Un área ya apuntando a una cuenta QR no llama a Graph: queda not_sent con account_is_qr.
+    with api.sessions() as s:
+        member = TeamMember(client_id=c["id"], name="Op", phone="+5493515551111", whatsapp_notify=True)
+        s.add(member)
+        s.flush()
+        area = HandoffArea(client_id=c["id"], name="Aviso QR", delivery="whatsapp",
+                           whatsapp={"account_id": acc["id"],
+                                     "template": {"name": "equipo_consulta", "language": "es_AR",
+                                                  "params": ["area", "persona", "cliente", "resumen", "ficha"]}})
+        s.add(area)
+        s.flush()
+        s.add(HandoffAreaMember(area_id=area.id, member_id=member.id, position=0))
+        s.commit()
+        area_id = area.id
+
+    calls = []
+
+    def factory(token):
+        calls.append(token)
+        raise AssertionError("no debe llamar a Graph")
+
+    notice = await team_notify.notify_area(api.sessions, c["id"], area_id, {"cliente": "+5493510000000"}, None,
+                                           graph_factory=factory)
+    assert notice.ok is False and notice.error == {"reason": "account_is_qr"}
+    assert calls == []
+    with api.sessions() as s:
+        rows = list(s.scalars(select(WaMessage).where(WaMessage.status == "not_sent")))
+    assert len(rows) == 1
+    assert rows[0].type == "team_notice" and rows[0].error == {"reason": "account_is_qr"}
+
+
+@pytest.mark.parametrize(("jid_phone", "meta_display"), [
+    ("5493515551234", "+54 351 555-1234"),   # jid con 9, Meta sin 9
+    ("543515551234", "+54 9 351 555-1234"),   # jid sin 9, Meta con 9
+])
+def test_official_altas_with_number_in_qr_are_409(api, admin, sidecar, meta, monkeypatch, jid_phone,
+                                                 meta_display):
+    c, agent = setup_client(api, admin)
+    acc = create_qr(admin, c, agent)
+    sid = acc["phone_number_id"]
+    sidecar.sessions[sid].update(status="connected", qr_png=None, phone=jid_phone)
+    assert admin.get(f"{V1}/whatsapp/accounts/{acc['id']}/qr").json()["status"] == "connected"
+
+    meta.numbers[0]["display_phone_number"] = meta_display
+    meta.calls.clear()
+    r = admin.post(f"{V1}/whatsapp/signup", json={**signup_body(agent), "client_id": c["id"]})
+    assert (r.status_code, r.json()["code"]) == (409, "numero_en_qr"), r.text
+    # Antes de escribir en Meta: solo canjeó el código y leyó los números (sin suscribir ni registrar).
+    assert meta.names() == ["exchange_code", "list_phone_numbers"]
+
+    # Alta con la app propia: tampoco llega a suscribir la app.
+    monkeypatch.setattr(own_app, "graph_for", meta.client)
+    meta.calls.clear()
+    r = admin.post(f"{V1}/whatsapp/accounts/own-app", json={
+        "client_id": c["id"], "agent_id": agent["id"], "phone_number_id": meta.numbers[0]["id"],
+        "waba_id": WABA, "access_token": "EAAG-" + "x" * 30, "app_secret": "secret-" + "x" * 20})
+    assert (r.status_code, r.json()["code"]) == (409, "numero_en_qr"), r.text
+    assert meta.names() == ["list_phone_numbers"]
+
+    # Alta manual: 409 numero_en_qr antes de crear la cuenta.
+    r = admin.post(f"{V1}/whatsapp/accounts", json={
+        "client_id": c["id"], "agent_id": agent["id"], "phone_number_id": "400000000000077",
+        "waba_id": "200000000000003", "display_phone_number": meta_display, "name": "Manual"})
+    assert (r.status_code, r.json()["code"]) == (409, "numero_en_qr"), r.text
+
+
+async def test_sender_does_not_call_graph_for_qr_account(api, admin, sidecar):
+    c, agent = setup_client(api, admin)
+    acc = create_qr(admin, c, agent)
+    sid = acc["phone_number_id"]
+    sidecar.sessions[sid].update(status="connected", qr_png=None, phone="5493515551234")
+    assert admin.get(f"{V1}/whatsapp/accounts/{acc['id']}/qr").json()["status"] == "connected"
+    with api.sessions() as s:
+        campaign = Campaign(client_id=c["id"], channel="whatsapp", account_id=acc["id"], name="C",
+                            template_name="demo", template_language="es_AR", template_category="MARKETING",
+                            template_body="Hola", template_params=0, status="running", rate_per_minute=60,
+                            window_start=0, window_end=24)
+        s.add(campaign)
+        s.flush()
+        contact = Contact(client_id=c["id"], phone="+5493515554321")
+        s.add(contact)
+        s.flush()
+        cc = CampaignContact(campaign_id=campaign.id, contact=contact, vars={"params": []})
+        s.add(cc)
+        s.commit()
+        cc_id = cc.id
+
+    calls = []
+
+    def factory(token):
+        calls.append(token)
+        raise AssertionError("no debe llamar a Graph")
+
+    sender = CampaignSender(api.sessions, graph_factory=factory, hour=lambda: 12, clock=lambda: 1000.0)
+    try:
+        assert await sender.tick() == 0
+    finally:
+        await sender.aclose()
+    assert calls == []
+    with api.sessions() as s:
+        row = s.get(CampaignContact, cc_id)
+        assert row.status == "failed" and row.error["reason"] == "account_is_qr"
+        msg = s.scalar(select(WaMessage).where(WaMessage.account_id == acc["id"], WaMessage.type == "template"))
+        assert msg is not None and msg.status == "not_sent" and msg.error == {"reason": "account_is_qr"}
+
+
+# ---------- correcciones de la revisión: C5-C7 ----------
+
+@pytest.mark.parametrize(("official_display", "jid_phone"), [
+    ("+54 9 351 555-1234", "543515551234"),   # Meta con 9, jid sin 9
+    ("+54 351 555-1234", "5493515551234"),   # Meta sin 9, jid con 9
+])
+def test_reactivate_or_renumber_official_with_number_in_qr_is_409(api, admin, sidecar, official_display,
+                                                                    jid_phone):
+    c, agent = setup_client(api, admin)
+    official = admin.post(f"{V1}/whatsapp/accounts", json={
+        "client_id": c["id"], "agent_id": agent["id"], "phone_number_id": "400000000000011",
+        "waba_id": "200000000000003", "display_phone_number": official_display, "name": "Oficial"}).json()
+    assert admin.patch(f"{V1}/whatsapp/accounts/{official['id']}", json={"active": False}).status_code == 200
+
+    qracc = create_qr(admin, c, agent, name="QR")
+    sid = qracc["phone_number_id"]
+    sidecar.sessions[sid].update(status="connected", qr_png=None, phone=jid_phone)
+    assert admin.get(f"{V1}/whatsapp/accounts/{qracc['id']}/qr").json()["status"] == "connected"
+
+    # Panel: reactivar la oficial con el número en una QR activa da 409 y queda inactiva.
+    r = admin.patch(f"{V1}/whatsapp/accounts/{official['id']}", json={"active": True})
+    assert (r.status_code, r.json()["code"]) == (409, "numero_en_qr"), r.text
+    with api.sessions() as s:
+        assert s.get(WaAccount, official["id"]).active is False
+
+    # MCP update_whatsapp_account usa el mismo endpoint: 409 y sigue inactiva.
+    key = admin.post(f"{V1}/clients/{c['id']}/api-keys",
+                     json={"name": "agente", "scopes": ["mcp"]}).json()["key"]
+    out = _mcp_call(api, key, "update_whatsapp_account", account_id=official["id"], active=True)
+    assert out["isError"] and out["structuredContent"]["code"] == "numero_en_qr", out
+    assert out["structuredContent"]["http_status"] == 409
+    with api.sessions() as s:
+        assert s.get(WaAccount, official["id"]).active is False
+
+    # Cambiar display_phone_number al de una cuenta QR activa: 409.
+    other = admin.post(f"{V1}/whatsapp/accounts", json={
+        "client_id": c["id"], "agent_id": agent["id"], "phone_number_id": "400000000000012",
+        "waba_id": "200000000000003", "display_phone_number": "+54 351 555-9999", "name": "Otra"}).json()
+    r = admin.patch(f"{V1}/whatsapp/accounts/{other['id']}",
+                    json={"display_phone_number": official_display})
+    assert (r.status_code, r.json()["code"]) == (409, "numero_en_qr"), r.text
+    with api.sessions() as s:
+        assert s.get(WaAccount, other["id"]).display_phone_number == "+54 351 555-9999"
+
+    # Sin ese número en QR, reactivar sigue andando.
+    assert admin.patch(f"{V1}/whatsapp/accounts/{other['id']}", json={"active": False}).status_code == 200
+    r = admin.patch(f"{V1}/whatsapp/accounts/{other['id']}", json={"active": True})
+    assert r.status_code == 200 and r.json()["active"] is True, r.text
+
+
+@pytest.mark.parametrize(("scenario", "status_code", "code"), [
+    ("plan_qr", 429, "whatsapp_qr_not_in_plan"),
+    ("plan_wa", 429, "whatsapp_not_in_plan"),
+    ("cliente", 409, "client_inactive"),
+])
+def test_qr_renew_and_code_reject_blocked_plan_or_client(api, admin, sidecar, scenario, status_code, code):
+    c, agent = setup_client(api, admin)
+    acc = create_qr(admin, c, agent)
+    sid = acc["phone_number_id"]
+    if scenario == "plan_qr":
+        admin.patch(f"{V1}/tiers/{c['tier']['id']}", json={"max_wa_qr_accounts": 0}).raise_for_status()
+    elif scenario == "plan_wa":
+        admin.patch(f"{V1}/tiers/{c['tier']['id']}", json={"whatsapp": False}).raise_for_status()
+    else:
+        admin.patch(f"{V1}/clients/{c['id']}", json={"active": False}).raise_for_status()
+    sidecar.calls.clear()
+    r = admin.post(f"{V1}/whatsapp/accounts/{acc['id']}/qr/renew")
+    assert (r.status_code, r.json()["code"]) == (status_code, code), r.text
+    r = admin.post(f"{V1}/whatsapp/accounts/{acc['id']}/qr/pairing-code", json={"phone": "5491155551234"})
+    assert (r.status_code, r.json()["code"]) == (status_code, code), r.text
+    assert sid not in sidecar.sessions or not sidecar.calls
+    assert sidecar.calls == []
+
+
+def test_get_qr_blocked_returns_disconnected_without_qr_and_closes(api, admin, sidecar):
+    c, agent = setup_client(api, admin)
+    acc = create_qr(admin, c, agent)
+    sid = acc["phone_number_id"]
+    sidecar.sessions[sid].update(status="connected", qr_png=None, phone="5493515551234")
+    assert admin.get(f"{V1}/whatsapp/accounts/{acc['id']}/qr").json()["status"] == "connected"
+    admin.patch(f"{V1}/tiers/{c['tier']['id']}", json={"max_wa_qr_accounts": 0}).raise_for_status()
+    sidecar.calls.clear()
+    r = admin.get(f"{V1}/whatsapp/accounts/{acc['id']}/qr")
+    assert r.status_code == 200, r.text
+    assert r.json() == {"status": "disconnected", "qr_png": None, "pairing_code": None, "phone": None,
+                        "reason": "plan sin WhatsApp por QR"}
+    assert len(sidecar.calls_to("DELETE", f"/sessions/{sid}")) == 1
+    assert sid not in sidecar.sessions
+    with api.sessions() as s:
+        row = s.get(WaAccount, acc["id"])
+        assert (row.status, row.status_reason) == ("disconnected", "plan sin WhatsApp por QR")
+
+
+def test_internal_inactive_and_blocked_account_closes_once(api, admin, sidecar):
+    c, agent = setup_client(api, admin)
+    acc = create_qr(admin, c, agent)
+    sid = acc["phone_number_id"]
+    assert admin.patch(f"{V1}/whatsapp/accounts/{acc['id']}", json={"active": False}).status_code == 200
+    admin.patch(f"{V1}/clients/{c['id']}", json={"active": False}).raise_for_status()
+    stub = StubService()
+    api.app.dependency_overrides[get_service] = lambda: stub
+    sidecar.calls.clear()
+    event = {"session_id": sid, "type": "message", "message_type": "text", "id": "W1", "from": WA_ID,
+             "name": "Juan", "timestamp": 1700000000, "text": "hola"}
+    r = api.client.post("/internal/wa-qr/events", json=event, headers=EVENT_HEADERS)
+    assert r.status_code == 204
+    assert len(stub.payloads) == 1
+    assert len(sidecar.calls_to("DELETE", f"/sessions/{sid}")) == 1
+    with api.sessions() as s:
+        row = s.get(WaAccount, acc["id"])
+        assert (row.status, row.status_reason) == ("disconnected", "cliente inactivo")
+
+
+async def test_internal_message_blocked_records_ignored_and_closes_once(api, admin, sidecar):
+    c, agent = setup_client(api, admin)
+    acc = create_qr(admin, c, agent)
+    sid = acc["phone_number_id"]
+    admin.patch(f"{V1}/tiers/{c['tier']['id']}", json={"max_wa_qr_accounts": 0}).raise_for_status()
+    sidecar.calls.clear()
+
+    def no_graph(token):
+        raise AssertionError("una cuenta QR bloqueada no debe llamar a Graph")
+
+    svc = WhatsAppService(api.engine, api.sessions, graph_factory=no_graph, debounce_seconds=0.01)
+    api.app.dependency_overrides[get_service] = lambda: svc
+    event = {"session_id": sid, "type": "message", "message_type": "text", "id": "W1", "from": WA_ID,
+             "name": "Juan", "timestamp": 1700000000, "text": "hola"}
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api.app), base_url="http://test") as client:
+            r = await client.post("/internal/wa-qr/events", json=event, headers=EVENT_HEADERS)
+        assert r.status_code == 204
+        await svc.drain()
+        for _ in range(200):
+            if sidecar.calls_to("DELETE", f"/sessions/{sid}"):
+                break
+            await asyncio.sleep(0.005)
+    finally:
+        await svc.aclose()
+    assert len(sidecar.calls_to("DELETE", f"/sessions/{sid}")) == 1
+    with api.sessions() as s:
+        row = s.scalar(select(WaMessage).where(WaMessage.wamid == f"{sid}:W1"))
+        assert row is not None and row.direction == "in" and row.status == "ignored"
+        account = s.get(WaAccount, acc["id"])
+        assert (account.status, account.status_reason) == ("disconnected", "plan sin WhatsApp por QR")
+
+
+async def test_close_later_runs_after_response_and_dedupes_in_progress(sidecar, monkeypatch):
+    calls = []
+
+    async def slow_close(session_id):
+        calls.append(session_id)
+        await asyncio.sleep(0)
+
+    monkeypatch.setattr(qr, "close_session_quiet", slow_close)
+    background = BackgroundTasks()
+    sid = "qr" + "c" * 30
+    qr.close_later(background, sid)
+    qr.close_later(background, sid)     # mientras el primero sigue en curso, no se repite
+    assert calls == []                  # no se ejecuta en el handler: queda para despues de responder
+    await background()
+    assert calls == [sid]
+
+
+def test_area_with_qr_and_changed_template_is_409_without_meta(api, admin, sidecar, meta, monkeypatch, caplog):
+    c, agent = setup_client(api, admin)
+    acc = create_qr(admin, c, agent)
+    # templates_or_none real (el fixture global lo reemplaza por None): list_templates tiene que cortar antes de Meta.
+    monkeypatch.setattr(signup, "templates_or_none", signup.templates_or_none.real)
+    meta.calls.clear()
+    caplog.set_level(logging.WARNING)
+    r = admin.post(f"{V1}/handoff-areas", params={"client_id": c["id"]}, json={
+        "name": "Area QR template", "delivery": "call",
+        "whatsapp": {"account_id": acc["id"],
+                     "template": {"name": "equipo", "language": "es_AR", "params": ["area"]}}})
+    assert (r.status_code, r.json()["code"]) == (409, "account_is_qr"), r.text
+    assert meta.calls == []
+    assert "token global" not in caplog.text.lower()
+    assert "no se pudieron listar las plantillas" not in caplog.text.lower()

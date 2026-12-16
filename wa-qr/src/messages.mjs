@@ -15,6 +15,10 @@ export function isIgnoredJid(jid) {
     || jid.endsWith('@newsletter');
 }
 
+function isPhoneJid(jid) {
+  return typeof jid === 'string' && jid.endsWith('@s.whatsapp.net');
+}
+
 // Parte numérica del jid (sin dispositivo `:0` ni servidor).
 export function jidDigits(jid) {
   if (typeof jid !== 'string') return null;
@@ -23,17 +27,43 @@ export function jidDigits(jid) {
   return /^\d+$/.test(user) ? user : null;
 }
 
-// En Baileys 7 el chat puede venir direccionado por LID (`@lid`) y traer el
-// teléfono en `remoteJidAlt` (o al revés). El `wa_id` es el teléfono si está;
-// para contestar se usa el jid de teléfono si viene, si no el del LID.
-export function resolveContact(remoteJid, remoteJidAlt) {
+// LID que necesita pedir el teléfono al mapeo de Baileys (ni remoteJid ni
+// remoteJidAlt traen `@s.whatsapp.net`).
+export function unresolvedLid(remoteJid, remoteJidAlt) {
   if (isIgnoredJid(remoteJid)) return null;
   const candidates = [remoteJid, remoteJidAlt].filter((jid) => typeof jid === 'string');
-  const pnJid = candidates.find((jid) => jid.endsWith('@s.whatsapp.net'));
-  const replyJid = pnJid || remoteJid;
-  const waId = jidDigits(pnJid || remoteJid);
+  if (candidates.some(isPhoneJid)) return null;
+  return candidates.find((jid) => jid.endsWith('@lid')) || null;
+}
+
+// En Baileys 7 el chat puede venir direccionado por LID (`@lid`) y traer el
+// teléfono en `remoteJidAlt` (o al revés), o sólo el LID que el llamador ya
+// resolvió a teléfono con `getPNForLID` (`resolvedPnJid`). El `wa_id` es
+// siempre el teléfono; nunca los dígitos del LID. Se contesta al jid original
+// cuando el teléfono salió del mapeo (así el LID sigue siendo el destino).
+export function resolveContact(remoteJid, remoteJidAlt, resolvedPnJid = null) {
+  if (isIgnoredJid(remoteJid)) return null;
+  const candidates = [remoteJid, remoteJidAlt].filter((jid) => typeof jid === 'string');
+  const pnJid = candidates.find(isPhoneJid);
+  if (pnJid) {
+    const waId = jidDigits(pnJid);
+    if (!waId) return null;
+    return { waId, jid: pnJid };
+  }
+  if (!isPhoneJid(resolvedPnJid)) return null;
+  const waId = jidDigits(resolvedPnJid);
   if (!waId) return null;
-  return { waId, jid: replyJid };
+  return { waId, jid: remoteJid };
+}
+
+function contactFor(key, lidPhones) {
+  const lid = unresolvedLid(key.remoteJid, key.remoteJidAlt);
+  let resolvedPn = null;
+  if (lid) {
+    if (lidPhones instanceof Map) resolvedPn = lidPhones.get(lid) ?? null;
+    else if (typeof lidPhones === 'function') resolvedPn = lidPhones(lid) ?? null;
+  }
+  return resolveContact(key.remoteJid, key.remoteJidAlt, resolvedPn);
 }
 
 export function timestampSeconds(value) {
@@ -80,12 +110,15 @@ export function messageContent(message) {
 
 // Sólo `notify`: el resto (append, historial) no es un mensaje nuevo.
 // Devuelve eventos `message` (entrante) y `echo` (dueño desde el celular).
+// `lidPhones` es la resolución ya hecha (Map lid -> jid de teléfono) antes de armar eventos.
 export function eventsFromUpsert(upsert, {
   nowSeconds = Math.floor(Date.now() / 1000),
   maxAgeSeconds = MAX_AGE_SECONDS,
   sentIds,
+  lidPhones,
   onContact,
   onKey,
+  onUnresolved,
 } = {}) {
   if (!upsert || upsert.type !== 'notify' || !Array.isArray(upsert.messages)) return [];
   const events = [];
@@ -95,9 +128,12 @@ export function eventsFromUpsert(upsert, {
     const timestamp = timestampSeconds(msg.messageTimestamp);
     if (!timestamp) continue;
     if (nowSeconds - timestamp > maxAgeSeconds) continue;
-    const contact = resolveContact(key.remoteJid, key.remoteJidAlt);
-    if (!contact) continue;
     if (key.fromMe && sentIds?.has(key.id)) continue;
+    const contact = contactFor(key, lidPhones);
+    if (!contact) {
+      onUnresolved?.();
+      continue;
+    }
     onContact?.(contact.waId, contact.jid);
     onKey?.(key.id, key);
     const content = messageContent(msg.message);
@@ -138,15 +174,18 @@ export function statusFromCode(code) {
   }
 }
 
-export function eventsFromUpdates(updates, { onContact } = {}) {
+export function eventsFromUpdates(updates, { lidPhones, onContact, onUnresolved } = {}) {
   if (!Array.isArray(updates)) return [];
   const events = [];
   for (const item of updates) {
     const key = item?.key;
     const status = statusFromCode(item?.update?.status);
     if (!status || !key?.id || !key.remoteJid || isIgnoredJid(key.remoteJid)) continue;
-    const contact = resolveContact(key.remoteJid, key.remoteJidAlt);
-    if (!contact) continue;
+    const contact = contactFor(key, lidPhones);
+    if (!contact) {
+      onUnresolved?.();
+      continue;
+    }
     onContact?.(contact.waId, contact.jid);
     events.push({ type: 'status', id: key.id, to: contact.waId, status });
   }

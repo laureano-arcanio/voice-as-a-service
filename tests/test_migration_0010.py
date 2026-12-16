@@ -36,7 +36,9 @@ LATER_TIER_COLUMNS = ("'price_ars'", "'public'", "'sort'", "ck_tiers_price", "'s
                       "'call_minutes'", "'unified_minutes'",
                       # 0071 (chat web).
                       "'max_web_widgets'", "'web_chat_conversations_month'", "'web_chat_max_concurrent'",
-                      "'web_chat_turns_month'", "ck_tiers_web_")
+                      "'web_chat_turns_month'", "ck_tiers_web_",
+                      # 0076 (WhatsApp por QR).
+                      "'max_wa_qr_accounts'", "ck_tiers_wa_qr")
 
 
 def test_0010_upgrade_downgrade_upgrade(tmp_path):

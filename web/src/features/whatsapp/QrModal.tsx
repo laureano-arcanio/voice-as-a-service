@@ -1,6 +1,8 @@
 import {
   Alert,
+  Anchor,
   Button,
+  Checkbox,
   Code,
   Group,
   Loader,
@@ -11,13 +13,13 @@ import {
   TextInput,
 } from '@mantine/core';
 import { useQueryClient } from '@tanstack/react-query';
-import { IconAlertTriangle, IconCheck } from '@tabler/icons-react';
+import { IconAlertTriangle, IconCheck, IconInfoCircle } from '@tabler/icons-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { errorMessage } from '@/api/errors';
-import type { WaAccount } from '@/api/types';
+import type { WaAccount, WaConfig } from '@/api/types';
 import { CopyIcon } from '@/components/Copy';
 import { ModalSelect } from '@/components/ModalDropdown';
 import { useAgents } from '@/features/agents/api';
+import { useCurrentUser } from '@/features/auth/api';
 import {
   useCreateWaQrAccount,
   useRenewWaQr,
@@ -25,7 +27,7 @@ import {
   useWaQrState,
   waKeys,
 } from './api';
-import { waStatusReason } from './labels';
+import { waQrError, waStatusReason } from './labels';
 
 const PHONE = /^\d{8,15}$/;
 
@@ -46,23 +48,24 @@ function pairingCodeText(code: string): string {
   return code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
 }
 
-/** Alta de la cuenta QR: agente y nombre. Después se muestra el QR para vincular. */
-function QrCreateForm({ onCreated }: { onCreated: (a: WaAccount) => void }) {
+/** Alta de la cuenta QR: agente, nombre y aceptación del riesgo. Después se muestra el QR para vincular. */
+function QrCreateForm({ config, onCreated }: { config: WaConfig; onCreated: (a: WaAccount) => void }) {
   const agents = useAgents(undefined, false);
   const create = useCreateWaQrAccount();
   const [agentId, setAgentId] = useState<string | null>(null);
   const [name, setName] = useState('');
+  const [accepted, setAccepted] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!agentId) return;
+    if (!agentId || !accepted) return;
     setError(null);
     create.mutate(
-      { agent_id: agentId, name: name.trim(), client_id: null },
+      { agent_id: agentId, name: name.trim(), client_id: null, accept_risk: true },
       {
         onSuccess: onCreated,
-        onError: (err) => setError(errorMessage(err)),
+        onError: (err) => setError(waQrError(err)),
       },
     );
   };
@@ -95,13 +98,29 @@ function QrCreateForm({ onCreated }: { onCreated: (a: WaAccount) => void }) {
           autoComplete="off"
           disabled={create.isPending}
         />
+        <Checkbox
+          checked={accepted}
+          onChange={(e) => setAccepted(e.currentTarget.checked)}
+          disabled={create.isPending}
+          label={
+            config.qr_risk_statement ??
+            'Acepto los riesgos de vincular un número por WhatsApp por QR (no oficial): WhatsApp puede bloquear el número o cerrar la cuenta sin apelación.'
+          }
+        />
+        {config.qr_risk_url && (
+          <Text size="xs">
+            <Anchor href={config.qr_risk_url} target="_blank" rel="noopener noreferrer">
+              Leer el aviso de riesgo completo
+            </Anchor>
+          </Text>
+        )}
         {error && (
           <Alert color="red" icon={<IconAlertTriangle size={18} />} title="No se creó la cuenta">
             <Text size="sm">{error}</Text>
           </Alert>
         )}
         <Group justify="flex-end">
-          <Button type="submit" loading={create.isPending} disabled={!agentId}>
+          <Button type="submit" loading={create.isPending} disabled={!agentId || !accepted}>
             Generar QR
           </Button>
         </Group>
@@ -139,7 +158,7 @@ function QrLink({ account, onClose }: { account: WaAccount; onClose: () => void 
     setRenewError(null);
     setPairingCode(null);
     setPairError(null);
-    renew.mutate(account.id, { onError: (e) => setRenewError(errorMessage(e)) });
+    renew.mutate(account.id, { onError: (e) => setRenewError(waQrError(e)) });
   };
 
   const askCode = () => {
@@ -149,7 +168,7 @@ function QrLink({ account, onClose }: { account: WaAccount; onClose: () => void 
       { id: account.id, phone: phoneDigits },
       {
         onSuccess: (r) => setPairingCode(r.code),
-        onError: (e) => setPairError(errorMessage(e)),
+        onError: (e) => setPairError(waQrError(e)),
       },
     );
   };
@@ -173,7 +192,7 @@ function QrLink({ account, onClose }: { account: WaAccount; onClose: () => void 
   }
 
   const failure = state.isError
-    ? errorMessage(state.error)
+    ? waQrError(state.error)
     : status === 'disconnected'
       ? (waStatusReason(data?.reason, 'qr') ?? 'La vinculación no está activa.')
       : null;
@@ -298,9 +317,18 @@ function QrLink({ account, onClose }: { account: WaAccount; onClose: () => void 
 }
 
 /** Conectar un número por QR o código de 8 caracteres (canal no oficial). Con `account` reabre la
- * vinculación de una cuenta ya creada; sin ella, primero pide agente y nombre. */
-export function QrModal({ account, onClose }: { account?: WaAccount; onClose: () => void }) {
+ * vinculación de una cuenta ya creada; sin ella, primero pide agente, nombre y la aceptación del riesgo. */
+export function QrModal({
+  account,
+  config,
+  onClose,
+}: {
+  account?: WaAccount;
+  config: WaConfig;
+  onClose: () => void;
+}) {
   const [created, setCreated] = useState<WaAccount | null>(null);
+  const support = useCurrentUser().support === true;
   const current = account ?? created;
   return (
     <Modal opened onClose={onClose} title="Conectar por QR (no oficial)" size="lg">
@@ -308,8 +336,16 @@ export function QrModal({ account, onClose }: { account?: WaAccount; onClose: ()
         <TermsAlert />
         {current ? (
           <QrLink account={current} onClose={onClose} />
+        ) : support ? (
+          <Alert color="yellow" icon={<IconInfoCircle size={18} />} title="Solo lectura">
+            <Text size="sm">
+              Entrando como el cliente, el alta de WhatsApp por QR (no oficial) es de solo lectura: el aviso
+              de riesgo lo tiene que aceptar el cliente. Podés ver el QR y generar uno nuevo de una cuenta
+              existente.
+            </Text>
+          </Alert>
         ) : (
-          <QrCreateForm onCreated={setCreated} />
+          <QrCreateForm config={config} onCreated={setCreated} />
         )}
       </Stack>
     </Modal>

@@ -33,6 +33,7 @@ Generado desde `app/mcp/catalog.py` con `make mcp-docs`: no editar a mano. Dise�
 | `advanced_reports` | Reportes completos (resultados, mensajes, transferencias, reparto y campañas) | Mostrador, Sucursal y Red |
 | `direct_calls` | Llamadas directas: tu equipo llama y atiende desde el panel, sin el agente | Mostrador, Sucursal y Red |
 | `web_chat` | Chat web en tu sitio | Free (1 sitio, 30 conversaciones), Mostrador (300 conversaciones), Sucursal (1.200 conversaciones) y Red (a medida) |
+| `whatsapp_qr` | WhatsApp por QR (no oficial) | no incluido por defecto |
 
 ## `account`: Cuenta, plan y uso
 
@@ -158,7 +159,7 @@ Generado desde `app/mcp/catalog.py` con `make mcp-docs`: no editar a mano. Dise�
 
 | Herramienta | Qué hace | Tipo | Plan | API |
 |---|---|---|---|---|
-| `list_whatsapp_accounts` | Las cuentas de WhatsApp del cliente, con su agente por defecto, quién atiende el número (attendance: agent u owner) y sus reglas por contacto. | lectura | `whatsapp` | `GET /whatsapp/accounts` |
+| `list_whatsapp_accounts` | Las cuentas de WhatsApp del cliente, con su agente por defecto, quién atiende el número (attendance: agent u owner), el origen (source: manual, embedded_signup, coexistence, own_app o qr, no oficial) y sus reglas por contacto. | lectura | `whatsapp` | `GET /whatsapp/accounts` |
 | `list_whatsapp_templates` | Las plantillas de mensaje de una cuenta, en vivo desde Meta, con su estado de aprobación. | lectura | `whatsapp` | `GET /whatsapp/accounts/{account_id}/templates` |
 | `update_whatsapp_account` | Cambia el agente por defecto, el nombre o quién atiende una cuenta de WhatsApp (attendance: agent, responde el agente; owner, lo atiende el dueño y el agente no contesta). | escritura | `whatsapp` | `PATCH /whatsapp/accounts/{account_id}` |
 | `set_whatsapp_routes` | Reemplaza las reglas de ruteo de una cuenta: los contactos de cada regla los atiende ese agente (el resto, el agente por defecto). Mandar todas las reglas: las que no van se borran. | escritura | `whatsapp` | `PUT /whatsapp/accounts/{account_id}/routes` |

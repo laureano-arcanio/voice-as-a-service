@@ -14,7 +14,7 @@ cliente. Estado: en producción desde el 1-oct-2026 (llamadas por SIP con el nú
 | Ruteo por contacto (`wa_routes`) | En producción |
 | Editar y borrar plantillas (`PUT/DELETE /accounts/{id}/templates/{template_id}`) | API y panel (`Templates.tsx`) implementados y probados en local con Meta simulado; sin desplegar, sin probar con una plantilla real (el entorno de desarrollo no tiene WABA) |
 | Derivación a personas del equipo (rotación, aviso, reenvío) | Implementada y probada en local con Meta simulado; sin desplegar, sin probar con un toque de botón real ni con un `failed` real de Meta |
-| WhatsApp por QR (no oficial, cuentas `source=qr`) | PoC en la rama `whatsapp-qr-poc`, solo desarrollo (`WA_QR_ENABLED`): [WHATSAPP_QR.md](WHATSAPP_QR.md) |
+| WhatsApp por QR (no oficial, cuentas `source=qr`) | En desarrollo para producción (rama `whatsapp-qr`, solo desarrollo; `WA_QR_ENABLED`): [WHATSAPP_QR.md](WHATSAPP_QR.md) |
 
 Revisión de Meta (Tech Provider y App Review): [META_APP_REVIEW.md](META_APP_REVIEW.md).
 
@@ -261,6 +261,18 @@ Business del dueño y atiende desde el teléfono.
   respuesta).
 - En `own_app`, el webhook filtra por `metadata.phone_number_id` todo cambio que lo traiga (mensajes, ecos y
   statuses), no solo `messages`.
+
+**Coexistencia con WhatsApp por QR (no oficial).** Un número no queda activo en dos cuentas: el alta oficial
+(`/signup`, `/accounts/own-app`) y la manual (`POST /accounts`) responden 409 `numero_en_qr` antes de escribir en Meta
+si otra cuenta activa QR ya tiene ese número, comparando sin el 9 argentino (`store.number_in_use`/`check_number_free`);
+también `PATCH /accounts/{id}` (panel y MCP `update_whatsapp_account`) de una cuenta oficial da 409 al reactivarla
+(`active=false` → `true`) o cambiar `display_phone_number` si ese número está en una QR activa, mientras que reactivar
+sin QR en el número sigue andando. Al conectar una cuenta QR con un número que ya tiene otra cuenta activa, la QR queda
+`disconnected`/`numero_ya_conectado` y su sesión se cierra. Para pasar un número de QR a la API oficial, desactivar la
+cuenta QR y conectar el número (las conversaciones quedan en la cuenta vieja). Las áreas (`validate_whatsapp`) no admiten
+cuentas QR, `signup.list_templates` da 409 `account_is_qr` sin llamar a Graph y los envíos de plantilla de campañas o
+avisos al equipo no llaman a Meta con una cuenta QR: quedan `not_sent` con `account_is_qr`. Ver
+[WHATSAPP_QR.md](WHATSAPP_QR.md).
 
 ### Ruteo por contacto (`wa_routes`)
 

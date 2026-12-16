@@ -67,6 +67,9 @@ async def connect(s: Session, *, client_id: str, agent_id: str, phone_number_id:
         if number is None:
             raise ServiceError("El número no pertenece a esa cuenta de WhatsApp Business (revisá los dos IDs)",
                                code="signup_mismatch")
+        # Antes de suscribir la app en Meta: el numero no puede estar activo en otra cuenta (por ejemplo, QR).
+        store.check_number_free(s, str(number.get("display_phone_number") or ""),
+                                exclude_id=existing.id if existing is not None else None)
         status, reason = "connected", None
         try:
             await graph.subscribe_app(waba_id)     # suscribe SU app (la del token) a su WABA

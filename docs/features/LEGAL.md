@@ -23,16 +23,21 @@ No es asesoramiento legal: los textos los revisa un abogado (la versión `2026-1
 
 ## Textos y versiones
 
-- `app/legal/texts/<doc>/<AAAA-MM-DD>.md` (`terminos`, `privacidad`); la versión es la fecha de publicación.
-  `app/legal` calcula el SHA-256 y sabe cuál es la vigente.
-- Hoy: `terminos` 2026-10-01, 2026-10-25 y 2026-10-28; `privacidad` 2026-10-25 y 2026-10-28.
+- `app/legal/texts/<doc>/<AAAA-MM-DD>.md` (`terminos`, `privacidad`, `whatsapp_qr`); la versión es la fecha de
+  publicación. `app/legal` calcula el SHA-256 y sabe cuál es la vigente.
+- Hoy: `terminos` 2026-10-01, 2026-10-25 y 2026-10-28; `privacidad` 2026-10-25 y 2026-10-28; `whatsapp_qr` 2026-12-15
+  (borrador de D1, pendiente de revisión legal, ver [`WHATSAPP_QR.md`](WHATSAPP_QR.md)).
+- `DOCS` son los documentos generales que se piden a todos (`current_all()`, `legal_pending` y el modal); `ALL_DOCS`
+  suma `whatsapp_qr`, que es una aceptación por una función puntual y no entra en los pendientes. El corte por
+  aceptación de llamadas directas (`legal_gate.py`) mira solo `DOCS`.
 - **Una versión publicada no se edita:** un cambio es un archivo nuevo. `tests/test_legal.py::PUBLISHED` tiene el hash
-  de cada una y falla si cambia o si aparece una sin hash.
-- `make legal-sync` (`app/legal/sync.py`) copia los textos a `landing/src/data/legal/` (con `index.json`: versiones y
-  hashes), porque Render solo ve `landing/`. Un test falla si la copia quedó vieja.
-- Landing: `/terminos` y `/privacidad` muestran la vigente; `/terminos/<versión>` y `/privacidad/<versión>`, cada
-  una (`LegalDoc.astro`), con `noindex`, fuera del sitemap y sin lista en la página: se llega por el link permanente
-  de los mails de aceptación (CCyC 1106-1108), que no se puede romper. Mostrar el historial no es obligatorio.
+  de cada una de `ALL_DOCS` y falla si cambia o si aparece una sin hash.
+- `make legal-sync` (`app/legal/sync.py`) copia los textos de `ALL_DOCS` a `landing/src/data/legal/` (con
+  `index.json`: versiones y hashes), porque Render solo ve `landing/`. Un test falla si la copia quedó vieja.
+- Landing: `/terminos` y `/privacidad` muestran la vigente; `/terminos/<versión>`, `/privacidad/<versión>` y
+  `/whatsapp_qr/<versión>`, cada una (`LegalDoc.astro`), con `noindex`, fuera del sitemap y sin lista en la página: se
+  llega por el link permanente de los mails de aceptación (CCyC 1106-1108) o de la casilla de WhatsApp por QR, que no
+  se puede romper. Mostrar el historial no es obligatorio.
 - La landing no muestra fechas ni números de versión de los documentos (ni en `/terminos`, `/privacidad`,
   eliminación de datos, arrepentimiento y baja, ni en el registro ni en la documentación de la API): solo el link. En
   el registro el link va a la versión exacta que se acepta; la versión y la fecha quedan en el mail de aceptación.
@@ -43,7 +48,7 @@ No es asesoramiento legal: los textos los revisa un abogado (la versión `2026-1
 
 | Tabla | Columnas clave |
 |---|---|
-| `legal_acceptances` | solo de alta: `user_id`, `client_id`, `email` y `client_name` del momento, `document`, `version`, `sha256`, `statement` (texto de la casilla), `channel` (`signup`, `panel`), `ip` real, `user_agent`, `created_at` |
+| `legal_acceptances` | solo de alta: `user_id`, `client_id`, `email` y `client_name` del momento, `document`, `version`, `sha256`, `statement` (texto de la casilla), `channel` (`signup`, `panel`, `whatsapp_qr`), `ip` real, `user_agent`, `created_at` |
 | `consumer_requests` | `kind` (`revocation`, `cancellation`), `code` (`ARR-…`/`BAJ-…`, único), `name`, `email`, `company`, `message`, `ip`, `client_id`, `status` (`open`, `done`, `rejected`), `resolution`, `resolved_at`, `email_status` |
 
 - **Sin claves foráneas:** la prueba sobrevive a que se borre el usuario o el cliente. Ni la purga de registros sin
@@ -59,7 +64,7 @@ No es asesoramiento legal: los textos los revisa un abogado (la versión `2026-1
 | `POST /api/v1/auth/me/legal` | usuario | acepta los pendientes (409 `terms_outdated` si salió otra versión) |
 | `POST /api/v1/demo/consumer-requests` | público, Turnstile | crea el pedido de arrepentimiento o baja |
 | `GET /api/v1/consumer-requests`, `PATCH /api/v1/consumer-requests/{id}` | admin | lista y resuelve (`status`, `resolution`) |
-| `GET /api/v1/legal/versions` | admin | cada versión publicada, la más nueva primero: huella, link, `current` y `acceptances` |
+| `GET /api/v1/legal/versions` | admin | cada versión publicada de `ALL_DOCS`, la más nueva primero: huella, link, `current` y `acceptances` |
 | `GET /api/v1/legal/versions/{document}/{version}` | admin | la versión con su `text` exacto (404 `legal_version_not_found`) |
 
 ## Flujo
@@ -72,6 +77,11 @@ No es asesoramiento legal: los textos los revisa un abogado (la versión `2026-1
   (`legal.panel_text`) y valida solo los documentos pendientes. Al aceptar sale un mail con documento, versión,
   fecha, huella y link. Solo usuarios de cliente; las API keys no se frenan (el aviso de cambios va por mail).
   Links legales al pie del menú (`AppLayout.tsx`).
+- **WhatsApp por QR:** cada alta de una cuenta QR pide `accept_risk: true` y registra con `services/legal.record` la
+  aceptación de la versión vigente de `whatsapp_qr` (`channel=whatsapp_qr`, texto de la casilla
+  `services/legal.WHATSAPP_QR_STATEMENT`, el link exacto sale de `GET /whatsapp/config`). No es un documento
+  pendiente del panel y el admin en modo soporte no puede aceptarlo por el cliente
+  ([`WHATSAPP_QR.md`](WHATSAPP_QR.md)).
 - **Botones:** `/arrepentimiento` y `/baja` en el pie de la landing (`ConsumerRequest.astro`): formulario sin cuenta.
   Guarda el pedido, manda el código al email del que pide y avisa a `CONTACT_TO`. El admin lo resuelve (baja en la
   ficha del cliente, devolución si es arrepentimiento) y lo marca por la API. Con cuenta, la baja también es
@@ -101,8 +111,8 @@ No es asesoramiento legal: los textos los revisa un abogado (la versión `2026-1
 ## Desplegar y probar
 
 - Tests: `tests/test_legal.py` (hashes, sincronía con la landing, registro, modal, pedidos),
-  `tests/test_migration_0031.py`, `web/src/features/auth/LegalModal.test.tsx`, y en `tests/test_direct_calls.py` los
-  del corte por aceptación.
+  `tests/test_migration_0031.py`, `web/src/features/auth/LegalModal.test.tsx`, en `tests/test_direct_calls.py` los
+  del corte por aceptación y en `tests/test_whatsapp_qr.py` la aceptación del aviso de QR.
 - Prueba manual: un registro de punta a punta (filas en `legal_acceptances`, mail con versiones y huellas), un pedido
   en `/baja` (código en pantalla y por mail, aviso a `CONTACT_TO`) y entrar al panel con un cliente existente (modal).
 

@@ -8,21 +8,24 @@ ids de Baileys no son únicos entre cuentas. El token, el QR, el código y los t
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 import secrets
 import time
+from urllib.parse import quote
 
 import httpx
-from sqlalchemy import select
+from fastapi import BackgroundTasks
 from sqlalchemy.orm import Session
 
 from ..config import settings
-from ..models import Client, WaAccount
+from ..models import Client, User, WaAccount
+from ..services import legal as legal_service
 from ..services import limits
-from ..services.errors import NotFound, ServiceError
+from ..services.errors import Conflict, Invalid, NotFound, QuotaExceeded, ServiceError
 from . import store
-from .graph import GraphError
+from .graph import GraphError, MediaTooLarge
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +37,8 @@ SID_PREFIX = "qr"
 DB_STATUS = {"starting": "pending", "qr": "pending", "connected": "connected", "disconnected": "disconnected"}
 OUT_STATUSES = {"sent", "delivered", "read"}
 EVENT_KINDS = {"connection", "message", "echo", "status"}
+AUDIO_MIME = "audio/ogg; codecs=opus"
+LOCAL_MEDIA_MAX = 8
 
 
 class QrUnavailable(ServiceError):
@@ -53,9 +58,23 @@ def new_session_id() -> str:
 
 # --- Cliente del sidecar ---
 
+def _response_error(resp: httpx.Response, data) -> GraphError:
+    message = f"el sidecar respondio {resp.status_code}"
+    if isinstance(data, dict):
+        err = data.get("error") if "error" in data else data.get("detail")
+        if isinstance(err, dict):
+            message = str(err.get("message") or err.get("code") or message)
+        elif err:
+            message = str(err)
+        elif data.get("code"):
+            message = str(data["code"])
+    return GraphError(message, status=resp.status_code)
+
+
 class QrClient:
-    """Cliente HTTP del sidecar wa-qr. Firma de GraphClient en send_text y mark_read; media y plantillas dan 501
-    (el audio entrante cae en la respuesta fija y la nota de voz saliente en texto)."""
+    """Cliente HTTP del sidecar wa-qr. Firma de GraphClient en send_text, mark_read y media/audio; las
+    plantillas siguen dando 501. La nota de voz se sube a memoria local (upload_media) y send_audio manda el
+    OGG/Opus al sidecar; el audio entrante se baja por GET /media/{id} con tope y sin aceptar URLs ajenas."""
 
     def __init__(self, session_id: str, *, base_url: str | None = None, token: str | None = None,
                  http: httpx.AsyncClient | None = None):
@@ -64,6 +83,7 @@ class QrClient:
         self._token = settings.wa_qr_token if token is None else token
         self._http = http
         self._owns_http = http is None
+        self._media: dict[str, tuple[bytes, str]] = {}
 
     def __repr__(self) -> str:
         return f"QrClient(base_url={self.base_url!r})"
@@ -86,9 +106,12 @@ class QrClient:
     def _path(self) -> str:
         return f"/sessions/{self.session_id}"
 
-    async def _request(self, method: str, path: str, *, json: dict | None = None) -> dict:
+    async def _request(self, method: str, path: str, *, json: dict | None = None, content: bytes | None = None,
+                       params: dict | None = None, headers: dict | None = None) -> dict:
+        request_headers = {**self._auth(), **(headers or {})}
         try:
-            resp = await self._client().request(method, f"{self.base_url}{path}", json=json, headers=self._auth())
+            resp = await self._client().request(method, f"{self.base_url}{path}", json=json, content=content,
+                                                params=params, headers=request_headers)
         except httpx.HTTPError as e:
             raise GraphError(f"fallo de red en {path}: {type(e).__name__}", status=0) from None
         if resp.status_code == 204:
@@ -98,16 +121,7 @@ class QrClient:
         except ValueError:
             data = None
         if resp.status_code >= 400:
-            message = f"el sidecar respondio {resp.status_code}"
-            if isinstance(data, dict):
-                err = data.get("error") if "error" in data else data.get("detail")
-                if isinstance(err, dict):
-                    message = str(err.get("message") or err.get("code") or message)
-                elif err:
-                    message = str(err)
-                elif data.get("code"):
-                    message = str(data["code"])
-            raise GraphError(message, status=resp.status_code)
+            raise _response_error(resp, data)
         if not isinstance(data, dict):
             raise GraphError("respuesta inesperada del sidecar", status=resp.status_code)
         return data
@@ -158,19 +172,66 @@ class QrClient:
         await self._request("POST", f"{self._path}/read", json={"id": raw})
         return {"success": True}
 
-    # Lo que el canal no soporta en la PoC: error 501 como GraphError (la cuenta QR no usa media ni plantillas).
     async def get_media(self, media_id: str, phone_number_id: str | None = None) -> dict:
-        raise GraphError("WhatsApp por QR no admite media entrante", status=501)
+        """Metadata del audio entrante: la url apunta al GET /media/{id} del sidecar."""
+        if not isinstance(media_id, str) or not media_id:
+            raise GraphError("media sin id")
+        url = f"{self.base_url}{self._path}/media/{quote(media_id, safe='')}"
+        return {"id": media_id, "url": url, "mime_type": AUDIO_MIME}
 
     async def download_media(self, url: str, max_bytes: int) -> bytes:
-        raise GraphError("WhatsApp por QR no admite media entrante", status=501)
+        """Bytes del audio entrante (url de get_media), cortando en max_bytes y solo contra el sidecar."""
+        prefix = f"{self.base_url}{self._path}/media/"
+        if not isinstance(url, str) or not url.startswith(prefix):
+            raise GraphError("url de media invalida")
+        try:
+            async with self._client().stream("GET", url, headers=self._auth(), timeout=TIMEOUT) as resp:
+                if resp.status_code >= 400:
+                    raw = await resp.aread()
+                    try:
+                        data = json.loads(raw)
+                    except ValueError:
+                        data = None
+                    if resp.status_code == 413 or (isinstance(data, dict) and data.get("error") == "media_too_large"):
+                        raise MediaTooLarge(f"media de mas de {max_bytes} bytes", status=resp.status_code)
+                    raise _response_error(resp, data)
+                size = resp.headers.get("content-length")
+                if size and size.isdigit() and int(size) > max_bytes:
+                    raise MediaTooLarge(f"media de {size} bytes, tope {max_bytes}", status=resp.status_code)
+                buf = bytearray()
+                async for chunk in resp.aiter_bytes():
+                    buf += chunk
+                    if len(buf) > max_bytes:
+                        raise MediaTooLarge(f"media de mas de {max_bytes} bytes", status=resp.status_code)
+                return bytes(buf)
+        except httpx.HTTPError as e:
+            raise GraphError(f"fallo de red en /media: {type(e).__name__}", status=0) from None
 
     async def upload_media(self, phone_number_id: str, data: bytes, mime_type: str = "audio/ogg",
                            filename: str = "respuesta.ogg") -> str:
-        raise GraphError("WhatsApp por QR no admite notas de voz salientes", status=501)
+        """Guarda el OGG/Opus en memoria local y devuelve un id local para send_audio (el sidecar no tiene
+        paso de subida: recibe los bytes directo en POST /audio)."""
+        if not isinstance(data, (bytes, bytearray)) or not data:
+            raise GraphError("nota de voz vacia")
+        media_id = f"local-{secrets.token_hex(8)}"
+        self._media[media_id] = (bytes(data), mime_type if isinstance(mime_type, str) and mime_type else AUDIO_MIME)
+        while len(self._media) > LOCAL_MEDIA_MAX:
+            self._media.pop(next(iter(self._media)))
+        return media_id
 
     async def send_audio(self, phone_number_id: str, to: str, media_id: str, voice: bool = True) -> dict:
-        raise GraphError("WhatsApp por QR no admite notas de voz salientes", status=501)
+        entry = self._media.pop(media_id, None)
+        if entry is None:
+            raise GraphError("media local no encontrada", status=404)
+        data, mime_type = entry
+        extra = await self._request("POST", f"{self._path}/audio", params={"to": to, "voice": "1" if voice else "0"},
+                                    content=data, headers={"content-type": mime_type})
+        raw = extra.get("id")
+        if not isinstance(raw, str) or not raw:
+            raise GraphError("envio por QR sin id")
+        wamid = f"{self.session_id}:{raw}"
+        return {"messaging_product": "whatsapp", "contacts": [{"input": to, "wa_id": to}],
+                "messages": [{"id": wamid}]}
 
     async def send_template(self, phone_number_id: str, to: str, name: str,
                             language: str, params: list[str] | None = None) -> dict:
@@ -198,23 +259,50 @@ async def close_session_quiet(session_id: str) -> None:
         logger.warning("wa qr: no se pudo cerrar la sesion pnid=%s status=%s", session_id, e.status)
 
 
+_closing: set[str] = set()
+
+
+async def _close_later_task(session_id: str) -> None:
+    try:
+        await close_session_quiet(session_id)
+    finally:
+        _closing.discard(session_id)
+
+
+def close_later(background: BackgroundTasks, session_id: str) -> None:
+    """Programa el DELETE al sidecar despues de responder; un cierre en curso por sesion a la vez."""
+    if session_id in _closing:
+        return
+    _closing.add(session_id)
+    background.add_task(_close_later_task, session_id)
+
+
 # --- Alta y sincronizacion de la cuenta ---
 
 async def create_account(s: Session, *, client_id: str, agent_id: str, name: str = "",
-                         user_id: str | None = None) -> WaAccount:
+                         user_id: str | None = None, accept_risk: bool = False, ip: str = "",
+                         user_agent: str = "") -> WaAccount:
     """Alta de una cuenta QR: queda pending; si el sidecar no responde, igual se crea con status_reason
-    wa_qr_unavailable (se reintenta con renew). Hace commit."""
+    wa_qr_unavailable (se reintenta con renew). Pide aceptar el aviso de riesgo y registra la aceptacion
+    (services/legal.py). Hace commit."""
+    if not accept_risk:
+        raise Invalid("Aceptá el aviso de riesgo de WhatsApp por QR (no oficial) para crear la cuenta.",
+                      "wa_qr_risk_required")
     client = s.get(Client, client_id)
     if client is None or not client.active:
         raise NotFound("Cliente inexistente o inactivo")
-    limits.check_whatsapp(s, client_id)
+    limits.check_wa_qr(s, client_id)
     store.check_agent(s, client_id, agent_id)
+    user = s.get(User, user_id) if user_id else None
+    if user is None:
+        raise Invalid("Falta el usuario que acepta el aviso de riesgo de WhatsApp por QR.", "wa_qr_risk_required")
     sid = new_session_id()
     while store.account_by_pnid(s, sid) is not None:
         sid = new_session_id()
     account = store.create_account(s, client_id=client_id, agent_id=agent_id, phone_number_id=sid, waba_id="",
                                    display_phone_number="", name=name[:128], source=SOURCE, status="pending",
                                    connected_by=user_id)
+    legal_service.record_whatsapp_qr(s, user, client, ip, user_agent)
     reason = None
     try:
         session_client = make_client(sid)
@@ -229,6 +317,31 @@ async def create_account(s: Session, *, client_id: str, agent_id: str, name: str
     s.commit()
     logger.info("wa qr: cuenta %s pnid=%s client=%s status=pending", account.id, sid, client_id)
     return account
+
+
+async def deactivate(db: Session, account: WaAccount) -> None:
+    """Desactiva una cuenta QR: queda inactiva, disconnected/account_deactivated, commit, y pide el DELETE al
+    sidecar (si no responde, solo se loguea)."""
+    store.update_account(db, account, active=False)
+    store.mark_status(db, account, "disconnected", "account_deactivated")
+    db.commit()
+    await close_session_quiet(account.phone_number_id)
+
+
+def ensure_linkable(db: Session, account: WaAccount) -> None:
+    """Rechaza renovar o pedir codigo si la cuenta no se puede vincular: 409 account_inactive/client_inactive,
+    429 whatsapp_not_in_plan/whatsapp_qr_not_in_plan."""
+    if not account.active:
+        raise Conflict("La cuenta de WhatsApp está inactiva: activala antes de vincularla", code="account_inactive")
+    # Aca y no arriba: service.py usa este modulo.
+    from .service import block_reason
+    reason = block_reason(db, account)
+    if reason == "cliente inactivo":
+        raise Conflict("El cliente está inactivo", code="client_inactive")
+    if reason == "plan sin WhatsApp":
+        raise QuotaExceeded("Tu plan no incluye WhatsApp.", code="whatsapp_not_in_plan")
+    if reason == "plan sin WhatsApp por QR":
+        raise QuotaExceeded("Tu plan no incluye WhatsApp por QR.", code="whatsapp_qr_not_in_plan")
 
 
 def _phone(value) -> str:
@@ -252,13 +365,10 @@ def apply_connection(s: Session, account: WaAccount, *, status: str, phone: str 
             return True
         pretty = _phone(phone)
         digits = store.digits(pretty)
-        if digits:
-            for other in s.scalars(select(WaAccount).where(WaAccount.id != account.id,
-                                                            WaAccount.active.is_(True))):
-                if store.digits(other.display_phone_number) == digits:
-                    store.mark_status(s, account, "disconnected", "numero_ya_conectado")
-                    logger.warning("wa qr: numero ya conectado en otra cuenta pnid=%s", account.phone_number_id)
-                    return True
+        if digits and store.number_in_use(s, digits, exclude_id=account.id) is not None:
+            store.mark_status(s, account, "disconnected", "numero_ya_conectado")
+            logger.warning("wa qr: numero ya conectado en otra cuenta pnid=%s", account.phone_number_id)
+            return True
         if pretty:
             account.display_phone_number = pretty[:32]
         store.mark_status(s, account, "connected", None)
@@ -299,12 +409,15 @@ def _messages_payload(session_id: str, event: dict) -> dict | None:
     raw_id, sender = event.get("id"), event.get("from")
     if not raw_id or not sender:
         return None
-    kind = str(event.get("_content_type") or event.get("type") or "text")
+    kind = str(event.get("message_type") or "text")
     msg: dict = {"id": f"{session_id}:{raw_id}", "from": str(sender), "timestamp": _event_ts(event.get("timestamp")),
                  "type": kind}
     text = event.get("text")
     if kind == "text":
         msg["text"] = {"body": str(text or "")}
+    elif kind == "audio":
+        # El id del audio es el id del mensaje en Baileys: el sidecar lo tiene guardado en memoria.
+        msg["audio"] = {"id": str(raw_id), "mime_type": AUDIO_MIME}
     elif text is not None:
         msg[kind] = {"caption": str(text)}
     value: dict = {"messaging_product": "whatsapp", "metadata": {"phone_number_id": session_id}, "messages": [msg]}
@@ -319,7 +432,7 @@ def _echo_payload(session_id: str, event: dict) -> dict | None:
     raw_id, to = event.get("id"), event.get("to")
     if not raw_id or not to:
         return None
-    kind = str(event.get("_content_type") or event.get("type") or "text")
+    kind = str(event.get("message_type") or "text")
     echo: dict = {"id": f"{session_id}:{raw_id}", "to": str(to), "timestamp": _event_ts(event.get("timestamp")),
                   "type": kind}
     text = event.get("text")
@@ -344,37 +457,13 @@ def _status_payload(session_id: str, event: dict) -> dict | None:
 
 
 def event_view(event: dict) -> tuple[str | None, dict]:
-    """Normaliza el evento del sidecar: `type` es el tipo de evento (connection/message/echo/status) y el tipo de
-    contenido del mensaje puede venir en message_type/msg_type/content_type/kind, anidado en `message`/`data` o,
-    sin envelope, en `type` (text/audio/...). Devuelve (tipo, datos) o (None, datos) si no se reconoce."""
-    outer = event.get("type") if isinstance(event.get("type"), str) else ""
-    if outer in EVENT_KINDS:
-        kind = outer
-        data = dict(event)
-        nested = event.get(kind) if isinstance(event.get(kind), dict) else event.get("data")
-        if isinstance(nested, dict):
-            data.update(nested)
-        if kind in ("message", "echo"):
-            ctype = None
-            for key in ("message_type", "msg_type", "content_type", "kind"):
-                if data.get(key):
-                    ctype = data[key]
-                    break
-            if ctype is None and isinstance(nested, dict) and nested.get("type"):
-                ctype = nested["type"]
-            if ctype is None and data.get("text") is not None:
-                ctype = "text"
-            data["_content_type"] = str(ctype or "text")
-        return kind, data
-    if event.get("from") and event.get("id"):
-        return "message", {**event, "_content_type": outer or "text"}
-    if event.get("to") and event.get("status"):
-        return "status", dict(event)
-    if event.get("to") and event.get("id"):
-        return "echo", {**event, "_content_type": outer or "text"}
-    if event.get("status"):
-        return "connection", dict(event)
-    return None, dict(event)
+    """Tipo del evento del sidecar (`connection`, `message`, `echo` o `status`) y sus datos. Contrato
+    documentado: `type` en el evento y `message_type` en el contenido de `message`/`echo`.
+    Devuelve (tipo, datos) o (None, datos) si no se reconoce."""
+    kind = event.get("type")
+    if not isinstance(kind, str) or kind not in EVENT_KINDS:
+        return None, dict(event)
+    return kind, dict(event)
 
 
 def translate_event(event: dict) -> dict | None:

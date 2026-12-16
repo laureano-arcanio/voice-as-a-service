@@ -32,5 +32,16 @@
     "sha256": "563d800a0b95561d236bfff2a7a49deb7c442069c1bd16c7376056111683a213"
    }
   ]
+ },
+ "whatsapp_qr": {
+  "id": "whatsapp_qr",
+  "title": "Aviso de WhatsApp por QR (no oficial)",
+  "current": "2026-12-15",
+  "versions": [
+   {
+    "version": "2026-12-15",
+    "sha256": "a7d1845e873df3aae6fa8f1f95375c99968ca081b6ace38cc272977f6e391f5e"
+   }
+  ]
  }
 }

@@ -1,21 +1,25 @@
-// Estado de las sesiones de WhatsApp por QR, máquina de estados y persistencia.
-import fs from 'node:fs/promises';
-import path from 'node:path';
+// Estado de las sesiones de WhatsApp por QR, máquina de estados y persistencia en el store.
 import QRCode from 'qrcode';
-import { openSocket as defaultOpenSocket } from './baileys.mjs';
+import { DEFAULT_AUDIO_MIME, MediaTooLargeError, openSocket as defaultOpenSocket } from './baileys.mjs';
 import {
   eventsFromUpdates,
   eventsFromUpsert,
   isValidSid,
   jidDigits,
   resolveContact,
+  unresolvedLid,
 } from './messages.mjs';
+import { isStoreUnreadable } from './store.mjs';
 
 const MAX_SENT_IDS = 500;
 const MAX_READ_KEYS = 1000;
 const MAX_JIDS = 5000;
 const RECONNECT_BASE_MS = 1000;
 const RECONNECT_MAX_MS = 30000;
+const RECONNECT_LOST_MS = 60000;
+const RECONNECT_LOST_ATTEMPTS = 5;
+export const MAX_MEDIA = 100;
+export const MEDIA_TTL_MS = 10 * 60 * 1000;
 
 export class SessionError extends Error {
   constructor(status, code) {
@@ -46,26 +50,32 @@ function closeReason(code) {
 }
 
 export function createSessionManager({
-  dir,
+  store,
   emit,
   openSocket = defaultOpenSocket,
   qrToDataUrl = defaultQrToDataUrl,
   log = console,
   now = () => Math.floor(Date.now() / 1000),
+  nowMs = () => Date.now(),
+  mediaTtlMs = MEDIA_TTL_MS,
+  maxMedia = MAX_MEDIA,
   reconnectDelay = (attempt) => Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** Math.min(Math.max(attempt - 1, 0), 5)),
 } = {}) {
+  if (!store) throw new Error('createSessionManager requiere store');
   const sessions = new Map();
-
-  const folderOf = (sid) => path.join(dir, sid);
 
   function logWarn(text) {
     log.warn(`wa-qr: ${text}`);
   }
 
   function queueEmit(session, event) {
-    session.outbox = session.outbox
-      .then(() => (emit ? emit(session.sid, event) : undefined))
-      .catch(() => {});
+    if (!emit) return;
+    try {
+      const result = emit(session.sid, event);
+      if (result?.catch) result.catch(() => {});
+    } catch {
+      // el emisor de eventos no puede tumbar la sesión
+    }
   }
 
   function snapshot(session) {
@@ -78,67 +88,96 @@ export function createSessionManager({
     };
   }
 
-  async function loadJids(session) {
-    try {
-      const raw = await fs.readFile(path.join(session.folder, 'jids.json'), 'utf8');
-      const data = JSON.parse(raw);
-      if (data && typeof data === 'object') {
-        for (const [waId, jid] of Object.entries(data)) {
-          if (typeof waId === 'string' && typeof jid === 'string') session.jids.set(waId, jid);
-        }
-      }
-    } catch {
-      // sin mapa todavía
+  // Audios entrantes en memoria por sesión: sólo el mensaje de Baileys (no los bytes), con tope de
+  // cantidad y vencimiento para poder bajarlos cuando la app procesa el evento (cola de hasta 10 min).
+  function pruneMedia(session) {
+    const cutoff = nowMs() - mediaTtlMs;
+    for (const [id, entry] of session.media) {
+      if (entry.storedAt <= cutoff) session.media.delete(id);
     }
   }
 
-  function persistJids(session) {
-    session.jidsTimer = null;
-    const generation = session.folderGen;
-    const run = async () => {
-      if (generation !== session.folderGen || session.deleted) return;
-      try {
-        const folder = session.folder;
-        await fs.mkdir(folder, { recursive: true, mode: 0o700 });
-        if (generation !== session.folderGen || session.deleted) return;
-        const tmp = path.join(folder, `jids.json.${process.pid}.${Date.now()}.tmp`);
-        await fs.writeFile(tmp, JSON.stringify(Object.fromEntries(session.jids)), { mode: 0o600 });
-        if (generation !== session.folderGen || session.deleted) {
-          await fs.rm(tmp, { force: true });
-          return;
-        }
-        await fs.rename(tmp, path.join(folder, 'jids.json'));
-      } catch {
-        // si falla la persistencia del mapa se sigue con el de memoria
-      }
-    };
-    session.jidsWrite = (session.jidsWrite || Promise.resolve()).then(run, run);
-    return session.jidsWrite;
+  function rememberMedia(session, id, message) {
+    pruneMedia(session);
+    if (session.media.has(id)) session.media.delete(id);
+    session.media.set(id, { message, storedAt: nowMs() });
+    while (session.media.size > maxMedia) session.media.delete(session.media.keys().next().value);
+  }
+
+  function rememberSent(session, result) {
+    if (!result?.id) throw new Error('sin id');
+    boundedSet(session.sentIds, result.id, Date.now(), MAX_SENT_IDS);
+    if (result.key) boundedSet(session.readKeys, result.id, { ...result.key }, MAX_READ_KEYS);
+    return { id: result.id };
+  }
+
+  function persistContacts(session) {
+    session.contactsTimer = null;
+    if (session.deleted) return Promise.resolve();
+    if (session.contactsDirty.size === 0 && session.contactsRemoved.size === 0) return Promise.resolve();
+    const upserts = new Map();
+    for (const waId of session.contactsDirty) {
+      const jid = session.jids.get(waId);
+      if (typeof jid === 'string') upserts.set(waId, jid);
+    }
+    const deletes = [...session.contactsRemoved];
+    session.contactsDirty.clear();
+    session.contactsRemoved.clear();
+    const run = () => store.saveContacts(session.sid, { upserts, deletes }).catch((error) => {
+      logWarn(`no se pudieron guardar contactos de ${session.sid} (${error?.name || 'error'})`);
+    });
+    session.contactsWrite = (session.contactsWrite || Promise.resolve()).then(run, run);
+    return session.contactsWrite;
+  }
+
+  function scheduleContacts(session) {
+    if (session.deleted || session.closing || session.contactsTimer) return;
+    session.contactsTimer = setTimeout(() => {
+      session.contactsTimer = null;
+      persistContacts(session);
+    }, 100);
+    session.contactsTimer.unref?.();
+  }
+
+  async function flushContacts(session) {
+    if (session.contactsTimer) {
+      clearTimeout(session.contactsTimer);
+      session.contactsTimer = null;
+    }
+    await persistContacts(session);
+    await (session.contactsWrite || Promise.resolve()).catch(() => {});
   }
 
   function rememberContact(session, waId, jid) {
     if (!waId || !jid) return;
     if (session.jids.get(waId) === jid) return;
     session.jids.set(waId, jid);
-    while (session.jids.size > MAX_JIDS) session.jids.delete(session.jids.keys().next().value);
-    if (!session.jidsTimer) {
-      session.jidsTimer = setTimeout(() => {
-        session.jidsTimer = null;
-        persistJids(session);
-      }, 100);
-      session.jidsTimer.unref?.();
+    session.contactsDirty.add(waId);
+    session.contactsRemoved.delete(waId);
+    while (session.jids.size > MAX_JIDS) {
+      const oldest = session.jids.keys().next().value;
+      session.jids.delete(oldest);
+      session.contactsDirty.delete(oldest);
+      session.contactsRemoved.add(oldest);
     }
+    scheduleContacts(session);
   }
 
-  async function resetAuthFolder(session) {
-    if (session.jidsTimer) {
-      clearTimeout(session.jidsTimer);
-      session.jidsTimer = null;
+  async function resetSessionData(session) {
+    if (session.contactsTimer) {
+      clearTimeout(session.contactsTimer);
+      session.contactsTimer = null;
     }
-    session.folderGen += 1;
     session.jids.clear();
-    await (session.jidsWrite || Promise.resolve()).catch(() => {});
-    await fs.rm(session.folder, { recursive: true, force: true }).catch(() => {});
+    session.media.clear();
+    session.contactsDirty.clear();
+    session.contactsRemoved.clear();
+    await (session.contactsWrite || Promise.resolve()).catch(() => {});
+    try {
+      await store.deleteSession(session.sid);
+    } catch (error) {
+      logWarn(`no se pudieron borrar los datos de ${session.sid} (${error?.name || 'error'})`);
+    }
   }
 
   function clearReconnect(session) {
@@ -191,16 +230,54 @@ export function createSessionManager({
     if (session.deleted || session.closing || generation !== session.connectionGen) return;
     clearReconnect(session);
     session.reconnectAttempt = 0;
+    session.outageSinceMs = null;
+    session.lostEmitted = false;
+    session.terminal = false;
+    session.hasCreds = true;
     session.qrPng = null;
     session.pairingCode = null;
     session.registered = true;
     const digits = phone || null;
-    const previous = session.status;
-    if (previous === 'connected' && session.phone === digits) {
-      session.reason = null;
-      return;
-    }
     transition(session, 'connected', { phone: digits });
+  }
+
+  function handleStoreUnreadable(session, generation) {
+    if (session.deleted || session.closing || generation !== session.connectionGen) return;
+    session.connectionGen += 1;
+    const driver = session.driver;
+    session.driver = null;
+    clearReconnect(session);
+    session.registered = false;
+    session.qrPng = null;
+    session.pairingCode = null;
+    session.phone = null;
+    session.terminal = true;
+    // Sin borrar filas: con la clave correcta la sesión se puede recuperar.
+    transition(session, 'disconnected', { reason: 'store_unreadable' });
+    if (driver?.close) Promise.resolve(driver.close()).catch(() => {});
+  }
+
+  // Espera creciente para cierres transitorios y errores al abrir el socket. Si una sesión
+  // conectada o con creds pasa 60 s o 5 intentos sin socket, avisa una sola vez connection_lost
+  // y sigue reintentando en silencio.
+  function scheduleReconnect(session) {
+    if (session.deleted || session.closing || session.terminal) return;
+    if (session.outageSinceMs == null) session.outageSinceMs = nowMs();
+    session.reconnectAttempt += 1;
+    if (!session.lostEmitted && session.hasCreds
+      && (session.reconnectAttempt >= RECONNECT_LOST_ATTEMPTS
+        || nowMs() - session.outageSinceMs >= RECONNECT_LOST_MS)) {
+      session.lostEmitted = true;
+      transition(session, 'disconnected', { reason: 'connection_lost' });
+    }
+    const delay = reconnectDelay(session.reconnectAttempt);
+    clearReconnect(session);
+    session.reconnectTimer = setTimeout(() => {
+      session.reconnectTimer = null;
+      if (session.deleted || session.closing || session.terminal) return;
+      void startConnection(session);
+    }, delay);
+    session.reconnectTimer.unref?.();
   }
 
   function handleClose(session, generation, { code, qrExhausted } = {}) {
@@ -208,24 +285,27 @@ export function createSessionManager({
     session.driver = null;
     session.connectionGen += 1;
 
-    const terminal = closeReason(code);
-    if (terminal === 'logged_out' || terminal === 'connection_replaced'
-      || terminal === 'forbidden' || terminal === 'multidevice_mismatch') {
+    const reason = closeReason(code);
+    if (reason === 'logged_out' || reason === 'connection_replaced'
+      || reason === 'forbidden' || reason === 'multidevice_mismatch') {
       clearReconnect(session);
+      session.terminal = true;
       session.registered = false;
       session.qrPng = null;
       session.pairingCode = null;
       session.phone = null;
-      if (terminal === 'logged_out') {
+      if (reason === 'logged_out') {
         // Desvinculado desde el celular: no quedan credenciales usables.
-        session.resetPromise = resetAuthFolder(session).catch(() => {});
+        session.hasCreds = false;
+        session.resetPromise = resetSessionData(session).catch(() => {});
       }
-      transition(session, 'disconnected', { reason: terminal });
+      transition(session, 'disconnected', { reason });
       return;
     }
 
     if (qrExhausted) {
       clearReconnect(session);
+      session.terminal = true;
       session.qrPng = null;
       session.pairingCode = null;
       session.phone = null;
@@ -234,34 +314,91 @@ export function createSessionManager({
     }
 
     // Cierres transitorios (515, red): reconectan solos, sin evento ni cambio de estado.
-    session.reconnectAttempt += 1;
-    const delay = reconnectDelay(session.reconnectAttempt);
-    clearReconnect(session);
-    session.reconnectTimer = setTimeout(() => {
-      session.reconnectTimer = null;
-      if (session.deleted || session.closing || session.status === 'disconnected') return;
-      void startConnection(session);
-    }, delay);
-    session.reconnectTimer.unref?.();
+    scheduleReconnect(session);
   }
 
-  function handleUpsert(session, generation, upsert) {
+  function unresolvedLidsFor(keys) {
+    const lids = new Set();
+    for (const key of keys) {
+      const lid = unresolvedLid(key?.remoteJid, key?.remoteJidAlt);
+      if (lid) lids.add(lid);
+    }
+    return [...lids];
+  }
+
+  async function resolveLidPhones(driver, lids) {
+    const phones = new Map();
+    for (const lid of lids) {
+      let pn = null;
+      try {
+        pn = typeof driver?.resolvePn === 'function' ? await driver.resolvePn(lid) : null;
+      } catch {
+        pn = null;
+      }
+      phones.set(lid, typeof pn === 'string' && pn ? pn : null);
+    }
+    return phones;
+  }
+
+  function applyUpsert(session, generation, upsert, lidPhones) {
     if (session.deleted || session.closing || generation !== session.connectionGen) return;
     const events = eventsFromUpsert(upsert, {
       nowSeconds: now(),
       sentIds: session.sentIds,
+      lidPhones,
       onContact: (waId, jid) => rememberContact(session, waId, jid),
       onKey: (id, key) => boundedSet(session.readKeys, id, { ...key }, MAX_READ_KEYS),
+      onUnresolved: () => logWarn('contacto sin telefono; evento descartado'),
+    });
+    const audioIds = new Set();
+    for (const event of events) {
+      if (event.type === 'message' && event.message_type === 'audio') audioIds.add(event.id);
+    }
+    if (audioIds.size > 0 && Array.isArray(upsert?.messages)) {
+      for (const msg of upsert.messages) {
+        const id = msg?.key?.id;
+        if (typeof id === 'string' && audioIds.has(id)) rememberMedia(session, id, msg);
+      }
+    }
+    for (const event of events) queueEmit(session, event);
+  }
+
+  function handleUpsert(session, generation, upsert) {
+    if (session.deleted || session.closing || generation !== session.connectionGen) return;
+    const keys = Array.isArray(upsert?.messages) ? upsert.messages.map((msg) => msg?.key) : [];
+    const lids = unresolvedLidsFor(keys);
+    if (lids.length === 0) {
+      applyUpsert(session, generation, upsert, new Map());
+      return;
+    }
+    const driver = session.driver;
+    void resolveLidPhones(driver, lids)
+      .then((lidPhones) => applyUpsert(session, generation, upsert, lidPhones))
+      .catch(() => {});
+  }
+
+  function applyUpdate(session, generation, updates, lidPhones) {
+    if (session.deleted || session.closing || generation !== session.connectionGen) return;
+    const events = eventsFromUpdates(updates, {
+      lidPhones,
+      onContact: (waId, jid) => rememberContact(session, waId, jid),
+      onUnresolved: () => logWarn('contacto sin telefono; evento descartado'),
     });
     for (const event of events) queueEmit(session, event);
   }
 
   function handleUpdate(session, generation, updates) {
     if (session.deleted || session.closing || generation !== session.connectionGen) return;
-    const events = eventsFromUpdates(updates, {
-      onContact: (waId, jid) => rememberContact(session, waId, jid),
-    });
-    for (const event of events) queueEmit(session, event);
+    const keys = Array.isArray(updates) ? updates.map((item) => item?.key) : [];
+    const lids = unresolvedLidsFor(keys);
+    if (lids.length === 0) {
+      applyUpdate(session, generation, updates, new Map());
+      return;
+    }
+    const driver = session.driver;
+    void resolveLidPhones(driver, lids)
+      .then((lidPhones) => applyUpdate(session, generation, updates, lidPhones))
+      .catch(() => {});
   }
 
   async function startConnection(session) {
@@ -269,12 +406,14 @@ export function createSessionManager({
     const generation = ++session.connectionGen;
     try {
       const driver = await openSocket({
-        dir: session.folder,
+        sessionId: session.sid,
+        store,
         onQr: (qr) => handleQr(session, generation, qr),
         onOpen: (info) => handleOpen(session, generation, info),
         onClose: (info) => handleClose(session, generation, info),
         onUpsert: (data) => handleUpsert(session, generation, data),
         onUpdate: (list) => handleUpdate(session, generation, list),
+        onStoreUnreadable: () => handleStoreUnreadable(session, generation),
       });
       if (session.deleted || session.closing || generation !== session.connectionGen) {
         await driver.close?.().catch(() => {});
@@ -282,22 +421,37 @@ export function createSessionManager({
       }
       session.driver = driver;
       session.registered = !!driver.registered?.();
+      session.everStarted = true;
     } catch (error) {
       if (session.deleted || session.closing || generation !== session.connectionGen) return;
       logWarn(`no se pudo iniciar la sesión ${session.sid} (${error?.name || 'error'})`);
-      clearReconnect(session);
-      session.qrPng = null;
-      session.pairingCode = null;
-      session.phone = null;
-      transition(session, 'disconnected', { reason: 'start_failed' });
+      if (isStoreUnreadable(error)) {
+        clearReconnect(session);
+        session.terminal = true;
+        session.qrPng = null;
+        session.pairingCode = null;
+        session.phone = null;
+        transition(session, 'disconnected', { reason: 'store_unreadable' });
+        return;
+      }
+      if (!session.hasCreds && !session.everStarted) {
+        // Sesión nueva sin creds que no puede ni empezar.
+        clearReconnect(session);
+        session.terminal = true;
+        session.qrPng = null;
+        session.pairingCode = null;
+        session.phone = null;
+        transition(session, 'disconnected', { reason: 'start_failed' });
+        return;
+      }
+      // Error transitorio (red, base caída al reconectar): espera creciente.
+      scheduleReconnect(session);
     }
   }
 
   function newSession(sid) {
     return {
       sid,
-      folder: folderOf(sid),
-      folderGen: 0,
       status: 'starting',
       qrPng: null,
       pairingCode: null,
@@ -310,27 +464,37 @@ export function createSessionManager({
       registered: false,
       closing: false,
       deleted: false,
+      terminal: false,
+      hasCreds: false,
+      everStarted: false,
+      outageSinceMs: null,
+      lostEmitted: false,
       resetPromise: Promise.resolve(),
       reconnectAttempt: 0,
       reconnectTimer: null,
       jids: new Map(),
-      jidsTimer: null,
-      jidsWrite: Promise.resolve(),
+      contactsTimer: null,
+      contactsDirty: new Set(),
+      contactsRemoved: new Set(),
+      contactsWrite: Promise.resolve(),
       sentIds: new Map(),
       readKeys: new Map(),
-      outbox: Promise.resolve(),
+      media: new Map(),
     };
   }
 
   async function begin(session) {
     clearReconnect(session);
     session.closing = false;
+    session.terminal = false;
+    session.reconnectAttempt = 0;
+    session.outageSinceMs = null;
+    session.lostEmitted = false;
     session.reason = null;
     session.qrPng = null;
     session.pairingCode = null;
     session.pairingRequestedFor = null;
     session.phone = null;
-    await fs.mkdir(session.folder, { recursive: true, mode: 0o700 }).catch(() => {});
     void startConnection(session);
   }
 
@@ -350,18 +514,26 @@ export function createSessionManager({
 
   return {
     async resume() {
-      await fs.mkdir(dir, { recursive: true, mode: 0o700 }).catch(() => {});
-      let entries = [];
-      try {
-        entries = await fs.readdir(dir, { withFileTypes: true });
-      } catch {
-        entries = [];
-      }
-      for (const entry of entries) {
-        if (!entry.isDirectory() || !isValidSid(entry.name) || sessions.has(entry.name)) continue;
-        const session = newSession(entry.name);
-        sessions.set(session.sid, session);
-        await loadJids(session);
+      const sids = await store.listSessions();
+      for (const sid of sids) {
+        if (!isValidSid(sid) || sessions.has(sid)) continue;
+        const session = newSession(sid);
+        session.hasCreds = true;
+        sessions.set(sid, session);
+        try {
+          const contacts = await store.loadContacts(sid);
+          for (const [waId, jid] of contacts) {
+            if (typeof waId === 'string' && typeof jid === 'string') session.jids.set(waId, jid);
+          }
+        } catch (error) {
+          if (isStoreUnreadable(error)) {
+            logWarn(`store ilegible en ${sid}`);
+            session.terminal = true;
+            transition(session, 'disconnected', { reason: 'store_unreadable' });
+            continue;
+          }
+          throw error;
+        }
         void begin(session);
       }
     },
@@ -370,13 +542,21 @@ export function createSessionManager({
       if (!isValidSid(sid)) throw new SessionError(400, 'invalid_session_id');
       let session = sessions.get(sid);
       if (session) {
-        if (session.status === 'starting' || session.status === 'qr' || session.status === 'connected') {
+        // Mientras reintenta (connection_lost) no abre otra conexión: devuelve su estado.
+        if (session.status === 'starting' || session.status === 'qr' || session.status === 'connected'
+          || !session.terminal) {
           return { status: session.status };
         }
-        // disconnected: se reanuda con una conexión nueva (renew).
+        // disconnected terminal: se reanuda con una conexión nueva (renew), con credenciales limpias.
         await session.resetPromise.catch(() => {});
+        await resetSessionData(session);
         session.deleted = false;
         session.reconnectAttempt = 0;
+        session.terminal = false;
+        session.hasCreds = false;
+        session.everStarted = false;
+        session.outageSinceMs = null;
+        session.lostEmitted = false;
         session.status = 'starting';
         await begin(session);
         return { status: session.status };
@@ -402,13 +582,52 @@ export function createSessionManager({
       const driver = session.driver;
       try {
         const result = await driver.sendText(jid, text);
-        if (!result?.id) throw new Error('sin id');
-        boundedSet(session.sentIds, result.id, Date.now(), MAX_SENT_IDS);
-        if (result.key) boundedSet(session.readKeys, result.id, { ...result.key }, MAX_READ_KEYS);
-        return { id: result.id };
+        return rememberSent(session, result);
       } catch {
         logWarn(`no se pudo enviar un mensaje en ${sid}`);
         throw new SessionError(502, 'send_failed');
+      }
+    },
+
+    async sendAudio(sid, to, data, { voice = true } = {}) {
+      const session = requireSession(sid);
+      if (session.status !== 'connected' || !session.driver) {
+        throw new SessionError(409, 'not_connected');
+      }
+      const jid = jidForSend(session, to);
+      if (!jid) throw new SessionError(400, 'invalid_request');
+      const driver = session.driver;
+      try {
+        const result = await driver.sendAudio(jid, data, { voice });
+        return rememberSent(session, result);
+      } catch {
+        logWarn(`no se pudo enviar un audio en ${sid}`);
+        throw new SessionError(502, 'send_failed');
+      }
+    },
+
+    async downloadMedia(sid, id, maxBytes) {
+      const session = requireSession(sid);
+      if (session.status !== 'connected' || !session.driver) {
+        throw new SessionError(409, 'not_connected');
+      }
+      if (!Number.isFinite(maxBytes) || maxBytes <= 0) throw new SessionError(400, 'invalid_request');
+      pruneMedia(session);
+      const entry = session.media.get(id);
+      if (!entry) throw new SessionError(404, 'media_not_found');
+      try {
+        const result = await session.driver.downloadMedia(entry.message, maxBytes);
+        if (!result || !(result.data instanceof Uint8Array)) throw new Error('respuesta invalida');
+        return {
+          data: Buffer.from(result.data),
+          mimeType: typeof result.mimeType === 'string' && result.mimeType ? result.mimeType : DEFAULT_AUDIO_MIME,
+        };
+      } catch (error) {
+        if (error instanceof MediaTooLargeError || error?.code === 'media_too_large') {
+          throw new SessionError(413, 'media_too_large');
+        }
+        logWarn(`no se pudo descargar el audio en ${sid}`);
+        throw new SessionError(502, 'media_download_failed');
       }
     },
 
@@ -454,7 +673,10 @@ export function createSessionManager({
     async remove(sid) {
       if (!isValidSid(sid)) throw new SessionError(400, 'invalid_session_id');
       const session = sessions.get(sid) || null;
-      if (!session) return;
+      if (!session) {
+        await store.deleteSession(sid);
+        return;
+      }
       session.closing = true;
       session.deleted = true;
       clearReconnect(session);
@@ -470,8 +692,26 @@ export function createSessionManager({
         }
         await Promise.resolve(driver.close?.()).catch(() => {});
       }
-      session.resetPromise = resetAuthFolder(session).catch(() => {});
+      session.resetPromise = resetSessionData(session);
       await session.resetPromise;
+    },
+
+    // En SIGTERM: cierra sockets, persiste contactos pendientes y espera las escrituras del store.
+    async shutdown() {
+      const pending = [];
+      for (const session of sessions.values()) {
+        session.closing = true;
+        clearReconnect(session);
+        pending.push((async () => {
+          await flushContacts(session);
+          const driver = session.driver;
+          session.driver = null;
+          if (driver?.close) await Promise.resolve(driver.close()).catch(() => {});
+          await (session.resetPromise || Promise.resolve()).catch(() => {});
+        })());
+      }
+      await Promise.allSettled(pending);
+      await store.flushAll?.();
     },
 
     // Sólo para tests/inspección.

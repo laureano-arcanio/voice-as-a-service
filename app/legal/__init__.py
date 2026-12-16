@@ -22,9 +22,13 @@ class LegalDoc:
     title: str
 
 
+# Los documentos generales, que se piden a todos los usuarios en el registro y en el panel.
 DOCS = (LegalDoc("terms", "terminos", "Condiciones del servicio"),
         LegalDoc("privacy", "privacidad", "Política de privacidad"))
-BY_ID = {d.id: d for d in DOCS}
+# Aceptación por una funcion puntual: no entra en current_all() ni en los pendientes del panel.
+WHATSAPP_QR = LegalDoc("whatsapp_qr", "whatsapp_qr", "Aviso de WhatsApp por QR (no oficial)")
+ALL_DOCS = (*DOCS, WHATSAPP_QR)
+BY_ID = {d.id: d for d in ALL_DOCS}
 
 
 @dataclass(frozen=True)

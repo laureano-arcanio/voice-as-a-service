@@ -374,7 +374,8 @@ _READ: tuple[Tool, ...] = (
     # ---------- whatsapp ----------
     Tool("list_whatsapp_accounts", "whatsapp", "Cuentas de WhatsApp",
          "Las cuentas de WhatsApp del cliente, con su agente por defecto, quién atiende el número "
-         "(attendance: agent u owner) y sus reglas por contacto.",
+         "(attendance: agent u owner), el origen (source: manual, embedded_signup, coexistence, own_app o qr, "
+         "no oficial) y sus reglas por contacto.",
          path="/whatsapp/accounts", features=("whatsapp",)),
     Tool("list_whatsapp_templates", "whatsapp", "Plantillas de WhatsApp",
          "Las plantillas de mensaje de una cuenta, en vivo desde Meta, con su estado de aprobación.",

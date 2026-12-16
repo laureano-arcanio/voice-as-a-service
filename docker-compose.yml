@@ -226,6 +226,41 @@ services:
       - tools
       - default
 
+  # --- WhatsApp por QR (no oficial, docs/features/WHATSAPP_QR.md; perfil `wa-qr`, opt-in) --------
+  # Sidecar Node (Baileys) para todos los clientes: las sesiones se cifran en wa_qr_auth (Postgres, rol
+  # wa_qr, make wa-qr-db) y nada queda en disco. Sin ports ni env_file: solo el token, la clave del store
+  # y el DSN del rol; sin volumen. Con COMPOSE_PROFILES=wa-qr en .env, make up y healthcheck.sh lo incluyen.
+  wa-qr:
+    profiles: ["wa-qr"]
+    build: ./wa-qr
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      WA_QR_TOKEN: ${WA_QR_TOKEN:-}
+      WA_QR_STORE_KEY: ${WA_QR_STORE_KEY:-}
+      WA_QR_DB_DSN: postgresql://wa_qr:${WA_QR_DB_PASSWORD:-}@db:5432/${POSTGRES_DB}
+      APP_URL: http://app:8011
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # PROVISORIO / PENDIENTE DE MEDIR con una sesión vinculada (docs/INFRA.md): RSS en reposo
+    # 39 MiB y 47 MiB con una sesión esperando QR (medido el 15-dic-2026 con docker stats); falta el
+    # RSS con la cuenta conectada, que fija mem_limit y WA_QR_MAX_SESSIONS (hoy 4 en .env). Medir con
+    # `docker stats --no-stream voice-as-a-service-wa-qr-1` y ajustar los dos.
+    mem_limit: 512m
+    # Node en reposo usa 11 pids (medido el 15-dic-2026); 128 deja margen y corta fork/exec si se compromete.
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8090/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
   # --- Inferencia local, GPU-only ----------------------------------------
   # LLM, STT y TTS con API compatible con OpenAI. `app` y `agent` les hablan con
   # los plugins livekit.plugins.openai, apuntando base_url a cada uno. Requieren

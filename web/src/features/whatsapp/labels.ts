@@ -1,3 +1,4 @@
+import { ApiError, errorMessage } from '@/api/errors';
 import type { Label } from '@/lib/labels';
 
 export const WA_STATUS: Record<string, Label> = {
@@ -16,7 +17,7 @@ export const WA_STATUS_HELP: Record<string, string> = {
 export const WA_QR_STATUS_HELP: Record<string, string> = {
   connected: 'Recibe y responde mensajes.',
   pending: 'Vinculá el número con el QR o un código desde "Ver QR".',
-  disconnected: 'La vinculación se cortó. Usá "Volver a vincular" para generar otro QR.',
+  disconnected: 'La vinculación no está activa.',
 };
 
 /** Motivos de estado de una cuenta QR (sidecar wa-qr). */
@@ -28,9 +29,35 @@ export const WA_QR_REASON: Record<string, string> = {
   connection_replaced: 'Otra sesión reemplazó esta vinculación.',
   forbidden: 'WhatsApp bloqueó esta sesión.',
   multidevice_mismatch: 'La sesión de WhatsApp no es compatible.',
-  start_failed: 'No se pudo iniciar la sesión en el servicio de QR.',
-  account_deactivated: 'Desactivada.',
+  connection_lost: 'Se perdió la conexión con WhatsApp; se reconecta sola',
+  start_failed: 'No se pudo iniciar la sesión en el servicio de QR. Probá de nuevo en unos minutos.',
+  session_not_found: 'No hay una sesión activa en el servicio de QR. Generá otro QR.',
+  store_unreadable: 'No se pudo leer la sesión guardada de WhatsApp. Volvé a vincular el número.',
+  account_deactivated: 'La cuenta está desactivada. Activala para volver a vincularla.',
+  'cliente inactivo': 'La cuenta del cliente está inactiva.',
+  'plan sin WhatsApp': 'El plan actual no incluye WhatsApp.',
+  'plan sin WhatsApp por QR': 'El plan actual no incluye WhatsApp por QR (no oficial).',
 };
+
+const WA_QR_ERRORS: Record<string, string> = {
+  whatsapp_qr_not_in_plan: 'Tu plan no incluye WhatsApp por QR (no oficial). Pedile a Atentina que lo agregue.',
+  whatsapp_not_in_plan: 'Tu plan no incluye WhatsApp.',
+  client_inactive: 'La cuenta está inactiva: escribinos para reactivarla.',
+  whatsapp_qr_limit: 'Ya tenés todas las cuentas de WhatsApp por QR que permite tu plan. Desactivá una o pedí más cupo.',
+  wa_qr_capacity: 'No hay cupo para vincular más números por WhatsApp por QR en este momento. Probá más tarde.',
+  rate_limited: 'Hiciste demasiados intentos de vinculación de WhatsApp por QR. Probá de nuevo en una hora.',
+  account_inactive: 'La cuenta está desactivada: activala antes de vincularla.',
+  account_is_qr: 'Las cuentas de WhatsApp por QR (no oficial) no se administran con la API de Meta.',
+  numero_en_qr: 'Ese número ya está conectado por WhatsApp por QR: desactivalo antes de conectarlo con la API de Meta.',
+  qr_not_ready: 'El QR todavía no está listo para pedir el código. Esperá a que aparezca y probá de nuevo.',
+  wa_qr_risk_required: 'Marcá la casilla del aviso de riesgo para crear la cuenta.',
+};
+
+/** Errores 429 y 409 de WhatsApp por QR en lenguaje del cliente. El resto, el de la API. */
+export function waQrError(e: unknown): string {
+  if (e instanceof ApiError && e.code && WA_QR_ERRORS[e.code]) return WA_QR_ERRORS[e.code];
+  return errorMessage(e);
+}
 
 /** Quién atiende el número (coexistencia): el agente o el dueño desde su app. */
 export const WA_ATTENDANCE: Record<string, Label> = {
