@@ -19,6 +19,7 @@ function fakeClock() {
       sleeps.push(ms);
       current += ms;
     },
+    advance: (ms) => { current += ms; },
   };
 }
 
@@ -38,7 +39,10 @@ async function startApp(t, handler) {
     });
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise((resolve) => server.close(resolve)));
+  t.after(() => new Promise((resolve) => {
+    server.closeAllConnections?.();
+    server.close(resolve);
+  }));
   return { url: `http://127.0.0.1:${server.address().port}`, requests };
 }
 
@@ -298,4 +302,91 @@ test('con la app de vuelta a los 5 min salen todos en orden', async (t) => {
   assert.equal(warnings.length, 0);
   assert.ok(clock.now() >= 5 * 60 * 1000);
   assert.ok(clock.now() < RETRY_WINDOW_MS);
+});
+
+test('flush espera el POST en curso antes de devolver', async (t) => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const { url, requests } = await startApp(t, (entry, res) => {
+    if (entry.body.id === 'flush') gate.then(() => respond(res, 200));
+    else respond(res, 200);
+  });
+  const emit = createEventSender({ appUrl: url, token: 'secret' });
+  const resultPromise = emit(SID, { type: 'message', id: 'flush' });
+  for (let i = 0; i < 100 && requests.length === 0; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.equal(requests.length, 1);
+  let flushed = false;
+  const flushPromise = emit.flush({ timeoutMs: 1000 }).then((value) => {
+    flushed = value;
+    return value;
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(flushed, false);
+  release();
+  assert.equal(await flushPromise, true);
+  assert.equal(await resultPromise, true);
+  assert.equal(requests[0].body.id, 'flush');
+});
+
+test('flush con la app caída sale dentro del tope', async () => {
+  const closed = http.createServer();
+  await new Promise((resolve) => closed.listen(0, '127.0.0.1', resolve));
+  const port = closed.address().port;
+  await new Promise((resolve) => closed.close(resolve));
+  const emit = createEventSender({
+    appUrl: `http://127.0.0.1:${port}`,
+    token: 'secret',
+    sleep: () => new Promise(() => {}),
+    retryWindowMs: 60_000,
+    initialRetryMs: 10,
+  });
+  const pending = emit(SID, { type: 'message', id: 'caido' });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const started = Date.now();
+  const ok = await emit.flush({ timeoutMs: 80 });
+  const elapsed = Date.now() - started;
+  assert.equal(ok, false);
+  assert.ok(elapsed >= 50, `salió antes del tope: ${elapsed}`);
+  assert.ok(elapsed < 500, `salió después del tope: ${elapsed}`);
+  // El evento queda pendiente (sin handles que impidan terminar el test).
+  void pending;
+});
+
+test('backlog con la app sana y eventos viejos: se intentan y se envían', async (t) => {
+  const delivered = [];
+  let releaseFirst;
+  const firstGate = new Promise((resolve) => { releaseFirst = resolve; });
+  const { url, requests } = await startApp(t, (entry, res) => {
+    if (entry.body.id === '1') {
+      firstGate.then(() => {
+        delivered.push('1');
+        respond(res, 200);
+      });
+    } else {
+      delivered.push(entry.body.id);
+      respond(res, 200);
+    }
+  });
+  const clock = fakeClock();
+  const warnings = [];
+  const emit = createEventSender({
+    appUrl: url,
+    token: 'secret',
+    now: clock.now,
+    sleep: clock.sleep,
+    log: { warn: (line) => warnings.push(line) },
+  });
+  const promises = [1, 2, 3].map((n) => emit(SID, { type: 'message', id: String(n) }));
+  for (let i = 0; i < 100 && requests.length === 0; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.equal(requests.length, 1);
+  clock.advance(RETRY_WINDOW_MS + 1);
+  releaseFirst();
+  const results = await Promise.all(promises);
+  assert.deepEqual(results, [true, true, true]);
+  assert.deepEqual(delivered, ['1', '2', '3']);
+  assert.equal(warnings.length, 0);
 });

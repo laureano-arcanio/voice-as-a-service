@@ -51,16 +51,18 @@ sidecar; `tiers.max_wa_qr_accounts` (`Integer`, nullable, `server_default 0`: ni
   `qr.deactivate`: la cuenta queda inactiva y `disconnected` con `account_deactivated`, se commitea y se pide el
   `DELETE` al sidecar (si no responde, solo se loguea). Para `renew` y `pairing-code`, `qr.ensure_linkable` rechaza:
   cuenta inactiva 409 `account_inactive`; cliente inactivo 409 `client_inactive`; plan sin WhatsApp 429
-  `whatsapp_not_in_plan`; plan sin QR 429 `whatsapp_qr_not_in_plan`. `PATCH active=true` de una cuenta QR vuelve a
-  pasar por `limits.check_wa_qr` (429 por plan, cupo o tope global) y la deja `disconnected` hasta volver a vincular;
-  no crea la sesión en el sidecar.
+  `whatsapp_not_in_plan`; plan sin QR 429 `whatsapp_qr_not_in_plan`. `PATCH active=true` de una cuenta QR pasa por
+  `qr.ensure_linkable` (409 `client_inactive`) y `limits.check_wa_qr` (429 `whatsapp_not_in_plan` si el plan no
+  incluye WhatsApp, o de cupo/tope global), y la deja `disconnected` hasta volver a vincular; no crea la sesión en el
+  sidecar.
 - **Campos.** En una cuenta QR, `PATCH` de campos fuera de `CLIENT_PATCH_FIELDS` (`display_phone_number`,
   `access_token`) da 409 `account_is_qr`; agente, nombre, atención, `show_owner_messages` y `active` se editan.
 - **Cliente o plan que deja de admitirla.** `service.block_reason` (lo usa `_why_ignore`) devuelve `cliente inactivo`,
   `plan sin WhatsApp` o `plan sin WhatsApp por QR` (`max_wa_qr_accounts=0`). `GET /accounts/{id}/qr` de una cuenta
-  bloqueada no sincroniza `connected`: la marca `disconnected` con el motivo, programa el cierre y devuelve
-  `disconnected` sin QR. El chequeo de inactiva va primero: a una cuenta inactiva no se la marca con el motivo de
-  bloqueo (conserva `account_deactivated`), solo se cierra si hace falta. Ante un `message`, `echo` o `status` de una
+  activa bloqueada no sincroniza `connected`: la marca `disconnected` con el motivo, programa el cierre y devuelve
+  `disconnected` sin QR. Si la cuenta está inactiva, devuelve `disconnected` con `status_reason` o
+  `account_deactivated`, sin QR ni código y sin consultar el sidecar; programa `close_later` sin marcar el estado (no
+  pisa `account_deactivated`). Ante un `message`, `echo` o `status` de una
   cuenta inactiva o bloqueada, `/internal/wa-qr/events` la marca `disconnected` con el motivo solo si está bloqueada,
   programa el cierre en segundo plano y sigue a `handle_payload`, que registra `ignored` como en Meta. Los eventos
   `connection` de una cuenta inactiva, bloqueada o sin cuenta activa también programan el cierre sin esperar al
@@ -70,9 +72,10 @@ sidecar; `tiers.max_wa_qr_accounts` (`Integer`, nullable, `server_default 0`: ni
 - **Un número, una cuenta activa (D4).** `store.number_in_use` compara por dígitos ignorando el 9 argentino (Meta puede
   dar `display_phone_number` con 9 y el jid de Baileys sin el, o al revés). Al conectar una cuenta QR con un número que
   ya usa otra cuenta activa (cualquier cliente y `source`), queda `disconnected`/`numero_ya_conectado` y su cierre se
-  programa en segundo plano (también en `GET /accounts/{id}/qr`: `qr.sync_connection` ya no espera `DELETE` al
-  sidecar). En sentido inverso, el alta oficial (`/signup`, `/accounts/own-app`) y la manual (`POST /accounts`)
-  comprueban `store.check_number_free` antes de suscribir o registrar en Meta (en `signup.connect`, después de leer los
+  programa en segundo plano; `qr.sync_connection` devuelve si hay que cerrar y quien llama lo programa con
+  `close_later` (también en `GET /accounts/{id}/qr`). En sentido inverso, el alta oficial (`/signup`,
+  `/accounts/own-app`) y la manual (`POST /accounts`) comprueban `store.check_number_free` antes de suscribir o
+  registrar en Meta (en `signup.connect`, después de leer los
   números de la WABA y antes de `subscribe_app`) y responden 409 `numero_en_qr` si el número está en una cuenta QR
   activa. También `PATCH /accounts/{id}` (panel y MCP `update_whatsapp_account`) de una cuenta oficial llama a
   `store.check_number_free` al reactivarla (`active=false` → `true`) o cambiar `display_phone_number`, con 409
@@ -149,10 +152,11 @@ también pide el `DELETE`.
   loguea el rechazo `28P01` sin mostrarla. La tabla va en el backup de la base y el rol no: después de restaurar hay
   que correr `make wa-qr-db` (T5).
 - **Cola de eventos.** Una cola por sesión, en orden, hasta 1000 eventos, con espera creciente hasta ~10 min desde
-  que el evento entró a la cola (`enqueuedAt`): uno que ya pasó la ventana antes de su primer intento se descarta sin
-  enviarlo, con el aviso de siempre. Solo reintenta errores de red/timeout, 5xx y 429; otro 4xx descarta el evento en
-  el primer intento con un aviso de tipo y código, sin datos, y la cola sigue. Al llenarse descarta el más viejo con
-  un aviso sin contenido. El dedupe por wamid de la app absorbe los repetidos.
+  que el evento entró a la cola (`enqueuedAt`) y backoff acotado al tiempo que le queda a la ventana. Un evento que ya
+  pasó la ventana se descarta sin enviarlo solo si el último intento de la cola falló; si la app viene respondiendo,
+  se intenta igual. Solo reintenta errores de red/timeout, 5xx y 429; otro 4xx descarta el evento en el primer intento
+  con un aviso de tipo y código, sin datos, y la cola sigue. Al llenarse descarta el más viejo con un aviso sin
+  contenido. El dedupe por wamid de la app absorbe los repetidos.
 - **Estados y reconexión.** Estados del snapshot: `starting`, `qr`, `connected` y `disconnected`. Son terminales
   `logged_out`, `connection_replaced`, `forbidden`, `multidevice_mismatch`, `qr_timeout`, `store_unreadable` y
   `start_failed` (solo una sesión nueva sin creds que no puede ni empezar a abrir el socket). Los cierres
@@ -164,8 +168,13 @@ también pide el `DELETE`.
 - **Caídas.** Al arrancar, `resume()` lee las sesiones con `creds` y reconecta; si la base no responde reintenta con
   espera creciente (1 s, 2 s, ... hasta 30 s). Un descifrado que falla (clave equivocada o perdida) deja la sesión
   `disconnected` con `store_unreadable` y no borra filas; con la clave correcta vuelve al reiniciar, sin ella hay que
-  volver a vincular. `DELETE` y `logged_out` borran las filas de la sesión. En `SIGTERM` cierra los sockets y espera
-  las escrituras pendientes del store.
+  volver a vincular. `DELETE` y `logged_out` borran las filas de la sesión.
+- **Apagado y topes.** En `SIGTERM`/`SIGINT` deja de aceptar, cierra sockets, aplica los lotes ya recibidos,
+  persiste contactos y espera las escrituras del store; después vacía la cola de eventos (`emit.flush`) y sale, con
+  un tope total de 8 s (por debajo de los 10 s de `docker stop`): lo que no entra en el tope se pierde. La resolución
+  de LID de cada lote tiene un tope de 5 s; al vencer se aplica con mapa vacío (los LID salen con su aviso sin datos)
+  y la cadena sigue. El pool de Postgres usa `connectionTimeoutMillis`, `statement_timeout` y `query_timeout` de
+  5 s para que una base trabada no frene la sesión ni el apagado.
 - **Rotar `WA_QR_STORE_KEY`.** Poner la clave nueva primero y la vieja después (separadas por coma) y reiniciar el
   sidecar: las filas viejas descifran con la segunda y las nuevas se cifran con la primera. No hay re-cifrado
   automático: `creds` se reescribe al conectar y las claves de Signal al usarse, pero los contactos solo al cambiar;
@@ -188,15 +197,15 @@ Las altas, renovaciones y códigos tienen `rate_limit` por cliente (`WA_QR_LINKS
 | Ruta | Qué hace |
 |---|---|
 | `POST /accounts/qr {agent_id, name, client_id?, accept_risk}` | Alta 201 en `pending`; `accept_risk: true` obligatorio (422 `wa_qr_risk_required`) y registra la aceptación del documento `whatsapp_qr` (`legal_acceptances`, `channel=whatsapp_qr`, texto borrador D1; no entra en `legal_pending`) a nombre de un usuario del cliente (403 `wa_qr_client_user_required` si no). Plan y cupos con `limits.check_wa_qr`: exige WhatsApp en el plan (429 `whatsapp_not_in_plan`), cupo (`max_wa_qr_accounts`: 429 `whatsapp_qr_not_in_plan` con 0, `whatsapp_qr_limit` con las cuentas QR activas del cliente) y tope global (`wa_qr_capacity`, activas de todos contra `WA_QR_MAX_SESSIONS`); `check_agent` y `store.create_account`. Llama a `POST /sessions/{sid}`; si el sidecar no responde, igual 201 con `status_reason=wa_qr_unavailable` |
-| `GET /accounts/{id}/qr` | Proxy del `GET` del sidecar (`{status, qr_png, pairing_code, phone, reason}`) y sincroniza estado/teléfono si difiere; si la cuenta está bloqueada por cliente o plan devuelve `disconnected` con el motivo y sin QR, y programa el cierre; 502 `wa_qr_unavailable` si no responde |
+| `GET /accounts/{id}/qr` | Proxy del `GET` del sidecar (`{status, qr_png, pairing_code, phone, reason}`) y sincroniza estado/teléfono si difiere; si la cuenta está inactiva devuelve `disconnected` con su motivo o `account_deactivated`, sin QR ni código y sin consultar el sidecar (programa el cierre); si está activa y bloqueada por cliente o plan devuelve `disconnected` con el motivo y sin QR, y programa el cierre; 502 `wa_qr_unavailable` si el sidecar no responde (cuenta activa) |
 | `POST /accounts/{id}/qr/renew` | `DELETE` de la sesión vieja y `POST` de una nueva; la cuenta vuelve a `pending`; 409 `account_inactive`/`client_inactive`; 429 `whatsapp_not_in_plan`/`whatsapp_qr_not_in_plan` (`qr.ensure_linkable`) |
 | `POST /accounts/{id}/qr/pairing-code {phone}` | Pide el código de 8 caracteres al sidecar; 409 `qr_not_ready` si no está en `qr`; 409 `account_inactive`/`client_inactive`; 429 `whatsapp_not_in_plan`/`whatsapp_qr_not_in_plan` (`qr.ensure_linkable`) |
 | `GET /config` | Suma `qr: bool` (`WA_QR_ENABLED`), `qr_risk_url` (la versión vigente exacta del aviso) y `qr_risk_statement` (el texto de la casilla) |
 
 `whatsapp.py` además: `_get_managed` responde 409 `account_is_qr` en una cuenta QR (registro, refresh y plantillas);
 `PATCH /accounts/{id}` da 409 `account_is_qr` en sus campos de admin (también por MCP `update_whatsapp_account`),
-con `active=false` cierra la sesión igual que `POST /accounts/{id}/deactivate`, y con `active=true` vuelve a pasar por
-`limits.check_wa_qr` (429 `whatsapp_not_in_plan` o de cupo).
+con `active=false` cierra la sesión igual que `POST /accounts/{id}/deactivate`, y con `active=true` pasa por
+`qr.ensure_linkable` (409 `client_inactive`) y `limits.check_wa_qr` (429 `whatsapp_not_in_plan` o de cupo).
 
 ## UI
 
@@ -235,8 +244,10 @@ límites del cliente (grupo WhatsApp).
    transcribir, respuesta fija en texto. Las imágenes siguen con respuesta fija.
 3. El eco del dueño (`echo`) entra al hilo como assistant "Dueño" si hay un hilo abierto; los `status` avanzan
    `sent → delivered → read`.
-4. `GET /accounts/{id}/qr` reconcilia el estado si se perdió un evento de `connection`; si la cuenta está bloqueada por
-   cliente o plan devuelve `disconnected` con el motivo, sin QR, y programa el cierre. `POST /accounts/{id}/deactivate`
+4. `GET /accounts/{id}/qr` reconcilia el estado si se perdió un evento de `connection`; si la cuenta está inactiva
+   devuelve `disconnected` con su motivo o `account_deactivated`, sin QR ni código y sin consultar el sidecar; si está
+   activa y bloqueada por cliente o plan devuelve `disconnected` con el motivo, sin QR, y programa el cierre.
+   `POST /accounts/{id}/deactivate`
    y `PATCH /accounts/{id}` con `active=false` cierran la sesión (`qr.deactivate`: queda `disconnected` con
    `account_deactivated`; si el sidecar no responde, se loguea). Si el cliente o el plan ya no admiten la cuenta
    activa, el endpoint interno la marca `disconnected` con `cliente inactivo`, `plan sin WhatsApp` o

@@ -178,7 +178,8 @@ def create_account(body: WaAccountIn, p: ClientAdminPrincipal, db: DB):
 async def update_account(account_id: str, body: WaAccountPatch, p: ClientAdminPrincipal, db: DB):
     """access_token "" o null lo borra (vuelve a WA_ACCESS_TOKEN). Usuario del cliente:
     solo agent_id, name, attendance y active. En una cuenta QR los campos de admin dan 409 account_is_qr;
-    active=false cierra la sesion en el sidecar y active=true vuelve a chequear el cupo y queda disconnected."""
+    active=false cierra la sesion en el sidecar y active=true vuelve a chequear cliente y cupo (409 client_inactive)
+    y queda disconnected."""
     a = _get(db, account_id, p)
     changes = body.model_dump(exclude_unset=True)
     if a.source == qr.SOURCE and set(changes) - CLIENT_PATCH_FIELDS:
@@ -200,6 +201,7 @@ async def update_account(account_id: str, body: WaAccountPatch, p: ClientAdminPr
             await qr.deactivate(db, a)
             return _out(db, a)
         if changes.get("active") is True:
+            qr.ensure_linkable(db, a, reactivating=True)
             limits.check_wa_qr(db, a.client_id, exclude_account_id=a.id)
             changes.pop("active")
             reactivated = not a.active

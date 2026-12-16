@@ -4,7 +4,7 @@ import http from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { createEventSender } from './events.mjs';
 import { isValidSid, normalizePhone } from './messages.mjs';
-import { createSessionManager, SessionError } from './sessions.mjs';
+import { createSessionManager, SessionError, SHUTDOWN_TIMEOUT_MS } from './sessions.mjs';
 import { createStore, waitForDb } from './store.mjs';
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -322,8 +322,22 @@ async function main() {
     if (shuttingDown) return;
     shuttingDown = true;
     server.close();
-    await manager.shutdown().catch(() => {});
-    await store.close().catch(() => {});
+    const deadline = Date.now() + SHUTDOWN_TIMEOUT_MS;
+    const remaining = () => Math.max(0, deadline - Date.now());
+    let forceTimer;
+    const forceExit = new Promise((resolve) => {
+      forceTimer = setTimeout(resolve, SHUTDOWN_TIMEOUT_MS);
+    });
+    const work = (async () => {
+      await manager.shutdown({ timeoutMs: remaining() }).catch(() => {});
+      if (typeof emit.flush === 'function') {
+        const left = remaining();
+        if (left > 0) await emit.flush({ timeoutMs: left }).catch(() => {});
+      }
+      await store.close().catch(() => {});
+    })();
+    await Promise.race([work, forceExit]);
+    clearTimeout(forceTimer);
     process.exit(0);
   };
   process.on('SIGTERM', shutdown);

@@ -10,6 +10,8 @@ const UPSERT = `INSERT INTO wa_qr_auth (session_id, kind, key_id, value, updated
   VALUES ($1, $2, $3, $4, NOW())
   ON CONFLICT (session_id, kind, key_id) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`;
 const DELETE_ROW = 'DELETE FROM wa_qr_auth WHERE session_id = $1 AND kind = $2 AND key_id = $3';
+// Topes de conexión y consulta del store: una base trabada no frena la sesión ni el apagado.
+const DB_TIMEOUT_MS = 5000;
 
 export class StoreUnreadableError extends Error {
   constructor(cause) {
@@ -53,7 +55,13 @@ export async function waitForDb(check, {
 export function createStore({ dsn, storeKey, log = console, pool: providedPool } = {}) {
   if (!dsn) throw new Error('falta WA_QR_DB_DSN');
   const cipher = createStoreCipher(storeKey);
-  const pool = providedPool || new Pool({ connectionString: dsn, max: 4 });
+  const pool = providedPool || new Pool({
+    connectionString: dsn,
+    max: 4,
+    connectionTimeoutMillis: DB_TIMEOUT_MS,
+    statement_timeout: DB_TIMEOUT_MS,
+    query_timeout: DB_TIMEOUT_MS,
+  });
   if (!providedPool) {
     pool.on('error', (error) => {
       log.warn(`wa-qr: error en la conexion a la base (${error?.code || error?.name || 'error'})`);

@@ -336,10 +336,10 @@ async def deactivate(db: Session, account: WaAccount) -> None:
     await close_session_quiet(account.phone_number_id)
 
 
-def ensure_linkable(db: Session, account: WaAccount) -> None:
-    """Rechaza renovar o pedir codigo si la cuenta no se puede vincular: 409 account_inactive/client_inactive,
-    429 whatsapp_not_in_plan/whatsapp_qr_not_in_plan."""
-    if not account.active:
+def ensure_linkable(db: Session, account: WaAccount, *, reactivating: bool = False) -> None:
+    """Rechaza renovar, pedir codigo o reactivar una cuenta QR si no se puede: 409 account_inactive (salvo
+    reactivating), client_inactive; 429 whatsapp_not_in_plan/whatsapp_qr_not_in_plan."""
+    if not reactivating and not account.active:
         raise Conflict("La cuenta de WhatsApp está inactiva: activala antes de vincularla", code="account_inactive")
     # Aca y no arriba: service.py usa este modulo.
     from .service import block_reason

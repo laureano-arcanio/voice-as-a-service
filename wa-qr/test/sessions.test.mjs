@@ -24,7 +24,12 @@ function makeDriver() {
   };
 }
 
-async function setup(t, { openSocket, reconnectDelay = () => 1, nowMs = () => 0 } = {}) {
+async function setup(t, {
+  openSocket,
+  reconnectDelay = () => 1,
+  nowMs = () => 0,
+  ...managerOptions
+} = {}) {
   const sid = newSid();
   const store = createStore({
     dsn: TEST_DSN,
@@ -42,6 +47,7 @@ async function setup(t, { openSocket, reconnectDelay = () => 1, nowMs = () => 0 
     qrToDataUrl: async () => 'data:image/png;base64,QR',
     reconnectDelay,
     nowMs,
+    ...managerOptions,
     log: { warn: (line) => warnings.push(line), error: () => {} },
   });
   t.after(async () => {
@@ -443,4 +449,104 @@ test('sesión borrada mientras se resuelve un LID: no emite el lote', async (t) 
   await removePromise;
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.ok(!h.emitted.some((e) => e.event.type === 'message' && e.event.id === 'L-DEL'));
+});
+
+test('resolución de LID que no termina: el lote sale al vencer el tope y el siguiente también', async (t) => {
+  const handlersList = [];
+  let resolveStarted = false;
+  const h = await setup(t, {
+    reconnectDelay: () => 1000,
+    lidResolveTimeoutMs: 40,
+    shutdownTimeoutMs: 500,
+    openSocket: async (handlers) => {
+      handlersList.push(handlers);
+      return {
+        ...makeDriver(),
+        resolvePn: () => {
+          resolveStarted = true;
+          return new Promise(() => {});
+        },
+      };
+    },
+  });
+  await h.manager.create(h.sid);
+  await h.waitFor(() => handlersList.length === 1);
+  handlersList[0].onOpen({ phone: '5493510001111' });
+  const now = Math.floor(Date.now() / 1000);
+  const started = Date.now();
+  handlersList[0].onUpsert({
+    type: 'notify',
+    messages: [
+      {
+        key: { id: 'L-HANG', remoteJid: '123456789012345@lid', fromMe: false },
+        messageTimestamp: now,
+        message: { conversation: 'privado' },
+      },
+      {
+        key: { id: 'PHONE-1', remoteJid: '5493517654321@s.whatsapp.net', fromMe: false },
+        messageTimestamp: now,
+        message: { conversation: 'hola' },
+      },
+    ],
+  });
+  await h.waitFor(() => resolveStarted);
+  await h.waitFor(() => h.emitted.some((e) => e.event.type === 'message' && e.event.id === 'PHONE-1'));
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed >= 30, `debería esperar el tope: ${elapsed}`);
+  assert.ok(elapsed < 500, `tardó demasiado: ${elapsed}`);
+  assert.ok(!h.emitted.some((e) => e.event.type === 'message' && e.event.id === 'L-HANG'));
+  assert.ok(h.warnings.some((line) => line.includes('resolucion de LID agotada')));
+  assert.ok(h.warnings.some((line) => line.includes('contacto sin telefono')));
+  assert.ok(h.warnings.every((line) => !line.includes('123456789012345') && !line.includes('privado')));
+
+  handlersList[0].onUpsert({
+    type: 'notify',
+    messages: [{
+      key: { id: 'PHONE-2', remoteJid: '5493517654322@s.whatsapp.net', fromMe: false },
+      messageTimestamp: now,
+      message: { conversation: 'sigue' },
+    }],
+  });
+  await h.waitFor(() => h.emitted.some((e) => e.event.type === 'message' && e.event.id === 'PHONE-2'));
+  const ids = h.emitted.filter((e) => e.event.type === 'message').map((e) => e.event.id);
+  assert.deepEqual(ids, ['PHONE-1', 'PHONE-2']);
+});
+
+test('shutdown con un lote trabado sale dentro del tope', async (t) => {
+  const handlersList = [];
+  let resolveStarted = false;
+  const h = await setup(t, {
+    reconnectDelay: () => 1000,
+    lidResolveTimeoutMs: 200,
+    shutdownTimeoutMs: 60,
+    openSocket: async (handlers) => {
+      handlersList.push(handlers);
+      return {
+        ...makeDriver(),
+        resolvePn: () => {
+          resolveStarted = true;
+          return new Promise(() => {});
+        },
+      };
+    },
+  });
+  await h.manager.create(h.sid);
+  await h.waitFor(() => handlersList.length === 1);
+  handlersList[0].onOpen({ phone: '5493510001111' });
+  const now = Math.floor(Date.now() / 1000);
+  handlersList[0].onUpsert({
+    type: 'notify',
+    messages: [{
+      key: { id: 'L-BLOCK', remoteJid: '123456789012345@lid', fromMe: false },
+      messageTimestamp: now,
+      message: { conversation: 'hola' },
+    }],
+  });
+  await h.waitFor(() => resolveStarted);
+  const started = Date.now();
+  await h.manager.shutdown();
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed >= 50, `salió antes del tope: ${elapsed}`);
+  assert.ok(elapsed < 500, `salió después del tope: ${elapsed}`);
+  assert.ok(h.warnings.some((line) => line.includes('apagado: se agota el tiempo')));
 });

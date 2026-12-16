@@ -88,18 +88,21 @@ async def create_qr_account(body: WaQrAccountIn, request: Request, p: ClientAdmi
 
 @router.get("/accounts/{account_id}/qr", response_model=WaQrOut)
 async def get_qr(account_id: str, background: BackgroundTasks, p: ClientAdminSessionPrincipal, db: DB):
-    """Estado de la sesión en el sidecar (QR en PNG data URL o código) y sincroniza el estado de la cuenta. Si la
-    cuenta está bloqueada por cliente o plan, queda disconnected con el motivo, se programa el cierre y no se
+    """Estado de la sesión en el sidecar (QR en PNG data URL o código) y sincroniza el estado de la cuenta. Una
+    cuenta inactiva devuelve disconnected (su motivo o account_deactivated) sin QR ni código y sin consultar el
+    sidecar; una bloqueada por cliente o plan queda disconnected con el motivo, se programa el cierre y no se
     devuelve QR."""
     _ensure_enabled()
     a = _get_qr(db, account_id, p)
-    if a.active:
-        blocked = block_reason(db, a)
-        if blocked:
-            store.mark_status(db, a, "disconnected", blocked)
-            db.commit()
-            qr.close_later(background, a.phone_number_id)
-            return WaQrOut(status="disconnected", reason=blocked)
+    if not a.active:
+        qr.close_later(background, a.phone_number_id)
+        return WaQrOut(status="disconnected", reason=a.status_reason or "account_deactivated")
+    blocked = block_reason(db, a)
+    if blocked:
+        store.mark_status(db, a, "disconnected", blocked)
+        db.commit()
+        qr.close_later(background, a.phone_number_id)
+        return WaQrOut(status="disconnected", reason=blocked)
     client = qr.make_client(a.phone_number_id)
     try:
         state = _state_out(await client.state())
@@ -108,14 +111,11 @@ async def get_qr(account_id: str, background: BackgroundTasks, p: ClientAdminSes
     finally:
         await client.aclose()
     data = state.model_dump()
-    if a.active:
-        need_delete = qr.sync_connection(db, a, status=data["status"], phone=data["phone"], reason=data["reason"])
-        if need_delete:
-            qr.close_later(background, a.phone_number_id)
-        if a.status_reason == "numero_ya_conectado":
-            data.update(status="disconnected", reason="numero_ya_conectado", qr_png=None, pairing_code=None)
-    elif data["status"] == "connected":
+    need_delete = qr.sync_connection(db, a, status=data["status"], phone=data["phone"], reason=data["reason"])
+    if need_delete:
         qr.close_later(background, a.phone_number_id)
+    if a.status_reason == "numero_ya_conectado":
+        data.update(status="disconnected", reason="numero_ya_conectado", qr_png=None, pairing_code=None)
     return WaQrOut(**data)
 
 

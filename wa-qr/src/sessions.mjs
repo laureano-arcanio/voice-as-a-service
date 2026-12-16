@@ -18,6 +18,10 @@ const RECONNECT_BASE_MS = 1000;
 const RECONNECT_MAX_MS = 30000;
 const RECONNECT_LOST_MS = 60000;
 const RECONNECT_LOST_ATTEMPTS = 5;
+// Tope de la resolución de LID de un lote (una base/mapeo trabado no frena la cadena de entrantes).
+export const LID_RESOLVE_TIMEOUT_MS = 5000;
+// Tope total del apagado, por debajo de los 10 s de `docker stop`.
+export const SHUTDOWN_TIMEOUT_MS = 8000;
 export const MAX_MEDIA = 100;
 export const MEDIA_TTL_MS = 10 * 60 * 1000;
 
@@ -59,6 +63,8 @@ export function createSessionManager({
   nowMs = () => Date.now(),
   mediaTtlMs = MEDIA_TTL_MS,
   maxMedia = MAX_MEDIA,
+  lidResolveTimeoutMs = LID_RESOLVE_TIMEOUT_MS,
+  shutdownTimeoutMs = SHUTDOWN_TIMEOUT_MS,
   reconnectDelay = (attempt) => Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** Math.min(Math.max(attempt - 1, 0), 5)),
 } = {}) {
   if (!store) throw new Error('createSessionManager requiere store');
@@ -328,11 +334,40 @@ export function createSessionManager({
 
   async function resolveLidPhones(driver, lids) {
     const phones = new Map();
-    for (const lid of lids) {
-      const pn = typeof driver?.resolvePn === 'function' ? await driver.resolvePn(lid) : null;
-      phones.set(lid, typeof pn === 'string' && pn ? pn : null);
+    let timer;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        const error = new Error('lid_resolve_timeout');
+        error.code = 'lid_resolve_timeout';
+        reject(error);
+      }, lidResolveTimeoutMs);
+    });
+    try {
+      await Promise.race([
+        (async () => {
+          for (const lid of lids) {
+            const pn = typeof driver?.resolvePn === 'function' ? await driver.resolvePn(lid) : null;
+            phones.set(lid, typeof pn === 'string' && pn ? pn : null);
+          }
+        })(),
+        timeout,
+      ]);
+    } finally {
+      clearTimeout(timer);
     }
     return phones;
+  }
+
+  async function resolveLidPhonesForBatch(driver, lids) {
+    if (lids.length === 0) return new Map();
+    try {
+      return await resolveLidPhones(driver, lids);
+    } catch (error) {
+      if (error?.code === 'lid_resolve_timeout') {
+        logWarn('resolucion de LID agotada; lote se aplica sin telefonos');
+      }
+      return new Map();
+    }
   }
 
   // Cola de lotes entrantes por sesión: resuelve LIDs y aplica en orden de llegada, también los que
@@ -375,14 +410,7 @@ export function createSessionManager({
     const driver = session.driver;
     enqueueInbound(session, async () => {
       if (session.deleted) return;
-      let lidPhones = new Map();
-      if (lids.length > 0) {
-        try {
-          lidPhones = await resolveLidPhones(driver, lids);
-        } catch {
-          lidPhones = new Map();
-        }
-      }
+      const lidPhones = await resolveLidPhonesForBatch(driver, lids);
       if (session.deleted) return;
       applyUpsert(session, upsert, lidPhones);
     });
@@ -405,14 +433,7 @@ export function createSessionManager({
     const driver = session.driver;
     enqueueInbound(session, async () => {
       if (session.deleted) return;
-      let lidPhones = new Map();
-      if (lids.length > 0) {
-        try {
-          lidPhones = await resolveLidPhones(driver, lids);
-        } catch {
-          lidPhones = new Map();
-        }
-      }
+      const lidPhones = await resolveLidPhonesForBatch(driver, lids);
       if (session.deleted) return;
       applyUpdate(session, updates, lidPhones);
     });
@@ -714,8 +735,33 @@ export function createSessionManager({
       await session.resetPromise;
     },
 
-    // En SIGTERM: cierra sockets, persiste contactos pendientes y espera las escrituras del store.
-    async shutdown() {
+    // En SIGTERM: cierra sockets, deja aplicar los lotes ya recibidos, persiste contactos,
+    // espera las escrituras del store y vacía la cola de eventos, todo dentro de
+    // `shutdownTimeoutMs` (8 s, por debajo de los 10 s de `docker stop`). Lo que no llegue
+    // a completarse dentro del tope se pierde.
+    async shutdown({ timeoutMs = shutdownTimeoutMs } = {}) {
+      const deadline = Date.now() + Math.max(0, timeoutMs);
+      const remaining = () => Math.max(0, deadline - Date.now());
+      const waitBounded = async (work, label) => {
+        const left = remaining();
+        if (left <= 0) {
+          logWarn(`apagado: sin tiempo para ${label}`);
+          return;
+        }
+        let timer;
+        const timeout = new Promise((resolve) => {
+          timer = setTimeout(() => {
+            logWarn(`apagado: se agota el tiempo esperando ${label}`);
+            resolve();
+          }, left);
+        });
+        try {
+          await Promise.race([Promise.resolve(work).catch(() => {}), timeout]);
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+
       const chains = [];
       for (const session of sessions.values()) {
         session.closing = true;
@@ -723,7 +769,8 @@ export function createSessionManager({
         chains.push(session.inbound || Promise.resolve());
       }
       // Los lotes ya recibidos terminan de aplicarse (no los descarta closing).
-      await Promise.allSettled(chains);
+      if (chains.length > 0) await waitBounded(Promise.allSettled(chains), 'lotes entrantes');
+
       const pending = [];
       for (const session of sessions.values()) {
         pending.push((async () => {
@@ -734,8 +781,16 @@ export function createSessionManager({
           await (session.resetPromise || Promise.resolve()).catch(() => {});
         })());
       }
-      await Promise.allSettled(pending);
-      await store.flushAll?.();
+      if (pending.length > 0) await waitBounded(Promise.allSettled(pending), 'contactos y sockets');
+      if (store.flushAll) await waitBounded(store.flushAll(), 'store');
+      if (typeof emit?.flush === 'function') {
+        const left = remaining();
+        if (left > 0) {
+          await waitBounded(emit.flush({ timeoutMs: left }), 'eventos');
+        } else {
+          logWarn('apagado: sin tiempo para vaciar eventos');
+        }
+      }
     },
 
     // Sólo para tests/inspección.

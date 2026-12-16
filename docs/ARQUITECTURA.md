@@ -615,7 +615,7 @@ Uno solo (`app/conversation/engine.py`, `ConversationEngine`), igual para voz, W
 | Números | `phone_numbers.assign`, cambio de tier o de tope | Números asignados; asignar toma el lock del cliente y el del número. |
 | Campañas | `limits.check_campaign_*` | Canal en `campaign_channels`, campañas iniciadas en el mes, contactos por campaña, `concurrency` de voz, seguimiento. Al perder un canal, sus campañas pasan a `paused`. |
 | Agenda, equipo, links, herramientas | `contacts.py`, `handoff.py`, `call_links.py`, `tools.py` | `max_contacts` (activos), `max_team_members`, `max_call_links`, `max_tools` y `code_tools`. |
-| WhatsApp por QR (no oficial) | `limits.check_wa_qr` (`app/whatsapp/qr.py`, reactivación en `whatsapp.py`) | `max_wa_qr_accounts` (cuentas QR activas del cliente; 0 = no incluido, NULL = sin tope) y tope global `WA_QR_MAX_SESSIONS` de cuentas QR activas de todos: 429 `whatsapp_qr_not_in_plan`, `whatsapp_qr_limit` y `wa_qr_capacity`. |
+| WhatsApp por QR (no oficial) | `limits.check_wa_qr` (`app/whatsapp/qr.py`, reactivación en `whatsapp.py`) | `max_wa_qr_accounts` (cuentas QR activas del cliente; 0 = no incluido, NULL = sin tope) y tope global `WA_QR_MAX_SESSIONS` de cuentas QR activas de todos: 429 `whatsapp_not_in_plan` (alta y reactivación: exige WhatsApp en el plan), `whatsapp_qr_not_in_plan`, `whatsapp_qr_limit` y `wa_qr_capacity`; al reactivar, 409 `client_inactive` si el cliente está inactivo. |
 | Funciones sí/no | `limits.check_*`, `features.py` | Ver "Funciones por plan". |
 | API de inferencia | `deps.inference_access` + `InferenceGateway` | Tokens de entrada y salida, minutos de TTS y STT por mes y pedidos por minuto (`api_limiter`, en memoria); solo el uso por API key ([`API_INFERENCIA.md`](API_INFERENCIA.md)). |
 
@@ -644,12 +644,15 @@ Qué incluye un plan sale de los campos del tier, nunca del nombre.
 - **UI:** `PlanGate`/`PlanAlert` (`web/src/components/PlanGate.tsx`; aviso con borde amarillo, planes que la
   incluyen y "Mejorar mi plan", panel atenuado), `useFeatureLock`, y candado en la navegación por `feature` en
   `components/nav.ts`.
-- **Corte real:** en cada servicio, con 429 `QuotaExceeded`: `whatsapp_not_in_plan` (alta de cuentas; los mensajes
-  quedan `ignored` y la llamada de WhatsApp se rechaza), `direct_calls_not_in_plan`, `external_agent_not_in_plan`,
-  `campaign_channel_not_in_plan`, `campaign_followup_not_in_plan`, `campaign_concurrency`, `tools_not_in_plan`,
-  `code_tools_not_in_plan`, `contacts_limit`, `team_members_limit`, `call_links_limit`, `web_chat_not_in_plan`,
-  `web_widgets_limit`, `whatsapp_qr_not_in_plan`, `whatsapp_qr_limit`, `wa_qr_capacity`. Reportes completos: 403
-  `advanced_reports_not_in_plan`. La marca blanca no corta: sin `white_label` no se aplica (`branding.available`).
+- **Corte real:** en cada servicio, con 429 `QuotaExceeded`: `whatsapp_not_in_plan` (alta de cuentas y reactivación
+  de cuentas QR; los mensajes quedan `ignored` y la llamada de WhatsApp se rechaza), `direct_calls_not_in_plan`,
+  `external_agent_not_in_plan`, `campaign_channel_not_in_plan`, `campaign_followup_not_in_plan`,
+  `campaign_concurrency`, `tools_not_in_plan`, `code_tools_not_in_plan`, `contacts_limit`, `team_members_limit`,
+  `call_links_limit`, `web_chat_not_in_plan`, `web_widgets_limit`, `whatsapp_qr_not_in_plan`, `whatsapp_qr_limit`,
+  `wa_qr_capacity`. Reportes completos: 403 `advanced_reports_not_in_plan`. WhatsApp por QR: 403
+  `wa_qr_client_user_required` (la aceptación del riesgo la hace un Admin del cliente) y 409 `client_inactive`
+  (reactivar la cuenta de un cliente inactivo). La marca blanca no corta: sin `white_label` no se aplica
+  (`branding.available`).
 - Una saliente sin número propio no se corta en la API (las campañas y los tests marcan con `ANURA_DID`); solo la
   UI la bloquea.
 
@@ -740,7 +743,7 @@ esta sección es lo que lo protege. Código en `app/api/http.py` y `app/api/deps
 | Números: cargar, asignar, liberar, borrar | Sí | No | No | No |
 | Conversaciones: borrar (una o en bulk) | Sí | No | No | No |
 | Agentes, herramientas, secretos, conexiones de LLM, WhatsApp, campañas, contactos en lote y bajas, equipo y áreas, links | Entrando como el cliente | Sí | Lee y usa (valida agentes, prueba herramientas guardadas, contactos de a uno) | Sí |
-| WhatsApp por QR (no oficial): ver QR, renovar, código | Sí, en soporte; el alta da 403 `support_read_only` (la aceptación del riesgo es del cliente) | Sí, con sesión del panel | No (403 `client_admin_required`) | No (403; pide sesión del panel) |
+| WhatsApp por QR (no oficial): ver QR, renovar, código | Sí, en soporte; el alta da 403 `support_read_only` y fuera de soporte 403 `wa_qr_client_user_required` (la aceptación la hace un Admin del cliente) | Sí, con sesión del panel | No (403 `client_admin_required`) | No (403; pide sesión del panel) |
 | Números: agente, etiqueta, quién atiende | Entrando como el cliente | Sí | No (403 `client_admin_required`) | Sí |
 | Llamadas, conversaciones, reportes, consumo, voces, Estudio | Todo (vistas de todos en `/admin`) | Lo suyo | Lo suyo | Lo suyo |
 | Reportes `technical` y `platform` | Sí | No | No | No |

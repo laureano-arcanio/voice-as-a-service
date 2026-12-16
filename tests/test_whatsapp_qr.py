@@ -1453,3 +1453,46 @@ def test_inactive_account_with_plan_zero_keeps_account_deactivated(api, admin, s
     with api.sessions() as s:
         row = s.get(WaAccount, acc["id"])
         assert (row.status, row.status_reason) == ("disconnected", "account_deactivated")
+
+
+def test_get_qr_inactive_returns_disconnected_without_qr_or_sidecar(api, admin, sidecar):
+    c, agent = setup_client(api, admin)
+    acc = create_qr(admin, c, agent)
+    sid = acc["phone_number_id"]
+    assert admin.patch(f"{V1}/whatsapp/accounts/{acc['id']}", json={"active": False}).status_code == 200
+    # El sidecar sigue mostrando la sesión en qr (o está caído): la cuenta inactiva no muestra el QR.
+    sidecar.sessions[sid] = {"status": "qr", "qr_png": QR_PNG, "pairing_code": "ABCD1234", "phone": None,
+                             "reason": None}
+    sidecar.calls.clear()
+    expected = {"status": "disconnected", "qr_png": None, "pairing_code": None, "phone": None,
+                "reason": "account_deactivated"}
+    r = admin.get(f"{V1}/whatsapp/accounts/{acc['id']}/qr")
+    assert r.status_code == 200, r.text
+    assert r.json() == expected
+    assert sidecar.calls_to("GET", f"/sessions/{sid}") == []
+    assert len(sidecar.calls_to("DELETE", f"/sessions/{sid}")) == 1
+    with api.sessions() as s:
+        row = s.get(WaAccount, acc["id"])
+        assert (row.active, row.status, row.status_reason) == (False, "disconnected", "account_deactivated")
+
+    sidecar.down = True
+    sidecar.calls.clear()
+    r = admin.get(f"{V1}/whatsapp/accounts/{acc['id']}/qr")
+    assert r.status_code == 200, r.text
+    assert r.json() == expected
+    assert sidecar.calls_to("GET", f"/sessions/{sid}") == []
+
+
+def test_reactivate_qr_with_inactive_client_is_409(api, admin, sidecar):
+    c, agent = setup_client(api, admin)
+    acc = create_qr(admin, c, agent)
+    sid = acc["phone_number_id"]
+    assert admin.patch(f"{V1}/whatsapp/accounts/{acc['id']}", json={"active": False}).status_code == 200
+    admin.patch(f"{V1}/clients/{c['id']}", json={"active": False}).raise_for_status()
+    sidecar.calls.clear()
+    r = admin.patch(f"{V1}/whatsapp/accounts/{acc['id']}", json={"active": True})
+    assert (r.status_code, r.json()["code"]) == (409, "client_inactive"), r.text
+    assert sidecar.calls_to("POST", f"/sessions/{sid}") == []
+    with api.sessions() as s:
+        row = s.get(WaAccount, acc["id"])
+        assert row.active is False and (row.status, row.status_reason) == ("disconnected", "account_deactivated")

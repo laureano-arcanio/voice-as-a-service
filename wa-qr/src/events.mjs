@@ -26,7 +26,7 @@ export function createEventSender({
   function queueFor(sessionId) {
     let queue = queues.get(sessionId);
     if (!queue) {
-      queue = { items: [], running: false };
+      queue = { items: [], running: false, drainPromise: null, lastAttemptFailed: false };
       queues.set(sessionId, queue);
     }
     return queue;
@@ -38,7 +38,7 @@ export function createEventSender({
     item.resolve(ok);
   }
 
-  function dropOldest(queue, item, warning) {
+  function dropOldest(item, warning) {
     if (item.dropped) return;
     item.dropped = true;
     item.onDrop?.();
@@ -46,16 +46,28 @@ export function createEventSender({
     log.warn(warning);
   }
 
-  async function deliver(item) {
+  function startDrain(sessionId, queue) {
+    queue.running = true;
+    const run = drain(sessionId, queue)
+      .catch(() => {})
+      .finally(() => {
+        if (queue.drainPromise === run) queue.drainPromise = null;
+      });
+    queue.drainPromise = run;
+    return run;
+  }
+
+  async function deliver(queue, item) {
     let lastStatus = null;
     const drop = () => {
       log.warn(`wa-qr: evento ${item.type} descartado (${lastStatus ?? 'sin respuesta'})`);
       return false;
     };
-    if (now() - item.enqueuedAt >= retryWindowMs) return drop();
+    // Un evento que esperó en la cola más que la ventana se descarta sin enviarlo sólo si el
+    // último intento de la cola falló; si la app viene respondiendo, se intenta igual.
+    if (now() - item.enqueuedAt >= retryWindowMs && queue.lastAttemptFailed) return drop();
     for (let attempt = 0;; attempt++) {
       if (item.dropped) return false;
-      if (now() - item.enqueuedAt >= retryWindowMs) return drop();
       const request = (async () => {
         try {
           const response = await fetchImpl(url, {
@@ -78,20 +90,28 @@ export function createEventSender({
       ]);
       if (result.dropped || item.dropped) return false;
       lastStatus = result.status;
-      if (result.response?.ok) return true;
+      if (result.response?.ok) {
+        queue.lastAttemptFailed = false;
+        return true;
+      }
       const transient = result.error === true
         || lastStatus === 429
         || (typeof lastStatus === 'number' && lastStatus >= 500);
       if (!transient) {
         // 4xx (salvo 429): no reintentar; la cola sigue con el siguiente evento.
+        queue.lastAttemptFailed = false;
         return drop();
       }
-      if (now() - item.enqueuedAt >= retryWindowMs) return drop();
-      const wait = Math.min(maxRetryMs, initialRetryMs * 2 ** Math.min(attempt, 20));
+      queue.lastAttemptFailed = true;
+      const remaining = retryWindowMs - (now() - item.enqueuedAt);
+      if (remaining <= 0) return drop();
+      const wait = Math.min(remaining, maxRetryMs, initialRetryMs * 2 ** Math.min(attempt, 20));
       await Promise.race([
         Promise.resolve(sleep(wait)),
         item.dropPromise,
       ]);
+      if (item.dropped) return false;
+      if (now() - item.enqueuedAt >= retryWindowMs) return drop();
     }
   }
 
@@ -99,7 +119,7 @@ export function createEventSender({
     try {
       while (queue.items.length > 0) {
         const item = queue.items[0];
-        const ok = await deliver(item);
+        const ok = await deliver(queue, item);
         if (!item.dropped) {
           const index = queue.items.indexOf(item);
           if (index >= 0) queue.items.splice(index, 1);
@@ -109,11 +129,45 @@ export function createEventSender({
     } finally {
       queue.running = false;
       if (queue.items.length > 0) {
-        queue.running = true;
-        void drain(sessionId, queue);
+        startDrain(sessionId, queue);
       } else if (queues.get(sessionId) === queue) {
         queues.delete(sessionId);
       }
+    }
+  }
+
+  // Espera los drain en curso (y los eventos que se encolaron mientras tanto). Con timeoutMs
+  // devuelve false si se agotó el tope; sin él espera hasta vaciar.
+  async function flush({ timeoutMs } = {}) {
+    const waitAll = async () => {
+      for (;;) {
+        const pending = [];
+        let withItems = false;
+        for (const [sessionId, queue] of queues.entries()) {
+          if (queue.items.length > 0) withItems = true;
+          if (queue.items.length > 0 && !queue.running) startDrain(sessionId, queue);
+          if (queue.drainPromise) pending.push(queue.drainPromise);
+        }
+        if (pending.length === 0) {
+          if (!withItems) return true;
+          continue;
+        }
+        await Promise.allSettled(pending);
+      }
+    };
+    if (timeoutMs == null) {
+      await waitAll();
+      return true;
+    }
+    if (timeoutMs <= 0) return false;
+    let timer;
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(() => resolve(false), timeoutMs);
+    });
+    try {
+      return await Promise.race([waitAll().then(() => true), timeout]);
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -141,16 +195,14 @@ export function createEventSender({
     const promise = new Promise((done) => { resolve = done; });
     if (queue.items.length >= maxEvents) {
       const oldest = queue.items[0];
-      dropOldest(queue, oldest, 'wa-qr: cola de eventos llena; se descarta el mas viejo');
+      dropOldest(oldest, 'wa-qr: cola de eventos llena; se descarta el mas viejo');
       queue.items.shift();
     }
     queue.items.push(item);
-    if (!queue.running) {
-      queue.running = true;
-      void drain(sessionId, queue);
-    }
+    if (!queue.running) startDrain(sessionId, queue);
     return promise;
   }
 
+  emit.flush = flush;
   return emit;
 }
