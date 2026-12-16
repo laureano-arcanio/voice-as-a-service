@@ -1,8 +1,8 @@
 """WhatsApp por QR (no oficial): alta de la cuenta, QR, código de vinculación y renovación
 (docs/features/WHATSAPP_QR.md). Bajo /api/v1/whatsapp, Admin del cliente con la sesión del panel: ni API key ni
-token OAuth; cuenta de otro cliente 404; Usuario 403; alta en modo soporte 403 support_read_only (la aceptación del
-riesgo es del cliente, D1). Todo 404 con WA_QR_ENABLED=false. El QR y el código no se guardan en la base ni se
-loguean.
+token OAuth; cuenta de otro cliente 404; Usuario 403; alta en modo soporte 403 support_read_only y la aceptación
+del riesgo la hace un usuario del cliente (403 wa_qr_client_user_required; D1). Todo 404 con WA_QR_ENABLED=false.
+El QR y el código no se guardan en la base ni se loguean.
 """
 from __future__ import annotations
 
@@ -66,7 +66,8 @@ def _state_out(state: dict) -> WaQrOut:
              dependencies=[Depends(wa_qr_link_limit)])
 async def create_qr_account(body: WaQrAccountIn, request: Request, p: ClientAdminSessionPrincipal, db: DB):
     """Alta de una cuenta por QR: queda pending (vinculación desde la UI). 201 también si el sidecar no responde
-    (status_reason wa_qr_unavailable, se reintenta con renew). 403 en modo soporte (acepta el cliente, D1);
+    (status_reason wa_qr_unavailable, se reintenta con renew). 403 en modo soporte o si el usuario no es del
+    cliente (support_read_only / wa_qr_client_user_required; la aceptación la hace un Admin del cliente, D1);
     422 wa_qr_risk_required sin la casilla; 404 si el agente o el cliente no son; 429 por plan, cupo o tope
     global; 429 rate_limited por el tope por hora."""
     _ensure_enabled()
@@ -92,12 +93,13 @@ async def get_qr(account_id: str, background: BackgroundTasks, p: ClientAdminSes
     devuelve QR."""
     _ensure_enabled()
     a = _get_qr(db, account_id, p)
-    blocked = block_reason(db, a)
-    if blocked:
-        store.mark_status(db, a, "disconnected", blocked)
-        db.commit()
-        qr.close_later(background, a.phone_number_id)
-        return WaQrOut(status="disconnected", reason=blocked)
+    if a.active:
+        blocked = block_reason(db, a)
+        if blocked:
+            store.mark_status(db, a, "disconnected", blocked)
+            db.commit()
+            qr.close_later(background, a.phone_number_id)
+            return WaQrOut(status="disconnected", reason=blocked)
     client = qr.make_client(a.phone_number_id)
     try:
         state = _state_out(await client.state())
@@ -107,7 +109,9 @@ async def get_qr(account_id: str, background: BackgroundTasks, p: ClientAdminSes
         await client.aclose()
     data = state.model_dump()
     if a.active:
-        await qr.sync_connection(db, a, status=data["status"], phone=data["phone"], reason=data["reason"])
+        need_delete = qr.sync_connection(db, a, status=data["status"], phone=data["phone"], reason=data["reason"])
+        if need_delete:
+            qr.close_later(background, a.phone_number_id)
         if a.status_reason == "numero_ya_conectado":
             data.update(status="disconnected", reason="numero_ya_conectado", qr_png=None, pairing_code=None)
     elif data["status"] == "connected":

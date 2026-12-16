@@ -20,10 +20,10 @@ from fastapi import BackgroundTasks
 from sqlalchemy.orm import Session
 
 from ..config import settings
-from ..models import Client, User, WaAccount
+from ..models import Client, Role, User, WaAccount
 from ..services import legal as legal_service
 from ..services import limits
-from ..services.errors import Conflict, Invalid, NotFound, QuotaExceeded, ServiceError
+from ..services.errors import Conflict, Forbidden, Invalid, NotFound, QuotaExceeded, ServiceError
 from . import store
 from .graph import GraphError, MediaTooLarge
 
@@ -263,6 +263,10 @@ _closing: set[str] = set()
 
 
 async def _close_later_task(session_id: str) -> None:
+    """Cierra la sesion en el sidecar; si ya hay un cierre en curso para esa sesion, no hace nada."""
+    if session_id in _closing:
+        return
+    _closing.add(session_id)
     try:
         await close_session_quiet(session_id)
     finally:
@@ -270,10 +274,12 @@ async def _close_later_task(session_id: str) -> None:
 
 
 def close_later(background: BackgroundTasks, session_id: str) -> None:
-    """Programa el DELETE al sidecar despues de responder; un cierre en curso por sesion a la vez."""
-    if session_id in _closing:
+    """Programa el DELETE al sidecar despues de responder. No repite el sid en la misma respuesta ni corre dos
+    cierres en curso de la misma sesion a la vez; el sid se marca recien cuando la tarea corre (asi una request
+    que falla antes de responder no lo deja trabado)."""
+    if any(getattr(task, "func", None) is _close_later_task
+           and getattr(task, "args", ())[:1] == (session_id,) for task in background.tasks):
         return
-    _closing.add(session_id)
     background.add_task(_close_later_task, session_id)
 
 
@@ -296,6 +302,8 @@ async def create_account(s: Session, *, client_id: str, agent_id: str, name: str
     user = s.get(User, user_id) if user_id else None
     if user is None:
         raise Invalid("Falta el usuario que acepta el aviso de riesgo de WhatsApp por QR.", "wa_qr_risk_required")
+    if user.role != Role.client or user.client_id != client_id:
+        raise Forbidden("La aceptación del riesgo la hace un Admin del cliente", "wa_qr_client_user_required")
     sid = new_session_id()
     while store.account_by_pnid(s, sid) is not None:
         sid = new_session_id()
@@ -386,13 +394,12 @@ def apply_connection(s: Session, account: WaAccount, *, status: str, phone: str 
     return False
 
 
-async def sync_connection(s: Session, account: WaAccount, *, status: str, phone: str | None = None,
-                          reason: str | None = None) -> bool:
-    """Aplica el estado, commitea y pide el DELETE al sidecar si corresponde. True si pidió el DELETE."""
+def sync_connection(s: Session, account: WaAccount, *, status: str, phone: str | None = None,
+                    reason: str | None = None) -> bool:
+    """Aplica el estado y commitea. True si hay que pedir el DELETE al sidecar (lo programa quien llama con
+    close_later)."""
     need_delete = apply_connection(s, account, status=status, phone=phone, reason=reason)
     s.commit()
-    if need_delete:
-        await close_session_quiet(account.phone_number_id)
     return need_delete
 
 

@@ -8,6 +8,7 @@ import re
 import httpx
 import pytest
 from fastapi import BackgroundTasks
+from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app import legal
@@ -151,9 +152,23 @@ def setup_client(api, admin):
     return c, agent
 
 
+def client_admin_for(admin, client):
+    """Sesion del panel de un Admin del cliente (creado con el admin de plataforma): el alta QR la acepta un
+    usuario del cliente, no el admin de plataforma (C13)."""
+    email = f"qr-admin-{client['id']}@example.com"
+    r = admin.post(f"{V1}/users", json={"email": email, "name": "QA QR Admin", "password": "cliente-password-1",
+                                         "role": "client", "client_id": client["id"], "client_role": "admin"})
+    assert r.status_code in (201, 409), r.text
+    c = TestClient(admin.app)
+    r = c.post(f"{V1}/auth/login", json={"email": email, "password": "cliente-password-1"})
+    assert r.status_code == 200, r.text
+    return c
+
+
 def create_qr(admin, client, agent, name="QR") -> dict:
-    r = admin.post(f"{V1}/whatsapp/accounts/qr",
-                   json={"client_id": client["id"], "agent_id": agent["id"], "name": name, "accept_risk": True})
+    caller = client_admin_for(admin, client)
+    r = caller.post(f"{V1}/whatsapp/accounts/qr",
+                    json={"client_id": client["id"], "agent_id": agent["id"], "name": name, "accept_risk": True})
     assert r.status_code == 201, r.text
     return r.json()
 
@@ -206,8 +221,9 @@ def test_get_qr_session_not_found_syncs_disconnected(api, admin, sidecar):
 def test_create_qr_sidecar_down_then_renew(api, admin, sidecar):
     c, agent = setup_client(api, admin)
     sidecar.down = True
-    r = admin.post(f"{V1}/whatsapp/accounts/qr",
-                   json={"client_id": c["id"], "agent_id": agent["id"], "name": "QR", "accept_risk": True})
+    r = client_admin_for(admin, c).post(
+        f"{V1}/whatsapp/accounts/qr",
+        json={"client_id": c["id"], "agent_id": agent["id"], "name": "QR", "accept_risk": True})
     assert r.status_code == 201, r.text
     acc = r.json()
     sid = acc["phone_number_id"]
@@ -368,7 +384,7 @@ def test_qr_support_sees_and_renews_but_cannot_create(api, admin, sidecar):
     assert r.status_code == 200 and r.json() == {"code": "ABCD1234"}, r.text
     # El admin en soporte no acepto el riesgo por el cliente: no hay fila nueva y hay una sola cuenta.
     with api.sessions() as s:
-        assert len(list(s.scalars(select(LegalAcceptance)))) == 1   # la del alta de setup, hecha por el admin
+        assert len(list(s.scalars(select(LegalAcceptance)))) == 1   # la del alta de setup, de un Admin del cliente
 
 
 def test_qr_create_requires_risk_acceptance(api, admin, sidecar):
@@ -428,6 +444,64 @@ def test_qr_limits_by_plan_client_quota_and_global_capacity(api, admin, sidecar,
     r = admin.post(f"{V1}/whatsapp/accounts/qr",
                    json={"client_id": c2["id"], "agent_id": a2["id"], "accept_risk": True})
     assert (r.status_code, r.json()["code"]) == (429, "wa_qr_capacity"), r.text
+
+
+def test_qr_requires_whatsapp_in_plan_for_create_and_reactivate(api, admin, sidecar):
+    # Plan sin WhatsApp con cupo QR 2 y con NULL: el alta da 429 whatsapp_not_in_plan, sin aceptación ni sidecar.
+    for slug, cap in (("sinwa2", 2), ("sinwanull", None)):
+        c = make_client(admin, slug=slug, whatsapp=False, max_wa_qr_accounts=cap)
+        agent = make_agent(admin, c, template="demo_booking")
+        r = client_admin_for(admin, c).post(
+            f"{V1}/whatsapp/accounts/qr",
+            json={"agent_id": agent["id"], "name": "QR", "accept_risk": True})
+        assert (r.status_code, r.json()["code"]) == (429, "whatsapp_not_in_plan"), r.text
+    with api.sessions() as s:
+        assert list(s.scalars(select(WaAccount))) == []
+        assert list(s.scalars(select(LegalAcceptance))) == []
+    assert sidecar.calls == []
+    # Cuenta QR existente: al quitar WhatsApp del plan no se puede reactivar.
+    c2 = make_client(admin, slug="waapagado", max_wa_qr_accounts=2)
+    a2 = make_agent(admin, c2, template="demo_booking")
+    acc = create_qr(admin, c2, a2)
+    assert admin.patch(f"{V1}/whatsapp/accounts/{acc['id']}", json={"active": False}).status_code == 200
+    admin.patch(f"{V1}/tiers/{c2['tier']['id']}", json={"whatsapp": False}).raise_for_status()
+    sidecar.calls.clear()
+    r = admin.patch(f"{V1}/whatsapp/accounts/{acc['id']}", json={"active": True})
+    assert (r.status_code, r.json()["code"]) == (429, "whatsapp_not_in_plan"), r.text
+    assert sidecar.calls == []
+    with api.sessions() as s:
+        row = s.get(WaAccount, acc["id"])
+        assert row.active is False and row.status == "disconnected"
+
+
+def test_qr_create_acceptance_must_be_a_client_user(api, admin, sidecar):
+    c, agent = setup_client(api, admin)
+    other = make_client(admin, slug="otro", max_wa_qr_accounts=5)
+    make_agent(admin, other, template="demo_booking")
+    sidecar.calls.clear()
+    # Admin de plataforma con client_id de un cliente: 403 wa_qr_client_user_required.
+    r = admin.post(f"{V1}/whatsapp/accounts/qr",
+                   json={"client_id": c["id"], "agent_id": agent["id"], "name": "QR", "accept_risk": True})
+    assert (r.status_code, r.json()["code"]) == (403, "wa_qr_client_user_required"), r.text
+    # Usuario de otro cliente con el client_id ajeno: 403 por scoped_client_id.
+    other_admin = client_user(api, admin, other, email="otro-c13@otro.com", client_role="admin")
+    r = other_admin.post(f"{V1}/whatsapp/accounts/qr",
+                         json={"client_id": c["id"], "agent_id": agent["id"], "name": "QR", "accept_risk": True})
+    assert r.status_code == 403, r.text
+    with api.sessions() as s:
+        assert list(s.scalars(select(LegalAcceptance))) == []
+        assert list(s.scalars(select(WaAccount))) == []
+    assert sidecar.calls == []
+    # Un Admin del cliente sigue creando y la aceptación queda a su nombre.
+    cadmin = client_user(api, admin, c, email="admin-c13@acme.com", client_role="admin")
+    r = cadmin.post(f"{V1}/whatsapp/accounts/qr",
+                    json={"client_id": c["id"], "agent_id": agent["id"], "name": "QR", "accept_risk": True})
+    assert r.status_code == 201, r.text
+    with api.sessions() as s:
+        row = s.scalar(select(LegalAcceptance).where(LegalAcceptance.document == "whatsapp_qr"))
+        user = s.scalar(select(User).where(User.email == "admin-c13@acme.com"))
+    assert row is not None and (row.user_id, row.client_id, row.email) == (
+        user.id, c["id"], "admin-c13@acme.com")
 
 
 def test_qr_link_rate_limit_per_client(api, admin, sidecar, monkeypatch):
@@ -1152,7 +1226,7 @@ def test_internal_inactive_and_blocked_account_closes_once(api, admin, sidecar):
     assert len(sidecar.calls_to("DELETE", f"/sessions/{sid}")) == 1
     with api.sessions() as s:
         row = s.get(WaAccount, acc["id"])
-        assert (row.status, row.status_reason) == ("disconnected", "cliente inactivo")
+        assert (row.status, row.status_reason) == ("disconnected", "account_deactivated")
 
 
 async def test_internal_message_blocked_records_ignored_and_closes_once(api, admin, sidecar):
@@ -1199,10 +1273,12 @@ async def test_close_later_runs_after_response_and_dedupes_in_progress(sidecar, 
     background = BackgroundTasks()
     sid = "qr" + "c" * 30
     qr.close_later(background, sid)
-    qr.close_later(background, sid)     # mientras el primero sigue en curso, no se repite
+    qr.close_later(background, sid)     # en la misma BackgroundTasks, no se programa dos veces
     assert calls == []                  # no se ejecuta en el handler: queda para despues de responder
+    assert sid not in qr._closing       # recien se marca cuando la tarea corre
     await background()
     assert calls == [sid]
+    assert sid not in qr._closing
 
 
 def test_area_with_qr_and_changed_template_is_409_without_meta(api, admin, sidecar, meta, monkeypatch, caplog):
@@ -1220,3 +1296,160 @@ def test_area_with_qr_and_changed_template_is_409_without_meta(api, admin, sidec
     assert meta.calls == []
     assert "token global" not in caplog.text.lower()
     assert "no se pudieron listar las plantillas" not in caplog.text.lower()
+
+
+def test_event_failure_after_close_later_does_not_leak_closing(api, admin, sidecar):
+    c, agent = setup_client(api, admin)
+    acc = create_qr(admin, c, agent)
+    sid = acc["phone_number_id"]
+    assert admin.patch(f"{V1}/whatsapp/accounts/{acc['id']}", json={"active": False}).status_code == 200
+    sidecar.calls.clear()
+
+    class Boom:
+        def handle_payload(self, payload):
+            raise RuntimeError("falla despues de programar el cierre")
+
+    api.app.dependency_overrides[get_service] = lambda: Boom()
+    event = {"session_id": sid, "type": "message", "message_type": "text", "id": "W1", "from": WA_ID,
+             "name": "Juan", "timestamp": 1700000000, "text": "hola"}
+    with pytest.raises(RuntimeError):
+        api.client.post("/internal/wa-qr/events", json=event, headers=EVENT_HEADERS)
+    # La request fallo: la tarea de fondo no corrio y el sid no quedo trabao en _closing.
+    assert sid not in qr._closing
+    assert sidecar.calls_to("DELETE", f"/sessions/{sid}") == []
+
+    # El reintento del sidecar si cierra la sesion.
+    api.app.dependency_overrides[get_service] = lambda: StubService()
+    r = api.client.post("/internal/wa-qr/events", json=event, headers=EVENT_HEADERS)
+    assert r.status_code == 204
+    assert len(sidecar.calls_to("DELETE", f"/sessions/{sid}")) == 1
+    assert sid not in qr._closing
+
+
+async def _asgi_request(api, method: str, path: str, *, headers: dict | None = None, body: bytes = b""):
+    """Corre la app por ASGI y devuelve (task, status, body) cuando se envio la respuesta, sin esperar las tareas
+    de fondo: el task queda pendiente hasta que terminan."""
+    response_sent = asyncio.Event()
+    outcome = {}
+    chunks = []
+    raw_headers = [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()]
+    scope = {
+        "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method, "scheme": "http",
+        "path": path, "raw_path": path.encode(), "root_path": "", "query_string": b"",
+        "headers": raw_headers, "server": ("test", 80), "client": ("127.0.0.1", 12345),
+        "state": {}, "app": api.app,
+    }
+    sent = False
+
+    async def receive():
+        nonlocal sent
+        if not sent:
+            sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        if message["type"] == "http.response.start":
+            outcome["status"] = message["status"]
+        elif message["type"] == "http.response.body":
+            chunks.append(message.get("body", b"") or b"")
+            if not message.get("more_body"):
+                response_sent.set()
+
+    task = asyncio.create_task(api.app(scope, receive, send))
+    await asyncio.wait_for(response_sent.wait(), 1)
+    return task, outcome["status"], b"".join(chunks)
+
+
+def _slow_delete_sidecar(monkeypatch, sidecar, *, started: asyncio.Event, release: asyncio.Event) -> None:
+    async def handler(request):
+        if request.method == "DELETE":
+            started.set()
+            await release.wait()
+        return sidecar(request)
+
+    def factory(session_id: str) -> qr.QrClient:
+        http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        client = qr.QrClient(session_id, base_url="http://wa-qr:8090", token=TOKEN, http=http)
+        client._owns_http = True
+        return client
+
+    monkeypatch.setattr(qr, "make_client", factory)
+
+
+async def test_duplicate_number_event_responds_without_waiting_for_sidecar(api, admin, sidecar, monkeypatch):
+    c, agent = setup_client(api, admin)
+    first = create_qr(admin, c, agent, name="Primera")
+    sid1 = first["phone_number_id"]
+    sidecar.sessions[sid1].update(status="connected", qr_png=None, phone="5493515551234")
+    assert admin.get(f"{V1}/whatsapp/accounts/{first['id']}/qr").json()["status"] == "connected"
+    second = create_qr(admin, c, agent, name="Segunda")
+    sid2 = second["phone_number_id"]
+    started, release = asyncio.Event(), asyncio.Event()
+    _slow_delete_sidecar(monkeypatch, sidecar, started=started, release=release)
+    sidecar.calls.clear()
+    event = {"session_id": sid2, "type": "connection", "status": "connected", "phone": "5493515551234"}
+    task, status, _ = await _asgi_request(api, "POST", "/internal/wa-qr/events", body=json.dumps(event).encode(),
+                                          headers={"Authorization": f"Bearer {TOKEN}",
+                                                   "content-type": "application/json"})
+    assert status == 204
+    assert not task.done()             # la respuesta ya salio; el cierre sigue en segundo plano
+    await asyncio.wait_for(started.wait(), 1)
+    release.set()
+    await task
+    assert len(sidecar.calls_to("DELETE", f"/sessions/{sid2}")) == 1
+    with api.sessions() as s:
+        row = s.get(WaAccount, second["id"])
+        assert (row.status, row.status_reason) == ("disconnected", "numero_ya_conectado")
+
+
+async def test_get_qr_duplicate_number_responds_without_waiting_for_sidecar(api, admin, sidecar, monkeypatch):
+    c, agent = setup_client(api, admin)
+    first = create_qr(admin, c, agent, name="Primera")
+    sid1 = first["phone_number_id"]
+    sidecar.sessions[sid1].update(status="connected", qr_png=None, phone="5493515551234")
+    assert admin.get(f"{V1}/whatsapp/accounts/{first['id']}/qr").json()["status"] == "connected"
+    second = create_qr(admin, c, agent, name="Segunda")
+    sid2 = second["phone_number_id"]
+    sidecar.sessions[sid2].update(status="connected", qr_png=None, phone="5493515551234")
+    started, release = asyncio.Event(), asyncio.Event()
+    _slow_delete_sidecar(monkeypatch, sidecar, started=started, release=release)
+    sidecar.calls.clear()
+    cookie = f"vaas_session={admin.cookies.get('vaas_session')}"
+    task, status, body = await _asgi_request(api, "GET", f"{V1}/whatsapp/accounts/{second['id']}/qr",
+                                             headers={"cookie": cookie})
+    assert status == 200
+    data = json.loads(body)
+    assert (data["status"], data["reason"], data["qr_png"]) == ("disconnected", "numero_ya_conectado", None)
+    assert not task.done()
+    await asyncio.wait_for(started.wait(), 1)
+    release.set()
+    await task
+    assert len(sidecar.calls_to("DELETE", f"/sessions/{sid2}")) == 1
+    with api.sessions() as s:
+        row = s.get(WaAccount, second["id"])
+        assert (row.status, row.status_reason) == ("disconnected", "numero_ya_conectado")
+
+
+def test_inactive_account_with_plan_zero_keeps_account_deactivated(api, admin, sidecar):
+    c, agent = setup_client(api, admin)
+    acc = create_qr(admin, c, agent)
+    sid = acc["phone_number_id"]
+    assert admin.patch(f"{V1}/whatsapp/accounts/{acc['id']}", json={"active": False}).status_code == 200
+    admin.patch(f"{V1}/tiers/{c['tier']['id']}", json={"max_wa_qr_accounts": 0}).raise_for_status()
+    stub = StubService()
+    api.app.dependency_overrides[get_service] = lambda: stub
+    event = {"session_id": sid, "type": "message", "message_type": "text", "id": "W1", "from": WA_ID,
+             "name": "Juan", "timestamp": 1700000000, "text": "hola"}
+    assert api.client.post("/internal/wa-qr/events", json=event, headers=EVENT_HEADERS).status_code == 204
+    with api.sessions() as s:
+        row = s.get(WaAccount, acc["id"])
+        assert (row.status, row.status_reason) == ("disconnected", "account_deactivated")
+
+    sidecar.sessions[sid] = {"status": "connected", "qr_png": None, "pairing_code": None, "phone": None,
+                             "reason": None}
+    r = admin.get(f"{V1}/whatsapp/accounts/{acc['id']}/qr")
+    assert r.status_code == 200, r.text
+    with api.sessions() as s:
+        row = s.get(WaAccount, acc["id"])
+        assert (row.status, row.status_reason) == ("disconnected", "account_deactivated")

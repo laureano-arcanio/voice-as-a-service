@@ -50,7 +50,7 @@ TIER_HAS: dict[str, Callable[[Tier], bool]] = {
     "advanced_reports": lambda t: bool(t.advanced_reports),
     "direct_calls": lambda t: bool(t.direct_calls),
     "web_chat": lambda t: t.max_web_widgets != 0,
-    "whatsapp_qr": lambda t: t.max_wa_qr_accounts != 0,
+    "whatsapp_qr": lambda t: bool(t.whatsapp) and t.max_wa_qr_accounts != 0,
 }
 
 
@@ -92,7 +92,7 @@ def plan_features(s: Session, client: Client) -> PlanFeatures:
         "advanced_reports": lim.advanced_reports,
         "direct_calls": lim.direct_calls,
         "web_chat": lim.max_web_widgets != 0,
-        "whatsapp_qr": lim.max_wa_qr_accounts != 0,
+        "whatsapp_qr": lim.whatsapp and lim.max_wa_qr_accounts != 0,
     }
     tiers = _upgrade_tiers(s, client) if not all(enabled.values()) else []
     features = {}
@@ -103,6 +103,8 @@ def plan_features(s: Session, client: Client) -> PlanFeatures:
             features[key] = Feature(False, "Hace falta un número asignado a tu cuenta.")
         elif key == "outbound_calls":
             features[key] = Feature(False, f"{_where(tiers, key)}, con números asignados.")
+        elif key == "whatsapp_qr" and not lim.whatsapp:
+            features[key] = Feature(False, "Tu plan no incluye WhatsApp.")
         else:
             features[key] = Feature(False, f"{_where(tiers, key)}.")
     return PlanFeatures(client_id=client.id, tier_name=lim.tier_name, free=client.tier.price_ars == 0,

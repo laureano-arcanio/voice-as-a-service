@@ -33,9 +33,12 @@ def test_0076_crea_wa_qr_auth_y_tiers_max_wa_qr_accounts(tmp_path):
     with engine.begin() as conn:
         conn.execute(sa.text("INSERT INTO wa_qr_auth (session_id, kind, key_id, value, updated_at) "
                              "VALUES ('qr1', 'creds', 'k1', :v, '2026-12-15 00:00:00')"), {"v": b"\x00\xff"})
+        conn.execute(sa.text("INSERT INTO tiers (id, name, description, created_at, updated_at) "
+                             "VALUES ('nuevo', 'Nuevo', '', '2026-12-15 00:00:00', '2026-12-15 00:00:00')"))
     with engine.connect() as conn:
         assert conn.execute(sa.text("SELECT value FROM wa_qr_auth WHERE kind = 'creds'")).scalar() == b"\x00\xff"
         assert conn.execute(sa.text("SELECT max_wa_qr_accounts FROM tiers WHERE id = 't1'")).scalar() == 0
+        assert conn.execute(sa.text("SELECT max_wa_qr_accounts FROM tiers WHERE id = 'nuevo'")).scalar() == 0
         diff = compare_metadata(MigrationContext.configure(conn, opts={"compare_type": True}), Base.metadata)
     assert [d for d in diff if "wa_qr_auth" in repr(d) or "max_wa_qr_accounts" in repr(d)] == []
 
@@ -49,3 +52,12 @@ def test_0076_crea_wa_qr_auth_y_tiers_max_wa_qr_accounts(tmp_path):
     assert "wa_qr_auth" in sa.inspect(engine).get_table_names()
     with engine.connect() as conn:
         assert conn.execute(sa.text("SELECT max_wa_qr_accounts FROM tiers WHERE id = 't1'")).scalar() == 0
+
+    # El esquema de create_all (tests) da el mismo default: un tier nuevo sin el campo queda en 0.
+    created = sa.create_engine(f"sqlite:///{tmp_path}/create_all.db")
+    Base.metadata.create_all(created)
+    with created.begin() as conn:
+        conn.execute(sa.text("INSERT INTO tiers (id, name, description, created_at, updated_at) "
+                             "VALUES ('nuevo', 'Nuevo', '', '2026-12-15 00:00:00', '2026-12-15 00:00:00')"))
+    with created.connect() as conn:
+        assert conn.execute(sa.text("SELECT max_wa_qr_accounts FROM tiers WHERE id = 'nuevo'")).scalar() == 0

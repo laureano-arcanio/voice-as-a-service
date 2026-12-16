@@ -204,8 +204,10 @@ def wa_qr_active_accounts(s: Session, client_id: str | None = None, exclude_id: 
 
 
 def check_wa_qr(s: Session, client_id: str, exclude_account_id: str | None = None) -> None:
-    """WhatsApp por QR (no oficial): cupo del plan (`max_wa_qr_accounts`, 0 = no incluido, None = sin tope)
-    y tope global de sesiones (`WA_QR_MAX_SESSIONS`) por la memoria del sidecar."""
+    """WhatsApp por QR (no oficial): WhatsApp incluido en el plan (`whatsapp_not_in_plan`), cupo
+    (`max_wa_qr_accounts`, 0 = no incluido, None = sin tope) y tope global de sesiones (`WA_QR_MAX_SESSIONS`) por
+    la memoria del sidecar."""
+    check_whatsapp(s, client_id)
     client = s.get(Client, client_id)
     if client is None:
         return

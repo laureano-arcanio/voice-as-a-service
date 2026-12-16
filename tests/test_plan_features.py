@@ -130,7 +130,7 @@ def test_web_chat_by_plan(api, admin):
 def test_whatsapp_qr_by_plan(api, admin):
     """WhatsApp por QR (docs/features/WHATSAPP_QR.md): ningun plan lo incluye por defecto (0); se habilita
     por plan o con un ajuste del cliente."""
-    c = make_client(admin, tier=make_tier(admin, **FREE))
+    c = make_client(admin, tier=make_tier(admin, **{**FREE, "whatsapp": True}))
     free = admin.get(f"{V1}/tiers/{c['tier']['id']}").json()
     assert free["max_wa_qr_accounts"] == 0
     assert features(admin, client_id=c["id"])["features"]["whatsapp_qr"] == {
@@ -149,4 +149,13 @@ def test_whatsapp_qr_by_plan(api, admin):
                    json={"field": "max_wa_qr_accounts", "mode": "set", "value": 1})
     assert r.status_code == 201, r.text
     assert features(admin, client_id=c["id"])["features"]["whatsapp_qr"]["enabled"]
+
+
+def test_whatsapp_qr_needs_whatsapp_in_plan(api, admin):
+    """Sin WhatsApp en el plan no hay QR aunque tenga cupo (2 o NULL)."""
+    make_tier(admin, name="Con QR", price_ars=29000, public=True, sort=1, max_wa_qr_accounts=1)
+    for slug, cap in (("qr_sinwa", 2), ("qr_sinwa_null", None)):
+        c = make_client(admin, slug=slug, whatsapp=False, max_wa_qr_accounts=cap)
+        assert features(admin, client_id=c["id"])["features"]["whatsapp_qr"] == {
+            "enabled": False, "reason": "Tu plan no incluye WhatsApp."}
 

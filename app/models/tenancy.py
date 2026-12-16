@@ -103,9 +103,8 @@ class Tier(IdMixin, TimestampMixin, Base):
     # WhatsApp: cuentas, mensajes y llamadas (docs/ARQUITECTURA.md).
     whatsapp: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     # WhatsApp por QR (no oficial, docs/features/WHATSAPP_QR.md): cuentas QR activas del cliente (NULL = sin tope,
-    # 0 = no incluido). Ningun plan lo incluye hasta que el admin lo habilite.
-    # El default 0 lo pone la migracion (server_default) y la API; acá null es sin tope.
-    max_wa_qr_accounts: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # 0 = no incluido). Default 0, igual que la migracion 0076: ningun plan lo incluye hasta que el admin lo habilite.
+    max_wa_qr_accounts: Mapped[int | None] = mapped_column(Integer, nullable=True, server_default="0")
     # Motor external: el agente del cliente detras de su endpoint (docs/features/LLM_CONEXIONES.md).
     external_agent: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # Herramientas del cliente (docs/features/HERRAMIENTAS.md): cuantas puede tener (NULL = sin limite, 0 = no

@@ -329,19 +329,24 @@ export function createSessionManager({
   async function resolveLidPhones(driver, lids) {
     const phones = new Map();
     for (const lid of lids) {
-      let pn = null;
-      try {
-        pn = typeof driver?.resolvePn === 'function' ? await driver.resolvePn(lid) : null;
-      } catch {
-        pn = null;
-      }
+      const pn = typeof driver?.resolvePn === 'function' ? await driver.resolvePn(lid) : null;
       phones.set(lid, typeof pn === 'string' && pn ? pn : null);
     }
     return phones;
   }
 
-  function applyUpsert(session, generation, upsert, lidPhones) {
-    if (session.deleted || session.closing || generation !== session.connectionGen) return;
+  // Cola de lotes entrantes por sesión: resuelve LIDs y aplica en orden de llegada, también los que
+  // no traen LID. No se corta si un lote falla; el error se loguea sin datos.
+  function enqueueInbound(session, work) {
+    session.inbound = session.inbound
+      .then(work)
+      .catch((error) => {
+        logWarn(`no se pudo procesar un lote entrante (${error?.name || 'error'})`);
+      });
+  }
+
+  function applyUpsert(session, upsert, lidPhones) {
+    if (session.deleted) return;
     const events = eventsFromUpsert(upsert, {
       nowSeconds: now(),
       sentIds: session.sentIds,
@@ -367,18 +372,24 @@ export function createSessionManager({
     if (session.deleted || session.closing || generation !== session.connectionGen) return;
     const keys = Array.isArray(upsert?.messages) ? upsert.messages.map((msg) => msg?.key) : [];
     const lids = unresolvedLidsFor(keys);
-    if (lids.length === 0) {
-      applyUpsert(session, generation, upsert, new Map());
-      return;
-    }
     const driver = session.driver;
-    void resolveLidPhones(driver, lids)
-      .then((lidPhones) => applyUpsert(session, generation, upsert, lidPhones))
-      .catch(() => {});
+    enqueueInbound(session, async () => {
+      if (session.deleted) return;
+      let lidPhones = new Map();
+      if (lids.length > 0) {
+        try {
+          lidPhones = await resolveLidPhones(driver, lids);
+        } catch {
+          lidPhones = new Map();
+        }
+      }
+      if (session.deleted) return;
+      applyUpsert(session, upsert, lidPhones);
+    });
   }
 
-  function applyUpdate(session, generation, updates, lidPhones) {
-    if (session.deleted || session.closing || generation !== session.connectionGen) return;
+  function applyUpdate(session, updates, lidPhones) {
+    if (session.deleted) return;
     const events = eventsFromUpdates(updates, {
       lidPhones,
       onContact: (waId, jid) => rememberContact(session, waId, jid),
@@ -391,14 +402,20 @@ export function createSessionManager({
     if (session.deleted || session.closing || generation !== session.connectionGen) return;
     const keys = Array.isArray(updates) ? updates.map((item) => item?.key) : [];
     const lids = unresolvedLidsFor(keys);
-    if (lids.length === 0) {
-      applyUpdate(session, generation, updates, new Map());
-      return;
-    }
     const driver = session.driver;
-    void resolveLidPhones(driver, lids)
-      .then((lidPhones) => applyUpdate(session, generation, updates, lidPhones))
-      .catch(() => {});
+    enqueueInbound(session, async () => {
+      if (session.deleted) return;
+      let lidPhones = new Map();
+      if (lids.length > 0) {
+        try {
+          lidPhones = await resolveLidPhones(driver, lids);
+        } catch {
+          lidPhones = new Map();
+        }
+      }
+      if (session.deleted) return;
+      applyUpdate(session, updates, lidPhones);
+    });
   }
 
   async function startConnection(session) {
@@ -480,6 +497,7 @@ export function createSessionManager({
       sentIds: new Map(),
       readKeys: new Map(),
       media: new Map(),
+      inbound: Promise.resolve(),
     };
   }
 
@@ -698,10 +716,16 @@ export function createSessionManager({
 
     // En SIGTERM: cierra sockets, persiste contactos pendientes y espera las escrituras del store.
     async shutdown() {
-      const pending = [];
+      const chains = [];
       for (const session of sessions.values()) {
         session.closing = true;
         clearReconnect(session);
+        chains.push(session.inbound || Promise.resolve());
+      }
+      // Los lotes ya recibidos terminan de aplicarse (no los descarta closing).
+      await Promise.allSettled(chains);
+      const pending = [];
+      for (const session of sessions.values()) {
         pending.push((async () => {
           await flushContacts(session);
           const driver = session.driver;

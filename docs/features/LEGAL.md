@@ -79,8 +79,9 @@ No es asesoramiento legal: los textos los revisa un abogado (la versión `2026-1
   Links legales al pie del menú (`AppLayout.tsx`).
 - **WhatsApp por QR:** cada alta de una cuenta QR pide `accept_risk: true` y registra con `services/legal.record` la
   aceptación de la versión vigente de `whatsapp_qr` (`channel=whatsapp_qr`, texto de la casilla
-  `services/legal.WHATSAPP_QR_STATEMENT`, el link exacto sale de `GET /whatsapp/config`). No es un documento
-  pendiente del panel y el admin en modo soporte no puede aceptarlo por el cliente
+  `services/legal.WHATSAPP_QR_STATEMENT`, el link exacto sale de `GET /whatsapp/config`). La hace un Admin del
+  cliente (usuario del cliente de esa cuenta): un admin de la plataforma fuera de soporte recibe 403
+  `wa_qr_client_user_required` y en modo soporte 403 `support_read_only`. No es un documento pendiente del panel
   ([`WHATSAPP_QR.md`](WHATSAPP_QR.md)).
 - **Botones:** `/arrepentimiento` y `/baja` en el pie de la landing (`ConsumerRequest.astro`): formulario sin cuenta.
   Guarda el pedido, manda el código al email del que pide y avisa a `CONTACT_TO`. El admin lo resuelve (baja en la

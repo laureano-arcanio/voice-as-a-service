@@ -1,5 +1,5 @@
 from fastapi import APIRouter
-from sqlalchemy import func, select
+from sqlalchemy import func, null, select
 from sqlalchemy.exc import IntegrityError
 
 from ...models import Client, Tier
@@ -42,6 +42,8 @@ def create_tier(body: TierIn, _: AdminPrincipal, db: DB):
     data["campaign_channels"] = list(dict.fromkeys(data["campaign_channels"]))
     if data["unified_minutes"] and data["call_minutes"] is None:
         data["call_minutes"] = _derived_call_minutes(data["inbound_minutes"], data["outbound_minutes"])
+    if data["max_wa_qr_accounts"] is None:
+        data["max_wa_qr_accounts"] = null()   # sin tope explicito; el default 0 de la columna es para cuando no se envia
     tier = Tier(**data)
     db.add(tier)
     try:

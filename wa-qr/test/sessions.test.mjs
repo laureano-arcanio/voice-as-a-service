@@ -33,6 +33,7 @@ async function setup(t, { openSocket, reconnectDelay = () => 1, nowMs = () => 0 
   });
   await store.deleteSession(sid);
   const emitted = [];
+  const warnings = [];
   const emit = (sessionId, event) => { emitted.push({ sessionId, event }); };
   const manager = createSessionManager({
     store,
@@ -41,7 +42,7 @@ async function setup(t, { openSocket, reconnectDelay = () => 1, nowMs = () => 0 
     qrToDataUrl: async () => 'data:image/png;base64,QR',
     reconnectDelay,
     nowMs,
-    log: { warn: () => {}, error: () => {} },
+    log: { warn: (line) => warnings.push(line), error: () => {} },
   });
   t.after(async () => {
     await manager.shutdown().catch(() => {});
@@ -66,7 +67,7 @@ async function setup(t, { openSocket, reconnectDelay = () => 1, nowMs = () => 0 
     const { rows } = await dbQuery('SELECT count(*)::int AS n FROM wa_qr_auth WHERE session_id = $1', [sid]);
     return rows[0].n;
   };
-  return { sid, store, emitted, manager, waitFor, seedCreds, rowCount };
+  return { sid, store, emitted, warnings, manager, waitFor, seedCreds, rowCount };
 }
 
 test('error transitorio al reconectar: reintenta con espera creciente y no borra filas', async (t) => {
@@ -276,4 +277,170 @@ test('create() en medio de un reintento no abre otra conexión y devuelve el est
   assert.equal(calls, before);
   assert.equal(h.manager.get(h.sid).status, 'disconnected');
   assert.equal(h.manager.get(h.sid).reason, 'connection_lost');
+});
+
+test('cierre transitorio mientras se resuelve un LID: el mensaje se emite igual', async (t) => {
+  const handlersList = [];
+  let resolveStarted = false;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const h = await setup(t, {
+    reconnectDelay: () => 1000,
+    openSocket: async (handlers) => {
+      handlersList.push(handlers);
+      return {
+        ...makeDriver(),
+        resolvePn: async () => {
+          resolveStarted = true;
+          await gate;
+          return '5493511234567@s.whatsapp.net';
+        },
+      };
+    },
+  });
+  await h.manager.create(h.sid);
+  await h.waitFor(() => handlersList.length === 1);
+  handlersList[0].onOpen({ phone: '5493510001111' });
+  const now = Math.floor(Date.now() / 1000);
+  handlersList[0].onUpsert({
+    type: 'notify',
+    messages: [{
+      key: { id: 'L-CLOSE', remoteJid: '123456789012345@lid', fromMe: false },
+      messageTimestamp: now,
+      message: { conversation: 'hola' },
+    }],
+  });
+  await h.waitFor(() => resolveStarted);
+  handlersList[0].onClose({ code: 'connection_lost', qrExhausted: false });
+  release();
+  await h.waitFor(() => h.emitted.some((e) => e.event.type === 'message' && e.event.id === 'L-CLOSE'));
+  const event = h.emitted.find((e) => e.event.type === 'message' && e.event.id === 'L-CLOSE').event;
+  assert.equal(event.from, '5493511234567');
+});
+
+test('lote con LID seguido de uno sin LID: salen en orden de llegada', async (t) => {
+  const handlersList = [];
+  let resolveStarted = false;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const h = await setup(t, {
+    reconnectDelay: () => 1000,
+    openSocket: async (handlers) => {
+      handlersList.push(handlers);
+      return {
+        ...makeDriver(),
+        resolvePn: async () => {
+          resolveStarted = true;
+          await gate;
+          return '5493511234567@s.whatsapp.net';
+        },
+      };
+    },
+  });
+  await h.manager.create(h.sid);
+  await h.waitFor(() => handlersList.length === 1);
+  handlersList[0].onOpen({ phone: '5493510001111' });
+  const now = Math.floor(Date.now() / 1000);
+  handlersList[0].onUpsert({
+    type: 'notify',
+    messages: [{
+      key: { id: 'LID-1', remoteJid: '123456789012345@lid', fromMe: false },
+      messageTimestamp: now,
+      message: { conversation: 'por lid' },
+    }],
+  });
+  await h.waitFor(() => resolveStarted);
+  handlersList[0].onUpsert({
+    type: 'notify',
+    messages: [{
+      key: { id: 'PHONE-2', remoteJid: '5493517654321@s.whatsapp.net', fromMe: false },
+      messageTimestamp: now,
+      message: { conversation: 'por telefono' },
+    }],
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(h.emitted.filter((e) => e.event.type === 'message').length, 0);
+  release();
+  await h.waitFor(() => h.emitted.filter((e) => e.event.type === 'message').length >= 2);
+  const ids = h.emitted.filter((e) => e.event.type === 'message').map((e) => e.event.id);
+  assert.deepEqual(ids, ['LID-1', 'PHONE-2']);
+});
+
+test('resolución de LID que falla: el lote se aplica y el LID sale con aviso', async (t) => {
+  const handlersList = [];
+  const h = await setup(t, {
+    reconnectDelay: () => 1000,
+    openSocket: async (handlers) => {
+      handlersList.push(handlers);
+      return {
+        ...makeDriver(),
+        resolvePn: async () => { throw new Error('fallo mapeo'); },
+      };
+    },
+  });
+  await h.manager.create(h.sid);
+  await h.waitFor(() => handlersList.length === 1);
+  handlersList[0].onOpen({ phone: '5493510001111' });
+  const now = Math.floor(Date.now() / 1000);
+  handlersList[0].onUpsert({
+    type: 'notify',
+    messages: [
+      {
+        key: { id: 'LID-ERR', remoteJid: '123456789012345@lid', fromMe: false },
+        messageTimestamp: now,
+        message: { conversation: 'privado-lid' },
+      },
+      {
+        key: { id: 'PHONE-OK', remoteJid: '5493517654321@s.whatsapp.net', fromMe: false },
+        messageTimestamp: now,
+        message: { conversation: 'hola' },
+      },
+    ],
+  });
+  await h.waitFor(() => h.emitted.some((e) => e.event.type === 'message' && e.event.id === 'PHONE-OK'));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.ok(!h.emitted.some((e) => e.event.type === 'message' && e.event.id === 'LID-ERR'));
+  const aviso = h.warnings.find((line) => line.includes('contacto sin telefono'));
+  assert.ok(aviso);
+  assert.ok(!aviso.includes('123456789012345'));
+  assert.ok(!aviso.includes('privado-lid'));
+});
+
+test('sesión borrada mientras se resuelve un LID: no emite el lote', async (t) => {
+  const handlersList = [];
+  let resolveStarted = false;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const h = await setup(t, {
+    reconnectDelay: () => 1000,
+    openSocket: async (handlers) => {
+      handlersList.push(handlers);
+      return {
+        ...makeDriver(),
+        resolvePn: async () => {
+          resolveStarted = true;
+          await gate;
+          return '5493511234567@s.whatsapp.net';
+        },
+      };
+    },
+  });
+  await h.manager.create(h.sid);
+  await h.waitFor(() => handlersList.length === 1);
+  handlersList[0].onOpen({ phone: '5493510001111' });
+  const now = Math.floor(Date.now() / 1000);
+  handlersList[0].onUpsert({
+    type: 'notify',
+    messages: [{
+      key: { id: 'L-DEL', remoteJid: '123456789012345@lid', fromMe: false },
+      messageTimestamp: now,
+      message: { conversation: 'hola' },
+    }],
+  });
+  await h.waitFor(() => resolveStarted);
+  const removePromise = h.manager.remove(h.sid);
+  release();
+  await removePromise;
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok(!h.emitted.some((e) => e.event.type === 'message' && e.event.id === 'L-DEL'));
 });

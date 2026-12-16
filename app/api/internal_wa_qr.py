@@ -50,6 +50,11 @@ async def wa_qr_events(request: Request, background: BackgroundTasks, db: DB,
             if status != "disconnected":
                 qr.close_later(background, session_id)
             return Response(status_code=204)
+        if not account.active:
+            # Cuenta desactivada: no se pisa account_deactivated con el motivo de bloqueo; solo se cierra si hace falta.
+            if status != "disconnected":
+                qr.close_later(background, session_id)
+            return Response(status_code=204)
         blocked = block_reason(db, account)
         if blocked:
             store.mark_status(db, account, "disconnected", blocked)
@@ -57,22 +62,22 @@ async def wa_qr_events(request: Request, background: BackgroundTasks, db: DB,
             if status != "disconnected":
                 qr.close_later(background, session_id)
             return Response(status_code=204)
-        if not account.active:
-            if status != "disconnected":
-                qr.close_later(background, session_id)
-            return Response(status_code=204)
-        await qr.sync_connection(db, account, status=status, phone=data.get("phone"),
-                                 reason=data.get("reason"))
+        need_delete = qr.sync_connection(db, account, status=status, phone=data.get("phone"),
+                                         reason=data.get("reason"))
+        if need_delete:
+            qr.close_later(background, session_id)
         return Response(status_code=204)
     if kind != "connection":
         account = store.account_by_pnid(db, session_id)
         if account is not None and account.source == qr.SOURCE:
-            blocked = block_reason(db, account)
-            if blocked:
-                store.mark_status(db, account, "disconnected", blocked)
-                db.commit()
-            if not account.active or blocked:
+            if not account.active:
                 qr.close_later(background, session_id)
+            else:
+                blocked = block_reason(db, account)
+                if blocked:
+                    store.mark_status(db, account, "disconnected", blocked)
+                    db.commit()
+                    qr.close_later(background, session_id)
     payload = qr.translate_event(event)
     if payload is not None:
         service.handle_payload(payload)

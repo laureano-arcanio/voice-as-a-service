@@ -47,10 +47,15 @@ export function createEventSender({
   }
 
   async function deliver(item) {
-    const startedAt = now();
     let lastStatus = null;
+    const drop = () => {
+      log.warn(`wa-qr: evento ${item.type} descartado (${lastStatus ?? 'sin respuesta'})`);
+      return false;
+    };
+    if (now() - item.enqueuedAt >= retryWindowMs) return drop();
     for (let attempt = 0;; attempt++) {
       if (item.dropped) return false;
+      if (now() - item.enqueuedAt >= retryWindowMs) return drop();
       const request = (async () => {
         try {
           const response = await fetchImpl(url, {
@@ -79,13 +84,9 @@ export function createEventSender({
         || (typeof lastStatus === 'number' && lastStatus >= 500);
       if (!transient) {
         // 4xx (salvo 429): no reintentar; la cola sigue con el siguiente evento.
-        log.warn(`wa-qr: evento ${item.type} descartado (${lastStatus ?? 'sin respuesta'})`);
-        return false;
+        return drop();
       }
-      if (now() - startedAt >= retryWindowMs) {
-        log.warn(`wa-qr: evento ${item.type} descartado (${lastStatus ?? 'sin respuesta'})`);
-        return false;
-      }
+      if (now() - item.enqueuedAt >= retryWindowMs) return drop();
       const wait = Math.min(maxRetryMs, initialRetryMs * 2 ** Math.min(attempt, 20));
       await Promise.race([
         Promise.resolve(sleep(wait)),
@@ -130,6 +131,7 @@ export function createEventSender({
     const item = {
       body,
       type: event?.type ?? 'desconocido',
+      enqueuedAt: now(),
       dropped: false,
       settled: false,
       dropPromise,

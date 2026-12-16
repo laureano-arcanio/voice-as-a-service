@@ -241,3 +241,61 @@ test('al llenarse descarta el más viejo con un aviso sin datos', async (t) => {
     assert.ok(!line.includes('549351'));
   }
 });
+
+test('tres eventos juntos vencen juntos al pasar la ventana desde que entraron', async (t) => {
+  const { url, requests } = await startApp(t, (_entry, res) => respond(res, 503));
+  const clock = fakeClock();
+  const warnings = [];
+  const emit = createEventSender({
+    appUrl: url,
+    token: 'secret',
+    sleep: clock.sleep,
+    now: clock.now,
+    log: { warn: (line) => warnings.push(line) },
+  });
+  const results = await Promise.all([1, 2, 3].map((n) => emit(SID, {
+    type: 'message',
+    id: String(n),
+    text: `privado-${n}`,
+  })));
+  assert.deepEqual(results, [false, false, false]);
+  assert.equal(warnings.length, 3);
+  assert.ok(clock.now() >= RETRY_WINDOW_MS);
+  assert.ok(clock.now() < RETRY_WINDOW_MS + 60000, `vencieron tarde: ${clock.now()}`);
+  // Los de atrás ya habían pasado la ventana antes de su primer intento: no se enviaron.
+  assert.ok(requests.length > 0);
+  assert.ok(requests.every((r) => r.body.id === '1'));
+  for (const line of warnings) {
+    assert.ok(!line.includes('privado-'));
+  }
+});
+
+test('con la app de vuelta a los 5 min salen todos en orden', async (t) => {
+  const clock = fakeClock();
+  const delivered = [];
+  const { url } = await startApp(t, (entry, res) => {
+    if (clock.now() >= 5 * 60 * 1000) {
+      delivered.push(entry.body.id);
+      respond(res, 200);
+    } else {
+      respond(res, 503);
+    }
+  });
+  const warnings = [];
+  const emit = createEventSender({
+    appUrl: url,
+    token: 'secret',
+    sleep: clock.sleep,
+    now: clock.now,
+    log: { warn: (line) => warnings.push(line) },
+  });
+  const results = await Promise.all([1, 2, 3].map((n) => emit(SID, {
+    type: 'message',
+    id: String(n),
+  })));
+  assert.deepEqual(results, [true, true, true]);
+  assert.deepEqual(delivered, ['1', '2', '3']);
+  assert.equal(warnings.length, 0);
+  assert.ok(clock.now() >= 5 * 60 * 1000);
+  assert.ok(clock.now() < RETRY_WINDOW_MS);
+});
