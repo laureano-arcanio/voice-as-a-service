@@ -170,11 +170,13 @@ también pide el `DELETE`.
   `disconnected` con `store_unreadable` y no borra filas; con la clave correcta vuelve al reiniciar, sin ella hay que
   volver a vincular. `DELETE` y `logged_out` borran las filas de la sesión.
 - **Apagado y topes.** En `SIGTERM`/`SIGINT` deja de aceptar, cierra sockets, aplica los lotes ya recibidos,
-  persiste contactos y espera las escrituras del store; después vacía la cola de eventos (`emit.flush`) y sale, con
-  un tope total de 8 s (por debajo de los 10 s de `docker stop`): lo que no entra en el tope se pierde. La resolución
-  de LID de cada lote tiene un tope de 5 s; al vencer se aplica con mapa vacío (los LID salen con su aviso sin datos)
-  y la cadena sigue. El pool de Postgres usa `connectionTimeoutMillis`, `statement_timeout` y `query_timeout` de
-  5 s para que una base trabada no frene la sesión ni el apagado.
+  persiste contactos y espera las escrituras del store dentro de la primera parte del tope; después vacía la cola de
+  eventos (`emit.flush`) y sale, con un tope total de 8 s (por debajo de los 10 s de `docker stop`): la mayor parte
+  (60 %) queda reservada para entregar eventos y lo que no entra en el tope se pierde. La resolución de LID de cada
+  lote tiene un tope de 5 s; durante el apagado usa el tiempo restante de esa primera parte y al vencer conserva los
+  LID ya resueltos (solo los no resueltos salen con su aviso sin datos), y la cadena sigue. El pool de Postgres usa
+  `connectionTimeoutMillis`, `statement_timeout` y `query_timeout` de 5 s; si una conexión falla, se libera con error
+  para que el pool la destruya y la siguiente consulta use una sana.
 - **Rotar `WA_QR_STORE_KEY`.** Poner la clave nueva primero y la vieja después (separadas por coma) y reiniciar el
   sidecar: las filas viejas descifran con la segunda y las nuevas se cifran con la primera. No hay re-cifrado
   automático: `creds` se reescribe al conectar y las claves de Signal al usarse, pero los contactos solo al cambiar;

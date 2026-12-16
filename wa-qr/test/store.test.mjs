@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import pg from 'pg';
 import test from 'node:test';
 import { createStore, isStoreUnreadable, StoreUnreadableError, waitForDb } from '../src/store.mjs';
 import {
@@ -234,4 +235,64 @@ test('waitForDb avisa la autenticación rechazada (28P01) sin la clave', async (
   assert.ok(warnings[0].includes('28P01'));
   assert.ok(!warnings[0].includes('postgresql://'));
   assert.ok(!warnings[0].includes('clave'));
+});
+
+test('pool: una consulta que vence por query_timeout no envenena el pool', async (t) => {
+  const store = createStore({
+    dsn: TEST_DSN,
+    storeKey: KEY_A,
+    dbTimeoutMs: 120,
+    log: { warn: () => {}, error: () => {} },
+  });
+  t.after(() => store.close());
+  const started = Date.now();
+  await assert.rejects(
+    store._pool.query('SELECT pg_sleep(1)'),
+    (error) => /timeout/i.test(String(error?.message || '')),
+  );
+  assert.ok(Date.now() - started < 1000);
+  const result = await store._pool.query('SELECT 42 AS ok');
+  assert.equal(result.rows[0].ok, 42);
+  await store.ping();
+});
+
+test('una transacción que vence no deja el cliente trabado en el pool', async (t) => {
+  const store = createStore({
+    dsn: TEST_DSN,
+    storeKey: KEY_A,
+    dbTimeoutMs: 120,
+    log: { warn: () => {}, error: () => {} },
+  });
+  const sid = newSid();
+  const auth = await store.authState(sid);
+  const locker = new pg.Pool({ connectionString: TEST_DSN });
+  const lockClient = await locker.connect();
+  let lockHeld = false;
+  t.after(async () => {
+    if (lockHeld) {
+      await lockClient.query('ROLLBACK').catch(() => {});
+      lockHeld = false;
+      lockClient.release();
+    }
+    await locker.end().catch(() => {});
+    await store.deleteSession(sid).catch(() => {});
+    await store.close();
+  });
+  await lockClient.query('BEGIN');
+  await lockClient.query('LOCK TABLE wa_qr_auth IN ACCESS EXCLUSIVE MODE');
+  lockHeld = true;
+  const started = Date.now();
+  await assert.rejects(
+    auth.state.keys.set({ session: { s: { record: Buffer.from('x') } } }),
+    (error) => /timeout/i.test(String(error?.message || '')),
+  );
+  assert.ok(Date.now() - started < 1000);
+  await lockClient.query('ROLLBACK');
+  lockHeld = false;
+  lockClient.release();
+
+  await store.ping();
+  await auth.state.keys.set({ session: { s: { record: Buffer.from('ok') } } });
+  const got = await auth.state.keys.get('session', ['s']);
+  assert.deepEqual(got.s.record, Buffer.from('ok'));
 });

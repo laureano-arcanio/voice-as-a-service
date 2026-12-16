@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import test from 'node:test';
+import { createEventSender } from '../src/events.mjs';
+import { shutdownSidecar } from '../src/server.mjs';
 import { createSessionManager } from '../src/sessions.mjs';
 import { createStore, StoreUnreadableError } from '../src/store.mjs';
 import {
@@ -546,7 +549,147 @@ test('shutdown con un lote trabado sale dentro del tope', async (t) => {
   const started = Date.now();
   await h.manager.shutdown();
   const elapsed = Date.now() - started;
-  assert.ok(elapsed >= 50, `salió antes del tope: ${elapsed}`);
   assert.ok(elapsed < 500, `salió después del tope: ${elapsed}`);
-  assert.ok(h.warnings.some((line) => line.includes('apagado: se agota el tiempo')));
+  assert.ok(h.warnings.some((line) => line.includes('resolucion de LID agotada')));
+});
+
+test('lote de 3 LID con el tercero trabado: al vencer conserva los 2 resueltos y no llama más', async (t) => {
+  const handlersList = [];
+  const calls = [];
+  let resolveStarted = false;
+  const h = await setup(t, {
+    reconnectDelay: () => 1000,
+    lidResolveTimeoutMs: 40,
+    shutdownTimeoutMs: 500,
+    openSocket: async (handlers) => {
+      handlersList.push(handlers);
+      return {
+        ...makeDriver(),
+        resolvePn: (lid) => {
+          calls.push(lid);
+          if (lid.startsWith('333')) {
+            resolveStarted = true;
+            return new Promise(() => {});
+          }
+          const phone = lid.startsWith('111') ? '5493510001001' : '5493510001002';
+          return Promise.resolve(`${phone}@s.whatsapp.net`);
+        },
+      };
+    },
+  });
+  await h.manager.create(h.sid);
+  await h.waitFor(() => handlersList.length === 1);
+  handlersList[0].onOpen({ phone: '5493510001111' });
+  const now = Math.floor(Date.now() / 1000);
+  handlersList[0].onUpsert({
+    type: 'notify',
+    messages: [
+      {
+        key: { id: 'LID-1', remoteJid: '111111111111111@lid', fromMe: false },
+        messageTimestamp: now,
+        message: { conversation: 'uno' },
+      },
+      {
+        key: { id: 'LID-2', remoteJid: '222222222222222@lid', fromMe: false },
+        messageTimestamp: now,
+        message: { conversation: 'dos' },
+      },
+      {
+        key: { id: 'LID-3', remoteJid: '333333333333333@lid', fromMe: false },
+        messageTimestamp: now,
+        message: { conversation: 'tres' },
+      },
+    ],
+  });
+  await h.waitFor(() => resolveStarted);
+  await h.waitFor(() => h.emitted.filter((e) => e.event.type === 'message').length >= 2);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  const messages = h.emitted.filter((e) => e.event.type === 'message').map((e) => e.event);
+  assert.deepEqual(messages.map((m) => m.id), ['LID-1', 'LID-2']);
+  assert.deepEqual(messages.map((m) => m.from), ['5493510001001', '5493510001002']);
+  assert.ok(!messages.some((m) => m.from === '333333333333333'));
+  assert.equal(calls.length, 3);
+  assert.ok(h.warnings.some((line) => line.includes('resolucion de LID agotada')));
+  assert.ok(h.warnings.some((line) => line.includes('contacto sin telefono')));
+});
+
+test('apagado con un lote resolviendo y un evento en cola: el POST llega antes de salir', async (t) => {
+  const requests = [];
+  const appServer = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (chunk) => chunks.push(chunk));
+    req.on('end', () => {
+      let body = null;
+      try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { /* vacío */ }
+      requests.push(body);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{}');
+    });
+  });
+  await new Promise((resolve) => appServer.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => {
+    appServer.closeAllConnections?.();
+    appServer.close(resolve);
+  }));
+  const eventSender = createEventSender({
+    appUrl: `http://127.0.0.1:${appServer.address().port}`,
+    token: 'tok-test',
+    log: { warn: () => {} },
+  });
+  const handlersList = [];
+  let resolveStarted = false;
+  const h = await setup(t, {
+    reconnectDelay: () => 1000,
+    lidResolveTimeoutMs: 5000,
+    shutdownTimeoutMs: 700,
+    emit: eventSender,
+    openSocket: async (handlers) => {
+      handlersList.push(handlers);
+      return {
+        ...makeDriver(),
+        resolvePn: () => {
+          resolveStarted = true;
+          return new Promise(() => {});
+        },
+      };
+    },
+  });
+  await h.manager.create(h.sid);
+  await h.waitFor(() => handlersList.length === 1);
+  handlersList[0].onOpen({ phone: '5493510001111' });
+  const now = Math.floor(Date.now() / 1000);
+  handlersList[0].onUpsert({
+    type: 'notify',
+    messages: [
+      {
+        key: { id: 'L-SHUT', remoteJid: '123456789012345@lid', fromMe: false },
+        messageTimestamp: now,
+        message: { conversation: 'x' },
+      },
+      {
+        key: { id: 'P-SHUT', remoteJid: '5493517654321@s.whatsapp.net', fromMe: false },
+        messageTimestamp: now,
+        message: { conversation: 'hola' },
+      },
+    ],
+  });
+  await h.waitFor(() => resolveStarted);
+  const exitCalls = [];
+  const started = Date.now();
+  await shutdownSidecar({
+    server: { close() {} },
+    manager: h.manager,
+    emit: eventSender,
+    store: { close: async () => {} },
+    exit: (code) => {
+      exitCalls.push({ code, posted: requests.some((r) => r?.id === 'P-SHUT') });
+    },
+    timeoutMs: 700,
+  });
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed < 1200, `tardó demasiado: ${elapsed}`);
+  assert.ok(requests.some((r) => r?.id === 'P-SHUT'));
+  assert.equal(exitCalls.length, 1);
+  assert.equal(exitCalls[0].code, 0);
+  assert.equal(exitCalls[0].posted, true);
 });

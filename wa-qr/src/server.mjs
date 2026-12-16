@@ -281,6 +281,40 @@ export function createServer({ token, manager, maxAudioBytes = DEFAULT_MAX_AUDIO
   });
 }
 
+// Apagado del sidecar (exportado para probarlo sin depender de SIGTERM real): cierra el HTTP,
+// deja que el manager aplique lotes y vacíe la cola de eventos, cierra el store y sale, todo con
+// un tope total; si el trabajo no termina antes, igual sale.
+export async function shutdownSidecar({
+  server,
+  manager,
+  emit,
+  store,
+  exit = (code) => process.exit(code),
+  timeoutMs = SHUTDOWN_TIMEOUT_MS,
+}) {
+  const deadline = Date.now() + Math.max(0, timeoutMs);
+  const remaining = () => Math.max(0, deadline - Date.now());
+  server?.close?.();
+  let forceTimer;
+  const forceExit = new Promise((resolve) => {
+    forceTimer = setTimeout(resolve, Math.max(0, timeoutMs));
+  });
+  const work = (async () => {
+    await manager.shutdown({ timeoutMs: remaining() }).catch(() => {});
+    if (typeof emit?.flush === 'function') {
+      const left = remaining();
+      if (left > 0) await emit.flush({ timeoutMs: left }).catch(() => {});
+    }
+    await store?.close?.();
+  })();
+  try {
+    await Promise.race([work, forceExit]);
+  } finally {
+    clearTimeout(forceTimer);
+  }
+  exit(0);
+}
+
 async function main() {
   const token = process.env.WA_QR_TOKEN || '';
   const storeKey = process.env.WA_QR_STORE_KEY || '';
@@ -318,27 +352,10 @@ async function main() {
     console.log(`wa-qr: escuchando en :${port}`);
   });
   let shuttingDown = false;
-  const shutdown = async () => {
+  const shutdown = () => {
     if (shuttingDown) return;
     shuttingDown = true;
-    server.close();
-    const deadline = Date.now() + SHUTDOWN_TIMEOUT_MS;
-    const remaining = () => Math.max(0, deadline - Date.now());
-    let forceTimer;
-    const forceExit = new Promise((resolve) => {
-      forceTimer = setTimeout(resolve, SHUTDOWN_TIMEOUT_MS);
-    });
-    const work = (async () => {
-      await manager.shutdown({ timeoutMs: remaining() }).catch(() => {});
-      if (typeof emit.flush === 'function') {
-        const left = remaining();
-        if (left > 0) await emit.flush({ timeoutMs: left }).catch(() => {});
-      }
-      await store.close().catch(() => {});
-    })();
-    await Promise.race([work, forceExit]);
-    clearTimeout(forceTimer);
-    process.exit(0);
+    void shutdownSidecar({ server, manager, emit, store });
   };
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);

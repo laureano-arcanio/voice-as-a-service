@@ -22,6 +22,8 @@ const RECONNECT_LOST_ATTEMPTS = 5;
 export const LID_RESOLVE_TIMEOUT_MS = 5000;
 // Tope total del apagado, por debajo de los 10 s de `docker stop`.
 export const SHUTDOWN_TIMEOUT_MS = 8000;
+// Fracción del tope de apagado reservada para entregar los eventos encolados.
+const SHUTDOWN_EVENT_RESERVE_RATIO = 0.6;
 export const MAX_MEDIA = 100;
 export const MEDIA_TTL_MS = 10 * 60 * 1000;
 
@@ -69,6 +71,9 @@ export function createSessionManager({
 } = {}) {
   if (!store) throw new Error('createSessionManager requiere store');
   const sessions = new Map();
+  const activeLidResolvers = new Set();
+  let shutdownDeadline = null;
+  let shutdownMarginMs = 0;
 
   function logWarn(text) {
     log.warn(`wa-qr: ${text}`);
@@ -332,40 +337,53 @@ export function createSessionManager({
     return [...lids];
   }
 
-  async function resolveLidPhones(driver, lids) {
+  async function resolveLidPhones(driver, lids, timeoutMs) {
     const phones = new Map();
-    let timer;
-    const timeout = new Promise((_, reject) => {
+    if (timeoutMs <= 0) return { phones, expired: true };
+    let expired = false;
+    let timer = null;
+    let releaseTimeout;
+    const timeout = new Promise((resolve) => { releaseTimeout = resolve; });
+    const arm = (ms) => {
+      if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
-        const error = new Error('lid_resolve_timeout');
-        error.code = 'lid_resolve_timeout';
-        reject(error);
-      }, lidResolveTimeoutMs);
-    });
+        expired = true;
+        releaseTimeout();
+      }, Math.max(0, ms));
+    };
+    arm(timeoutMs);
+    const resolver = { arm };
+    activeLidResolvers.add(resolver);
     try {
       await Promise.race([
         (async () => {
           for (const lid of lids) {
+            if (expired) break;
             const pn = typeof driver?.resolvePn === 'function' ? await driver.resolvePn(lid) : null;
+            if (expired) break;
             phones.set(lid, typeof pn === 'string' && pn ? pn : null);
           }
         })(),
         timeout,
       ]);
     } finally {
-      clearTimeout(timer);
+      activeLidResolvers.delete(resolver);
+      if (timer) clearTimeout(timer);
     }
-    return phones;
+    return { phones, expired };
   }
 
-  async function resolveLidPhonesForBatch(driver, lids) {
+  async function resolveLidPhonesForBatch(session, driver, lids) {
     if (lids.length === 0) return new Map();
+    let timeoutMs = lidResolveTimeoutMs;
+    if (session.closing && shutdownDeadline != null) {
+      timeoutMs = Math.max(0, shutdownDeadline - Date.now() - shutdownMarginMs);
+    }
     try {
-      return await resolveLidPhones(driver, lids);
-    } catch (error) {
-      if (error?.code === 'lid_resolve_timeout') {
-        logWarn('resolucion de LID agotada; lote se aplica sin telefonos');
-      }
+      const { phones, expired } = await resolveLidPhones(driver, lids, timeoutMs);
+      if (expired) logWarn('resolucion de LID agotada; lote se aplica con lo resuelto');
+      return phones;
+    } catch {
       return new Map();
     }
   }
@@ -410,7 +428,7 @@ export function createSessionManager({
     const driver = session.driver;
     enqueueInbound(session, async () => {
       if (session.deleted) return;
-      const lidPhones = await resolveLidPhonesForBatch(driver, lids);
+      const lidPhones = await resolveLidPhonesForBatch(session, driver, lids);
       if (session.deleted) return;
       applyUpsert(session, upsert, lidPhones);
     });
@@ -433,7 +451,7 @@ export function createSessionManager({
     const driver = session.driver;
     enqueueInbound(session, async () => {
       if (session.deleted) return;
-      const lidPhones = await resolveLidPhonesForBatch(driver, lids);
+      const lidPhones = await resolveLidPhonesForBatch(session, driver, lids);
       if (session.deleted) return;
       applyUpdate(session, updates, lidPhones);
     });
@@ -735,15 +753,25 @@ export function createSessionManager({
       await session.resetPromise;
     },
 
-    // En SIGTERM: cierra sockets, deja aplicar los lotes ya recibidos, persiste contactos,
-    // espera las escrituras del store y vacía la cola de eventos, todo dentro de
-    // `shutdownTimeoutMs` (8 s, por debajo de los 10 s de `docker stop`). Lo que no llegue
-    // a completarse dentro del tope se pierde.
+    // En SIGTERM: cierra sockets, deja aplicar los lotes ya recibidos, persiste contactos y
+    // espera las escrituras del store dentro de la primera parte del tope; la mayor parte de
+    // `shutdownTimeoutMs` (8 s, por debajo de los 10 s de `docker stop`) queda reservada para
+    // vaciar la cola de eventos después de que las cadenas terminaron o se abandonaron. La
+    // resolución de LID de un lote en curso se corta al tiempo restante de esa primera parte.
+    // Lo que no llegue a completarse dentro del tope se pierde.
     async shutdown({ timeoutMs = shutdownTimeoutMs } = {}) {
-      const deadline = Date.now() + Math.max(0, timeoutMs);
-      const remaining = () => Math.max(0, deadline - Date.now());
-      const waitBounded = async (work, label) => {
-        const left = remaining();
+      const startedAt = Date.now();
+      const total = Math.max(0, timeoutMs);
+      const deadline = startedAt + total;
+      const eventReserve = Math.floor(total * SHUTDOWN_EVENT_RESERVE_RATIO);
+      const preDeadline = deadline - eventReserve;
+      const margin = Math.min(200, Math.floor(total * 0.05));
+      const totalRemaining = () => Math.max(0, deadline - Date.now());
+      const preRemaining = () => Math.max(0, preDeadline - Date.now());
+      shutdownDeadline = preDeadline;
+      shutdownMarginMs = margin;
+      const waitBounded = async (work, label, limit) => {
+        const left = limit();
         if (left <= 0) {
           logWarn(`apagado: sin tiempo para ${label}`);
           return;
@@ -768,8 +796,12 @@ export function createSessionManager({
         clearReconnect(session);
         chains.push(session.inbound || Promise.resolve());
       }
+      // Un lote ya resolviendo LID no espera los 5 s fijos: se re-arma al tope de esta parte.
+      for (const resolver of activeLidResolvers) {
+        resolver.arm(Math.max(0, preDeadline - Date.now() - margin));
+      }
       // Los lotes ya recibidos terminan de aplicarse (no los descarta closing).
-      if (chains.length > 0) await waitBounded(Promise.allSettled(chains), 'lotes entrantes');
+      if (chains.length > 0) await waitBounded(Promise.allSettled(chains), 'lotes entrantes', preRemaining);
 
       const pending = [];
       for (const session of sessions.values()) {
@@ -781,16 +813,18 @@ export function createSessionManager({
           await (session.resetPromise || Promise.resolve()).catch(() => {});
         })());
       }
-      if (pending.length > 0) await waitBounded(Promise.allSettled(pending), 'contactos y sockets');
-      if (store.flushAll) await waitBounded(store.flushAll(), 'store');
+      if (pending.length > 0) await waitBounded(Promise.allSettled(pending), 'contactos y sockets', preRemaining);
+      if (store.flushAll) await waitBounded(store.flushAll(), 'store', preRemaining);
       if (typeof emit?.flush === 'function') {
-        const left = remaining();
+        const left = totalRemaining();
         if (left > 0) {
-          await waitBounded(emit.flush({ timeoutMs: left }), 'eventos');
+          await waitBounded(emit.flush({ timeoutMs: left }), 'eventos', totalRemaining);
         } else {
           logWarn('apagado: sin tiempo para vaciar eventos');
         }
       }
+      shutdownDeadline = null;
+      shutdownMarginMs = 0;
     },
 
     // Sólo para tests/inspección.

@@ -52,15 +52,21 @@ export async function waitForDb(check, {
   }
 }
 
-export function createStore({ dsn, storeKey, log = console, pool: providedPool } = {}) {
+export function createStore({
+  dsn,
+  storeKey,
+  log = console,
+  pool: providedPool,
+  dbTimeoutMs = DB_TIMEOUT_MS,
+} = {}) {
   if (!dsn) throw new Error('falta WA_QR_DB_DSN');
   const cipher = createStoreCipher(storeKey);
   const pool = providedPool || new Pool({
     connectionString: dsn,
     max: 4,
-    connectionTimeoutMillis: DB_TIMEOUT_MS,
-    statement_timeout: DB_TIMEOUT_MS,
-    query_timeout: DB_TIMEOUT_MS,
+    connectionTimeoutMillis: dbTimeoutMs,
+    statement_timeout: dbTimeoutMs,
+    query_timeout: dbTimeoutMs,
   });
   if (!providedPool) {
     pool.on('error', (error) => {
@@ -94,16 +100,20 @@ export function createStore({ dsn, storeKey, log = console, pool: providedPool }
 
   async function transaction(work) {
     const client = await pool.connect();
+    let failed = null;
     try {
       await client.query('BEGIN');
       const result = await work(client);
       await client.query('COMMIT');
       return result;
     } catch (error) {
-      await client.query('ROLLBACK').catch(() => {});
+      // Un cliente con query_timeout puede seguir trabado en la base: se libera con error
+      // para que el pool lo destruya (el servidor revierte la transacción al cortar).
+      failed = error;
       throw error;
     } finally {
-      client.release();
+      if (failed) client.release(failed);
+      else client.release();
     }
   }
 
@@ -263,10 +273,15 @@ export function createStore({ dsn, storeKey, log = console, pool: providedPool }
 
   async function ping() {
     const client = await pool.connect();
+    let failed = null;
     try {
       await client.query('SELECT 1');
+    } catch (error) {
+      failed = error;
+      throw error;
     } finally {
-      client.release();
+      if (failed) client.release(failed);
+      else client.release();
     }
   }
 
