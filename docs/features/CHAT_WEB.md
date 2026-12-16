@@ -363,7 +363,8 @@ puede volver a correr la extracción y el estado de la cola). Una consulta con j
 `GET /web-chats/{id}` (404 si no existe o no es del cliente, `p.can_access`) suma `agent_version`, `page_url`,
 `close_reason`, `fields` (con su etiqueta y `rejected`), `messages` (la transcripción completa, **con las trazas del
 LLM** y las herramientas: es la vista privada; la pública de T4 nunca las trae), `outcome`, `summary`,
-`post_call_status` y `post_call_note`. No hay IP (no se guarda). MCP: `list_web_chats` y `get_web_chat` (toolset
+`post_call_status` y `post_call_note`. El post-call del agente puede traer los mensajes (`{{call.messages}}`) sin
+pedir el detalle. No hay IP (no se guarda). MCP: `list_web_chats` y `get_web_chat` (toolset
 `web_chat`, plan con la función). En la UI, el detalle refresca cada 5 s mientras el chat está `active` y muestra la
 conversación con el switch de trazas del detalle de llamadas y un panel con los datos. La lista no está en
 Conversaciones ni en Reportes (ver "Motor y canal"); sin widgets muestra el estado vacío con el link a Mis agentes.

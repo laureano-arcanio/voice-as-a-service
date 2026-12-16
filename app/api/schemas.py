@@ -1299,7 +1299,8 @@ class ToolTestIn(BaseModel):
     secrets: dict[str, str] | None = Field(default=None, description="Secretos para esta prueba (no se guardan; "
                                                                      "pisan los del cliente y los del agente)")
     call: dict[str, Any] | None = Field(default=None, description="Datos de llamada de ejemplo: id, channel, mode, "
-                                                                  "direction, from, to, phone, summary")
+                                                                  "direction, from, to, phone, summary, messages "
+                                                                  "(lista de {role, text, at, person})")
     variables: dict[str, Any] | None = Field(default=None, description="Valores de ejemplo de las variables ({{x}}), "
                                                                        "con las reglas de POST /calls")
 

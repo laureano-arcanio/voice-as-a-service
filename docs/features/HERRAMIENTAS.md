@@ -78,10 +78,19 @@ Los de `path` son siempre obligatorios; los de query, con `"required": true`; lo
 | `{{secrets.NOMBRE}}` | secreto del cliente o del agente |
 | `{{call.id}}`, `{{call.channel}}`, `{{call.mode}}`, `{{call.direction}}`, `{{call.from}}`, `{{call.to}}`, `{{call.phone}}` | conversación, canal, modo (`entrante`, `saliente`, `web`, `prueba`, `whatsapp`, `api`...), `inbound`/`outbound`, números E.164; `phone` es siempre la otra punta. Los fija quien crea la conversación (`progress.call`) |
 | `{{call.summary}}` | resumen del análisis (`progress.summary`; vacío si no hay) |
+| `{{call.messages}}` | los mensajes de la conversación como lista JSON (post-call); solo como valor completo de un campo del body JSON |
 | `{{channel}}` | `voice`, `whatsapp` o `webchat` |
 | `{{agent.slug}}`, `{{agent.version}}` | agente |
 | `{{now}}`, `{{today}}` | fecha y hora en `AGENT_TIMEZONE`, al ejecutar |
 | `{{fields.x}}` | dato del análisis |
+
+**`{{call.messages}}` va sola, como valor completo de un campo del body JSON.** Una propiedad de primer nivel con
+`"value": "{{call.messages}}"` (se permiten espacios dentro de las llaves), `content_type` `application/json` y, si
+declara `type`, tiene que ser `array`. El valor se reemplaza por la lista antes de `json.dumps`, así que llega como
+array y la serialización hace el escapado. Cualquier otro uso (embebida en texto, en una lista de valores, en un
+formulario, o en URL, path, query, headers o `auth`) se rechaza al guardar con
+«{{call.messages}} va sola, como valor completo de un campo del body JSON». Las demás plantillas como valor entero
+(`{{fields.x}}`) siguen siendo texto.
 
 `{{vars.x}}` y `{{contact.x}}` se rechazan al guardar (el error dice `usá {{x}}`); el mensaje de error de un template
 desconocido lista las válidas del catálogo (`GET /variables/catalog`). En el editor, `{{` en un valor fijo, un header,
@@ -301,6 +310,25 @@ worker puede morir con la llamada. Corre **una sola vez por conversación**.
 - **Nota para el operador (solo por texto):** si la respuesta es un objeto con `operator_message` de tipo texto no vacío,
   se guarda en `post_call_note` (hasta 1000 caracteres) y va en el mensaje con el contacto. Es lo único de la respuesta que
   se conserva; no se expone en la API ni el MCP. En voz, el operador no oye si se cobró.
+- **Mensajes (`{{call.messages}}`):** la lista de `{"role": "user" | "assistant", "text", "at", "person"}` de la
+  conversación, solo en el post-call (en las otras herramientas la lista llega vacía). `text` va tal cual (las teclas
+  son `Marcó 1` y una nota de voz llega como su transcripción); `at` es ISO 8601 en UTC o `null` en los mensajes
+  anteriores al 23-oct-2026; `person` es la persona del equipo en una llamada derivada o `Dueño` en un eco de WhatsApp,
+  si no `null`. Solo esas cuatro claves: nunca `llm`, `tools`, `recording` ni datos del análisis. Tope
+  `MESSAGES_MAX_CHARS` = 50.000 sobre el `json.dumps(..., ensure_ascii=False)`: si se pasa, saca mensajes enteros del
+  principio y pone primero la marca `{"role": "omitted", "text": "Se omitieron los N mensajes anteriores", "at": null,
+  "person": null}`; un único mensaje que no entra se recorta con `clip` (` […]`). Queda el final, que es lo que llevó
+  al post-call. El pedido con los mensajes no se guarda en ningún lado (ni `tool_runs`, ni eventos, ni mensajes): la
+  prueba de herramienta lo devuelve a quien lo arma.
+- **Momento por canal:** voz y chat web corren el post-call con la conversación cerrada, después de la extracción
+  final; en voz entra el último turno y el tramo con la persona del equipo (cada turno se guarda al terminar en
+  `engine.process_turn` y cada mensaje de la derivación al agregarse en `worker.py`; si el worker muere, `armed` vence
+  y corre con lo guardado). En WhatsApp `always`, al cerrar el hilo. En WhatsApp `handoff_accepted`, al aceptar el
+  operador: trae la conversación **hasta la aceptación**, no lo que sigue con el operador. En las pruebas por texto,
+  al completar o a los 10 min sin mensajes.
+- **Reintentos:** cada intento relee la conversación; en WhatsApp con derivación pueden haberse sumado avisos a la
+  persona, así que un reintento puede traer más mensajes con la misma `Idempotency-Key`. La deduplicación sigue siendo
+  por la clave.
 - **Límites aceptados:** si `app` muere durante el post-call, la herramienta se vuelve a llamar con la misma clave y evitar
   el doble efecto depende de que la API del cliente la respete; un `kill -9` en ese momento deja al operador leyendo «No se
   pudo confirmar» aunque el cobro haya salido. Un `failed` asíncrono de Meta después de un post-call hecho no lo deshace.

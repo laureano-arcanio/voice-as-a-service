@@ -38984,7 +38984,7 @@
        }
       ],
       "title": "Call",
-      "description": "Datos de llamada de ejemplo: id, channel, mode, direction, from, to, phone, summary"
+      "description": "Datos de llamada de ejemplo: id, channel, mode, direction, from, to, phone, summary, messages (lista de {role, text, at, person})"
      },
      "variables": {
       "anyOf": [
@@ -39228,7 +39228,7 @@
        }
       ],
       "title": "Call",
-      "description": "Datos de llamada de ejemplo: id, channel, mode, direction, from, to, phone, summary"
+      "description": "Datos de llamada de ejemplo: id, channel, mode, direction, from, to, phone, summary, messages (lista de {role, text, at, person})"
      },
      "variables": {
       "anyOf": [

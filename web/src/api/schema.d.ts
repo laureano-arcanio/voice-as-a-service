@@ -12812,7 +12812,7 @@ export interface components {
             } | null;
             /**
              * Call
-             * @description Datos de llamada de ejemplo: id, channel, mode, direction, from, to, phone, summary
+             * @description Datos de llamada de ejemplo: id, channel, mode, direction, from, to, phone, summary, messages (lista de {role, text, at, person})
              */
             call?: {
                 [key: string]: unknown;
@@ -12938,7 +12938,7 @@ export interface components {
             } | null;
             /**
              * Call
-             * @description Datos de llamada de ejemplo: id, channel, mode, direction, from, to, phone, summary
+             * @description Datos de llamada de ejemplo: id, channel, mode, direction, from, to, phone, summary, messages (lista de {role, text, at, person})
              */
             call?: {
                 [key: string]: unknown;

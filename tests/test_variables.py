@@ -152,6 +152,28 @@ def test_detail_follows_the_declared_order():
     assert names[:4] == ["zeta", "alfa", "beta", "otra"] and names[4:] == system
 
 
+def test_call_messages_catalog_and_forbidden_in_the_llm():
+    entry = next(v for v in variables.SYSTEM_VARIABLES if v["name"] == "call.messages")
+    assert entry["applies_to"] == ["tool"]
+    assert "lista JSON" in entry["description"] and "valor completo" in entry["description"]
+    assert variables.forbidden_in_llm_text("Charla: {{ call.messages }}") == "{{ call.messages }}"
+    assert "call.messages" not in variables.system_values(new_state(), workflow())
+
+
+@pytest.mark.parametrize("extra,path", [
+    ({"prompt": "# Identidad\nCharla: {{call.messages}}"}, "prompt"),
+    ({"first_message": "{{call.messages}}"}, "first_message"),
+    ({"analysis": {"prompt": "{{call.messages}}", "fields": []}}, "analysis.prompt"),
+], ids=["prompt", "first_message", "analysis"])
+def test_call_messages_in_the_llm_is_422(api, admin, extra, path):  # noqa: F811
+    c = make_client(admin)
+    definition = {"agent": {"name": "A", "language": "es"}, "prompt": "# Identidad\nSos A.", **extra}
+    r = admin.post(f"{V1}/agents", json={"client_id": c["id"], "name": "A", "definition": definition})
+    assert r.status_code == 422, r.text
+    error = r.json()["errors"][0]
+    assert error["path"] == path and "call.messages" in error["message"]
+
+
 def test_secrets_in_the_prompt_are_rejected_by_the_api(api, admin):  # noqa: F811
     c = make_client(admin)
     definition = {"agent": {"name": "A", "language": "es"}, "prompt": "Clave: {{secrets.API_KEY}}"}

@@ -32,7 +32,7 @@ HANDOFF_VARIABLES = ("area", "persona", "cliente", "resumen", "horario")
 WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 VAR_RE = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
 # Nunca van al LLM: se rechazan al guardar en prompt, first_message y analysis.
-LLM_FORBIDDEN_RE = re.compile(r"\{\{\s*(secrets\.[^{}]*|fields\.[^{}]*|call\.summary)\s*\}\}")
+LLM_FORBIDDEN_RE = re.compile(r"\{\{\s*(secrets\.[^{}]*|fields\.[^{}]*|call\.summary|call\.messages)\s*\}\}")
 
 _ALL = ["prompt", "first_message", "analysis", "handoff", "tool"]
 # Catálogo (GET /variables/catalog): fuente única para la UI, el MCP y los docs.
@@ -55,6 +55,11 @@ SYSTEM_VARIABLES: list[dict] = [
     {"name": "agent.slug", "description": "Slug del agente", "example": "sofia_atencion", "applies_to": _ALL},
     {"name": "agent.version", "description": "Versión del agente", "example": "7", "applies_to": _ALL},
     {"name": "call.summary", "description": "Resumen del análisis (post-call)", "example": "Pidió una demo…",
+     "applies_to": ["tool"]},
+    {"name": "call.messages",
+     "description": "Los mensajes de la conversación, como lista JSON (post-call; solo como valor completo de un "
+                    "campo del body JSON)",
+     "example": '[{"role": "user", "text": "Hola", "at": "2026-11-12T14:03:00+00:00", "person": null}]',
      "applies_to": ["tool"]},
     {"name": "fields.<campo>", "description": "Dato del análisis", "example": "true", "applies_to": ["tool"]},
     {"name": "secrets.<NOMBRE>", "description": "Secreto de la cuenta o del agente", "example": "•••",
@@ -133,7 +138,8 @@ def check_request(values: Any, path: str = "variables") -> tuple[dict, list[dict
 
 
 def forbidden_in_llm_text(text: str) -> str | None:
-    """La primera `{{secrets.X}}`, `{{fields.x}}` o `{{call.summary}}` del texto: nunca van al LLM."""
+    """La primera `{{secrets.X}}`, `{{fields.x}}`, `{{call.summary}}` o `{{call.messages}}` del texto: nunca van
+    al LLM."""
     m = LLM_FORBIDDEN_RE.search(text or "")
     return m.group(0) if m else None
 

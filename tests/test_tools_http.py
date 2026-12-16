@@ -74,6 +74,35 @@ def test_invalid_definitions(bad, message):
         S.parse("http", {"description": "x", "http": bad})
 
 
+@pytest.mark.parametrize("http", [
+    {"body": {"type": "object", "properties": {"m": {"type": "string", "value": "Charla: {{call.messages}}"}}}},
+    {"body": {"type": "object", "properties": {"m": {"type": "string", "value": "{{call.messages}}"}}}},
+    {"content_type": "application/x-www-form-urlencoded",
+     "body": {"type": "object", "properties": {"m": {"value": "{{call.messages}}"}}}},
+    {"body": {"type": "object", "properties": {"m": {"type": "array", "value": ["{{call.messages}}"]}}}},
+    {"headers": {"X-M": "{{call.messages}}"}},
+    {"url": "https://a.com/{{call.messages}}"},
+    {"url": "https://a.com/x/{m}", "path": {"m": {"value": "{{call.messages}}"}}},
+    {"query": {"m": {"value": "{{call.messages}}"}}},
+    {"auth": {"type": "basic", "username": "{{call.messages}}", "secret": "TK"}},
+    {"auth": {"type": "oauth2_client_credentials", "client_id": "{{call.messages}}", "secret": "TK",
+              "token_url": "https://a.com/token"}},
+], ids=["embebida", "type-string", "formulario", "lista", "header", "url", "path", "query", "auth",
+        "oauth-client-id"])
+def test_call_messages_only_goes_alone_in_a_json_body(http):
+    with pytest.raises(ValidationError, match="va sola, como valor completo de un campo del body JSON"):
+        S.parse("http", {"description": "x", "http": {"method": "POST", "url": "https://a.com/x", **http}})
+
+
+def test_call_messages_alone_in_a_json_body_is_valid():
+    for prop in ({"type": "array", "value": "{{call.messages}}"}, {"value": "{{ call.messages }}"},
+                 {"type": "array", "value": "{{  call.messages  }}"}):
+        tool = S.parse("http", {"description": "x", "http": {
+            "method": "POST", "url": "https://a.com/x",
+            "body": {"type": "object", "properties": {"mensajes": prop}}}})
+        assert tool.http.body["properties"]["mensajes"]["value"]
+
+
 def test_confirm_deprecado_se_quita_y_con_true_pasa_a_la_descripcion():
     """`confirm` se acepta un ciclo: la definicion guardada queda sin la clave y lo que recibe el modelo es el mismo
     texto que daba confirm: true (migracion 0075)."""
@@ -152,6 +181,31 @@ async def test_post_json_with_fixed_values_signature_and_idempotency(mock_api_ur
     assert json.loads(got["body"]) == {"sucursal": "centro", "fecha": "2026-11-05", "hora": "11:30",
                                        "nombre": "Ana", "canal": "voice"}
     assert result.data["estado"] == "confirmada"
+
+
+async def test_post_json_with_call_messages_as_an_array(mock_api_url):
+    messages = [
+        {"role": "user", "text": 'Dijo "hola"\n¿qué tal? 🚀', "at": "2026-11-12T14:03:00+00:00", "person": None},
+        {"role": "assistant", "text": "Mañana te llamo, ñandú.", "at": None, "person": "Dueño"},
+    ]
+    s = spec(http_tool(mock_api_url + "/reservas", method="POST", auth={"type": "bearer", "secret": "MOCK_TOKEN"},
+                       body={"type": "object", "properties": {
+                           "sucursal": {"type": "string", "value": "centro"},
+                           "fecha": {"type": "string", "value": "2026-11-05"},
+                           "hora": {"type": "string", "value": "10:00"},
+                           "nombre": {"type": "string", "value": "Ana"},
+                           "nota": {"type": "string", "value": "{{fields.cosa}}"},
+                           "mensajes": {"type": "array", "value": "{{call.messages}}"}}}))
+    result = await runtime.run(s, {}, ctx(messages=messages, fields={"cosa": ["a", "b"]}), "call-9")
+    assert result.ok, result
+    raw = mock_api.RECEIVED[-1]["body"]
+    body = json.loads(raw)
+    assert body["mensajes"] == messages
+    # El escapado lo hace json.dumps: comillas, saltos, tildes y emoji salen bien y sin escapar el emoji.
+    assert "\\n" in raw and "🚀" in raw and '"hola"' not in raw
+    # Otra plantilla como valor entero sigue siendo texto (no se vuelve nativa).
+    assert body["nota"] == '["a", "b"]'
+    assert result.data["reserva"]["mensajes"] == messages
 
 
 async def test_the_llm_cannot_override_a_fixed_value(mock_api_url):

@@ -3,6 +3,7 @@ agente, el contexto de la llamada (numeros, modo, secretos del agente, variables
 modelo en un turno, con las frases de voz de cada herramienta. El modelo decide que llamar y cuando; la
 plataforma ejecuta y le devuelve el resultado, sin interpretar lo que dijo la persona."""
 import asyncio
+import datetime
 import json
 import logging
 import threading
@@ -17,11 +18,68 @@ from ..conversation.models import ConversationState, ToolSettings, Workflow
 from ..db import utcnow
 from ..llm import platform_tools
 from . import schema as S
-from .runtime import ToolContext, ToolResult, ToolSpec, run
+from .runtime import ToolContext, ToolResult, ToolSpec, clip, run
 
 logger = logging.getLogger(__name__)
 
 SECRETS_TTL = 30.0          # segundos: rotar un secreto rige en el proximo turno pasado este tiempo
+MESSAGES_MAX_CHARS = 50_000  # tope del json.dumps(ensure_ascii=False) de {{call.messages}}
+
+
+def _message_at(at: datetime.datetime | None) -> str | None:
+    """ISO 8601 en UTC; null en los mensajes anteriores al 23-oct-2026 (sin hora)."""
+    if at is None:
+        return None
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=datetime.UTC)
+    return at.astimezone(datetime.UTC).isoformat()
+
+
+def public_messages(state: ConversationState, max_chars: int = MESSAGES_MAX_CHARS) -> list[dict]:
+    """Los mensajes de la conversacion para {{call.messages}}: solo {role, text, at, person} (nunca llm, tools,
+    recording ni datos del analisis). Si pasa el tope, saca mensajes enteros del principio y deja la marca
+    `omitted`; si ni el ultimo solo entra, lo recorta con clip."""
+    messages = [{"role": m.role, "text": m.text, "at": _message_at(m.at), "person": m.person}
+                for m in state.messages]
+    if not messages:
+        return []
+    if len(json.dumps(messages, ensure_ascii=False)) <= max_chars:
+        return messages
+    if len(messages) == 1:
+        return _fit_message(messages[0], max_chars, [])
+
+    def marker(n: int) -> dict:
+        return {"role": "omitted", "text": f"Se omitieron los {n} mensajes anteriores", "at": None, "person": None}
+
+    sizes = [len(json.dumps(m, ensure_ascii=False)) for m in messages]
+    suffix = [0] * (len(messages) + 1)
+    for i in range(len(messages) - 1, -1, -1):
+        suffix[i] = suffix[i + 1] + sizes[i]
+    for omitted in range(1, len(messages)):
+        head = marker(omitted)
+        rest = len(messages) - omitted
+        # json.dumps de la lista: items + ", " entre ellos + corchetes.
+        size = len(json.dumps(head, ensure_ascii=False)) + suffix[omitted] + 2 * rest + 2
+        if size <= max_chars:
+            return [head, *messages[omitted:]]
+    return _fit_message(messages[-1], max_chars, [marker(len(messages) - 1)])
+
+
+def _fit_message(message: dict, max_chars: int, prefix: list[dict]) -> list[dict]:
+    """Recorta el texto con clip para que el json.dumps de la lista entre en el tope."""
+    if len(json.dumps([*prefix, message], ensure_ascii=False)) <= max_chars:
+        return [*prefix, message]
+    text = message["text"]
+    lo, hi, best = 0, len(text), ""
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        candidate = {**message, "text": text if mid >= len(text) else clip(text, mid)}
+        if len(json.dumps([*prefix, candidate], ensure_ascii=False)) <= max_chars:
+            best = candidate["text"]
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return [*prefix, {**message, "text": best}]
 
 
 NOT_EXECUTABLE = "not_executable"
@@ -150,7 +208,11 @@ class ConversationTools:
         if spec is None:
             result = ToolResult(ok=False, error=NOT_EXECUTABLE)
         else:
-            result = await run(spec, {}, self.context(workflow, state, actor), key)
+            ctx = self.context(workflow, state, actor)
+            # Solo el post-call trae los mensajes; el resto (pre-call y turnos) ve la lista vacia.
+            if key == "post_call":
+                ctx.messages = public_messages(state)
+            result = await run(spec, {}, ctx, key)
             if not result.ok:
                 result.error = workflow_error(result)
             record_run(self.sessions, spec, result, result.ms, client_id=state.client_id,

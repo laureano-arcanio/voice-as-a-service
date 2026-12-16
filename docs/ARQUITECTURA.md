@@ -364,8 +364,9 @@ La definición es un JSON (`app/conversation/models.py`, clase `Workflow`; JSON 
   apertura (`RECORDING_NOTICE` en `app/voice/worker.py`), fuera del contexto del LLM; no aplica a WhatsApp.
 - **Validación al guardar:** nombres de campo en minúsculas y sin repetir (error en `analysis.fields.<i>.name`), `choice` con `options`, `when` sobre campos de
   `analysis`, ids de resultado únicos, el último sin `when`; nombres de `variables` válidos, no reservados y sin repetir (`variables.<i>.name`), hasta
-  30, `default` hasta 2.000 y `description` hasta 300 caracteres; `{{secrets.X}}`, `{{fields.x}}` o
-  `{{call.summary}}` en `prompt`, `first_message` o `analysis` dan 422 con esa ruta (solo valen en herramientas); una
+  30, `default` hasta 2.000 y `description` hasta 300 caracteres; `{{secrets.X}}`, `{{fields.x}}`,
+  `{{call.summary}}` o `{{call.messages}}` en `prompt`, `first_message` o `analysis` dan 422 con esa ruta (solo valen
+  en herramientas); una
   `{{x}}` sin declarar es válida. `agent.voice` en el catálogo y nunca `default` (tumba el TTS), conexiones y áreas
   del mismo cliente.
 - **Versionado:** `PUT /agents/{id}/definition` crea la versión N+1 si cambió algo (con lock del agente). La

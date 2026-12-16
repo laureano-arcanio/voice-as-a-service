@@ -13,13 +13,13 @@ from sqlalchemy import select
 from app.agents.templates import reference_data
 from app.config import settings
 from app.conversation import workflows
-from app.conversation.models import AgentTurn, ToolSettings, Workflow
+from app.conversation.models import AgentTurn, ConversationState, Message, ToolSettings, Workflow
 from app.db import utcnow
 from app.llm.prompt import build_system_prompt
 from app.models import CallMode, CallRow, ClientTool, ConversationRow, Event, ToolRun, WaAccount, WaThread
 from app.services import handoff as handoff_service
 from app.tools import runtime
-from app.tools.conversation import TurnTools
+from app.tools.conversation import MESSAGES_MAX_CHARS, TurnTools, public_messages
 from app.voice import handoff as voice_handoff
 
 from .test_api import V1, admin  # noqa: F401  (fixture)
@@ -87,10 +87,24 @@ def pending_conversation(api, agent, client, *, channel="voice", status="pending
     if channel == "voice":
         conversation_id = seed_call(api, agent["id"], client["id"], CallMode.entrante, PHONE)
     else:
-        state, _ = api.engine.start_conversation(agent["id"], client["id"], channel="whatsapp", opening=False)
+        state, _ = api.engine.start_conversation(agent["id"], client["id"], channel=channel, opening=False)
         conversation_id = state.conversation_id
     update(api, conversation_id, post_call_status=status, post_call_next_at=utcnow(), **values)
     return conversation_id
+
+
+def with_messages_array(tool: dict) -> dict:
+    """Una herramienta HTTP cuyo body lleva {{call.messages}} como array."""
+    tool["definition"]["http"]["body"] = {"type": "object", "properties": {
+        "conversation_id": {"type": "string", "value": "{{call.id}}"},
+        "mensajes": {"type": "array", "value": "{{call.messages}}"}}}
+    return tool
+
+
+def put_messages(api, conversation_id, messages) -> None:
+    state = api.engine.store.get(conversation_id)
+    state.messages = messages
+    api.engine.store.save(state)
 
 
 def update(api, conversation_id, **values) -> None:
@@ -754,6 +768,136 @@ def test_post_call_gets_the_summary_and_the_analysis_fields(api, admin, client, 
     assert run_post_call(api, conversation_id) == "done"
     body = json.loads(http.requests[0]["body"])
     assert (body["resumen"], body["demo"]) == ("Quiere una demo el jueves.", "si")
+
+
+def test_post_call_messages_voice(api, admin, client, http):  # noqa: F811
+    """El post-call de voz manda los mensajes como array exacto: tramo del equipo (person), teclas, sin llm ni tools."""
+    agent = post_call_agent(admin, client, tool=with_messages_array(charge_tool(BASE)))
+    conversation_id = pending_conversation(api, agent, client)
+    at = datetime.datetime(2026, 11, 12, 14, 3, tzinfo=datetime.UTC)
+    iso = "2026-11-12T14:03:00+00:00"
+    put_messages(api, conversation_id, [
+        Message(role="user", text="Mensaje viejo", at=None),
+        Message(role="assistant", text="Hola, soy Ana.", at=at, llm=[{"kind": "turno", "input": "secreto-llm"}]),
+        Message(role="user", text="texto-privado-xyz", at=at),
+        Message(role="assistant", text="Te paso con Ventas.", at=at, handoff="Ventas",
+                tools=[{"name": "transfer_call"}]),
+        Message(role="user", text="Marcó 1", at=at, dtmf="1", handoff_leg="leg-1"),
+        Message(role="assistant", text="Hola, habla Juan.", at=at, person="Juan", handoff_leg="leg-1",
+                recording=1),
+    ])
+    http.replies = [{"charged": True}]
+    assert run_post_call(api, conversation_id) == "done"
+    body = json.loads(http.requests[0]["body"])
+    assert body["mensajes"] == [
+        {"role": "user", "text": "Mensaje viejo", "at": None, "person": None},
+        {"role": "assistant", "text": "Hola, soy Ana.", "at": iso, "person": None},
+        {"role": "user", "text": "texto-privado-xyz", "at": iso, "person": None},
+        {"role": "assistant", "text": "Te paso con Ventas.", "at": iso, "person": None},
+        {"role": "user", "text": "Marcó 1", "at": iso, "person": None},
+        {"role": "assistant", "text": "Hola, habla Juan.", "at": iso, "person": "Juan"},
+    ]
+    assert all(set(m) == {"role", "text", "at", "person"} for m in body["mensajes"])
+    dumped = json.dumps(body, ensure_ascii=False)
+    for hidden in ("secreto-llm", "transfer_call", "handoff_leg", "recording"):
+        assert hidden not in dumped
+    with api.sessions() as s:
+        run = s.scalars(select(ToolRun).where(ToolRun.conversation_id == conversation_id)).one()
+        event_data = [e.data for e in s.scalars(select(Event).where(Event.conversation_id == conversation_id))]
+    assert "texto-privado-xyz" not in (run.error or "")
+    assert "texto-privado-xyz" not in json.dumps(event_data, ensure_ascii=False, default=str)
+
+
+def test_post_call_messages_whatsapp_eco(api, admin, client, http):  # noqa: F811
+    agent = post_call_agent(admin, client, tool=with_messages_array(charge_tool(BASE)))
+    conversation_id = pending_conversation(api, agent, client, channel="whatsapp")
+    at = datetime.datetime(2026, 11, 12, 14, 3, tzinfo=datetime.UTC)
+    put_messages(api, conversation_id, [
+        Message(role="user", text="¿Atienden hoy?", at=at),
+        Message(role="assistant", text="Te llamo en un rato", at=at, person="Dueño", owner=True),
+    ])
+    http.replies = [{"charged": True}]
+    assert run_post_call(api, conversation_id) == "done"
+    body = json.loads(http.requests[0]["body"])
+    assert body["mensajes"] == [
+        {"role": "user", "text": "¿Atienden hoy?", "at": "2026-11-12T14:03:00+00:00", "person": None},
+        {"role": "assistant", "text": "Te llamo en un rato", "at": "2026-11-12T14:03:00+00:00", "person": "Dueño"},
+    ]
+    assert "owner" not in json.dumps(body)
+
+
+def test_post_call_messages_webchat(api, admin, client, http):  # noqa: F811
+    agent = post_call_agent(admin, client, tool=with_messages_array(charge_tool(BASE)))
+    conversation_id = pending_conversation(api, agent, client, channel="webchat")
+    at = datetime.datetime(2026, 11, 12, 14, 3, tzinfo=datetime.UTC)
+    put_messages(api, conversation_id, [
+        Message(role="assistant", text="Hola", at=at, llm=[{"kind": "turno"}], tools=[{"name": "x"}]),
+        Message(role="user", text="Línea 1\nLínea 2", at=at),
+    ])
+    http.replies = [{"charged": True}]
+    assert run_post_call(api, conversation_id) == "done"
+    body = json.loads(http.requests[0]["body"])
+    assert body["mensajes"] == [
+        {"role": "assistant", "text": "Hola", "at": "2026-11-12T14:03:00+00:00", "person": None},
+        {"role": "user", "text": "Línea 1\nLínea 2", "at": "2026-11-12T14:03:00+00:00", "person": None},
+    ]
+    assert "llm" not in json.dumps(body) and "tools" not in json.dumps(body)
+
+
+def test_pre_call_and_conversation_tools_dont_get_messages(api, admin, client, http):  # noqa: F811
+    add_tool(admin, client, with_messages_array(identify_tool(BASE)))
+    agent = add_agent(admin, client, workflows=PRE_CALL)
+    conversation_id = seed_call(api, agent["id"], client["id"], CallMode.entrante, PHONE)
+    put_messages(api, conversation_id, [Message(role="user", text="Hola")])
+    http.replies = [REPLY]
+    asyncio.run(api.engine.run_pre_call(conversation_id))
+    assert json.loads(http.requests[0]["body"])["mensajes"] == []
+    # La herramienta llamada por el modelo en la conversacion: el contexto no calcula los mensajes.
+    add_tool(admin, client, with_messages_array(charge_tool(BASE)))
+    state = api.engine.store.get(conversation_id)
+    workflow = api.engine.workflow(state)
+    tools = api.engine.tools
+    spec = tools.workflow_spec(state, "registrar_cobro", "pre_call")
+    context = tools.context(workflow, state, None)
+    assert context.messages == []
+    turn = TurnTools(specs=[spec], ctx=context, settings=ToolSettings(), sessions=api.sessions,
+                     client_id=state.client_id, agent_id=state.agent_id)
+    http.replies = [{"charged": True}]
+    asyncio.run(turn.execute([{"id": "c1", "name": "registrar_cobro", "arguments": "{}"}], None, True))
+    assert json.loads(http.requests[-1]["body"])["mensajes"] == []
+
+
+def test_public_messages_omits_old_messages_and_fits_the_cap():
+    at = datetime.datetime(2026, 11, 12, tzinfo=datetime.UTC)
+    messages = [Message(role="user" if i % 2 == 0 else "assistant", text=f"m{i} " + "x" * 1000, at=at)
+                for i in range(80)]
+    state = ConversationState(conversation_id="c-1", agent_id="a", fields={}, messages=messages)
+    out = public_messages(state)
+    dumped = json.dumps(out, ensure_ascii=False)
+    assert len(dumped) <= MESSAGES_MAX_CHARS
+    kept = len(out) - 1
+    assert out[0] == {"role": "omitted", "text": f"Se omitieron los {len(messages) - kept} mensajes anteriores",
+                      "at": None, "person": None}
+    assert [m["text"] for m in out[1:]] == [m.text for m in messages[-kept:]]
+    assert out[-1]["text"].startswith("m79 ")
+    assert all(set(m) == {"role", "text", "at", "person"} for m in out)
+
+
+def test_public_messages_clips_a_single_long_message():
+    at = datetime.datetime(2026, 11, 12, tzinfo=datetime.UTC)
+    single = ConversationState(conversation_id="c", agent_id="a", fields={},
+                               messages=[Message(role="user", text="y" * 500, at=at)])
+    out = public_messages(single, max_chars=200)
+    assert len(out) == 1 and out[0]["text"].endswith(" […]")
+    assert len(json.dumps(out, ensure_ascii=False)) <= 200
+    pair = ConversationState(conversation_id="c", agent_id="a", fields={},
+                             messages=[Message(role="user", text="primero" * 100, at=at),
+                                       Message(role="assistant", text="z" * 500, at=at)])
+    out = public_messages(pair, max_chars=200)
+    assert out[0] == {"role": "omitted", "text": "Se omitieron los 1 mensajes anteriores", "at": None,
+                      "person": None}
+    assert out[1]["text"].endswith(" […]")
+    assert len(json.dumps(out, ensure_ascii=False)) <= 200
 
 
 def test_no_note_on_voice(api, admin, client, http):  # noqa: F811
