@@ -222,8 +222,8 @@ voseo, sin superlativos, categoría "agentes con IA que atienden a tus clientes"
   `BreadcrumbList` (verticales y capacidades). JSON con `<` escapado. Validar con la prueba de resultados
   enriquecidos de Google después de cada deploy.
 - **Sitemap:** `@astrojs/sitemap` en `astro.config.mjs` → `sitemap-index.xml`, sin `lastmod` (con la fecha del
-  build todas las páginas cambiaban en cada deploy), sin `/registro`, `/404` ni las versiones de `/terminos` y
-  `/privacidad`; `public/robots.txt` apunta ahí.
+  build todas las páginas cambiaban en cada deploy), sin `/registro`, `/404` ni las versiones de `/terminos`,
+  `/privacidad` y `/whatsapp_qr`; `public/robots.txt` apunta ahí.
 - **`/llms.txt`:** endpoint estático (`src/pages/llms.txt.ts`, formato llmstxt.org) generado en el build con `site.ts`,
   `channels.ts` e `industries.ts`: voces, planes con precio, plataforma, canales, casos de uso, docs y contacto, con URLs
   absolutas. Se mantiene solo; no lleva nada que no esté en esos datos.
