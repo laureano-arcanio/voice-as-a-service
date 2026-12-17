@@ -1,5 +1,7 @@
 """API de herramientas del cliente y secretos de los agentes (docs/features/HERRAMIENTAS.md): plan, alta y
 cambio, validacion al guardar el agente, secretos que no se devuelven nunca, prueba y permisos."""
+import json
+
 import pytest
 from cryptography.fernet import Fernet
 
@@ -237,6 +239,32 @@ def test_code_test_without_runner_says_so(api, admin, monkeypatch):
     out = admin.post(f"{V1}/clients/{c['id']}/tools/test",
                      json={**code_tool(), "args": {"dni": "1"}, "secrets": {"MOCK_KEY": "x" * 10}}).json()
     assert not out["ok"] and "no están disponibles" in out["error"]
+
+
+def test_test_renders_call_messages_from_the_example_call(api, admin, mock_api_url):
+    """La prueba toma call.messages del ejemplo si es una lista y la manda como array; si no, []."""
+    c = make_client(admin, max_tools=None)
+    definition = {
+        "description": "Prueba.",
+        "http": {"method": "POST", "url": mock_api_url + "/reservas",
+                 "auth": {"type": "bearer", "secret": "MOCK_TOKEN"},
+                 "body": {"type": "object", "properties": {
+                     "sucursal": {"type": "string", "value": "centro"},
+                     "fecha": {"type": "string", "value": "2026-11-05"},
+                     "hora": {"type": "string", "value": "10:00"},
+                     "nombre": {"type": "string", "value": "Ana"},
+                     "mensajes": {"type": "array", "value": "{{call.messages}}"}}}}}
+    body = {"type": "http", "definition": definition, "secrets": {"MOCK_TOKEN": mock_api.TOKEN}}
+    messages = [{"role": "user", "text": "Hola", "at": None, "person": None}]
+    out = admin.post(f"{V1}/clients/{c['id']}/tools/test",
+                     json={**body, "call": {"messages": messages}}).json()
+    assert out["ok"], out
+    assert json.loads(out["request"]["body"])["mensajes"] == messages
+    for call in (None, {"messages": "texto"}, {"messages": {"role": "user"}}):
+        out = admin.post(f"{V1}/clients/{c['id']}/tools/test",
+                         json={**body, **({"call": call} if call else {})}).json()
+        assert out["ok"], out
+        assert json.loads(out["request"]["body"])["mensajes"] == []
 
 
 def test_test_renders_call_phone_from_the_example_call(api, admin, mock_api_url):

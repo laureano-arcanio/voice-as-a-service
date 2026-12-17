@@ -46,6 +46,8 @@ class ToolContext:
     phone: str | None = None             # la otra punta: en una saliente, from_ es el numero de la empresa
     direction: str | None = None         # inbound u outbound
     summary: str | None = None           # resumen del analisis (post-call)
+    # Los mensajes de la conversacion (solo post-call): lista de {role, text, at, person}; no va en call().
+    messages: list[dict] = field(default_factory=list)
     agent_slug: str = ""
     agent_version: int | None = None
     fields: dict[str, Any] = field(default_factory=dict)
@@ -490,7 +492,8 @@ async def build_request(tool: S.HttpTool, args: dict, ctx: ToolContext, client: 
         payload: dict[str, Any] = {}
         for name, prop in (h.body.get("properties") or {}).items():
             if "value" in prop:
-                payload[name] = _fixed(prop["value"], ctx)
+                # {{call.messages}} va como lista nativa antes de serializar (el JSON hace el escapado).
+                payload[name] = ctx.messages if S.is_messages_template(prop["value"]) else _fixed(prop["value"], ctx)
             elif name in args:
                 payload[name] = args[name]
         if h.content_type == "application/json":

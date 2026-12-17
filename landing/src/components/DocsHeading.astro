@@ -1,0 +1,26 @@
+---
+// Título de la documentación: todo el título es un link al ancla, con cursor de link, y el "#" se ve al pasar el
+// mouse, con foco o en pantallas táctiles. En h3 el id va en el título; en h2, sin id, el link apunta al id de su
+// <section>. Sin JS sigue siendo un link normal.
+interface Props {
+  level?: 2 | 3;
+  id: string;
+}
+
+const { level = 2, id } = Astro.props;
+const Tag = level === 3 ? "h3" : "h2";
+const content = await Astro.slots.render("default");
+const title = content.replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim();
+---
+
+<Tag class="cursor-pointer" id={level === 3 ? id : undefined} aria-label={title || undefined}>
+  <a
+    class="group block cursor-pointer text-inherit no-underline"
+    href={`#${id}`}
+    aria-label="Link a esta sección"
+    data-anchor-link
+  ><Fragment set:html={content} /><span
+      class="ml-2 align-middle font-mono text-[.8rem] font-medium text-muted no-underline opacity-0 transition-[color,opacity] duration-150 group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100"
+      aria-hidden="true">#</span></a
+  >
+</Tag>

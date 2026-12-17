@@ -729,10 +729,11 @@ async def test_tool(s_factory, client_id: str, tool_type: str, definition: dict,
             values = {**values, **_decrypt_all(_agent_secrets(s, agent_id), f"el agente {agent_id}")}
     values = {**values, **(secrets or {})}
     call = call or {}
+    messages = call.get("messages") if isinstance(call.get("messages"), list) else []
     ctx = ToolContext(conversation_id=str(call.get("id") or "prueba"), channel=call.get("channel") or "voice",
                       mode=call.get("mode") or "prueba", from_=call.get("from"), to=call.get("to"),
                       phone=call.get("phone"), direction=call.get("direction"), summary=call.get("summary"),
-                      agent_slug=agent_slug, vars=values_in, secrets=values)
+                      messages=messages, agent_slug=agent_slug, vars=values_in, secrets=values)
     spec = ToolSpec(slug=slug, type=tool_type, revision=revision, tool=tool)
     return await run(spec, args, ctx)
 

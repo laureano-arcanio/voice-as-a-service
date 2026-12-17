@@ -5,6 +5,7 @@
 // pedido, los headers, las herramientas o los errores, cambiar esta página. Al cambiar los tiers, la tabla de planes.
 import CodeBlock from "../../../components/CodeBlock.astro";
 import Cta from "../../../components/Cta.astro";
+import DocsHeading from "../../../components/DocsHeading.astro";
 import YouTube from "../../../components/YouTube.astro";
 import DocsPage from "../../../layouts/DocsPage.astro";
 
@@ -134,7 +135,7 @@ const configs = [
   <YouTube id="fJ1PAnvo9yc" title="Tu propio agente de IA con la voz y el teléfono de Atentina" />
 
   <section id="que-es" class="grid gap-4">
-    <h2>Qué es</h2>
+    <DocsHeading level={2} id="que-es">Qué es</DocsHeading>
     <p>En otros proveedores se llama <em>custom LLM</em>. Atentina hace todo lo que es voz y canal, y en cada turno le pregunta a tu agente qué decir.</p>
     <div class="table-wrap"><table>
       <thead><tr><th>Pone Atentina</th><th>Pone tu agente</th></tr></thead>
@@ -149,7 +150,7 @@ const configs = [
   </section>
 
   <section id="como-funciona" class="grid gap-4">
-    <h2>Cómo funciona</h2>
+    <DocsHeading level={2} id="como-funciona">Cómo funciona</DocsHeading>
     <ol>
       <li>Entra una llamada al número del agente (o un WhatsApp, o la hace una campaña). El agente de Atentina dice el primer mensaje (<code>first_message</code>) que configuraste.</li>
       <li>La persona habla. Cuando termina, Atentina le manda a tu endpoint toda la conversación, con los datos de la llamada en headers.</li>
@@ -160,7 +161,7 @@ const configs = [
   </section>
 
   <section id="pedido" class="grid gap-4">
-    <h2>El pedido</h2>
+    <DocsHeading level={2} id="pedido">El pedido</DocsHeading>
     <p><code>POST {"{"}tu URL{"}"}/chat/completions</code>, el mismo formato que la API de OpenAI, con la API key que cargaste en la conexión.</p>
     <CodeBlock label="HTTP" code={request} />
     <ul>
@@ -169,7 +170,7 @@ const configs = [
       <li><strong>El cuerpo lleva solo campos estándar</strong> (<code>model</code>, <code>messages</code>, <code>tools</code>, <code>stream</code>, <code>user</code>). Si tu endpoint se lo pasa tal cual a OpenAI, funciona.</li>
       <li><strong>Varios agentes, un endpoint:</strong> cada agente de Atentina manda su <code>model</code>, y tu endpoint elige con ese valor (o con <code>X-Atentina-Agent</code>).</li>
     </ul>
-    <h3>Headers</h3>
+    <DocsHeading level={3} id="headers">Headers</DocsHeading>
     <div class="table-wrap"><table>
       <thead><tr><th>Header</th><th>Qué trae</th></tr></thead>
       <tbody>{headers.map((h) => <tr><td><code>{h.name}</code></td><td>{h.text}</td></tr>)}</tbody>
@@ -178,7 +179,7 @@ const configs = [
   </section>
 
   <section id="respuesta" class="grid gap-4">
-    <h2>La respuesta</h2>
+    <DocsHeading level={2} id="respuesta">La respuesta</DocsHeading>
     <p>Eventos SSE de chat completions, como los de OpenAI con <code>stream: true</code>.</p>
     <CodeBlock label="SSE" code={response} />
     <ul>
@@ -189,7 +190,7 @@ const configs = [
   </section>
 
   <section id="herramientas" class="grid gap-4">
-    <h2>end_call y transfer_call</h2>
+    <DocsHeading level={2} id="herramientas">end_call y transfer_call</DocsHeading>
     <p>Las manda Atentina en <code>tools</code> y las ejecuta Atentina. Si tu agente las pasa a su LLM, el modelo decide cuándo usarlas.</p>
     <ul>
       <li><strong><code>end_call</code></strong>: corta cuando termina de decir lo que escribió en ese mensaje (la despedida). Con <code>motivo</code>, <code>fuera_de_tema</code> marca que la conversación no tenía que ver con el objetivo del agente; cualquier otro cierre va con <code>terminada</code>.</li>
@@ -199,7 +200,7 @@ const configs = [
   </section>
 
   <section id="configurar" class="grid gap-4">
-    <h2>Configurarlo</h2>
+    <DocsHeading level={2} id="configurar">Configurarlo</DocsHeading>
     <p>Desde el panel, por <a href="/desarrolladores/docs/api">API</a> (una key con alcance <code>calls</code>) o desde tu agente de IA por <a href="/desarrolladores/docs/mcp">MCP</a> (<code>create_llm_connection</code>, <code>test_llm_connection</code>, <code>update_llm_connection</code> y <code>create_agent</code>).</p>
     <p><strong>1. La conexión.</strong> La URL de tu endpoint (https y pública) y la API key que espera. En el panel: <strong>Agentes &gt; Modelos &gt; Nueva conexión</strong>, tipo <strong>OpenAI compatible</strong>. La key queda cifrada y no se vuelve a mostrar; para rotarla o cambiar la URL, <code>PATCH /clients/{"{"}id{"}"}/llm-connections/{"{"}conexión{"}"}</code> (por MCP, <code>update_llm_connection</code>).</p>
     <CodeBlock label="curl" code={createConnection} />
@@ -215,13 +216,13 @@ const configs = [
   </section>
 
   <section id="ejemplo" class="grid gap-4">
-    <h2>Un endpoint de ejemplo</h2>
+    <DocsHeading level={2} id="ejemplo">Un endpoint de ejemplo</DocsHeading>
     <p>Un servidor mínimo en Python que agrega su prompt y le pasa la conversación y las herramientas a un LLM compatible con OpenAI. El resto es tuyo: tus herramientas, tu base de datos, tu framework (LangGraph, n8n, el que uses).</p>
     <CodeBlock label="Python" code={server} />
   </section>
 
   <section id="latencia" class="grid gap-4">
-    <h2>Latencia y turnos</h2>
+    <DocsHeading level={2} id="latencia">Latencia y turnos</DocsHeading>
     <ul>
       <li><strong>El primer texto es lo que más pesa.</strong> Se cuenta desde que llega el pedido hasta el primer pedazo de texto. Si pasa de un segundo, la conversación se siente lenta. Mandá el texto apenas lo tengas y dejá las herramientas lentas para después de una frase corta ("Dame un segundo que me fijo").</li>
       <li><strong>Turnos que se rehacen.</strong> Si la persona sigue hablando antes de escuchar la respuesta, ese turno se descarta y el siguiente pedido trae su mensaje completo. Si guardás estado propio, indexalo por <code>X-Atentina-Conversation-Id</code> y tolerá que un turno llegue de nuevo con otro texto.</li>
@@ -231,7 +232,7 @@ const configs = [
   </section>
 
   <section id="errores" class="grid gap-4">
-    <h2>Errores</h2>
+    <DocsHeading level={2} id="errores">Errores</DocsHeading>
     <p>Si tu endpoint da error, no manda texto en <code>first_token_timeout_ms</code> o responde vacío, el agente dice <code>error_message</code>. Con <code>max_errors</code> seguidos, aplica <code>on_errors</code>: corta (la llamada termina con <code>ended_reason</code> <code>external_error</code>) o la pasa a tu equipo. Un turno bueno vuelve el contador a cero.</p>
     <ul>
       <li>Si el stream se corta después de empezar a hablar, queda lo que se dijo y no cuenta como error.</li>
@@ -240,7 +241,7 @@ const configs = [
   </section>
 
   <section id="planes" class="grid gap-4">
-    <h2>Planes, costos y datos</h2>
+    <DocsHeading level={2} id="planes">Planes, costos y datos</DocsHeading>
     <ul>
       <li><strong>Plan:</strong> incluido en los planes Sucursal y Red. Con otro plan, el panel lo muestra bloqueado y la API responde 429 <code>external_agent_not_in_plan</code>.</li>
       <li><strong>Minutos:</strong> las llamadas gastan los minutos del plan como cualquier otra. Los tokens de tu LLM los pagás a tu proveedor.</li>

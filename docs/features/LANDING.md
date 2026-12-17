@@ -16,7 +16,7 @@ Canónico `https://atentina.com.ar/`. `www.atentina.com.ar` (Render), `atentina.
 | `/desarrolladores` | Quien integra: hero `AgentTerminal`, API compatible con OpenAI (`CodeTabs`), integración agéntica (`AgenticSection`), voces, precios, FAQ de la API. | `src/pages/desarrolladores/index.astro` |
 | `/desarrolladores/docs` | Portada de la documentación: "MCP o API" y "Cómo funciona". Un script manda los links viejos con ancla a `/docs/api` (y `#mcp` a `/docs/mcp`). | `desarrolladores/docs/index.astro` |
 | `/desarrolladores/docs/mcp` | Conectar Claude, ChatGPT, Cursor u otro agente por MCP; qué incluye cada plan; herramientas por grupo. Datos de `src/data/mcp-tools.json`. | `desarrolladores/docs/mcp.astro` |
-| `/desarrolladores/docs/api` | API de inferencia, llamadas, contactos, campañas, webhook, llamadas directas, reportes; tabla de planes. | `desarrolladores/docs/api.astro` |
+| `/desarrolladores/docs/api` | API de inferencia, llamadas, contactos, campañas, pre-call y post-call (`#workflows`, `#post-call`), chat web (`#chat-web`), webhook, llamadas directas, reportes; tabla de planes. | `desarrolladores/docs/api.astro` |
 | `/desarrolladores/docs/tu-propio-agente` | Contrato del agente externo (endpoint compatible con OpenAI del cliente). | `desarrolladores/docs/tu-propio-agente.astro` |
 | `/casos-de-uso` y `/casos-de-uso/<slug>` | Quien tiene un problema de atención. Verticales `turnos` (verde azulado), `cobranzas` (violeta), `municipios` (ámbar), con su `data-theme`. En `/casos-de-uso`, debajo de la portada, el video de atención punta a punta (`#video`, `AutoVideo`): propio en `public/videos/` (v2 de `marketing/videos/proyectos/atencion-punta-a-punta`, recomprimida: 2,7 MB, 1080p, audio 96 kb/s), arranca solo y mudo al entrar en pantalla y se lee por los subtítulos quemados; mientras carga, fondo blanco con las barras del logo y el video entra con un fundido (empieza en blanco: sin salto); el poster solo sin autoplay; los archivos llevan la versión en el nombre (`<proyecto>-vN.mp4`) porque Cloudflare y el navegador los guardan horas (un 404 pedido durante un deploy quedó en caché 5 min); botón de pausa, sin autoplay con `prefers-reduced-motion`, y "Escuchar con sonido" lo reinicia con audio y controles (evento `video_sound`). En YouTube: `k-Fpnre1rd0`. Planes sin Free. | `casos-de-uso/[vertical].astro` + `verticals` en `site.ts` |
 | `/canales` y `/canales/<canal>` | Por dónde atiende el agente, para que se entienda (sobre todo WhatsApp, que se busca mucho): `whatsapp` (mensajes, notas de voz con respuesta en audio, llamadas de WhatsApp, pase a una persona en las llamadas, campañas; en el hero una conversación de WhatsApp animada en HTML, `WhatsAppDemo.astro`), `llamadas-telefonicas` (agente, herramientas, derivación en orden o rotación con música y aviso, si nadie atiende toma el mensaje, salientes, teléfono del equipo) y `llamadas-web` (link para llamar). Resumen de WHATSAPP, EQUIPO_TELEFONIA, LINK_LLAMADA, HERRAMIENTAS y CAMPANAS: solo lo que está en producción (en WhatsApp la derivación es solo en llamadas, no en mensajes). Se listan con un ícono chico en el menú ("Por canal"), en `/casos-de-uso#industrias` y en el footer. | `canales/[canal].astro` + `src/data/channels.ts` |
@@ -35,6 +35,14 @@ Canónico `https://atentina.com.ar/`. `www.atentina.com.ar` (Render), `atentina.
   `/asistentes` → `/`; `/desarrolladores/mcp` → `/desarrolladores/docs/mcp`.
 - Navegación de la documentación: `DocsPage.astro` + `src/data/docs-nav.ts` (los `id` son los de cada `<section>`);
   al sumar o renombrar una sección, cambiarla ahí.
+- Anclas de la documentación: todos los `h2` y `h3` de las cuatro páginas usan `DocsHeading` (`level`, `id`), que
+  hace de todo el título un link al ancla (con cursor de link) y suma el `#` visible al pasar el mouse, con foco o
+  en pantallas táctiles; el link copia la URL con el ancla y avisa "Copiado" (script en `DocsPage.astro`). El `id` de un
+  `h2` es el de su `<section>` y el de un `h3` es explícito, único en la página, en español y sin acentos; si el
+  título es genérico o choca, lleva el prefijo de la sección (`campanas-limites`, `campanas-reporte`). Los `id` de
+  las `<section>` publicadas no cambian: son las anclas viejas y las que usa el redirect de `docs/index.astro#<id>`
+  a `/docs/api`. Ningún `id` de `docs/index.astro` puede coincidir con el de una sección de la API (el script de la
+  portada redirige a `/docs/api`).
 - Cada página lleva sus precios y su FAQ (`faqGeneral`, `faqBusiness`, `faqDev` en `site.ts`): la unidad cambia
   (minutos y números contra tokens y pedidos). `/` muestra la escalera completa (`freePlan` + planes con
   telefonía); `/casos-de-uso` y las verticales, solo los planes con telefonía.
@@ -47,6 +55,8 @@ Canónico `https://atentina.com.ar/`. `www.atentina.com.ar` (Render), `atentina.
 | Un tier (precio, funciones, `advanced_reports`, `direct_calls`, `external_agent`, ...) | Tabla de planes de `/docs/api`, `/docs/mcp` (vía `make mcp-docs`) y `/docs/tu-propio-agente`; tarjetas de planes en `site.ts`. |
 | Reportes (`/api/v1/reports/*`) | Sección "Reportes" de `/docs/api` y las tarjetas de `site.ts` ("Reportes básicos" / "Reportes completos"). |
 | API de inferencia ([`API_INFERENCIA.md`](../API_INFERENCIA.md)), llamadas, campañas o llamadas directas | Su sección en `/docs/api`. La referencia completa es el OpenAPI del panel. |
+| Herramientas automáticas (pre-call y post-call, `{{call.messages}}`) | `#workflows` y `#post-call` de `/docs/api` (`docs/features/HERRAMIENTAS.md`). |
+| Chat web (`/api/v1/web-chats`, MCP `list_web_chats` / `get_web_chat`) | `#chat-web` de `/docs/api` (`docs/features/CHAT_WEB.md`, `WebChatItem` y `WebChatDetail` de `app/api/schemas.py`). |
 | Contrato del agente externo (`app/llm/external.py`) | `/docs/tu-propio-agente`. |
 
 ## Planes y registro

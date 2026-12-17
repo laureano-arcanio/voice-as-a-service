@@ -5,10 +5,13 @@
 // cambiar un tier, cambiar planFeatures y las tarjetas de data/site.ts). La referencia completa de pedidos y
 // respuestas es el OpenAPI del panel (/api/v1/docs). "Cómo funciona" está en la portada (docs/index.astro).
 // "Herramientas y secretos": de docs/features/HERRAMIENTAS.md y app/api/routers/tools.py.
+// "Antes y después de la conversación: pre-call y post-call" (incluida {{call.messages}}): de docs/features/HERRAMIENTAS.md (Workflows).
+// "Chat web": de docs/features/CHAT_WEB.md ("Panel: Chat web") y app/api/schemas.py (WebChatItem, WebChatDetail).
 // "Tu propio LLM": de docs/features/LLM_CONEXIONES.md (al cambiarlo, revisar también /privacidad). "Tu propio agente" tiene
 // su página (/desarrolladores/docs/tu-propio-agente, docs/features/LLM_CONEXIONES.md).
 import CodeBlock from "../../../components/CodeBlock.astro";
 import Cta from "../../../components/Cta.astro";
+import DocsHeading from "../../../components/DocsHeading.astro";
 import { endpoints } from "../../../data/site";
 import YouTube from "../../../components/YouTube.astro";
 import DocsPage from "../../../layouts/DocsPage.astro";
@@ -498,6 +501,41 @@ const toolEndpoints = [
   { path: "DELETE /clients/{id}/tools/{slug}", text: "La borra si ningún agente la usa" },
 ];
 
+const postCallTool = `{
+  "slug": "avisar_post_call",
+  "type": "http",
+  "definition": {
+    "description": "Avisa a mi sistema cuando termina una conversación.",
+    "http": {
+      "method": "POST",
+      "url": "https://tu-sistema.com.ar/atentina/post-call",
+      "body": {
+        "type": "object",
+        "properties": {
+          "conversacion": {"type": "string", "value": "{{call.id}}"},
+          "resumen": {"type": "string", "value": "{{call.summary}}"},
+          "mensajes": {"type": "array", "value": "{{call.messages}}"}
+        }
+      },
+      "content_type": "application/json",
+      "auth": {"type": "bearer", "secret": "WEBHOOK_TOKEN"}
+    }
+  }
+}`;
+
+const postCallBody = `{
+  "conversacion": "6f1c2a9e-...",
+  "resumen": "La persona quiere un turno para el jueves a las 16.",
+  "mensajes": [
+    {"role": "assistant", "text": "Hola, soy Sofía de Acme. ¿En qué te puedo ayudar?",
+     "at": "2026-11-03T14:00:02Z", "person": null},
+    {"role": "user", "text": "Quería un turno para el jueves a las 16.",
+     "at": "2026-11-03T14:00:06Z", "person": null},
+    {"role": "assistant", "text": "Listo, te espero el jueves a las 16.",
+     "at": "2026-11-03T14:00:11Z", "person": null}
+  ]
+}`;
+
 const secretEndpoints = [
   { path: "POST /clients/{id}/secrets", text: "Un secreto de la cuenta, para todos los agentes: name, value y description" },
   { path: "PATCH /clients/{id}/secrets/{name}", text: "Cambia el valor (rotar un token) o la descripción; rige desde ya" },
@@ -536,7 +574,7 @@ const campaignEndpoints = [
     <YouTube id="HmdiVFv5jXA" title="API de Atentina: tu primera integración paso a paso" />
 
     <section id="dos-apis" class="grid gap-4">
-      <h2>Las dos APIs</h2>
+      <DocsHeading level={2} id="dos-apis">Las dos APIs</DocsHeading>
       <p>Cómo funciona la plataforma (agentes, canales, conversaciones y motores) está en la <a href="/desarrolladores/docs#como-funciona">introducción</a>.</p>
       <div class="table-wrap"><table>
         <thead><tr><th>API</th><th>Para qué</th><th>Key</th></tr></thead>
@@ -549,7 +587,7 @@ const campaignEndpoints = [
     </section>
 
     <section id="empezar" class="grid gap-4">
-      <h2>Empezar</h2>
+      <DocsHeading level={2} id="empezar">Empezar</DocsHeading>
       <ul>
         <li><strong>URL base:</strong> <code>{BASE}</code></li>
         <li><strong>Autenticación:</strong> <code>Authorization: Bearer vaas_...</code>, con una API key que tenga el alcance del motor.</li>
@@ -566,7 +604,7 @@ const campaignEndpoints = [
     </section>
 
     <section id="keys" class="grid gap-4">
-      <h2>API keys y alcances</h2>
+      <DocsHeading level={2} id="keys">API keys y alcances</DocsHeading>
       <p>Cada key hace solo lo que le diste. Una key puede tener varios alcances; conviene una por sistema y con el mínimo necesario, porque se revoca en el acto si se filtra.</p>
       <div class="table-wrap"><table>
         <thead><tr><th>Alcance</th><th>Sirve para</th></tr></thead>
@@ -578,7 +616,7 @@ const campaignEndpoints = [
     </section>
 
     <section id="endpoints" class="grid gap-4">
-      <h2>Endpoints</h2>
+      <DocsHeading level={2} id="endpoints">Endpoints</DocsHeading>
       <div class="table-wrap"><table>
         <thead><tr><th>Endpoint</th><th>Alcance</th><th>Qué hace</th></tr></thead>
         <tbody>
@@ -586,21 +624,21 @@ const campaignEndpoints = [
         </tbody>
       </table></div>
 
-      <h3>LLM</h3>
+      <DocsHeading level={3} id="llm">LLM</DocsHeading>
       <p>Acepta <code>messages</code>, <code>max_tokens</code>, <code>temperature</code>, <code>top_p</code>, <code>stop</code>, <code>seed</code>, <code>response_format</code>, <code>tools</code>, <code>tool_choice</code> y <code>stream</code>. La respuesta trae <code>usage</code> con los tokens de entrada y salida, que es lo que se descuenta.</p>
       <CodeBlock label="curl" code={llm} />
 
-      <h3>Transcripción</h3>
+      <DocsHeading level={3} id="transcripcion">Transcripción</DocsHeading>
       <p>Subís el archivo (wav, mp3, flac, ogg…; hasta 25 MB) y, si querés, <code>language</code>. Se descuentan los segundos de audio que informa <code>usage</code>.</p>
       <CodeBlock label="curl" code={stt} />
 
-      <h3>Síntesis</h3>
+      <DocsHeading level={3} id="sintesis">Síntesis</DocsHeading>
       <p><code>voice</code> es obligatoria y tiene que ser una de <code>GET /voices</code> (41 voces con nombres argentinos, como <code>sofia</code> o <code>martin</code>). <code>input</code> admite hasta 1.500 caracteres. Se descuentan los segundos de audio generado.</p>
       <CodeBlock label="curl" code={tts} />
     </section>
 
     <section id="streaming" class="grid gap-4">
-      <h2>Streaming</h2>
+      <DocsHeading level={2} id="streaming">Streaming</DocsHeading>
       <p>El LLM y la síntesis se pueden consumir sin esperar a que termine la respuesta.</p>
       <p><strong>LLM:</strong> con <code>"stream": true</code> responde SSE como OpenAI: líneas <code>data: {"{chunk}"}</code>, un último chunk con <code>usage</code> y <code>data: [DONE]</code>.</p>
       <CodeBlock label="curl" code={stream} />
@@ -617,7 +655,7 @@ const campaignEndpoints = [
     </section>
 
     <section id="limites" class="grid gap-4">
-      <h2>Límites y consumo</h2>
+      <DocsHeading level={2} id="limites">Límites y consumo</DocsHeading>
       <p>Los fija tu plan y valen para todas las keys de tu cuenta juntas. Los cupos son por mes calendario (se renuevan el día 1 a las 00:00, hora de Argentina) y están separados por motor: agotar uno no afecta a los otros.</p>
       <div class="table-wrap"><table>
         <thead><tr><th>Límite</th><th>Qué mide</th></tr></thead>
@@ -645,7 +683,7 @@ const campaignEndpoints = [
     </section>
 
     <section id="errores" class="grid gap-4">
-      <h2>Errores</h2>
+      <DocsHeading level={2} id="errores">Errores</DocsHeading>
       <p>El cuerpo siempre tiene la misma forma:</p>
       <CodeBlock code={error} />
       <div class="table-wrap"><table>
@@ -658,7 +696,7 @@ const campaignEndpoints = [
     </section>
 
     <section id="planes" class="grid gap-4">
-      <h2>Qué incluye cada plan</h2>
+      <DocsHeading level={2} id="planes">Qué incluye cada plan</DocsHeading>
       <p>La API de llamadas es la misma en todos los planes; lo que cambia es qué funciones están habilitadas y con qué tope. Si el plan no incluye algo, el pedido no hace nada y responde 429 con un <code>code</code> que dice qué falta.</p>
       <div class="table-wrap"><table>
         <thead><tr><th>Función</th><th>Free</th><th>Mostrador</th><th>Sucursal</th><th>Red</th></tr></thead>
@@ -678,10 +716,10 @@ const campaignEndpoints = [
     </section>
 
     <section id="agentes" class="grid gap-4">
-      <h2>Agentes y llamadas</h2>
+      <DocsHeading level={2} id="agentes">Agentes y llamadas</DocsHeading>
       <p>Con una key <code>calls</code> administrás agentes, lanzás y cortás llamadas, cargás contactos, armás campañas, configurás las derivaciones a tu equipo, leés los eventos y descargás reportes, con la URL base <code>{API}</code>. También se puede hacer desde tu agente de programación, conectado por <a href="/desarrolladores/docs/mcp">MCP</a>. La referencia completa de cada pedido y respuesta está en el panel, en <code>/api/v1/docs</code>.</p>
 
-      <h3>La definición del agente</h3>
+      <DocsHeading level={3} id="la-definicion-del-agente">La definición del agente</DocsHeading>
       <p>El agente es un JSON: <code>POST /agents</code> lo crea y <code>PUT /agents/{"{"}id{"}"}/definition</code> guarda una versión nueva (desde el panel se vuelve a una anterior). <code>GET /agents/schema</code> lo da completo, <code>POST /agents/validate</code> lo valida sin guardarlo (devuelve <code>errors</code> y, si es válido, <code>warnings</code>), <code>POST /agents/prompt</code> muestra lo que recibe el modelo con una definición sin guardar, por <code>channel</code> (<code>voice</code>, <code>whatsapp</code> o <code>webchat</code>): <code>system</code> y <code>tools</code> (<code>name</code>, <code>origin</code> <code>platform</code> o <code>client</code>, <code>description</code> y <code>parameters</code>, las de la plataforma primero); con <code>agent_id</code> suma las herramientas de tu cuenta que nombra la definición y <code>transfer_call</code> con las áreas del agente. <code>GET /variables/catalog</code> da las variables del sistema, los límites y dónde vale cada una, los textos sugeridos (<code>defaults</code>) y en <code>protocol</code> los textos fijos de la plataforma que también recibe el modelo.</p>
       <CodeBlock label="JSON" code={agentDefinition} />
       <ul>
@@ -693,7 +731,7 @@ const campaignEndpoints = [
         <li><strong>Textos de comportamiento</strong>, con un texto sugerido: <code>channels.voice</code>, <code>channels.whatsapp</code> y <code>channels.webchat</code> (<code>{"{"}"instructions"{"}"}</code>, hasta 2.000 caracteres: va antes del <code>prompt</code> según el canal de la conversación), <code>analysis.summary_instructions</code> (hasta 2.000), <code>handoff.summary_prompt</code> (hasta 2.000: el resumen para la persona del equipo al derivar) y <code>turn_attention.repeat_when</code> (hasta 300: cuándo repetir la última respuesta). Si no vienen o vienen en <code>null</code>, se guardan con el sugerido (<code>GET /variables/catalog</code> los da en <code>defaults</code>); <code>""</code> no agrega nada. Son texto literal, sin <code>{"{{"}variables{"}}"}</code>. Con tu propio agente, <code>channels</code> y <code>summary_instructions</code> no se usan.</li>
       </ul>
 
-      <h3>Casos de prueba</h3>
+      <DocsHeading level={3} id="casos-de-prueba">Casos de prueba</DocsHeading>
       <p>Un caso es una conversación grabada hasta un turno del usuario, con los resultados de herramienta que recibió el modelo y chequeos deterministas (<code>usa_herramienta</code>, <code>no_usa_herramienta</code>, <code>deriva_a</code>, <code>no_deriva</code>, <code>dice</code>, <code>no_dice</code>, <code>empieza_con</code>, <code>datos_de_la_herramienta</code>). Se corren N veces contra la versión guardada o contra los cambios sin guardar y dicen <strong>pasa X/N</strong>. Informan, no bloquean y nunca ejecutan una herramienta real. Un agente con <code>external</code> no tiene casos.</p>
       <ul>
         <li><code>POST /agents/{"{"}id{"}"}/test-cases/preview</code> con <code>conversation_id</code> y <code>message_index</code>: la copia, la respuesta original y los chequeos sugeridos, sin guardar.</li>
@@ -701,7 +739,7 @@ const campaignEndpoints = [
         <li><code>POST /agents/{"{"}id{"}"}/test-runs</code> con <code>{"{"}repetitions, definition?, case_ids?, draft_case?, models?, published_fallback?{"}"}</code> encola la corrida (202); <code>GET /agents/{"{"}id{"}"}/test-runs[/{"{"}run_id{"}"}]</code> da el progreso y las respuestas (<code>limit</code> 1–30 e <code>include_results=false</code> para una lista liviana, sin respuestas ni la definición del borrador, pero con <code>summary</code>: <code>pasa X/N</code> y <code>models</code> por variante). Con <code>models</code> (hasta 3, <code>[{"{"}connection_id, model, providers{"}"}]</code>; <code>connection_id: null</code> y <code>model</code> es un modelo de Atentina por slug, y con todo <code>null</code> el default) corre la versión publicada con cada modelo, al lado de la publicada, sin respaldo local y sin guardar nada; <code>published_fallback: false</code> corre la publicada sin respaldo. Con <code>models</code>, 422 <code>models_with_definition</code>, <code>invalid_models</code> o <code>duplicate_models</code>; una conexión de otro cliente o dada de baja da 404. Una sola corrida a la vez por agente (409 <code>test_run_in_progress</code> con el <code>run_id</code> de la activa) y 30 por hora por cliente.</li>
         <li><code>POST /agents/{"{"}id{"}"}/test-runs/{"{"}run_id{"}"}/cancel</code> cancela: en cola queda <code>cancelled</code> en el acto; en curso no manda más turnos (los que ya están terminan, hasta 90 s) y guarda lo parcial. Una terminada vuelve sin cambios.</li>
       </ul>
-      <h3>Una llamada</h3>
+      <DocsHeading level={3} id="una-llamada">Una llamada</DocsHeading>
       <p>El agente llama al número y la conversación queda en el panel. El teléfono va en formato internacional; <code>from_number_id</code> elige con qué número tuyo sale (sin él, el primero) y <code>voice</code> cambia la voz. Los datos que el prompt nombra con <code>{"{{"}x{"}}"}</code> van en <code>variables</code>, un objeto plano de texto, número o booleano (hasta 30, de hasta 2.000 caracteres); un <code>null</code> se ignora y las del sistema no se aceptan. Sin <code>phone</code> es una llamada de prueba desde el navegador.</p>
       <CodeBlock label="curl" code={call} />
       <p>La respuesta trae el <code>conversation_id</code>. Con <code>GET /calls/{"{"}conversation_id{"}"}</code> ves el estado (<code>pendiente</code>, <code>sonando</code>, <code>en_curso</code>, <code>finalizada</code>, <code>fallida</code>), la duración, los datos que tomó el agente y el resultado; <code>model_tools</code>, las herramientas que vio el modelo en el último turno. <code>analysis_status</code> dice si la extracción final de una llamada de voz sigue en la cola: <code>pending</code> o <code>running</code>, está corriendo y los datos todavía no están; <code>failed</code>, no se pudo y se puede volver a correr; <code>null</code>, no corresponde. Para muchos números, usá una campaña.</p>
@@ -709,14 +747,14 @@ const campaignEndpoints = [
     </section>
 
     <section id="byok" class="grid gap-4">
-      <h2>Tu propio LLM</h2>
+      <DocsHeading level={2} id="byok">Tu propio LLM</DocsHeading>
       <p>Por defecto, el agente piensa con nuestro modelo de lenguaje. Si querés otro, cargás la API key de tu proveedor y elegís desde qué turno de la conversación lo usa: por ejemplo, el nuestro para saludar y tomar los datos, y el tuyo desde el cuarto mensaje.</p>
-      <h3>Proveedores</h3>
+      <DocsHeading level={3} id="proveedores">Proveedores</DocsHeading>
       <ul>
         <li><strong>Compatible con OpenAI:</strong> OpenAI, Groq, Together, DeepSeek o cualquier API con el formato de OpenAI, con su URL (https y pública).</li>
         <li><strong>OpenRouter</strong> y <strong>Anthropic</strong>, con su URL fija.</li>
       </ul>
-      <h3>Cómo se configura</h3>
+      <DocsHeading level={3} id="como-se-configura">Cómo se configura</DocsHeading>
       <ol>
         <li><strong>La conexión.</strong> En el panel, <strong>Agentes &gt; Modelos &gt; Nueva conexión</strong>: el proveedor, tu API key y el modelo. Al guardarla se prueba sola: autentica y mide cuánto tarda en responder. La key queda cifrada y no se vuelve a mostrar; se ven sus últimos 4 caracteres.</li>
         <li><strong>El agente.</strong> En su editor, sección <strong>Modelo de lenguaje</strong>, o por API en su definición (<code>PUT /agents/{"{"}id{"}"}/definition</code>, que guarda una versión nueva): hasta 3 etapas, cada una desde un turno. La etapa sin <code>connection</code> ni <code>model</code> es nuestro modelo por defecto; con <code>model</code> y sin <code>connection</code> es ese modelo de Atentina por slug (<code>GET /llm/models</code>). Un turno es cada mensaje de la persona; el saludo del agente no cuenta.</li>
@@ -731,7 +769,7 @@ const campaignEndpoints = [
         <li><strong>Latencia:</strong> se suma lo que tarda tu proveedor en empezar a responder. En el detalle de cada conversación se ve qué proveedor y modelo contestó cada turno.</li>
         <li><strong>Privacidad:</strong> desde el turno en que lo usa, el texto de la conversación y las instrucciones del agente van a tu proveedor, bajo sus condiciones. El audio no sale: la voz y la transcripción siguen en nuestros servidores. Ver la <a href="/privacidad">política de privacidad</a>.</li>
       </ul>
-      <h3>Cambiar o borrar una conexión</h3>
+      <DocsHeading level={3} id="cambiar-o-borrar-una-conexion">Cambiar o borrar una conexión</DocsHeading>
       <div class="table-wrap"><table>
         <thead><tr><th>Endpoint</th><th>Qué hace</th></tr></thead>
         <tbody>{connectionEndpoints.map((e) => <tr><td><code>{e.path}</code></td><td>{e.text}</td></tr>)}</tbody>
@@ -741,26 +779,45 @@ const campaignEndpoints = [
     </section>
 
     <section id="herramientas" class="grid gap-4">
-      <h2>Herramientas y secretos</h2>
+      <DocsHeading level={2} id="herramientas">Herramientas y secretos</DocsHeading>
       <p>Una herramienta deja que el agente haga algo en tu sistema durante la conversación: consultar turnos, reservar, ver una deuda. Hay dos tipos: <code>http</code> (Atentina llama a tu API, con su ruta, query, headers, body y autenticación) y <code>code</code> (una función en JavaScript que corre aislada). Se agregan al agente por su <code>slug</code> en <code>tools</code> de la definición. En el panel están en <strong>Agentes &gt; Herramientas</strong> y <strong>Agentes &gt; Secretos</strong>; por MCP, con las mismas herramientas (<code>create_tool</code>, <code>test_tool_draft</code>, <code>update_client_secret</code>…).</p>
-      <p><strong>Variables en una herramienta.</strong> En los valores fijos (path y query, headers, body y autenticación; el host de la URL nunca) va <code>{"{{"}x{"}}"}</code>, la variable de la conversación: la de la campaña o el contacto, la del pedido, la del pre-call o la que asignó otra herramienta. Además valen <code>{"{{"}secrets.NOMBRE{"}}"}</code>, <code>{"{{"}call.id{"}}"}</code>, <code>{"{{"}call.mode{"}}"}</code>, <code>{"{{"}call.direction{"}}"}</code>, <code>{"{{"}call.from{"}}"}</code>, <code>{"{{"}call.to{"}}"}</code>, <code>{"{{"}call.phone{"}}"}</code>, <code>{"{{"}call.summary{"}}"}</code>, <code>{"{{"}agent.slug{"}}"}</code>, <code>{"{{"}agent.version{"}}"}</code>, <code>{"{{"}channel{"}}"}</code>, <code>{"{{"}now{"}}"}</code>, <code>{"{{"}today{"}}"}</code> y <code>{"{{"}fields.campo{"}}"}</code> con los datos del análisis. El valor se codifica para la URL; un valor con acentos o saltos de línea en un header da error de la herramienta (<code>invalid_header</code>): mandalo en la query o el body.</p>
+      <p><strong>Variables en una herramienta.</strong> En los valores fijos (path y query, headers, body y autenticación; el host de la URL nunca) va <code>{"{{"}x{"}}"}</code>, la variable de la conversación: la de la campaña o el contacto, la del pedido, la del pre-call o la que asignó otra herramienta. Además valen <code>{"{{"}secrets.NOMBRE{"}}"}</code>, <code>{"{{"}call.id{"}}"}</code>, <code>{"{{"}call.mode{"}}"}</code>, <code>{"{{"}call.direction{"}}"}</code>, <code>{"{{"}call.from{"}}"}</code>, <code>{"{{"}call.to{"}}"}</code>, <code>{"{{"}call.phone{"}}"}</code>, <code>{"{{"}call.summary{"}}"}</code>, <code>{"{{"}call.messages{"}}"}</code> (solo en el post-call y como valor completo de un campo del body JSON; ver <a href="#post-call">Post-call</a>), <code>{"{{"}agent.slug{"}}"}</code>, <code>{"{{"}agent.version{"}}"}</code>, <code>{"{{"}channel{"}}"}</code>, <code>{"{{"}now{"}}"}</code>, <code>{"{{"}today{"}}"}</code> y <code>{"{{"}fields.campo{"}}"}</code> con los datos del análisis. El valor se codifica para la URL; un valor con acentos o saltos de línea en un header da error de la herramienta (<code>invalid_header</code>): mandalo en la query o el body.</p>
       <div class="table-wrap"><table>
         <thead><tr><th>Endpoint</th><th>Qué hace</th></tr></thead>
         <tbody>{toolEndpoints.map((e) => <tr><td><code>{e.path}</code></td><td>{e.text}</td></tr>)}</tbody>
       </table></div>
-      <h3>Secretos</h3>
+      <DocsHeading level={3} id="secretos">Secretos</DocsHeading>
       <p>Los tokens y claves que usan las herramientas (<code>{"{{"}secrets.NOMBRE{"}}"}</code>) se guardan cifrados y no se vuelven a mostrar. Son de la cuenta y valen en todos los agentes; un agente puede tener su propio valor con el mismo nombre. Para rotar un token, cambiá el valor: no hace falta borrarlo ni tocar las herramientas.</p>
       <div class="table-wrap"><table>
         <thead><tr><th>Endpoint</th><th>Qué hace</th></tr></thead>
         <tbody>{secretEndpoints.map((e) => <tr><td><code>{e.path}</code></td><td>{e.text}</td></tr>)}</tbody>
       </table></div>
       <p>Las herramientas van en los planes que las incluyen (ver <a href="#planes">Qué incluye cada plan</a>); si no, la API responde con el motivo (<code>tools_not_in_plan</code>, <code>code_tools_not_in_plan</code> o <code>tools_limit</code>).</p>
-      <h3>Antes y después de la conversación</h3>
-      <p>Dos herramientas que corre la plataforma sola, sin que el modelo las vea, en <code>workflows</code> de la definición del agente: <code>pre_call</code> (<code>tool</code> y <code>timeout_ms</code>, de 200 a 5000) trae datos de la persona al empezar, por ejemplo con <code>{"{{"}call.phone{"}}"}</code>, y los deja como variables de la conversación con <code>assign</code> (con <code>hide</code>, para las que el modelo no tiene que ver); <code>post_call</code> (<code>tool</code> y <code>when</code>: <code>handoff_accepted</code> o <code>always</code>) corre una sola vez al terminar, ya con los datos del análisis en <code>{"{{"}fields.campo{"}}"}</code> y el resumen en <code>{"{{"}call.summary{"}}"}</code>. Tienen que tener todos sus valores fijos, y la del post-call ser un <code>http</code> que no sea <code>GET</code>: se reintenta si falla la conexión, o responde 429 o 5xx (4 intentos en 11 minutos), con la misma <code>Idempotency-Key</code>, y que no cobre dos veces depende de que tu API la respete. Cualquier otra respuesta de tu API, aunque sea un error, no se reintenta.</p>
+    </section>
+
+    <section id="workflows" class="grid gap-4">
+      <DocsHeading id="workflows">Antes y después de la conversación: pre-call y post-call</DocsHeading>
+      <p>Dos herramientas que corre la plataforma sola, sin que el modelo las vea, en <code>workflows</code> de la definición del agente: <code>pre_call</code> antes de conversar y <code>post_call</code> después. Las dos tienen que tener todos sus valores fijos, y la del post-call ser un <code>http</code> que no sea <code>GET</code>: se reintenta si falla la conexión, o responde 429 o 5xx (4 intentos en 11 minutos), con la misma <code>Idempotency-Key</code>, y que no cobre dos veces depende de que tu API la respete. Cualquier otra respuesta de tu API, aunque sea un error, no se reintenta.</p>
+
+      <DocsHeading level={3} id="pre-call">Pre-call</DocsHeading>
+      <p><code>pre_call</code> (<code>tool</code> y <code>timeout_ms</code>, de 200 a 5000) trae datos de la persona al empezar, por ejemplo con <code>{"{{"}call.phone{"}}"}</code>, y los deja como variables de la conversación con <code>assign</code> (con <code>hide</code>, para las que el modelo no tiene que ver).</p>
+
+      <DocsHeading level={3} id="post-call">Post-call</DocsHeading>
+      <p><code>post_call</code> (<code>tool</code> y <code>when</code>: <code>handoff_accepted</code> o <code>always</code>) corre una sola vez al terminar, ya con los datos del análisis en <code>{"{{"}fields.campo{"}}"}</code>, el resumen en <code>{"{{"}call.summary{"}}"}</code> y los mensajes de la conversación en <code>{"{{"}call.messages{"}}"}</code>.</p>
+      <p><strong><code>{"{{"}call.messages{"}}"}</code></strong> es la conversación completa como lista JSON, en el post-call. Cada elemento tiene <code>role</code> (<code>user</code> o <code>assistant</code>), <code>text</code> (tal cual, con sus saltos de línea; las teclas son <code>Marcó 1</code> y una nota de voz llega como su transcripción), <code>at</code> (ISO 8601 en UTC; <code>null</code> en los mensajes anteriores al 23-oct-2026) y <code>person</code> (el nombre de la persona del equipo en una llamada derivada, o <code>Dueño</code> en un eco de WhatsApp con coexistencia; si no, <code>null</code>). Nunca lleva trazas del LLM, herramientas, grabaciones, datos del análisis ni variables ocultas.</p>
+      <p>Va sola, como valor completo de un campo del body JSON con <code>content_type</code> <code>application/json</code> (si declara <code>type</code>, tiene que ser <code>array</code>). No se puede embeber en un texto, poner en una lista de valores, ni usar en un formulario, URL, path, query, headers o <code>auth</code>: se rechaza al guardar con «{"{{"}call.messages{"}}"} va sola, como valor completo de un campo del body JSON». Tampoco va en el prompt, el primer mensaje ni el análisis: da 422. Fuera del post-call (una herramienta durante la conversación o el pre-call) llega como <code>[]</code>.</p>
+      <CodeBlock label="Herramienta" code={postCallTool} />
+      <p>Lo que llega a tu API:</p>
+      <CodeBlock label="JSON" code={postCallBody} />
+      <ul>
+        <li><strong>Tope:</strong> 50.000 caracteres (el JSON de la lista). Si se pasa, se sacan mensajes enteros del principio y el primer elemento pasa a ser <code>{"{"}"role": "omitted", "text": "Se omitieron los N mensajes anteriores", "at": null, "person": null{"}"}</code>, con las mismas claves: quien filtra por <code>user</code> o <code>assistant</code> la deja afuera. Si un único mensaje no entra, se recorta y se le agrega <code> […]</code>. Queda el final de la conversación.</li>
+        <li><strong>Cuándo corre:</strong> en voz, después de la extracción final, con la llamada terminada: entran el último turno y el tramo con la persona del equipo (si el worker se cae, corre con lo guardado hasta ahí). En chat web, espera al turno en curso antes de cerrar (ver <a href="#chat-web">Chat web</a>). En WhatsApp <code>always</code>, al cerrar el hilo; en <code>handoff_accepted</code>, al aceptar el operador, así que trae la conversación hasta la aceptación y lo que sigue con el operador no entra. En una prueba por texto, al completar o a los 10 minutos sin mensajes.</li>
+        <li><strong>Reintentos:</strong> cada intento vuelve a leer la conversación; en WhatsApp con derivación pueden haberse sumado avisos a la persona, así que un reintento puede traer más mensajes con la misma <code>Idempotency-Key</code>. Deduplicá por la clave. El pedido no queda guardado en los eventos ni en <code>tool_runs</code>.</li>
+      </ul>
     </section>
 
     <section id="cortar" class="grid gap-4">
-      <h2>Cortar y bloquear</h2>
+      <DocsHeading level={2} id="cortar">Cortar y bloquear</DocsHeading>
       <p>Para terminar una llamada en curso desde tu sistema: cuelga a la otra punta y la llamada queda con <code>ended_reason</code> <code>hangup_by_user</code>. Si la llamada ya terminó, responde 409 <code>call_not_active</code>.</p>
       <CodeBlock label="curl" code={hangup} />
       <p>Para no volver a atender un número, bloquealo: sus llamadas entrantes, por tu línea o por WhatsApp, se cortan sin atender y quedan como <code>rechazada</code> con <code>ended_reason</code> <code>blocked_number</code>. <code>GET /blocked-numbers</code> los lista y <code>DELETE /blocked-numbers/{"{"}phone{"}"}</code> desbloquea uno. Si ya estaba bloqueado, se actualiza la nota.</p>
@@ -768,7 +825,7 @@ const campaignEndpoints = [
     </section>
 
     <section id="contactos" class="grid gap-4">
-      <h2>Contactos</h2>
+      <DocsHeading level={2} id="contactos">Contactos</DocsHeading>
       <p>Cada cuenta tiene su agenda. El teléfono es lo único obligatorio y no se repite: cargar uno que ya está lo actualiza (lo que no mandás no se pisa). El resto es opcional: <code>name</code>, <code>email</code> y <code>notes</code> (una nota libre, hasta 2000 caracteres).</p>
       <CodeBlock label="curl" code={contactsUpsert} />
       <p>Por CSV, con <code>POST /contacts/import</code>: una columna de teléfono (<code>telefono</code>, <code>celular</code>, <code>phone</code>…) y, si querés, <code>nombre</code>, <code>email</code> y <code>notas</code>; el resto de las columnas se ignoran. La respuesta dice cuántos se crearon y actualizaron, y cuáles no entraron, con la fila y el motivo.</p>
@@ -780,7 +837,7 @@ const campaignEndpoints = [
     </section>
 
     <section id="whatsapp-envio" class="grid gap-4">
-      <h2>Enviar un WhatsApp desde tu sistema</h2>
+      <DocsHeading level={2} id="whatsapp-envio">Enviar un WhatsApp desde tu sistema</DocsHeading>
       <p><code>POST /whatsapp/accounts/{"{"}id{"}"}/messages</code> manda una plantilla aprobada de tu número de WhatsApp a una persona, sin campaña: sirve para confirmar una reserva o un pago. Necesita una clave de Admin y un número conectado con tu propia cuenta de Meta; la plantilla tiene que ser de categoría <code>UTILITY</code>, estar aprobada y tener la misma cantidad de <code>params</code> que variables <code>{"{{n}}"}</code> en el cuerpo. El teléfono se normaliza (<code>+54 9 351 555-1234</code> o <code>351 555 1234</code>); si no se reconoce, 422 <code>invalid_phone</code>.</p>
       <CodeBlock label="curl" code={waSend} />
       <CodeBlock label="201" code={waSendOut} />
@@ -796,7 +853,7 @@ const campaignEndpoints = [
     </section>
 
     <section id="campanas" class="grid gap-4">
-      <h2>Campañas</h2>
+      <DocsHeading level={2} id="campanas">Campañas</DocsHeading>
       <p>Una campaña llama (<code>"channel": "voice"</code>) o escribe por WhatsApp (<code>"channel": "whatsapp"</code>, con una plantilla aprobada) a una lista de contactos, sola, dentro del horario que le pongas. Este ejemplo llama a los contactos de la agenda que elegís con <code>contact_ids</code>, de a tres a la vez, de lunes a viernes de 9 a 20, desde el 3 de noviembre, con hasta tres intentos cada dos horas:</p>
       <CodeBlock label="curl" code={campaign} />
       <ul>
@@ -814,7 +871,7 @@ const campaignEndpoints = [
         </tbody>
       </table></div>
 
-      <h3>Estado y avance</h3>
+      <DocsHeading level={3} id="estado-y-avance">Estado y avance</DocsHeading>
       <p>Consultá <code>GET /campaigns/{"{"}id{"}"}</code> cada pocos segundos (el panel lo hace cada 5). <code>progress</code> cuenta los contactos por estado y <code>results</code>, por resultado de la llamada; <code>goal</code> son los que llegaron al objetivo del agente (por ejemplo, una promesa de pago), y <code>eta_minutes</code> estima cuánto falta al ritmo de los últimos 15 minutos. En WhatsApp, <code>results</code> trae enviados, entregados, leídos y respondidos.</p>
       <CodeBlock label="curl" code={poll} />
       <CodeBlock label="Respuesta" code={pollOut} />
@@ -831,16 +888,35 @@ const campaignEndpoints = [
         </tbody>
       </table></div>
 
-      <h3>Reporte</h3>
+      <DocsHeading level={3} id="campanas-reporte">Reporte</DocsHeading>
       <p>Una fila por contacto: teléfono, nombre, sus datos, estado, resultado, intentos, duración, resultado de la conversación, si llegó al objetivo, los datos que tomó el agente y el link a la conversación. Se abre en Excel con los acentos bien.</p>
       <CodeBlock label="curl" code={report} />
 
-      <h3>Límites</h3>
+      <DocsHeading level={3} id="campanas-limites">Límites</DocsHeading>
       <p>Las campañas son parte del plan: qué canales, cuántas campañas por mes, cuántos contactos por campaña, cuántas llamadas a la vez y el tamaño de la agenda (<code>GET /campaigns/plan</code>). Las llamadas de una campaña usan los minutos del plan; si se acaban, la campaña se pausa sola y la retomás con <code>/resume</code> cuando haya minutos.</p>
     </section>
 
+    <section id="chat-web" class="grid gap-4">
+      <DocsHeading id="chat-web">Chat web</DocsHeading>
+      <p>Las conversaciones del chat embebible en tu sitio se consultan con una API key con alcance <code>calls</code> o por MCP. No aparecen en Conversaciones ni en Reportes, y tienen el mismo alcance que Conversaciones: solo las de tu cuenta (el admin elige el cliente o ve todas).</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Endpoint</th><th>Qué hace</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><code>GET /web-chats</code></td>
+            <td>Lista paginada (<code>items</code> y <code>total</code>). Filtros: <code>agent_id</code>, <code>status</code> (<code>active</code>, <code>idle</code> o <code>closed</code>), <code>date_from</code>, <code>date_to</code> y <code>tz</code> sobre <code>created_at</code>, y <code>client_id</code> (solo admin). Cada ítem: <code>id</code>, <code>client_name</code>, <code>agent_name</code>, <code>site_host</code>, <code>started_at</code>, <code>last_message_at</code> (último mensaje del visitante), <code>turns</code>, <code>duration_seconds</code> (del inicio al último mensaje del visitante), <code>status</code> (<code>active</code>: abierta con un mensaje en los últimos 5 minutos; <code>idle</code>: abierta; <code>closed</code>), <code>conversion</code> (<code>complete</code>, <code>partial</code> o <code>empty</code>), <code>has_analysis</code> y <code>analysis_status</code></td>
+          </tr>
+          <tr>
+            <td><code>GET /web-chats/{"{"}id{"}"}</code></td>
+            <td>El detalle; 404 si no existe o no es de tu cuenta. Suma <code>agent_version</code>, <code>page_url</code>, <code>close_reason</code> (<code>idle</code>, <code>limit</code> o <code>widget_off</code>), <code>messages</code> (la transcripción completa, con las trazas del LLM y las herramientas: es la vista privada), <code>fields</code> (con su etiqueta y <code>rejected</code>), <code>outcome</code>, <code>summary</code>, <code>post_call_status</code> y <code>post_call_note</code></td>
+          </tr>
+        </tbody>
+      </table></div>
+      <p>El post-call de un chat corre al cerrarse, después del turno en curso; <code>post_call_status</code> dice si está armado, en cola, corriendo, terminado o falló (ver <a href="#post-call">Post-call</a>). Desde tu agente de IA, el <a href="/desarrolladores/docs/mcp">MCP</a> tiene <code>list_web_chats</code> y <code>get_web_chat</code> (grupo <code>web_chat</code>), con el mismo plan que incluye el chat web.</p>
+    </section>
+
     <section id="webhook" class="grid gap-4">
-      <h2>Webhook</h2>
+      <DocsHeading level={2} id="webhook">Webhook</DocsHeading>
       <p>En vez de consultar el estado, podés recibirlo: con <code>callback_url</code> (https), la campaña hace un POST a tu sistema por cada contacto que termina (<code>contact.finished</code>, con la misma fila del reporte), por cada seguimiento por WhatsApp (<code>contact.followup</code>) y uno al terminar (<code>campaign.finished</code>, con el avance y los indicadores).</p>
       <ul>
         <li><strong>Firma:</strong> cada POST trae <code>X-Atentina-Signature: sha256=&lt;hex&gt;</code>, el HMAC-SHA256 del cuerpo con tu <code>callback_secret</code>. Si no mandás uno al crear la campaña, se genera y se muestra una sola vez en la respuesta.</li>
@@ -850,7 +926,7 @@ const campaignEndpoints = [
     </section>
 
     <section id="derivaciones" class="grid gap-4">
-      <h2>Equipo y derivaciones</h2>
+      <DocsHeading level={2} id="derivaciones">Equipo y derivaciones</DocsHeading>
       <p>El agente puede pasar una llamada a una persona de tu equipo. Mientras el cliente escucha música, llama a la persona, le cuenta en pocas palabras de qué se trata, y si marca 1 los conecta. La conversación con la persona también queda transcripta en el panel. Se arma en tres pasos.</p>
       <p><strong>1. Las personas.</strong> Cada una con su teléfono de Argentina, al que se la llama. Cuántas podés cargar depende del plan.</p>
       <CodeBlock label="curl" code={teamMember} />
@@ -873,10 +949,10 @@ const campaignEndpoints = [
     </section>
 
     <section id="directas" class="grid gap-4">
-      <h2>Llamadas directas</h2>
+      <DocsHeading level={2} id="directas">Llamadas directas</DocsHeading>
       <p>El equipo de tu cuenta también llama y atiende, sin agente: habla una persona, desde el navegador, con el número de tu empresa. Sirve para el «click to call» desde tu CRM y para que un agente de IA arme la llamada y la tome una persona. Están en todos los planes pagos (Mostrador, Sucursal y Red); el Free no las incluye (<code>direct_calls_not_in_plan</code>). <strong>Todas se graban y se transcriben</strong>, y quedan en Conversaciones junto a las del agente, con la transcripción y el audio de cada mensaje. Avisar a quien habla y tener su consentimiento es responsabilidad de tu empresa, como dicen las <a href="/terminos">condiciones</a>.</p>
 
-      <h3>Llamar</h3>
+      <DocsHeading level={3} id="llamar">Llamar</DocsHeading>
       <p>Una persona de tu cuenta llama a un contacto o a un teléfono. Desde el panel lo hace con su sesión. Por API key, <code>user_id</code> es obligatorio (422 <code>user_required</code>): dice quién va a hablar. Por OAuth, sin <code>user_id</code> llama el usuario que autorizó al agente de IA. La respuesta trae <code>join_url</code>: la página del panel que esa persona abre, con su sesión, para entrar a la llamada con el micrófono. Si la abre otro usuario, responde 403 <code>not_your_call</code>.</p>
       <CodeBlock label="curl" code={directCall} />
       <CodeBlock label="Respuesta" code={directCallOut} />
@@ -905,7 +981,7 @@ const campaignEndpoints = [
         </tbody>
       </table></div>
 
-      <h3>Entrantes: el equipo o el agente</h3>
+      <DocsHeading level={3} id="entrantes">Entrantes: el equipo o el agente</DocsHeading>
       <p>Cada número de tu cuenta se configura para que lo atienda el equipo o el agente, con <code>PATCH /phone-numbers/{"{"}id{"}"}</code>. Con <code>team</code>, suena a las personas asignadas al número, sin agente, y si nadie atiende pasa al respaldo que elijas. Los números que ya tenían un agente siguen con el agente. Este ejemplo hace sonar a dos personas en su celular, rotando quién arranca, de lunes a martes en horario de oficina, y deja un mensaje si nadie atiende:</p>
       <CodeBlock label="curl" code={phoneNumberTeam} />
       <div class="table-wrap"><table>
@@ -923,7 +999,7 @@ const campaignEndpoints = [
         <li><strong>Reparto agente/equipo:</strong> con <code>agent_percent</code>, cada entrante se sortea entre el agente del número y el equipo, sin cuotas ni horarios: el mismo llamante puede caer en los dos. Pasar de 0 a un porcentaje arranca un experimento (etiqueta <code>split_experiment</code>); cambiar el porcentaje no lo cambia. El sorteo no agrega pasos de red: se decide en la misma admisión de la llamada.</li>
       </ul>
 
-      <h3>Presencia y timbre en el panel</h3>
+      <DocsHeading level={3} id="presencia-y-timbre">Presencia y timbre en el panel</DocsHeading>
       <p>Una persona está <strong>Disponible</strong> mientras su panel manda el pulso de <code>PUT /me/presence</code>. Atender, rechazar, volver a entrar y la presencia son del panel: piden la sesión de un usuario (con una API key, 403 <code>panel_user_required</code>).</p>
       <div class="table-wrap"><table>
         <thead><tr><th>Endpoint</th><th>Qué hace</th></tr></thead>
@@ -932,7 +1008,7 @@ const campaignEndpoints = [
         </tbody>
       </table></div>
 
-      <h3>Listar y filtrar</h3>
+      <DocsHeading level={3} id="listar-y-filtrar">Listar y filtrar</DocsHeading>
       <p><code>GET /calls</code> suma cinco filtros: <code>mode</code> (<code>directa</code> para las que hizo una persona; también <code>entrante</code>, <code>saliente</code>, <code>web</code> y los demás), <code>user_id</code> (las que hizo o atendió ese usuario), <code>answered_by</code> (<code>agent</code> o <code>team</code>, para las entrantes), <code>phone</code> (las de un teléfono, llamadas y WhatsApp; se normaliza, así que vale <code>+5493511234567</code> o <code>351 123-4567</code>; 422 <code>invalid_phone</code> si no se reconoce) y <code>contact_id</code> (las del teléfono de un contacto de tu agenda). Cada llamada trae <code>user_id</code>, <code>user_name</code>, <code>answered_by</code>, <code>opted_out_confirmed</code> y <code>contact_id</code>; si el agente no tomó el nombre, <code>contact_name</code> es el del contacto de la agenda. Las directas y las entrantes del equipo no tienen agente: <code>agent_id</code> viene en <code>null</code>.</p>
       <CodeBlock label="curl" code={directFilters} />
       <p>El detalle (<code>GET /calls/{"{"}id{"}"}</code>) trae en <code>call</code>:</p>
@@ -946,7 +1022,7 @@ const campaignEndpoints = [
     </section>
 
     <section id="eventos" class="grid gap-4">
-      <h2>Eventos</h2>
+      <DocsHeading level={2} id="eventos">Eventos</DocsHeading>
       <p>Cada llamada deja una línea de tiempo: cuándo sonó, cuándo la atendieron, cada intento de derivación y cómo terminó. <code>GET /events</code> la devuelve en orden de llegada, con filtros <code>conversation_id</code>, <code>type</code> (exacto o prefijo, como <code>handoff.</code>), <code>since</code> y <code>until</code>. Para leer solo lo nuevo, repetí el pedido con <code>after_id</code> igual al último <code>id</code> que recibiste (hasta 1.000 por pedido con <code>limit</code>).</p>
       <CodeBlock label="curl" code={events} />
       <CodeBlock label="Respuesta" code={eventsOut} />
@@ -959,7 +1035,7 @@ const campaignEndpoints = [
     </section>
 
     <section id="reportes" class="grid gap-4">
-      <h2>Reportes</h2>
+      <DocsHeading level={2} id="reportes">Reportes</DocsHeading>
       <p>Las mismas estadísticas del panel, por API: cuántas consultas te llegan por día, cuántas terminan en una transferencia a una persona, cuántas se completan y cuánto llevás gastado del plan. Se piden con una API key con alcance <code>calls</code> y devuelven solo lo de tu cuenta. En el panel, cada tabla también se baja en CSV.</p>
       <CodeBlock label="curl" code={reportCurl} />
       <CodeBlock label="Respuesta (resumida)" code={reportOut} />
@@ -970,7 +1046,7 @@ const campaignEndpoints = [
           {reportEndpoints.map((e) => <tr><td><code>{e.path}</code></td><td>{e.plan}</td><td>{e.text}</td></tr>)}
         </tbody>
       </table></div>
-      <h3>Filtros</h3>
+      <DocsHeading level={3} id="reportes-filtros">Filtros</DocsHeading>
       <p>Todos los endpoints aceptan los mismos filtros, en la URL:</p>
       <div class="table-wrap"><table>
         <thead><tr><th>Parámetro</th><th>Qué hace</th></tr></thead>

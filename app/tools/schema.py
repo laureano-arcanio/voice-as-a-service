@@ -9,7 +9,8 @@ Dos tipos, con el mismo encabezado (descripcion, frases de voz y respuesta):
 
 Templates en los valores fijos: {{x}} (una variable de la conversacion, app/conversation/variables.py),
 {{secrets.NOMBRE}}, {{call.id|channel|mode|direction|from|to|phone|summary}}, {{agent.slug|version}}, {{channel}},
-{{now}}, {{today}} y {{fields.x}}. El host de la URL nunca lleva templates (SSRF).
+{{now}}, {{today}} y {{fields.x}}. {{call.messages}} va sola, como valor completo de un campo del body JSON
+(post-call). El host de la URL nunca lleva templates (SSRF).
 """
 import re
 from typing import Any, Literal
@@ -29,7 +30,9 @@ HOST_RE = re.compile(r"^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-
 
 # Los nombres de las herramientas de la plataforma: el cliente no los puede usar.
 RESERVED = {"end_call", "transfer_call"}
-CALL_KEYS = {"id", "channel", "mode", "direction", "from", "to", "phone", "summary"}
+CALL_KEYS = {"id", "channel", "mode", "direction", "from", "to", "phone", "summary", "messages"}
+MESSAGES_TEMPLATE_RE = re.compile(r"\{\{\s*call\.messages\s*\}\}")
+MESSAGES_SOLO = "{{call.messages}} va sola, como valor completo de un campo del body JSON"
 AGENT_KEYS = {"slug", "version"}
 # Con nombre ({{ns.x}}) y sin nombre; cualquier otro {{x}} es una variable de la conversacion.
 NAMESPACES = {"secrets", "call", "agent", "fields"}
@@ -46,6 +49,11 @@ MAX_SECRET_CHARS = 10_000
 
 def templates(text: str) -> list[tuple[str, str | None]]:
     return [(m.group(1), m.group(2)) for m in TEMPLATE_RE.finditer(text)]
+
+
+def is_messages_template(value: Any) -> bool:
+    """True si el valor es exactamente {{call.messages}} (con espacios dentro de las llaves)."""
+    return isinstance(value, str) and MESSAGES_TEMPLATE_RE.fullmatch(value) is not None
 
 
 def _valid() -> str:
@@ -74,6 +82,8 @@ def check_template(text: str, where: str) -> None:
             raise ValueError(f"{where}: {{{{{ns}}}}} necesita un nombre ({{{{{ns}.nombre}}}})")
         if ns == "secrets" and not SECRET_RE.fullmatch(key):
             raise ValueError(f"{where}: secreto {key!r}: mayúsculas, números y _ (ej. CRM_TOKEN)")
+        if ns == "call" and key == "messages":
+            raise ValueError(f"{where}: {MESSAGES_SOLO}")
         if ns == "call" and key not in CALL_KEYS:
             raise ValueError(f"{where}: {{{{call.{key}}}}} no existe ({', '.join(sorted(CALL_KEYS))})")
         if ns == "agent" and key not in AGENT_KEYS:
@@ -360,7 +370,7 @@ class HttpConfig(BaseModel):
         if self.body is not None:
             if self.method in ("GET", "DELETE"):
                 raise ValueError(f"http.body: {self.method} va sin body (usá query)")
-            _check_body(self.body)
+            _check_body(self.body, self.content_type)
             if self.content_type == "application/x-www-form-urlencoded":
                 for name, prop in (self.body.get("properties") or {}).items():
                     if prop.get("type") in ("object", "array"):
@@ -382,7 +392,7 @@ def _check_param(p: Param, where: str) -> None:
             check_template(v, where)
 
 
-def _check_body(body: dict) -> None:
+def _check_body(body: dict, content_type: str = "application/json") -> None:
     if body.get("type", "object") != "object":
         raise ValueError("http.body: tiene que ser un JSON Schema de tipo object")
     props = body.get("properties")
@@ -392,9 +402,16 @@ def _check_body(body: dict) -> None:
         if not isinstance(prop, dict):
             raise ValueError(f"http.body.{name}: tiene que ser un objeto")
         if "value" in prop:
-            values = prop["value"] if isinstance(prop["value"], list) else [prop["value"]]
+            value = prop["value"]
+            values = value if isinstance(value, list) else [value]
             for v in values:
                 if isinstance(v, str):
+                    if is_messages_template(v):
+                        # Solo el valor entero en un body JSON, sin declarar otro tipo que array.
+                        if (isinstance(value, list) or content_type != "application/json"
+                                or prop.get("type") not in (None, "array")):
+                            raise ValueError(f"http.body.{name}: {MESSAGES_SOLO}")
+                        continue
                     check_template(v, f"http.body.{name}")
         elif not prop.get("description") and prop.get("type") != "object":
             raise ValueError(f"http.body.{name}: lleva description (lo completa el agente) o value (fijo)")

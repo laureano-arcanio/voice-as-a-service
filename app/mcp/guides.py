@@ -28,8 +28,9 @@ GUIDES = {
      sistema no se declaran ni se pisan: `{{call.from}}`, `{{call.to}}`, `{{call.phone}}` (la otra
      punta), `{{call.direction}}`, `{{call.mode}}`, `{{call.id}}`, `{{channel}}`, `{{today}}`,
      `{{now}}`, `{{agent.slug}}` y `{{agent.version}}`. En las herramientas valen además
-     `{{call.summary}}` (el resumen del análisis, post-call), `{{fields.<campo>}}` y
-     `{{secrets.NOMBRE}}`, que nunca van al prompt. Una variable del `assign` con `hide` llega a las
+     `{{call.summary}}` (el resumen del análisis, post-call) y `{{call.messages}}` (los mensajes de
+     la conversación como lista JSON, post-call; solo como valor completo de un campo del body JSON),
+     `{{fields.<campo>}}` y `{{secrets.NOMBRE}}`, que nunca van al prompt. Una variable del `assign` con `hide` llega a las
      herramientas y nunca al LLM: no la nombres. Una variable sin valor queda vacía; el resto del
      texto no cambia.
    - `analysis`: qué se saca al terminar. `fields` es una lista `[{"name", "type", "description",

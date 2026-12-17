@@ -64,7 +64,45 @@ const groups = docsNav.map((g) => ({
 
   <slot name="after" />
   <Footer />
+  <span
+    data-docs-copied
+    role="status"
+    aria-live="polite"
+    class="pointer-events-none fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-full bg-ink px-3 py-1.5 text-[.85rem] font-semibold text-cta-ink opacity-0 transition-opacity duration-150 motion-reduce:transition-none"
+  ></span>
 </Base>
+
+<script is:inline>
+  // Clic en el título (o en su "#"): copia la URL con el ancla y avisa "Copiado"; sin clipboard, sigue el link.
+  (() => {
+    const copied = document.querySelector("[data-docs-copied]");
+    let timer;
+    document.addEventListener("click", async (event) => {
+      const link = event.target instanceof Element ? event.target.closest("a[data-anchor-link]") : null;
+      if (!link || !navigator.clipboard) return;
+      const href = link.getAttribute("href");
+      if (!href || !href.startsWith("#")) return;
+      event.preventDefault();
+      try {
+        await navigator.clipboard.writeText(location.origin + location.pathname + location.search + href);
+      } catch {
+        location.hash = href;
+        return;
+      }
+      history.pushState(null, "", href);
+      const target = document.getElementById(decodeURIComponent(href.slice(1)));
+      if (target) target.scrollIntoView();
+      if (!copied) return;
+      copied.textContent = "Copiado";
+      copied.dataset.visible = "";
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        delete copied.dataset.visible;
+        copied.textContent = "";
+      }, 1600);
+    });
+  })();
+</script>
 
 <style>
   /* Las secciones son ítems de grid: sin esto, un bloque de código o una tabla ancha las estira y la página
@@ -73,8 +111,11 @@ const groups = docsNav.map((g) => ({
   .docs :global(section > *) {
     min-width: 0;
   }
-  .docs :global(h2) {
+  .docs :global([id]) {
     scroll-margin-top: 96px;
+  }
+  [data-docs-copied][data-visible] {
+    opacity: 1;
   }
   .docs :global(h3) {
     margin-top: 0.75rem;
