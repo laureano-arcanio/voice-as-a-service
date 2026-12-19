@@ -37,7 +37,7 @@ con el módulo `stream` y `su-exec`). La misma imagen sirve a las dos puntas; el
   `WA_QR_GW_LISTEN_PORT` (default 51820, el único UDP publicado en el VPS). Claves `base64` de 32 bytes
   (`WA_QR_GW_PRIVATE_KEY`, `WA_QR_GW_PEER_PUBLIC_KEY`); `make wa-qr-wg-keys` imprime un par generado en la imagen.
   El entrypoint valida claves y endpoint antes de escribir la privada 0600 en `/run` (tmpfs), la borra tras
-  `wg set` y nunca imprime claves, token ni DSN en logs.
+  `wg set`, la saca del entorno antes de dejar nginx como PID 1 y nunca imprime claves, token ni DSN en logs.
 - **Puertos.**
 
 | Rol | Escucha | Acepta de | Reenvía a | Reglas |
@@ -194,7 +194,7 @@ también pide el `DELETE`.
   actualiza la clave del rol (`ALTER ROLE`), así que rotarla es cambiar `.env` en server2 y en `~/waqr/.env`, correr
   `make wa-qr-db` y reiniciar el sidecar del VPS (recrear el gw no corta llamadas). Si el sidecar arranca con la
   clave vieja, `waitForDb` loguea el rechazo `28P01` sin mostrarla. La tabla va en el backup de la base y el rol no:
-  después de restaurar hay que correr `make wa-qr-db` (T5). `WA_QR_STORE_KEY` vive solo en el `.env` del VPS
+  después de restaurar hay que correr `make wa-qr-db`. `WA_QR_STORE_KEY` vive solo en el `.env` del VPS
   (`~/waqr/.env`); no está en el compose ni en el `.env` de server2.
 - **Cola de eventos.** Una cola por sesión, en orden, hasta 1000 eventos, con espera creciente hasta ~10 min desde
   que el evento entró a la cola (`enqueuedAt`) y backoff acotado al tiempo que le queda a la ventana. Un evento que ya
@@ -312,8 +312,8 @@ límites del cliente (grupo WhatsApp).
   curso de ese chat. `WA_QR_TYPING_MAX_MS=0` apaga la presencia y la espera. Si la presencia falla, el envío sigue;
   si la sesión se desconecta durante la espera, responde 409 `not_connected`.
 - **Lectura.** `POST /read` responde 204 enseguida y la lectura sale tras un azar entre
-  `WA_QR_READ_DELAY_MIN_MS` y `WA_QR_READ_DELAY_MAX_MS`; un envío a ese chat la adelanta. Los timers se cancelan al
-  cerrar, borrar o apagar la sesión.
+  `WA_QR_READ_DELAY_MIN_MS` y `WA_QR_READ_DELAY_MAX_MS`; un envío a ese chat la adelanta, también cuando el chat
+  llegó por LID (`session.jids`). Los timers se cancelan al cerrar, borrar o apagar la sesión.
 - **Reconexión.** La espera de reconexión se multiplica por un azar en [0,5; 1,5]; `connection_lost` sigue siendo
   único. En `resume()`, cada sesión arranca tras un azar en [0, `WA_QR_RESUME_SPREAD_MS`] con
   `session.reconnectTimer`, que cancelan `remove`, `shutdown` y `create` (este último la arranca ya).
@@ -323,7 +323,8 @@ límites del cliente (grupo WhatsApp).
   `fetchLatestBaileysVersion`, que pide a GitHub.
 - **Tope por sesión.** Ventanas móviles de 1 h y 24 h, en memoria: `WA_QR_SENDS_PER_HOUR` (default 100, sin medir) y
   `WA_QR_SENDS_PER_DAY` (default 600, sin medir); 0 = sin tope. Excedido, `/messages` y `/audio` responden 429
-  `send_limit`; la app lo registra como envío `failed` sin reintento.
+  `send_limit`; la app lo registra como envío `failed` sin reintento. Un envío que falla (409 o 502) devuelve el
+  cupo.
 
 ## Configuración
 
@@ -341,8 +342,10 @@ el mismo de la app y del gw) para el tope de bajada y de cuerpo de `POST /audio`
 (`2000`, techo 5000, 0 apaga), `WA_QR_READ_DELAY_MIN_MS` (`300`), `WA_QR_READ_DELAY_MAX_MS` (`1500`),
 `WA_QR_RESUME_SPREAD_MS` (`15000`), `WA_QR_FETCH_WA_VERSION` (`true`; `false` apaga el pedido de versión),
 `WA_QR_SENDS_PER_HOUR` (`100`, sin medir, 0 sin tope) y `WA_QR_SENDS_PER_DAY` (`600`, sin medir, 0 sin tope). En
-desarrollo `scripts/dev_env.sh` genera los dos pares WireGuard, el token, la store key y la clave del rol: lo de
-server2 en `.env.dev` y lo del VPS local en `deploy/wa-qr-vps/.env.dev-local`. El bucle local lo levanta
+desarrollo `scripts/dev_env.sh` genera los dos pares WireGuard, el token, la store key y la clave del rol al crear
+un `.env.dev` nuevo: lo de server2 en `.env.dev` y lo del VPS local en `deploy/wa-qr-vps/.env.dev-local`. En un
+`.env.dev` existente, `make dev-wa-qr-env` agrega solo las variables `WA_QR_*` que faltan sin tocar las demás y
+crea o actualiza `.env.dev-local` con el mismo token, clave del rol y par WireGuard. El bucle local lo levanta
 `make dev-wa-qr-up`; en producción, `make up-wa-qr-gw` levanta el gateway (`docker-compose.yml`, perfil `wa-qr-gw`) y
 el stack del VPS corre en `~/waqr/` (`deploy/wa-qr-vps/`). En el stack del VPS, `link` es interna (solo gw y sidecar)
 y `egress` da salida; el gw también está en `egress` porque necesita responder el UDP del túnel (con solo una red

@@ -997,6 +997,116 @@ test('tope por sesión: 429 send_limit por hora y por día, y la ventana libera'
   assert.equal((await h.manager.sendText(h.sid, to, 'seis')).id, 'OUT4');
 });
 
+test('un envío fallido con 502 no consume cupo del tope', async (t) => {
+  const clock = 3_000_000;
+  const events = [];
+  let fail = true;
+  const h = await openConnected(t, {
+    events,
+    nowMs: () => clock,
+    sendsPerHour: 1,
+    sendsPerDay: 1,
+    typingMaxMs: 0,
+    openSocket: async () => {
+      const driver = connectedDriver(events);
+      driver.sendText = async (jid, text) => {
+        events.push(['sendText', jid, text]);
+        if (fail) {
+          fail = false;
+          throw new Error('fallo de envio');
+        }
+        return { id: 'OUT-OK', key: { id: 'OUT-OK', remoteJid: jid, fromMe: true } };
+      };
+      return driver;
+    },
+  });
+  const to = '5493511234567';
+  const failed = await h.manager.sendText(h.sid, to, 'uno').catch((error) => error);
+  assert.ok(failed instanceof SessionError && failed.status === 502 && failed.code === 'send_failed');
+  assert.equal((await h.manager.sendText(h.sid, to, 'dos')).id, 'OUT-OK');
+  const limited = await h.manager.sendText(h.sid, to, 'tres').catch((error) => error);
+  assert.ok(limited instanceof SessionError && limited.status === 429 && limited.code === 'send_limit');
+});
+
+test('un envío fallido con 409 no consume cupo del tope', async (t) => {
+  const clock = 3_100_000;
+  const events = [];
+  let holdSleep = true;
+  let sleepStarted = false;
+  let releaseSleep;
+  const h = await openConnected(t, {
+    events,
+    nowMs: () => clock,
+    sendsPerHour: 1,
+    sendsPerDay: 1,
+    typingMsPerChar: 20,
+    typingMinMs: 10,
+    typingMaxMs: 100,
+    reconnectDelay: () => 1,
+    sleep: () => {
+      if (!holdSleep) return Promise.resolve();
+      sleepStarted = true;
+      return new Promise((resolve) => { releaseSleep = resolve; });
+    },
+    openSocket: async () => connectedDriver(events),
+  });
+  const to = '5493511234567';
+  const pending = h.manager.sendText(h.sid, to, 'uno');
+  await h.waitFor(() => sleepStarted);
+  h.handlers.onClose({ code: 'connection_lost', qrExhausted: false });
+  releaseSleep();
+  const failed = await pending.catch((error) => error);
+  assert.ok(failed instanceof SessionError && failed.status === 409 && failed.code === 'not_connected');
+  await h.waitFor(() => h.handlersList.length === 2);
+  await h.waitFor(() => !!h.manager._sessions.get(h.sid).driver);
+  h.handlersList[1].onOpen({ phone: '5493510001111' });
+  holdSleep = false;
+  assert.ok((await h.manager.sendText(h.sid, to, 'dos')).id);
+  const limited = await h.manager.sendText(h.sid, to, 'tres').catch((error) => error);
+  assert.ok(limited instanceof SessionError && limited.status === 429 && limited.code === 'send_limit');
+});
+
+test('lectura diferida: un envío al número adelanta la lectura de un chat con LID', async (t) => {
+  const timer = fakeTimers();
+  const events = [];
+  const h = await openConnected(t, {
+    events,
+    random: () => 0.5,
+    readDelayMinMs: 300,
+    readDelayMaxMs: 1500,
+    setTimer: timer.setTimer,
+    clearTimer: timer.clearTimer,
+    typingMaxMs: 0,
+    openSocket: async () => {
+      const driver = connectedDriver(events);
+      driver.resolvePn = async (lid) => (lid === '123456789012345@lid' ? '5493511234567@s.whatsapp.net' : null);
+      return driver;
+    },
+  });
+  const now = Math.floor(Date.now() / 1000);
+  h.handlers.onUpsert({
+    type: 'notify',
+    messages: [{
+      key: { id: 'LID-IN', remoteJid: '123456789012345@lid', fromMe: false },
+      messageTimestamp: now,
+      message: { conversation: 'hola' },
+    }],
+  });
+  await h.waitFor(() => h.emitted.some((e) => e.event.type === 'message' && e.event.id === 'LID-IN'));
+  assert.equal(h.manager._sessions.get(h.sid).jids.get('5493511234567'), '123456789012345@lid');
+  const first = await h.manager.sendText(h.sid, '5493511234567', 'hola');
+  assert.equal(first.id, 'OUT1');
+  await h.manager.markRead(h.sid, 'OUT1');
+  assert.equal(timer.pending().length, 1);
+  events.length = 0;
+  await h.manager.sendText(h.sid, '5493511234567@s.whatsapp.net', 'otra vez');
+  assert.equal(timer.pending().length, 0);
+  const markIndex = events.findIndex((item) => item[0] === 'markRead');
+  const sendIndex = events.findIndex((item) => item[0] === 'sendText');
+  assert.ok(markIndex >= 0 && sendIndex > markIndex, JSON.stringify(events));
+  assert.equal(events[markIndex][1][0].remoteJid, '123456789012345@lid');
+});
+
 test('dispositivo y versión: openSocket recibe browser (default Chrome) y la versión actual', async (t) => {
   const seen = [];
   const hDefault = await openConnected(t, {

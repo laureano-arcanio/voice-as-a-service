@@ -45,7 +45,7 @@ INFERENCE_SERVICES := vllm-llm stt-parakeet vllm-tts
         monitoring-config monitoring-host-install up-monitoring monitoring-down monitoring-status monitoring-test-alert alert-ntfy-setup \
         server2-ssh server2-setup server2-discos replica-host-disable solo-principal crm-tunnel \
         registros-db registros-migrate registros-up registros-down registros-restore registros-logs registros-psql registros-cli registros-test registros-dev registros-dev-down registros-ops-test \
-        dev-env dev-up dev-down dev-restart dev-ps dev-logs dev-migrate dev-psql dev-web dev-health dev-login dev-reset deploy-status \
+        dev-env dev-wa-qr-env dev-up dev-down dev-restart dev-ps dev-logs dev-migrate dev-psql dev-web dev-health dev-login dev-reset deploy-status \
         dev-wa-qr-up dev-wa-qr-down dev-wa-qr-logs wa-qr-db wa-qr-test wa-qr-gw-test wa-qr-wg-keys \
         wa-qr-vps-deploy wa-qr-vps-status wa-qr-vps-down wa-qr-tunnel-status \
         dev-wa-qr-vps-deploy dev-wa-qr-vps-status dev-wa-qr-vps-down dev-wa-qr-tunnel-status \
@@ -188,6 +188,9 @@ VPS_DEV_COMPOSE := docker compose -p waqr-dev --env-file $(WA_QR_VPS_DEV_ENV) -f
 dev-env: ## Crea .env.dev con credenciales propias, sin las de produccion (no pisa uno existente)
 	@scripts/dev_env.sh
 
+dev-wa-qr-env: ## Agrega a .env.dev las variables WA_QR_* que falten y crea/actualiza deploy/wa-qr-vps/.env.dev-local sin tocar las demas
+	@scripts/dev_env.sh --wa-qr
+
 dev-up: dev-env ## Levanta o actualiza el entorno de desarrollo con el codigo del repo (build, migraciones y seed). No toca los modelos
 	$(DEV_COMPOSE) up -d --build --wait db app agent tools-runner tools-egress livekit
 	@$(MAKE) --no-print-directory dev-login
@@ -228,8 +231,8 @@ dev-reset: ## Borra la base y los audios de desarrollo (pide confirmar) y recrea
 	@$(MAKE) --no-print-directory dev-up
 
 dev-wa-qr-up: dev-env ## Levanta el bucle local de WhatsApp por QR: gw de dev y stack del VPS como proyecto waqr-dev (docs/DESARROLLO.md); usa .env.dev y deploy/wa-qr-vps/.env.dev-local
-	@for k in WA_QR_TOKEN WA_QR_DB_PASSWORD WA_QR_WG_PRIVATE_KEY WA_QR_VPS_WG_PUBLIC_KEY WA_QR_VPS_ENDPOINT; do grep -q "^$$k=." .env.dev || { echo "Falta $$k en .env.dev: agregalo a mano (scripts/dev_env.sh solo lo genera al crear uno nuevo)"; exit 1; }; done
-	@[ -f $(WA_QR_VPS_DEV_ENV) ] || { echo "Falta $(WA_QR_VPS_DEV_ENV): borra .env.dev y corre make dev-env para generarlo (o crealo desde deploy/wa-qr-vps/.env.example)"; exit 1; }
+	@for k in WA_QR_TOKEN WA_QR_DB_PASSWORD WA_QR_WG_PRIVATE_KEY WA_QR_VPS_WG_PUBLIC_KEY WA_QR_VPS_ENDPOINT; do grep -q "^$$k=." .env.dev || { echo "Falta $$k en .env.dev: corre make dev-wa-qr-env para agregarlo"; exit 1; }; done
+	@[ -f $(WA_QR_VPS_DEV_ENV) ] || { echo "Falta $(WA_QR_VPS_DEV_ENV): corre make dev-wa-qr-env para generarlo"; exit 1; }
 	@OPS_ENV_FILE=.env.dev DB_EXEC="$(DEV_COMPOSE) exec -T db" scripts/ops/wa_qr_db.sh
 	$(DEV_COMPOSE) up -d --build wa-qr-gw
 	$(VPS_DEV_COMPOSE) up -d --build --wait

@@ -239,4 +239,6 @@ else
     log "sin wg0 motivo=$REASON; health 503 y reintento cada 30 s"
 fi
 "$0" --watch &
+# El watcher ya tiene su copia; nginx (PID 1) no debe heredar la clave privada en su entorno.
+unset WA_QR_GW_PRIVATE_KEY PRIV
 exec su-exec nginx:nginx nginx -c "$CONF" -g 'daemon off;'

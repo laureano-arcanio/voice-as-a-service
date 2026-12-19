@@ -101,3 +101,16 @@ export function takeSendSlot(timestamps, nowMs, {
   timestamps.push(now);
   return true;
 }
+
+// Devuelve el cupo reservado en `at` (el nowMs con el que takeSendSlot lo tomó) si el envío falla.
+export function releaseSendSlot(timestamps, at) {
+  if (!Array.isArray(timestamps)) throw new TypeError('releaseSendSlot requiere timestamps');
+  const target = Number.isFinite(at) ? at : 0;
+  for (let i = timestamps.length - 1; i >= 0; i -= 1) {
+    if (timestamps[i] === target) {
+      timestamps.splice(i, 1);
+      return true;
+    }
+  }
+  return false;
+}

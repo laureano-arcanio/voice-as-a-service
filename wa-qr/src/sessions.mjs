@@ -10,6 +10,7 @@ import {
   audioTypingDelay,
   jitterDelay,
   readDelay,
+  releaseSendSlot,
   resumeDelay,
   takeSendSlot,
   typingDelay,
@@ -256,10 +257,19 @@ export function createSessionManager({
     }
   }
 
-  // Un envío al chat adelanta la lectura pendiente de ese chat.
+  // Un envío al chat adelanta la lectura pendiente de ese chat, aunque el jid sea LID o número.
+  function pendingReadMatches(session, entryJid, jid) {
+    if (entryJid === jid) return true;
+    const jidDigitsOwn = jidDigits(jid);
+    if (jidDigitsOwn && session.jids.get(jidDigitsOwn) === entryJid) return true;
+    const entryDigits = jidDigits(entryJid);
+    if (entryDigits && session.jids.get(entryDigits) === jid) return true;
+    return false;
+  }
+
   function triggerPendingReads(session, jid) {
     for (const [id, entry] of [...session.pendingReads]) {
-      if (entry.jid !== jid) continue;
+      if (!pendingReadMatches(session, entry.jid, jid)) continue;
       session.pendingReads.delete(id);
       if (entry.timer) {
         clearTimer(entry.timer);
@@ -784,7 +794,8 @@ export function createSessionManager({
       }
       const jid = jidForSend(session, to);
       if (!jid) throw new SessionError(400, 'invalid_request');
-      if (!takeSendSlot(session.sends, nowMs(), sendLimits)) throw new SessionError(429, 'send_limit');
+      const slotAt = nowMs();
+      if (!takeSendSlot(session.sends, slotAt, sendLimits)) throw new SessionError(429, 'send_limit');
       const driver = session.driver;
       triggerPendingReads(session, jid);
       try {
@@ -795,6 +806,7 @@ export function createSessionManager({
         });
         return rememberSent(session, result);
       } catch (error) {
+        releaseSendSlot(session.sends, slotAt);
         if (error instanceof SessionError) throw error;
         logWarn(`no se pudo enviar un mensaje en ${sid}`);
         throw new SessionError(502, 'send_failed');
@@ -808,7 +820,8 @@ export function createSessionManager({
       }
       const jid = jidForSend(session, to);
       if (!jid) throw new SessionError(400, 'invalid_request');
-      if (!takeSendSlot(session.sends, nowMs(), sendLimits)) throw new SessionError(429, 'send_limit');
+      const slotAt = nowMs();
+      if (!takeSendSlot(session.sends, slotAt, sendLimits)) throw new SessionError(429, 'send_limit');
       const driver = session.driver;
       triggerPendingReads(session, jid);
       try {
@@ -819,6 +832,7 @@ export function createSessionManager({
         });
         return rememberSent(session, result);
       } catch (error) {
+        releaseSendSlot(session.sends, slotAt);
         if (error instanceof SessionError) throw error;
         logWarn(`no se pudo enviar un audio en ${sid}`);
         throw new SessionError(502, 'send_failed');

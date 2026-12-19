@@ -22,6 +22,7 @@ y el admin. Volver a verlos: `make dev-login`. Es **http://192.168.1.99:8211** (
 | `make dev-migrate` | Migraciones y seed |
 | `make dev-agents-reference` | Como `make agents-reference` (agentes de `atentina` con la referencia reescrita) sobre la base local: `SLUG=`, `APPLY=1` |
 | `make dev-wa-qr-up`, `dev-wa-qr-down`, `dev-wa-qr-logs` | Crea el rol `wa_qr`, levanta el bucle local de WhatsApp por QR (gw en `atentina-dev` y el stack del VPS como proyecto `waqr-dev`) y sigue sus logs; usa `.env.dev` y `deploy/wa-qr-vps/.env.dev-local` (requiere `make dev-up` antes) |
+| `make dev-wa-qr-env` | Agrega a un `.env.dev` existente solo las variables `WA_QR_*` que falten sin tocar las demás y crea/actualiza `deploy/wa-qr-vps/.env.dev-local` coherente con ese `.env.dev` |
 | `make dev-wa-qr-vps-deploy`, `dev-wa-qr-vps-status`, `dev-wa-qr-vps-down`, `dev-wa-qr-tunnel-status` | Operan el stack de WhatsApp por QR en el VPS real con `.env.dev` (el gw de dev en `atentina-dev` apunta a `WA_QR_VPS_ENDPOINT` del `.env.dev`); para la prueba real, `~/waqr/.env` del VPS con los mismos secretos y base de desarrollo ([`docs/features/WHATSAPP_QR.md`](features/WHATSAPP_QR.md), Probar) |
 | `make wa-qr-db` | Crea o actualiza el rol `wa_qr` (solo `wa_qr_auth`) en la base de la plataforma; idempotente |
 | `make wa-qr-test` | Tests del sidecar de WhatsApp por QR (`node --test` en `node:22-alpine` con un `postgres:16-alpine` temporal) |
@@ -50,12 +51,9 @@ volumen) y el sidecar corre en el stack del VPS local como proyecto `waqr-dev`
 (`deploy/wa-qr-vps/docker-compose.yml`, `.env` propio en `deploy/wa-qr-vps/.env.dev-local`); los levanta juntos
 `make dev-wa-qr-up`. El sidecar guarda sus sesiones cifradas en `wa_qr_auth` (Postgres de desarrollo, rol `wa_qr`)
 por el túnel. `scripts/dev_env.sh` genera los dos pares WireGuard, el token, la store key y la clave del rol al
-crear un `.env.dev` nuevo (y crea `.env.dev-local`). En un `.env.dev` existente hay que agregar a mano
-`WA_QR_ENABLED=true`, `WA_QR_URL=http://wa-qr-gw:8090`, `WA_QR_TOKEN` (al azar), `WA_QR_DB_PASSWORD` (al azar),
-`WA_QR_WG_PRIVATE_KEY`, `WA_QR_VPS_WG_PUBLIC_KEY` y `WA_QR_VPS_ENDPOINT=192.168.1.99:51821`, y crear
-`deploy/wa-qr-vps/.env.dev-local` desde `deploy/wa-qr-vps/.env.example` con el mismo token y clave del rol, base
-`atentina_dev`, `WA_QR_STORE_KEY` (`openssl rand -base64 32`), par WireGuard del VPS, `WA_QR_WG_PUBLIC_KEY` de
-server2 y `WA_QR_WG_PORT=51821`.
+crear un `.env.dev` nuevo (y crea `.env.dev-local`). Sobre un `.env.dev` existente, `make dev-wa-qr-env` agrega
+solo las variables `WA_QR_*` que falten sin tocar las demás (en especial `POSTGRES_PASSWORD`) y crea o actualiza
+`deploy/wa-qr-vps/.env.dev-local` con el mismo token, clave del rol, base, par WireGuard del VPS y store key.
 
 **Qué no se puede probar:** teléfono (no hay Asterisk ni SIP; nunca dos Asterisk), WhatsApp Cloud API (Meta), cobros y
 mails (sin clave, no se envían: los mails quedan en `make dev-logs S=app`), túnel ni monitoreo. Eso se valida en

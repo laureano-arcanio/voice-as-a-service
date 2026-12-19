@@ -271,6 +271,17 @@ gw_run "$VPSGW" vps "$VPS_PRIV" "$S2_PUB" "--network $NET_WAN --ip 10.231.0.3"
 docker network connect --ip 10.231.2.2 "$NET_LINK" "$VPSGW"
 wait_health "$VPSGW" 200 || { docker logs "$VPSGW" >&2 || true; failed "vps gw no dio health 200"; }
 
+# --- 8: nginx (PID 1) no hereda la clave privada de WireGuard en su entorno -----------------------
+for gw in "$S2GW" "$VPSGW"; do
+    env1="$(docker exec -u nginx "$gw" sh -c 'tr "\0" "\n" < /proc/1/environ')" \
+        || failed "no se pudo leer /proc/1/environ como nginx en $gw"
+    [ -n "$env1" ] || failed "/proc/1/environ vacio en $gw"
+    printf '%s\n' "$env1" | grep -q '^WA_QR_GW_PRIVATE_KEY=' && failed "el environ de nginx en $gw contiene WA_QR_GW_PRIVATE_KEY"
+    printf '%s\n' "$env1" | grep -qF "$S2_PRIV" && failed "el environ de nginx en $gw contiene la clave de server2"
+    printf '%s\n' "$env1" | grep -qF "$VPS_PRIV" && failed "el environ de nginx en $gw contiene la clave del vps"
+done
+ok "/proc/1/environ de los gw no contiene WA_QR_GW_PRIVATE_KEY ni la clave privada"
+
 # Handshake por el túnel (server2 inicia; se dispara tráfico por si el keepalive tarda).
 handshake_ok() { docker exec "$S2GW" wg show wg0 latest-handshakes 2>/dev/null | awk '{print $2}' | grep -qE '^[1-9][0-9]*$'; }
 for _ in $(seq 1 30); do
@@ -341,6 +352,23 @@ case "$fwd_out" in
     *rc=0*) failed "el paquete del gw vps al app no fallo: $fwd_out" ;;
 esac
 ok "ip_forward=0 en los dos gw; paquete del gw vps a la IP del app no llega"
+
+# --- 4 bis: el watcher reconstruye wg0 si se borra (watch_loop corre cada 30 s) --------------------
+wg0_start=$(date +%s)
+docker exec "$VPSGW" ip link del dev wg0 >/dev/null 2>&1 || failed "no se pudo borrar wg0 en el gw vps"
+rebuilt=0
+for _ in $(seq 1 80); do
+    if docker exec "$VPSGW" ip link show dev wg0 2>/dev/null | grep -qE '[,<]UP[,>]' \
+        && [ "$(health_status "$VPSGW")" = 200 ]; then
+        rebuilt=1
+        break
+    fi
+    sleep 0.5
+done
+elapsed=$(( $(date +%s) - wg0_start ))
+[ "$rebuilt" = 1 ] || failed "el watcher no reconstruyo wg0 en 35 s"
+[ "$elapsed" -le 35 ] || failed "wg0 tardo ${elapsed}s en volver (tope 35 s)"
+ok "el watcher reconstruye wg0 borrada (${elapsed}s) y health sigue 200"
 
 # --- 6: clave inválida: contenedor vivo, health 503 con motivo, motivo en el log sin la clave ---
 BADKEY="NO-DEBE-FILTRARSE-EN-LOGS-$$"

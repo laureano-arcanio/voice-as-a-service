@@ -7,6 +7,7 @@ import {
   HOUR_MS,
   jitterDelay,
   readDelay,
+  releaseSendSlot,
   RESUME_SPREAD_MS,
   resumeDelay,
   SENDS_PER_DAY,
@@ -86,6 +87,23 @@ test('tope de envíos por hora y por día con ventanas móviles que liberan', ()
   assert.equal(takeSendSlot(sends, t0 + HOUR_MS, limits), true);     // la ventana de 1 h libera
   assert.equal(takeSendSlot(sends, t0 + HOUR_MS, limits), false);    // tope por día
   assert.equal(takeSendSlot(sends, t0 + DAY_MS, limits), true);      // la ventana de 24 h libera
+});
+
+test('releaseSendSlot devuelve el cupo de un envío fallido', () => {
+  const sends = [];
+  const limits = { perHour: 1, perDay: 1 };
+  const t0 = 1_000_000;
+  assert.equal(takeSendSlot(sends, t0, limits), true);
+  assert.equal(takeSendSlot(sends, t0, limits), false);
+  assert.equal(releaseSendSlot(sends, t0), true);
+  assert.equal(sends.length, 0);
+  assert.equal(takeSendSlot(sends, t0, limits), true);
+  assert.equal(releaseSendSlot(sends, t0 + 5), false);
+
+  const empty = [];
+  const unlimited = { perHour: 0, perDay: 0 };
+  assert.equal(takeSendSlot(empty, t0, unlimited), true);
+  assert.equal(releaseSendSlot(empty, t0), false);
 });
 
 test('tope 0 en una o las dos ventanas queda sin tope', () => {
