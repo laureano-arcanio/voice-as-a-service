@@ -1,9 +1,9 @@
 {
-  "name": "atentina-wa-qr",
+  "name": "waqr-sidecar",
   "private": true,
   "type": "module",
   "version": "0.1.0",
-  "description": "Sidecar de WhatsApp por QR (PoC, Baileys) para Atentina",
+  "description": "Sidecar de WhatsApp por QR (Baileys)",
   "engines": {
     "node": ">=22"
   },

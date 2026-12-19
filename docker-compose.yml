@@ -226,39 +226,40 @@ services:
       - tools
       - default
 
-  # --- WhatsApp por QR (no oficial, docs/features/WHATSAPP_QR.md; perfil `wa-qr`, opt-in) --------
-  # Sidecar Node (Baileys) para todos los clientes: las sesiones se cifran en wa_qr_auth (Postgres, rol
-  # wa_qr, make wa-qr-db) y nada queda en disco. Sin ports ni env_file: solo el token, la clave del store
-  # y el DSN del rol; sin volumen. Con COMPOSE_PROFILES=wa-qr en .env, make up y healthcheck.sh lo incluyen.
-  wa-qr:
-    profiles: ["wa-qr"]
-    build: ./wa-qr
+  # --- Gateway del sidecar de WhatsApp por QR (WireGuard + nginx; docs/features/WHATSAPP_QR.md) ---
+  # El sidecar (Baileys) corre en un VPS (deploy/wa-qr-vps/) y llega a app y db por este túnel. Perfil propio
+  # `wa-qr-gw` (no `wa-qr`): fuera de COMPOSE_PROFILES, así `make up` y el `--wait` de boot.sh no lo esperan.
+  # Sin ports (el UDP sale hacia el VPS), sin env_file y nadie hace depends_on de él; hereda la red de compose
+  # de app y db. Arranca aunque app o db todavía no resuelvan.
+  wa-qr-gw:
+    profiles: ["wa-qr-gw"]
+    build: ./deploy/wa-qr-gw
+    image: waqr-gw
     restart: unless-stopped
-    depends_on:
-      db:
-        condition: service_healthy
     environment:
-      WA_QR_TOKEN: ${WA_QR_TOKEN:-}
-      WA_QR_STORE_KEY: ${WA_QR_STORE_KEY:-}
-      WA_QR_DB_DSN: postgresql://wa_qr:${WA_QR_DB_PASSWORD:-}@db:5432/${POSTGRES_DB}
-      APP_URL: http://app:8011
+      WA_QR_GW_ROLE: server2
+      WA_QR_GW_PRIVATE_KEY: ${WA_QR_WG_PRIVATE_KEY:-}
+      WA_QR_GW_PEER_PUBLIC_KEY: ${WA_QR_VPS_WG_PUBLIC_KEY:-}
+      WA_QR_GW_PEER_ENDPOINT: ${WA_QR_VPS_ENDPOINT:-}
+      WA_AUDIO_MAX_BYTES: ${WA_AUDIO_MAX_BYTES:-4194304}
     read_only: true
     tmpfs:
-      - /tmp:size=64m
+      - /run:size=16m
+      - /tmp:size=8m
+      - /var/lib/nginx:size=8m
     cap_drop: [ALL]
+    cap_add: [NET_ADMIN, SETUID, SETGID]
     security_opt: ["no-new-privileges:true"]
-    # PROVISORIO / PENDIENTE DE MEDIR con una sesión vinculada (docs/INFRA.md): RSS en reposo
-    # 39 MiB y 47 MiB con una sesión esperando QR (medido el 15-dic-2026 con docker stats); falta el
-    # RSS con la cuenta conectada, que fija mem_limit y WA_QR_MAX_SESSIONS (hoy 4 en .env). Medir con
-    # `docker stats --no-stream voice-as-a-service-wa-qr-1` y ajustar los dos.
-    mem_limit: 512m
-    # Node en reposo usa 11 pids (medido el 15-dic-2026); 128 deja margen y corta fork/exec si se compromete.
-    pids_limit: 128
+    sysctls:
+      net.ipv4.ip_forward: "0"
+      net.ipv4.conf.all.forwarding: "0"
+    mem_limit: 64m
+    pids_limit: 64
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8090/health"]
-      interval: 30s
-      timeout: 5s
-      start_period: 15s
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8099/health"]
+      interval: 10s
+      timeout: 3s
+      start_period: 5s
       retries: 3
 
   # --- Inferencia local, GPU-only ----------------------------------------

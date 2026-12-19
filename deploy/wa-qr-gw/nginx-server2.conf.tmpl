@@ -1,0 +1,79 @@
+# Rol server2: recibe del VPS por wg0 lo mínimo (POST de eventos y TCP a db) y reenvía el tráfico de
+# audio del compose al gw del VPS por el túnel (docs/features/WHATSAPP_QR.md, sección Túnel).
+load_module /usr/lib/nginx/modules/ngx_stream_module.so;
+pid /run/nginx/nginx.pid;
+error_log stderr warn;
+worker_processes 1;
+
+events { worker_connections 256; }
+
+http {
+    default_type application/octet-stream;
+    server_tokens off;
+    access_log off;
+    client_body_temp_path /var/lib/nginx/client_body_temp;
+    proxy_temp_path /var/lib/nginx/proxy_temp;
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    resolver_timeout 5s;
+
+    server {
+        listen 127.0.0.1:8099;
+        location = /health {
+            default_type application/json;
+            return 200 '{"status":"ok"}';
+        }
+        location / { return 404; }
+    }
+
+    # Eventos del sidecar (por el túnel): solo POST /internal/wa-qr/events, cuerpo hasta 1 MB.
+    server {
+        listen __ADDR_SERVER2__:8091;
+        allow __ADDR_VPS__;
+        deny all;
+        client_max_body_size 1m;
+        location = /internal/wa-qr/events {
+            if ($request_method != POST) { return 404; }
+            set $app_upstream app:8011;
+            proxy_pass http://$app_upstream;
+            proxy_http_version 1.1;
+            proxy_set_header Host $http_host;
+            proxy_set_header Connection "";
+        }
+        location / { return 404; }
+    }
+
+    # Audio del sidecar (red de compose): al gw del VPS por el túnel, sin buffering; deny al túnel.
+    server {
+        listen 0.0.0.0:8090;
+        deny 10.77.0.0/24;
+        client_max_body_size __AUDIO_BODY_MAX__;
+        client_body_timeout 30s;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 30s;
+        proxy_send_timeout 30s;
+        send_timeout 30s;
+        location / {
+            proxy_pass http://__ADDR_VPS__:8090;
+            proxy_http_version 1.1;
+            proxy_set_header Host $http_host;
+            proxy_set_header Connection "";
+        }
+    }
+}
+
+stream {
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    resolver_timeout 5s;
+
+    # TCP del store a db: solo el VPS por el túnel; connect 5 s y sesión idle de 1 h.
+    server {
+        listen __ADDR_SERVER2__:5432;
+        allow __ADDR_VPS__;
+        deny all;
+        proxy_connect_timeout 5s;
+        proxy_timeout 1h;
+        set $db_upstream db:5432;
+        proxy_pass $db_upstream;
+    }
+}

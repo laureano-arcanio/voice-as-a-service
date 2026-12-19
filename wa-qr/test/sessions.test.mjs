@@ -3,7 +3,7 @@ import http from 'node:http';
 import test from 'node:test';
 import { createEventSender } from '../src/events.mjs';
 import { shutdownSidecar } from '../src/server.mjs';
-import { createSessionManager } from '../src/sessions.mjs';
+import { createSessionManager, SessionError } from '../src/sessions.mjs';
 import { createStore, StoreUnreadableError } from '../src/store.mjs';
 import {
   dbQuery,
@@ -50,6 +50,10 @@ async function setup(t, {
     qrToDataUrl: async () => 'data:image/png;base64,QR',
     reconnectDelay,
     nowMs,
+    typingMaxMs: 0,
+    readDelayMinMs: 0,
+    readDelayMaxMs: 0,
+    resumeSpreadMs: 0,
     ...managerOptions,
     log: { warn: (line) => warnings.push(line), error: () => {} },
   });
@@ -611,6 +615,412 @@ test('lote de 3 LID con el tercero trabado: al vencer conserva los 2 resueltos y
   assert.equal(calls.length, 3);
   assert.ok(h.warnings.some((line) => line.includes('resolucion de LID agotada')));
   assert.ok(h.warnings.some((line) => line.includes('contacto sin telefono')));
+});
+
+function fakeTimers() {
+  let seq = 0;
+  const timers = new Map();
+  return {
+    setTimer(fn, ms) {
+      const handle = { id: (seq += 1), fn, ms, unref() {} };
+      timers.set(handle.id, handle);
+      return handle;
+    },
+    clearTimer(handle) {
+      if (handle && timers.has(handle.id)) timers.delete(handle.id);
+    },
+    pending() { return [...timers.values()]; },
+    fire(handle) {
+      if (!timers.has(handle.id)) return false;
+      timers.delete(handle.id);
+      handle.fn();
+      return true;
+    },
+  };
+}
+
+function connectedDriver(events = []) {
+  let seq = 0;
+  return {
+    registered: () => true,
+    events,
+    presence: async (jid, type) => { events.push(['presence', jid, type]); },
+    sendText: async (jid, text) => {
+      seq += 1;
+      const id = `OUT${seq}`;
+      events.push(['sendText', jid, text]);
+      return { id, key: { id, remoteJid: jid, fromMe: true } };
+    },
+    sendAudio: async (jid, data, opts) => {
+      seq += 1;
+      const id = `AUD${seq}`;
+      events.push(['sendAudio', jid, data.length, opts?.voice]);
+      return { id, key: { id, remoteJid: jid, fromMe: true } };
+    },
+    markRead: async (keys) => { events.push(['markRead', keys]); },
+    logout: async () => { events.push(['logout']); },
+    close: async () => { events.push(['close']); },
+    resolvePn: async () => null,
+  };
+}
+
+async function openConnected(t, managerOptions = {}) {
+  const handlersList = [];
+  const h = await setup(t, {
+    reconnectDelay: () => 60_000,
+    ...managerOptions,
+    openSocket: async (options) => {
+      handlersList.push(options);
+      if (typeof managerOptions.openSocket === 'function') return managerOptions.openSocket(options);
+      return connectedDriver(managerOptions.events);
+    },
+  });
+  await h.manager.create(h.sid);
+  await h.waitFor(() => handlersList.length === 1);
+  handlersList[0].onOpen({ phone: '5493510001111' });
+  return { ...h, handlers: handlersList[0], handlersList };
+}
+
+test('escribiendo/grabando: presencia, espera clamp, envío y paused al terminar', async (t) => {
+  const events = [];
+  const sleeps = [];
+  const h = await openConnected(t, {
+    events,
+    typingMsPerChar: 20,
+    typingMinMs: 400,
+    typingMaxMs: 2000,
+    sleep: async (ms) => { sleeps.push(ms); events.push(['sleep', ms]); },
+  });
+  const jid = '5493511234567@s.whatsapp.net';
+  await h.manager.sendText(h.sid, '5493511234567', 'hola');
+  assert.deepEqual(sleeps, [400]);
+  const kinds = events.map((item) => item[0]);
+  assert.deepEqual(kinds, ['presence', 'sleep', 'sendText', 'presence']);
+  assert.deepEqual(events[0], ['presence', jid, 'composing']);
+  assert.deepEqual(events[3], ['presence', jid, 'paused']);
+
+  events.length = 0;
+  await h.manager.sendAudio(h.sid, '5493511234567', Buffer.alloc(12000));
+  assert.deepEqual(sleeps, [400, 2000]);
+  assert.deepEqual(events.map((item) => item[0]), ['presence', 'sleep', 'sendAudio', 'presence']);
+  assert.deepEqual(events[0], ['presence', jid, 'recording']);
+  assert.deepEqual(events[3], ['presence', jid, 'paused']);
+});
+
+test('escribiendo apagado con maxMs=0: sin presencia ni espera', async (t) => {
+  const events = [];
+  const sleeps = [];
+  const h = await openConnected(t, {
+    events,
+    typingMaxMs: 0,
+    sleep: async (ms) => { sleeps.push(ms); },
+  });
+  await h.manager.sendText(h.sid, '5493511234567', 'hola');
+  assert.deepEqual(sleeps, []);
+  assert.deepEqual(events.map((item) => item[0]), ['sendText']);
+});
+
+test('varios envíos al mismo chat: paused recién cuando terminan todos', async (t) => {
+  const events = [];
+  const gates = [];
+  let sent = 0;
+  const h = await openConnected(t, {
+    events,
+    typingMsPerChar: 20,
+    typingMinMs: 1,
+    typingMaxMs: 1,
+    sleep: async () => {},
+    openSocket: async () => {
+      const driver = connectedDriver(events);
+      driver.sendText = async (jid, text) => {
+        sent += 1;
+        events.push(['sendText', jid, text]);
+        return new Promise((resolve) => {
+          gates.push(() => resolve({ id: `OUT${sent}`, key: { id: `OUT${sent}`, remoteJid: jid } }));
+        });
+      };
+      return driver;
+    },
+  });
+  const first = h.manager.sendText(h.sid, '5493511234567', 'uno');
+  const second = h.manager.sendText(h.sid, '5493511234567', 'dos');
+  await h.waitFor(() => gates.length === 2);
+  gates[0]();
+  await first;
+  assert.equal(events.some((item) => item[0] === 'presence' && item[2] === 'paused'), false);
+  gates[1]();
+  await second;
+  await h.waitFor(() => events.filter((item) => item[0] === 'presence' && item[2] === 'paused').length === 1);
+});
+
+test('presencia que falla no frena el envío; sesión caída durante la espera da 409', async (t) => {
+  const events = [];
+  const hReject = await openConnected(t, {
+    events,
+    typingMsPerChar: 20,
+    typingMinMs: 10,
+    typingMaxMs: 100,
+    sleep: async () => {},
+    openSocket: async () => {
+      const driver = connectedDriver(events);
+      driver.presence = async () => { throw new Error('presence caida'); };
+      return driver;
+    },
+  });
+  const sent = await hReject.manager.sendText(hReject.sid, '5493511234567', 'hola');
+  assert.equal(sent.id, 'OUT1');
+  assert.ok(events.some((item) => item[0] === 'sendText'));
+
+  let releaseSleep;
+  let sleepStarted = false;
+  const timer = fakeTimers();
+  const events2 = [];
+  const hDrop = await openConnected(t, {
+    events: events2,
+    typingMsPerChar: 20,
+    typingMinMs: 400,
+    typingMaxMs: 2000,
+    setTimer: timer.setTimer,
+    clearTimer: timer.clearTimer,
+    sleep: () => {
+      sleepStarted = true;
+      return new Promise((resolve) => { releaseSleep = resolve; });
+    },
+  });
+  const pending = hDrop.manager.sendText(hDrop.sid, '5493511234567', 'hola');
+  await hDrop.waitFor(() => sleepStarted);
+  hDrop.handlers.onClose({ code: 'connection_lost', qrExhausted: false });
+  releaseSleep();
+  await assert.rejects(pending, (error) => error instanceof SessionError
+    && error.status === 409 && error.code === 'not_connected');
+  assert.equal(events2.some((item) => item[0] === 'sendText'), false);
+});
+
+test('lectura diferida: sale dentro de la ventana, un envío la adelanta y un borrado la cancela', async (t) => {
+  const timer = fakeTimers();
+  const events = [];
+  const h = await openConnected(t, {
+    events,
+    random: () => 0.5,
+    readDelayMinMs: 300,
+    readDelayMaxMs: 1500,
+    setTimer: timer.setTimer,
+    clearTimer: timer.clearTimer,
+  });
+  const jid = '5493511234567@s.whatsapp.net';
+  const out = await h.manager.sendText(h.sid, '5493511234567', 'hola');
+  assert.equal(out.id, 'OUT1');
+
+  // Primera lectura: queda pendiente con el azar dentro de la ventana (900 ms con random 0.5).
+  await h.manager.markRead(h.sid, 'OUT1');
+  assert.equal(events.filter((item) => item[0] === 'markRead').length, 0);
+  let pending = timer.pending();
+  assert.equal(pending.length, 1);
+  assert.ok(pending[0].ms >= 300 && pending[0].ms <= 1500);
+  assert.equal(pending[0].ms, 900);
+  timer.fire(pending[0]);
+  await h.waitFor(() => events.filter((item) => item[0] === 'markRead').length === 1);
+  assert.equal(events.find((item) => item[0] === 'markRead')[1][0].id, 'OUT1');
+
+  // Un envío al mismo chat dispara antes la lectura pendiente y cancela su timer.
+  await h.manager.markRead(h.sid, 'OUT1');
+  assert.equal(timer.pending().length, 1);
+  events.length = 0;
+  await h.manager.sendText(h.sid, '5493511234567', 'otra vez');
+  assert.equal(timer.pending().length, 0);
+  const markIndex = events.findIndex((item) => item[0] === 'markRead');
+  const sendIndex = events.findIndex((item) => item[0] === 'sendText');
+  assert.ok(markIndex >= 0 && sendIndex > markIndex, JSON.stringify(events));
+
+  // Borrar la sesión cancela la lectura pendiente.
+  const before = events.filter((item) => item[0] === 'markRead').length;
+  await h.manager.markRead(h.sid, 'OUT1');
+  assert.equal(timer.pending().length, 1);
+  await h.manager.remove(h.sid);
+  assert.equal(timer.pending().length, 0);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(events.filter((item) => item[0] === 'markRead').length, before);
+});
+
+test('jitter de reconexión en [0,5; 1,5] y connection_lost único', async (t) => {
+  const timer = fakeTimers();
+  const randomValues = [0, 0.5, 1, 0.25, 0.75, 1];
+  let randomIndex = 0;
+  const handlersList = [];
+  let calls = 0;
+  const h = await setup(t, {
+    reconnectDelay: () => 1000,
+    random: () => randomValues[Math.min(randomIndex++, randomValues.length - 1)],
+    setTimer: timer.setTimer,
+    clearTimer: timer.clearTimer,
+    openSocket: async (handlers) => {
+      calls += 1;
+      if (calls === 1) {
+        handlersList.push(handlers);
+        return makeDriver();
+      }
+      throw new Error('sin red');
+    },
+  });
+  await h.manager.create(h.sid);
+  await h.waitFor(() => handlersList.length === 1);
+  handlersList[0].onOpen({ phone: '5493510001111' });
+  handlersList[0].onClose({ code: 'connection_lost', qrExhausted: false });
+
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
+    await h.waitFor(() => timer.pending().length === 1);
+    const [pending] = timer.pending();
+    assert.ok(pending.ms >= 500 && pending.ms <= 1500, `delays fuera de rango: ${pending.ms}`);
+    timer.fire(pending);
+    if (attempt < 5) {
+      const nextCalls = attempt + 1;
+      await h.waitFor(() => calls >= nextCalls && timer.pending().length === 1);
+    } else {
+      await h.waitFor(() => calls >= 6 && timer.pending().length === 1);
+    }
+  }
+  assert.equal(h.emitted.filter((e) => e.event.type === 'connection'
+    && e.event.reason === 'connection_lost').length, 1);
+  // Sigue reintentando con jitter sin repetir el aviso.
+  const [next] = timer.pending();
+  assert.ok(next.ms >= 500 && next.ms <= 1500);
+  timer.fire(next);
+  await h.waitFor(() => calls >= 7 && timer.pending().length === 1);
+  assert.equal(h.emitted.filter((e) => e.event.type === 'connection'
+    && e.event.reason === 'connection_lost').length, 1);
+});
+
+test('arranque escalonado: remove y shutdown cancelan el timer; create lo adelanta', async (t) => {
+  const timer = fakeTimers();
+  const seen = [];
+  const opened = [];
+  const h = await setup(t, {
+    resumeSpreadMs: 15000,
+    random: () => 0.5,
+    setTimer: timer.setTimer,
+    clearTimer: timer.clearTimer,
+    openSocket: async (options) => {
+      opened.push(options.sessionId);
+      seen.push(options);
+      return makeDriver();
+    },
+  });
+  const extra = newSid();
+  t.after(async () => { await dbQuery('DELETE FROM wa_qr_auth WHERE session_id = $1', [extra]).catch(() => {}); });
+  const auth = await h.store.authState(extra);
+  auth.state.creds.registered = true;
+  auth.state.creds.me = { id: '5493510002222:1@s.whatsapp.net' };
+  await auth.saveCreds();
+  await h.seedCreds();
+  await h.manager.resume();
+  assert.equal(opened.length, 0);
+  let pending = timer.pending();
+  assert.equal(pending.length, 2);
+  assert.ok(pending.every((item) => item.ms === 7500));
+
+  // remove cancela el arranque pendiente de esa sesión; la otra sigue al disparar su timer.
+  await h.manager.remove(h.sid);
+  pending = timer.pending();
+  assert.equal(pending.length, 1);
+  timer.fire(pending[0]);
+  await h.waitFor(() => opened.length === 1);
+  assert.deepEqual(opened, [extra]);
+
+  // shutdown cancela el timer de una sesión nueva aún sin arrancar.
+  const third = newSid();
+  t.after(async () => { await dbQuery('DELETE FROM wa_qr_auth WHERE session_id = $1', [third]).catch(() => {}); });
+  const auth3 = await h.store.authState(third);
+  auth3.state.creds.registered = true;
+  await auth3.saveCreds();
+  await h.manager.resume();
+  assert.equal(timer.pending().length, 1);
+  assert.equal(timer.pending()[0].ms, 7500);
+  await h.manager.shutdown();
+  assert.equal(timer.pending().length, 0);
+  assert.deepEqual(opened, [extra]);
+});
+
+test('create() sobre una sesión que espera el arranque escalonado lo arranca ya y cancela el timer', async (t) => {
+  const timer = fakeTimers();
+  const opened = [];
+  const h = await setup(t, {
+    resumeSpreadMs: 15000,
+    random: () => 0.5,
+    setTimer: timer.setTimer,
+    clearTimer: timer.clearTimer,
+    openSocket: async (options) => {
+      opened.push(options.sessionId);
+      return makeDriver();
+    },
+  });
+  await h.seedCreds();
+  await h.manager.resume();
+  assert.equal(timer.pending().length, 1);
+  assert.equal(opened.length, 0);
+  const created = await h.manager.create(h.sid);
+  assert.deepEqual(created, { status: 'starting' });
+  assert.equal(timer.pending().length, 0);
+  await h.waitFor(() => opened.length === 1);
+  assert.deepEqual(opened, [h.sid]);
+});
+
+test('tope por sesión: 429 send_limit por hora y por día, y la ventana libera', async (t) => {
+  let clock = 1_000_000;
+  const events = [];
+  const h = await openConnected(t, {
+    events,
+    nowMs: () => clock,
+    sendsPerHour: 2,
+    sendsPerDay: 3,
+    typingMaxMs: 0,
+  });
+  const to = '5493511234567';
+  assert.equal((await h.manager.sendText(h.sid, to, 'uno')).id, 'OUT1');
+  assert.equal((await h.manager.sendText(h.sid, to, 'dos')).id, 'OUT2');
+  const limited = await h.manager.sendText(h.sid, to, 'tres').catch((error) => error);
+  assert.ok(limited instanceof SessionError);
+  assert.equal(limited.status, 429);
+  assert.equal(limited.code, 'send_limit');
+  // El audio también respeta el tope de la sesión.
+  const audioLimited = await h.manager.sendAudio(h.sid, to, Buffer.alloc(8)).catch((error) => error);
+  assert.ok(audioLimited instanceof SessionError && audioLimited.status === 429
+    && audioLimited.code === 'send_limit');
+
+  // Pasa 1 h: la ventana por hora libera y entra el tercero (tope por día 3).
+  clock += 60 * 60 * 1000;
+  assert.equal((await h.manager.sendText(h.sid, to, 'cuatro')).id, 'OUT3');
+  const dayLimited = await h.manager.sendText(h.sid, to, 'cinco').catch((error) => error);
+  assert.ok(dayLimited instanceof SessionError && dayLimited.status === 429
+    && dayLimited.code === 'send_limit');
+  // Pasa 1 día desde el inicio: la ventana de 24 h libera.
+  clock = 1_000_000 + 24 * 60 * 60 * 1000;
+  assert.equal((await h.manager.sendText(h.sid, to, 'seis')).id, 'OUT4');
+});
+
+test('dispositivo y versión: openSocket recibe browser (default Chrome) y la versión actual', async (t) => {
+  const seen = [];
+  const hDefault = await openConnected(t, {
+    openSocket: async (options) => {
+      seen.push(options);
+      return makeDriver();
+    },
+  });
+  await hDefault.waitFor(() => seen.length === 1);
+  assert.equal(seen[0].browser, 'Chrome');
+  assert.equal(seen[0].version, null);
+
+  const seen2 = [];
+  const hCustom = await openConnected(t, {
+    browser: 'Firefox',
+    getVersion: () => [2, 3000, 1058448692],
+    openSocket: async (options) => {
+      seen2.push(options);
+      return makeDriver();
+    },
+  });
+  await hCustom.waitFor(() => seen2.length === 1);
+  assert.equal(seen2[0].browser, 'Firefox');
+  assert.deepEqual(seen2[0].version, [2, 3000, 1058448692]);
 });
 
 test('apagado con un lote resolviendo y un evento en cola: el POST llega antes de salir', async (t) => {

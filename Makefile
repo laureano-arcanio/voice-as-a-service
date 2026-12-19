@@ -33,7 +33,7 @@ INFERENCE_SERVICES := vllm-llm stt-parakeet vllm-tts
 .DEFAULT_GOAL := help
 
 .PHONY: help setup env storage build \
-        up up-agent up-app up-inference up-stt up-nginx up-pbx up-wa-qr down restart stop start recreate ps logs calls-active \
+        up up-agent up-app up-inference up-stt up-nginx up-pbx up-wa-qr-gw down restart stop start recreate ps logs calls-active \
         sh psql health gpu up-llm-lb llm-lb-status \
         pbx-cli pbx-status livekit-sip livekit-sip-si-local \
         wa-calling-status wa-calling-enable wa-calling-disable wa-sip-password sip-cert \
@@ -46,7 +46,9 @@ INFERENCE_SERVICES := vllm-llm stt-parakeet vllm-tts
         server2-ssh server2-setup server2-discos replica-host-disable solo-principal crm-tunnel \
         registros-db registros-migrate registros-up registros-down registros-restore registros-logs registros-psql registros-cli registros-test registros-dev registros-dev-down registros-ops-test \
         dev-env dev-up dev-down dev-restart dev-ps dev-logs dev-migrate dev-psql dev-web dev-health dev-login dev-reset deploy-status \
-        dev-wa-qr-up dev-wa-qr-logs wa-qr-db wa-qr-test \
+        dev-wa-qr-up dev-wa-qr-down dev-wa-qr-logs wa-qr-db wa-qr-test wa-qr-gw-test wa-qr-wg-keys \
+        wa-qr-vps-deploy wa-qr-vps-status wa-qr-vps-down wa-qr-tunnel-status \
+        dev-wa-qr-vps-deploy dev-wa-qr-vps-status dev-wa-qr-vps-down dev-wa-qr-tunnel-status \
         db-reset clean
 
 help: ## Muestra esta ayuda
@@ -131,10 +133,10 @@ up-pbx: solo-principal ## Solo Asterisk; lo recrea para releer .env y asterisk/c
 	$(COMPOSE) up -d --build --force-recreate asterisk
 	@echo "Asterisk arriba. Estado de la troncal: make pbx-status (el registro con Anura tarda unos segundos)"
 
-# Con los perfiles de Registros y wa-qr, para que no quede corriendo lo levantado con --profile y trabe
+# Con los perfiles de Registros y wa-qr-gw, para que no quede corriendo lo levantado con --profile y trabe
 # la red. En la réplica ningún perfil es válido (dependen de db, que ahí está fuera): se baja sin ellos.
 down: ## Para y elimina los contenedores (conserva volumenes: PostgreSQL, pesos, voces)
-	@if $(COMPOSE) --profile registros --profile wa-qr config -q >/dev/null 2>&1; then $(COMPOSE) --profile registros --profile wa-qr down; else $(COMPOSE) down; fi
+	@if $(COMPOSE) --profile registros --profile wa-qr-gw config -q >/dev/null 2>&1; then $(COMPOSE) --profile registros --profile wa-qr-gw down; else $(COMPOSE) down; fi
 
 restart: ## Reinicia servicios (no relee .env: para eso, make up). Ej: make restart S=agent
 	$(COMPOSE) restart $(S)
@@ -178,6 +180,10 @@ psql: ## Cliente psql dentro de db, con las credenciales de .env
 
 DEV_COMPOSE := docker compose --env-file .env.dev -f docker-compose.dev.yml
 DEV_URL_SH = host=$$(sed -n 's/^DEV_HOST=//p' .env.dev); port=$$(sed -n 's/^DEV_PORT=//p' .env.dev); url="http://$$host:$$port"
+# Stack del VPS local del bucle de desarrollo (proyecto waqr-dev; docs/features/WHATSAPP_QR.md, Túnel).
+WA_QR_VPS_DIR := deploy/wa-qr-vps
+WA_QR_VPS_DEV_ENV := $(WA_QR_VPS_DIR)/.env.dev-local
+VPS_DEV_COMPOSE := docker compose -p waqr-dev --env-file $(WA_QR_VPS_DEV_ENV) -f $(WA_QR_VPS_DIR)/docker-compose.yml
 
 dev-env: ## Crea .env.dev con credenciales propias, sin las de produccion (no pisa uno existente)
 	@scripts/dev_env.sh
@@ -187,7 +193,8 @@ dev-up: dev-env ## Levanta o actualiza el entorno de desarrollo con el codigo de
 	@$(MAKE) --no-print-directory dev-login
 
 dev-down: ## Para el entorno de desarrollo (conserva base y audios)
-	$(DEV_COMPOSE) --profile wa-qr down
+	$(DEV_COMPOSE) --profile wa-qr-gw down
+	@[ ! -f $(WA_QR_VPS_DEV_ENV) ] || $(VPS_DEV_COMPOSE) down
 
 dev-restart: ## Reinicia servicios del entorno de desarrollo. Ej: make dev-restart S=agent
 	$(DEV_COMPOSE) restart $(S)
@@ -220,24 +227,62 @@ dev-reset: ## Borra la base y los audios de desarrollo (pide confirmar) y recrea
 	$(DEV_COMPOSE) down -v
 	@$(MAKE) --no-print-directory dev-up
 
-dev-wa-qr-up: dev-env ## Levanta el sidecar de WhatsApp por QR en desarrollo (docs/DESARROLLO.md); usa .env.dev
-	@for k in WA_QR_TOKEN WA_QR_STORE_KEY WA_QR_DB_PASSWORD; do grep -q "^$$k=." .env.dev || { echo "Falta $$k en .env.dev: agregalo a mano (scripts/dev_env.sh solo lo genera al crear uno nuevo)"; exit 1; }; done
+dev-wa-qr-up: dev-env ## Levanta el bucle local de WhatsApp por QR: gw de dev y stack del VPS como proyecto waqr-dev (docs/DESARROLLO.md); usa .env.dev y deploy/wa-qr-vps/.env.dev-local
+	@for k in WA_QR_TOKEN WA_QR_DB_PASSWORD WA_QR_WG_PRIVATE_KEY WA_QR_VPS_WG_PUBLIC_KEY WA_QR_VPS_ENDPOINT; do grep -q "^$$k=." .env.dev || { echo "Falta $$k en .env.dev: agregalo a mano (scripts/dev_env.sh solo lo genera al crear uno nuevo)"; exit 1; }; done
+	@[ -f $(WA_QR_VPS_DEV_ENV) ] || { echo "Falta $(WA_QR_VPS_DEV_ENV): borra .env.dev y corre make dev-env para generarlo (o crealo desde deploy/wa-qr-vps/.env.example)"; exit 1; }
 	@OPS_ENV_FILE=.env.dev DB_EXEC="$(DEV_COMPOSE) exec -T db" scripts/ops/wa_qr_db.sh
-	$(DEV_COMPOSE) up -d --build wa-qr
+	$(DEV_COMPOSE) up -d --build wa-qr-gw
+	$(VPS_DEV_COMPOSE) up -d --build --wait
 
-dev-wa-qr-logs: ## Logs del sidecar de WhatsApp por QR
-	$(DEV_COMPOSE) logs -f --tail=200 wa-qr
+dev-wa-qr-down: ## Baja el bucle local de WhatsApp por QR (gw de dev y proyecto waqr-dev); no toca la base ni la app
+	@$(DEV_COMPOSE) rm -sf wa-qr-gw >/dev/null 2>&1 || true
+	@[ ! -f $(WA_QR_VPS_DEV_ENV) ] || $(VPS_DEV_COMPOSE) down
+
+dev-wa-qr-logs: ## Logs del bucle local de WhatsApp por QR: stack del VPS (gw y wa-qr) y gw de dev. Ej: S=wa-qr o S=gw
+	@$(DEV_COMPOSE) logs --tail=100 wa-qr-gw
+	@[ ! -f $(WA_QR_VPS_DEV_ENV) ] || $(VPS_DEV_COMPOSE) logs -f --tail=200 $(S)
+
+wa-qr-vps-deploy: solo-principal ## Construye waqr-gw y waqr-sidecar, los lleva al VPS y levanta ~/waqr (docs/features/WHATSAPP_QR.md). No corta llamadas
+	scripts/ops/wa_qr_vps.sh deploy .env
+
+wa-qr-vps-status: solo-principal ## Estado de los contenedores del stack de WhatsApp por QR en el VPS
+	scripts/ops/wa_qr_vps.sh status .env
+
+wa-qr-vps-down: solo-principal ## Baja los contenedores del stack de WhatsApp por QR en el VPS (las imágenes quedan)
+	scripts/ops/wa_qr_vps.sh down .env
+
+wa-qr-tunnel-status: solo-principal ## Chequea el túnel de WhatsApp por QR (handshake, /health del sidecar y TCP a db); sale distinto de 0 si algo falla
+	scripts/ops/wa_qr_vps.sh tunnel .env
+
+dev-wa-qr-vps-deploy: ## [dev] Como wa-qr-vps-deploy contra el VPS real, leyendo .env.dev (gw de dev en .99)
+	scripts/ops/wa_qr_vps.sh deploy .env.dev
+
+dev-wa-qr-vps-status: ## [dev] Estado del stack de WhatsApp por QR en el VPS real (lee .env.dev)
+	scripts/ops/wa_qr_vps.sh status .env.dev
+
+dev-wa-qr-vps-down: ## [dev] Baja el stack de WhatsApp por QR en el VPS real (lee .env.dev; conserva las imágenes)
+	scripts/ops/wa_qr_vps.sh down .env.dev
+
+dev-wa-qr-tunnel-status: ## [dev] Chequea el túnel de WhatsApp por QR contra el VPS real (gw de dev, .env.dev)
+	scripts/ops/wa_qr_vps.sh tunnel .env.dev
 
 wa-qr-db: ## Crea el rol wa_qr (solo wa_qr_auth) en la base principal (docs/features/WHATSAPP_QR.md). Idempotente
 	@scripts/ops/wa_qr_db.sh
 
-up-wa-qr: solo-principal ## Levanta el sidecar de WhatsApp por QR (perfil wa-qr, docs/features/WHATSAPP_QR.md); crea el rol wa_qr. No corta llamadas
-	@for v in WA_QR_TOKEN WA_QR_STORE_KEY WA_QR_DB_PASSWORD; do grep -qE "^$$v=.+" .env || { echo "Falta $$v en .env (docs/features/WHATSAPP_QR.md)"; exit 1; }; done
+up-wa-qr-gw: solo-principal ## Levanta el gateway WireGuard/nginx del sidecar de WhatsApp por QR (perfil wa-qr-gw, docs/features/WHATSAPP_QR.md); crea el rol wa_qr. No corta llamadas
+	@for v in WA_QR_TOKEN WA_QR_WG_PRIVATE_KEY WA_QR_VPS_WG_PUBLIC_KEY WA_QR_VPS_ENDPOINT; do grep -qE "^$$v=.+" .env || { echo "Falta $$v en .env (docs/features/WHATSAPP_QR.md)"; exit 1; }; done
 	@$(MAKE) --no-print-directory wa-qr-db
-	$(COMPOSE) --profile wa-qr up -d --build --wait wa-qr
+	$(COMPOSE) --profile wa-qr-gw up -d --build --no-deps wa-qr-gw
 
 wa-qr-test: ## Tests del sidecar de WhatsApp por QR (node --test en node:22-alpine con un postgres:16-alpine temporal)
 	scripts/ops/wa_qr_test.sh
+
+wa-qr-gw-test: ## Prueba aislada del gateway WireGuard+nginx de wa-qr (red Docker temporal, limpia todo)
+	scripts/ops/wa_qr_gw_test.sh
+
+wa-qr-wg-keys: ## Imprime un par de claves WireGuard (privada y pública) generado en la imagen del gw de wa-qr
+	@docker build -q -t waqr-gw deploy/wa-qr-gw >/dev/null
+	@docker run --rm --entrypoint sh waqr-gw -c 'k=$$(wg genkey); printf "%s\n" "$$k"; printf "%s" "$$k" | wg pubkey'
 
 deploy-status: ## Rama, commit y cambios de server2 frente a origin/main (solo lectura; desplegar: agente deploy)
 	@ssh server2 'cd voice-as-a-service && git fetch -q origin && git status -sb && echo "desplegado: $$(git log -1 --format="%h %s" | cut -c1-90)" && echo "pendiente:" && git log --format="  %h %s" HEAD..origin/main | cut -c1-90'
@@ -515,7 +560,7 @@ endif
 
 test: ## Tests (LLM falso, sin servicios reales; los del sandbox de codigo, con make test-tools-code). N=workers (0: serie), ARGS pasa a pytest
 	@mkdir -p $(CURDIR)/scratch/.pytest_cache
-	$(COMPOSE) run --rm --no-deps -v $(CURDIR)/tests:/app/tests -v $(CURDIR)/pytest.ini:/app/pytest.ini -v $(CURDIR)/scripts:/app/scripts -v $(CURDIR)/app:/app/app -v $(CURDIR)/crm:/app/crm -v $(CURDIR)/migrations:/app/migrations -v $(CURDIR)/alembic.ini:/app/alembic.ini -v $(CURDIR)/docs:/app/docs:ro -v $(CURDIR)/deploy:/app/deploy:ro -v $(CURDIR)/landing/src/data:/app/landing/src/data:ro -v $(CURDIR)/docker-compose.yml:/app/docker-compose.yml:ro -v $(CURDIR)/docker-compose.dev.yml:/app/docker-compose.dev.yml:ro -v $(CURDIR)/wa-qr:/app/wa-qr:ro -v $(CURDIR)/Dockerfile:/app/Dockerfile:ro -v $(CURDIR)/.dockerignore:/app/.dockerignore:ro -v $(CURDIR)/.env.example:/app/.env.example:ro -v $(CURDIR)/apps:/app/apps:ro -v $(CURDIR)/scratch/.pytest_cache:/app/.pytest_cache $(MAPA_MOUNT) $(MAPA_ENV) app sh -c 'if python -c "import xdist" 2>/dev/null && [ "$(N)" != "0" ]; then exec pytest -q -n $(N) --dist load --durations=10 $(MAPA_PLUGIN) $(ARGS); fi; [ "$(N)" != "0" ] && echo "imagen sin pytest-xdist: make test-image" >&2; exec pytest -q --durations=10 $(MAPA_PLUGIN) $(ARGS)'
+	$(COMPOSE) run --rm --no-deps -v $(CURDIR)/tests:/app/tests -v $(CURDIR)/pytest.ini:/app/pytest.ini -v $(CURDIR)/scripts:/app/scripts -v $(CURDIR)/app:/app/app -v $(CURDIR)/crm:/app/crm -v $(CURDIR)/migrations:/app/migrations -v $(CURDIR)/alembic.ini:/app/alembic.ini -v $(CURDIR)/docs:/app/docs:ro -v $(CURDIR)/deploy:/app/deploy:ro -v $(CURDIR)/landing/src/data:/app/landing/src/data:ro -v $(CURDIR)/docker-compose.yml:/app/docker-compose.yml:ro -v $(CURDIR)/docker-compose.dev.yml:/app/docker-compose.dev.yml:ro -v $(CURDIR)/wa-qr:/app/wa-qr:ro -v $(CURDIR)/Dockerfile:/app/Dockerfile:ro -v $(CURDIR)/.dockerignore:/app/.dockerignore:ro -v $(CURDIR)/.env.example:/app/.env.example:ro -v $(CURDIR)/.env.dev.example:/app/.env.dev.example:ro -v $(CURDIR)/apps:/app/apps:ro -v $(CURDIR)/scratch/.pytest_cache:/app/.pytest_cache $(MAPA_MOUNT) $(MAPA_ENV) app sh -c 'if python -c "import xdist" 2>/dev/null && [ "$(N)" != "0" ]; then exec pytest -q -n $(N) --dist load --durations=10 $(MAPA_PLUGIN) $(ARGS); fi; [ "$(N)" != "0" ] && echo "imagen sin pytest-xdist: make test-image" >&2; exec pytest -q --durations=10 $(MAPA_PLUGIN) $(ARGS)'
 
 test-image: ## Reconstruye la imagen de app (la usa make test; no levanta nada)
 	$(COMPOSE) build app

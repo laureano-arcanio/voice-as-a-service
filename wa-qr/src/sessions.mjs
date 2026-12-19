@@ -1,6 +1,24 @@
 // Estado de las sesiones de WhatsApp por QR, máquina de estados y persistencia en el store.
 import QRCode from 'qrcode';
-import { DEFAULT_AUDIO_MIME, MediaTooLargeError, openSocket as defaultOpenSocket } from './baileys.mjs';
+import {
+  DEFAULT_AUDIO_MIME,
+  DEFAULT_BROWSER,
+  MediaTooLargeError,
+  openSocket as defaultOpenSocket,
+} from './baileys.mjs';
+import {
+  audioTypingDelay,
+  jitterDelay,
+  readDelay,
+  resumeDelay,
+  takeSendSlot,
+  typingDelay,
+  TYPING_DEFAULTS,
+  READ_DELAY_DEFAULTS,
+  RESUME_SPREAD_MS,
+  SENDS_PER_HOUR,
+  SENDS_PER_DAY,
+} from './behavior.mjs';
 import {
   eventsFromUpdates,
   eventsFromUpsert,
@@ -55,6 +73,10 @@ function closeReason(code) {
   }
 }
 
+function defaultSleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
+}
+
 export function createSessionManager({
   store,
   emit,
@@ -63,6 +85,20 @@ export function createSessionManager({
   log = console,
   now = () => Math.floor(Date.now() / 1000),
   nowMs = () => Date.now(),
+  random = Math.random,
+  sleep = defaultSleep,
+  setTimer = (fn, ms) => setTimeout(fn, Math.max(0, ms)),
+  clearTimer = (handle) => clearTimeout(handle),
+  browser = DEFAULT_BROWSER,
+  getVersion = () => null,
+  typingMsPerChar = TYPING_DEFAULTS.msPerChar,
+  typingMinMs = TYPING_DEFAULTS.minMs,
+  typingMaxMs = TYPING_DEFAULTS.maxMs,
+  readDelayMinMs = READ_DELAY_DEFAULTS.minMs,
+  readDelayMaxMs = READ_DELAY_DEFAULTS.maxMs,
+  resumeSpreadMs = RESUME_SPREAD_MS,
+  sendsPerHour = SENDS_PER_HOUR,
+  sendsPerDay = SENDS_PER_DAY,
   mediaTtlMs = MEDIA_TTL_MS,
   maxMedia = MAX_MEDIA,
   lidResolveTimeoutMs = LID_RESOLVE_TIMEOUT_MS,
@@ -72,6 +108,10 @@ export function createSessionManager({
   if (!store) throw new Error('createSessionManager requiere store');
   const sessions = new Map();
   const activeLidResolvers = new Set();
+  const typingConfig = { msPerChar: typingMsPerChar, minMs: typingMinMs, maxMs: typingMaxMs };
+  const typingEnabled = Number(typingMaxMs) > 0;
+  const readConfig = { minMs: readDelayMinMs, maxMs: readDelayMaxMs };
+  const sendLimits = { perHour: sendsPerHour, perDay: sendsPerDay };
   let shutdownDeadline = null;
   let shutdownMarginMs = 0;
 
@@ -179,6 +219,7 @@ export function createSessionManager({
       clearTimeout(session.contactsTimer);
       session.contactsTimer = null;
     }
+    cancelPendingReads(session);
     session.jids.clear();
     session.media.clear();
     session.contactsDirty.clear();
@@ -193,8 +234,83 @@ export function createSessionManager({
 
   function clearReconnect(session) {
     if (session.reconnectTimer) {
-      clearTimeout(session.reconnectTimer);
+      clearTimer(session.reconnectTimer);
       session.reconnectTimer = null;
+    }
+  }
+
+  function cancelPendingReads(session) {
+    for (const entry of session.pendingReads.values()) {
+      if (entry.timer) clearTimer(entry.timer);
+    }
+    session.pendingReads.clear();
+  }
+
+  async function performMarkRead(session, key) {
+    if (session.deleted || session.closing) return;
+    if (session.status !== 'connected' || !session.driver) return;
+    try {
+      await session.driver.markRead([key]);
+    } catch {
+      logWarn(`no se pudo marcar leído en ${session.sid}`);
+    }
+  }
+
+  // Un envío al chat adelanta la lectura pendiente de ese chat.
+  function triggerPendingReads(session, jid) {
+    for (const [id, entry] of [...session.pendingReads]) {
+      if (entry.jid !== jid) continue;
+      session.pendingReads.delete(id);
+      if (entry.timer) {
+        clearTimer(entry.timer);
+        entry.timer = null;
+      }
+      void performMarkRead(session, entry.key);
+    }
+  }
+
+  function sendPresenceSafe(driver, jid, type, sid) {
+    if (typeof driver?.presence !== 'function') return Promise.resolve();
+    try {
+      return Promise.resolve(driver.presence(jid, type)).catch(() => {
+        logWarn(`no se pudo avisar presencia en ${sid}`);
+      });
+    } catch {
+      logWarn(`no se pudo avisar presencia en ${sid}`);
+      return Promise.resolve();
+    }
+  }
+
+  // Escribiendo/grabando: presencia, espera y envío; paused cuando no quedan envíos en curso del chat.
+  async function performSend(session, driver, jid, { presenceType, delayMs, run }) {
+    let counted = false;
+    const finish = () => {
+      if (!counted) return;
+      const left = (session.sending.get(jid) || 1) - 1;
+      if (left > 0) {
+        session.sending.set(jid, left);
+        return;
+      }
+      session.sending.delete(jid);
+      if (!session.deleted && !session.closing && session.status === 'connected' && session.driver) {
+        void sendPresenceSafe(session.driver, jid, 'paused', session.sid);
+      }
+    };
+    if (typingEnabled) {
+      counted = true;
+      session.sending.set(jid, (session.sending.get(jid) || 0) + 1);
+    }
+    try {
+      if (typingEnabled) {
+        await sendPresenceSafe(driver, jid, presenceType, session.sid);
+        if (delayMs > 0) await sleep(delayMs);
+        if (session.deleted || session.closing || session.status !== 'connected' || session.driver !== driver) {
+          throw new SessionError(409, 'not_connected');
+        }
+      }
+      return await run();
+    } finally {
+      finish();
     }
   }
 
@@ -258,6 +374,7 @@ export function createSessionManager({
     const driver = session.driver;
     session.driver = null;
     clearReconnect(session);
+    cancelPendingReads(session);
     session.registered = false;
     session.qrPng = null;
     session.pairingCode = null;
@@ -281,14 +398,14 @@ export function createSessionManager({
       session.lostEmitted = true;
       transition(session, 'disconnected', { reason: 'connection_lost' });
     }
-    const delay = reconnectDelay(session.reconnectAttempt);
+    const delay = Math.max(0, jitterDelay(reconnectDelay(session.reconnectAttempt), random));
     clearReconnect(session);
-    session.reconnectTimer = setTimeout(() => {
+    session.reconnectTimer = setTimer(() => {
       session.reconnectTimer = null;
       if (session.deleted || session.closing || session.terminal) return;
       void startConnection(session);
     }, delay);
-    session.reconnectTimer.unref?.();
+    session.reconnectTimer?.unref?.();
   }
 
   function handleClose(session, generation, { code, qrExhausted } = {}) {
@@ -300,6 +417,7 @@ export function createSessionManager({
     if (reason === 'logged_out' || reason === 'connection_replaced'
       || reason === 'forbidden' || reason === 'multidevice_mismatch') {
       clearReconnect(session);
+      cancelPendingReads(session);
       session.terminal = true;
       session.registered = false;
       session.qrPng = null;
@@ -316,6 +434,7 @@ export function createSessionManager({
 
     if (qrExhausted) {
       clearReconnect(session);
+      cancelPendingReads(session);
       session.terminal = true;
       session.qrPng = null;
       session.pairingCode = null;
@@ -460,10 +579,13 @@ export function createSessionManager({
   async function startConnection(session) {
     if (session.deleted || session.closing) return;
     const generation = ++session.connectionGen;
+    const version = typeof getVersion === 'function' ? getVersion() : getVersion;
     try {
       const driver = await openSocket({
         sessionId: session.sid,
         store,
+        browser,
+        version: version ?? null,
         onQr: (qr) => handleQr(session, generation, qr),
         onOpen: (info) => handleOpen(session, generation, info),
         onClose: (info) => handleClose(session, generation, info),
@@ -528,6 +650,10 @@ export function createSessionManager({
       resetPromise: Promise.resolve(),
       reconnectAttempt: 0,
       reconnectTimer: null,
+      resumePending: false,
+      sending: new Map(),
+      pendingReads: new Map(),
+      sends: [],
       jids: new Map(),
       contactsTimer: null,
       contactsDirty: new Set(),
@@ -542,6 +668,7 @@ export function createSessionManager({
 
   async function begin(session) {
     clearReconnect(session);
+    session.resumePending = false;
     session.closing = false;
     session.terminal = false;
     session.reconnectAttempt = 0;
@@ -591,7 +718,20 @@ export function createSessionManager({
           }
           throw error;
         }
-        void begin(session);
+        // Arranque escalonado: cada sesión espera un azar en [0, resumeSpreadMs].
+        const delay = resumeDelay(resumeSpreadMs, random);
+        if (delay <= 0) {
+          void begin(session);
+        } else {
+          session.resumePending = true;
+          session.reconnectTimer = setTimer(() => {
+            session.reconnectTimer = null;
+            if (session.deleted || session.closing || session.terminal) return;
+            session.resumePending = false;
+            void begin(session);
+          }, delay);
+          session.reconnectTimer?.unref?.();
+        }
       }
     },
 
@@ -599,6 +739,13 @@ export function createSessionManager({
       if (!isValidSid(sid)) throw new SessionError(400, 'invalid_session_id');
       let session = sessions.get(sid);
       if (session) {
+        // Si esperaba su turno del arranque escalonado, lo arranca ya y cancela el timer.
+        if (session.resumePending) {
+          clearReconnect(session);
+          session.resumePending = false;
+          await begin(session);
+          return { status: session.status };
+        }
         // Mientras reintenta (connection_lost) no abre otra conexión: devuelve su estado.
         if (session.status === 'starting' || session.status === 'qr' || session.status === 'connected'
           || !session.terminal) {
@@ -609,6 +756,7 @@ export function createSessionManager({
         await resetSessionData(session);
         session.deleted = false;
         session.reconnectAttempt = 0;
+        session.resumePending = false;
         session.terminal = false;
         session.hasCreds = false;
         session.everStarted = false;
@@ -636,11 +784,18 @@ export function createSessionManager({
       }
       const jid = jidForSend(session, to);
       if (!jid) throw new SessionError(400, 'invalid_request');
+      if (!takeSendSlot(session.sends, nowMs(), sendLimits)) throw new SessionError(429, 'send_limit');
       const driver = session.driver;
+      triggerPendingReads(session, jid);
       try {
-        const result = await driver.sendText(jid, text);
+        const result = await performSend(session, driver, jid, {
+          presenceType: 'composing',
+          delayMs: typingDelay(text.length, typingConfig),
+          run: () => driver.sendText(jid, text),
+        });
         return rememberSent(session, result);
-      } catch {
+      } catch (error) {
+        if (error instanceof SessionError) throw error;
         logWarn(`no se pudo enviar un mensaje en ${sid}`);
         throw new SessionError(502, 'send_failed');
       }
@@ -653,11 +808,18 @@ export function createSessionManager({
       }
       const jid = jidForSend(session, to);
       if (!jid) throw new SessionError(400, 'invalid_request');
+      if (!takeSendSlot(session.sends, nowMs(), sendLimits)) throw new SessionError(429, 'send_limit');
       const driver = session.driver;
+      triggerPendingReads(session, jid);
       try {
-        const result = await driver.sendAudio(jid, data, { voice });
+        const result = await performSend(session, driver, jid, {
+          presenceType: 'recording',
+          delayMs: audioTypingDelay(data?.length || 0, typingConfig),
+          run: () => driver.sendAudio(jid, data, { voice }),
+        });
         return rememberSent(session, result);
-      } catch {
+      } catch (error) {
+        if (error instanceof SessionError) throw error;
         logWarn(`no se pudo enviar un audio en ${sid}`);
         throw new SessionError(502, 'send_failed');
       }
@@ -688,16 +850,23 @@ export function createSessionManager({
       }
     },
 
+    // Programa la lectura y vuelve enseguida (POST /read responde 204 ya); sale tras el azar.
     async markRead(sid, id) {
       const session = requireSession(sid);
-      if (session.status !== 'connected' || !session.driver) return;
+      if (session.deleted || session.closing) return;
       const key = session.readKeys.get(id);
       if (!key) return;
-      try {
-        await session.driver.markRead([key]);
-      } catch {
-        logWarn(`no se pudo marcar leído en ${sid}`);
-      }
+      if (session.pendingReads.has(id)) return;
+      if (session.status !== 'connected' || !session.driver) return;
+      const entry = { key, jid: key.remoteJid || null, timer: null };
+      entry.timer = setTimer(() => {
+        if (session.pendingReads.get(id) !== entry) return;
+        session.pendingReads.delete(id);
+        entry.timer = null;
+        void performMarkRead(session, key);
+      }, readDelay(random, readConfig));
+      entry.timer?.unref?.();
+      session.pendingReads.set(id, entry);
     },
 
     async requestPairingCode(sid, phone) {
@@ -737,6 +906,8 @@ export function createSessionManager({
       session.closing = true;
       session.deleted = true;
       clearReconnect(session);
+      cancelPendingReads(session);
+      session.sending.clear();
       sessions.delete(sid);
       const driver = session.driver;
       session.driver = null;
@@ -794,6 +965,7 @@ export function createSessionManager({
       for (const session of sessions.values()) {
         session.closing = true;
         clearReconnect(session);
+        cancelPendingReads(session);
         chains.push(session.inbound || Promise.resolve());
       }
       // Un lote ya resolviendo LID no espera los 5 s fijos: se re-arma al tope de esta parte.

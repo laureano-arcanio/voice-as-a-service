@@ -2,6 +2,7 @@
 copiados a un directorio temporal, con docker, make, curl y gpg falsos en el PATH.
 Rol, permisos y restauración reales: make registros-ops-test."""
 import gzip
+import json
 import os
 import shutil
 import stat
@@ -20,6 +21,9 @@ FAKE_DOCKER = f"""#!/bin/bash
 echo "docker $*" >> "$FAKE_LOG"
 case "$*" in
   *"--profile registros up"*) exit "${{FAKE_REGISTROS_UP_RC:-0}}" ;;
+  *"--profile wa-qr-gw up"*) exit "${{FAKE_WA_QR_UP_RC:-0}}" ;;
+  *"wg show wg0 latest-handshakes"*) echo "peer ${{FAKE_WG_TS:-0}}" ;;
+  *"http://127.0.0.1:8090/health"*) printf '%s' "${{FAKE_WAQR_HEALTH:-}}" ;;
   *"config --services"*) echo app ;;
   "inspect "*) echo running ;;
   *pg_dump*'"$1"'*)
@@ -148,30 +152,133 @@ def test_env_example_sin_compose_profiles_y_con_las_claves():
     assert "BACKUP_S3_BUCKET" not in text
 
 
-# --- Compose: wa-qr ---
+# --- Compose: gateway de wa-qr, stack del VPS y bucle local ---
 
 
-def test_wa_qr_tiene_perfil_endurecido_y_sin_secretos_de_la_plataforma():
-    services = _compose_services()
-    service = services["wa-qr"]
-    assert service["profiles"] == ["wa-qr"]
-    assert service["build"] == "./wa-qr"
-    for key in ("env_file", "ports", "volumes"):
-        assert key not in service
-    assert set(service["environment"]) == {"WA_QR_TOKEN", "WA_QR_STORE_KEY", "WA_QR_DB_DSN", "APP_URL"}
+def _vps_compose() -> dict:
+    return yaml.safe_load((ROOT / "deploy" / "wa-qr-vps" / "docker-compose.yml").read_text())
+
+
+def _assert_gw_endurecido(service: dict) -> None:
     assert service["read_only"] is True
     assert service["tmpfs"]
     assert service["cap_drop"] == ["ALL"]
+    assert set(service["cap_add"]) == {"NET_ADMIN", "SETUID", "SETGID"}
     assert "no-new-privileges:true" in service["security_opt"]
-    assert service["mem_limit"] and service["pids_limit"]
-    assert service["healthcheck"]["test"][-1].endswith("127.0.0.1:8090/health")
+    assert service["sysctls"]["net.ipv4.ip_forward"] == "0"
+    assert service["sysctls"]["net.ipv4.conf.all.forwarding"] == "0"
+    assert service["mem_limit"] == "64m"
+    assert service["pids_limit"] == 64
+    assert service["healthcheck"]["test"][-1].endswith("127.0.0.1:8099/health")
+
+
+def test_wa_qr_gw_tiene_perfil_propio_endurecido_y_sin_dependencias():
+    services = _compose_services()
+    assert "wa-qr" not in services
+    service = services["wa-qr-gw"]
+    assert service["profiles"] == ["wa-qr-gw"]
+    assert service["build"] == "./deploy/wa-qr-gw"
+    assert service["image"] == "waqr-gw"
+    for key in ("env_file", "ports", "volumes", "depends_on"):
+        assert key not in service
+    assert service["environment"]["WA_QR_GW_ROLE"] == "server2"
+    assert service["environment"]["WA_QR_GW_PRIVATE_KEY"] == "${WA_QR_WG_PRIVATE_KEY:-}"
+    assert service["environment"]["WA_QR_GW_PEER_PUBLIC_KEY"] == "${WA_QR_VPS_WG_PUBLIC_KEY:-}"
+    assert service["environment"]["WA_QR_GW_PEER_ENDPOINT"] == "${WA_QR_VPS_ENDPOINT:-}"
+    _assert_gw_endurecido(service)
     for name, other in services.items():
-        assert "wa-qr" not in (other.get("depends_on") or {}), name
+        assert "wa-qr-gw" not in (other.get("depends_on") or {}), name
 
 
-def test_wa_qr_de_desarrollo_hereda_el_de_produccion():
-    dev = yaml.safe_load((ROOT / "docker-compose.dev.yml").read_text())["services"]["wa-qr"]
-    assert dev == {"extends": {"file": "docker-compose.yml", "service": "wa-qr"}}
+def test_wa_qr_store_key_fuera_de_server2():
+    compose = (ROOT / "docker-compose.yml").read_text()
+    env_example = (ROOT / ".env.example").read_text()
+    assert "WA_QR_STORE_KEY" not in compose
+    assert "WA_QR_STORE_KEY" not in env_example
+    assert "WA_QR_URL=http://wa-qr-gw:8090" in env_example
+    documented = {line.lstrip("#").split("=")[0] for line in env_example.splitlines() if "=" in line}
+    assert {"WA_QR_WG_PRIVATE_KEY", "WA_QR_VPS_WG_PUBLIC_KEY", "WA_QR_VPS_ENDPOINT", "WA_QR_VPS_SSH",
+            "WA_QR_VPS_SSH_KEY", "WA_QR_DB_PASSWORD", "WA_QR_TOKEN"} <= documented
+
+
+def test_compose_del_vps_tiene_solo_gw_y_sidecar_sin_base_volumenes_ni_env_file():
+    compose = _vps_compose()
+    assert compose["name"] == "waqr"
+    services = compose["services"]
+    assert set(services) == {"gw", "wa-qr"}
+    assert "db" not in services
+    assert "volumes" not in compose
+    for name, service in services.items():
+        assert "env_file" not in service, name
+        assert "volumes" not in service, name
+        assert "depends_on" not in service, name
+    gw = services["gw"]
+    assert gw["image"] == "waqr-gw"
+    assert gw["build"] == "../wa-qr-gw"
+    assert gw["ports"] == ["${WA_QR_WG_PORT:-51820}:${WA_QR_WG_PORT:-51820}/udp"]
+    assert gw["environment"]["WA_QR_GW_ROLE"] == "vps"
+    assert "WA_QR_GW_PEER_ENDPOINT" not in gw["environment"]
+    assert "link" in gw["networks"]
+    _assert_gw_endurecido(gw)
+    sidecar = services["wa-qr"]
+    assert sidecar["image"] == "waqr-sidecar"
+    assert sidecar["build"] == "../../wa-qr"
+    assert "ports" not in sidecar
+    env = sidecar["environment"]
+    assert env["APP_URL"] == "http://gw:8091"
+    assert env["WA_QR_DB_DSN"] == "postgresql://wa_qr:${WA_QR_DB_PASSWORD:-}@gw:5432/${WA_QR_DB_NAME:-}"
+    for key in (
+        "WA_QR_TOKEN", "WA_QR_STORE_KEY", "WA_AUDIO_MAX_BYTES", "WA_QR_BROWSER",
+        "WA_QR_TYPING_MS_PER_CHAR", "WA_QR_TYPING_MIN_MS", "WA_QR_TYPING_MAX_MS",
+        "WA_QR_READ_DELAY_MIN_MS", "WA_QR_READ_DELAY_MAX_MS", "WA_QR_RESUME_SPREAD_MS",
+        "WA_QR_FETCH_WA_VERSION", "WA_QR_SENDS_PER_HOUR", "WA_QR_SENDS_PER_DAY",
+    ):
+        assert key in env, key
+    assert sidecar["read_only"] is True
+    assert sidecar["tmpfs"]
+    assert sidecar["cap_drop"] == ["ALL"]
+    assert "no-new-privileges:true" in sidecar["security_opt"]
+    assert sidecar["mem_limit"] == "512m"
+    assert sidecar["pids_limit"] == 128
+    assert sidecar["healthcheck"]["test"][-1].endswith("127.0.0.1:8090/health")
+    assert set(sidecar["networks"]) == {"link", "egress"}
+    assert compose["networks"]["link"]["internal"] is True
+    assert "egress" in compose["networks"]
+    all_ports = [port for service in services.values() for port in service.get("ports", [])]
+    assert all_ports == ["${WA_QR_WG_PORT:-51820}:${WA_QR_WG_PORT:-51820}/udp"]
+
+
+def test_stack_del_vps_sin_nombre_de_atentina():
+    for name in ("docker-compose.yml", "Makefile", ".env.example"):
+        text = (ROOT / "deploy" / "wa-qr-vps" / name).read_text()
+        assert "atentina" not in text.lower(), name
+    package = json.loads((ROOT / "wa-qr" / "package.json").read_text())
+    assert package["name"] == "waqr-sidecar"
+    assert "atentina" not in json.dumps(package).lower()
+    assert "atentina" not in (ROOT / "wa-qr" / "package-lock.json").read_text().lower()
+
+
+def test_makefile_del_vps_solo_tiene_operacion_basica():
+    text = (ROOT / "deploy" / "wa-qr-vps" / "Makefile").read_text()
+    for target in ("up:", "ps:", "logs:", "down:"):
+        assert target in text
+    assert "up -d --wait" in text
+    assert "\nbackup:" not in text
+
+
+def test_wa_qr_gw_de_desarrollo_hereda_el_de_produccion():
+    dev = yaml.safe_load((ROOT / "docker-compose.dev.yml").read_text())["services"]
+    assert "wa-qr" not in dev
+    assert dev["wa-qr-gw"] == {"extends": {"file": "docker-compose.yml", "service": "wa-qr-gw"}}
+
+
+def test_env_dev_apunta_al_gateway_y_tiene_las_claves_de_wireguard():
+    text = (ROOT / ".env.dev.example").read_text()
+    assert "WA_QR_URL=http://wa-qr-gw:8090" in text
+    assert "WA_QR_STORE_KEY" not in text
+    for key in ("WA_QR_WG_PRIVATE_KEY", "WA_QR_VPS_WG_PUBLIC_KEY", "WA_QR_VPS_ENDPOINT",
+                "WA_QR_VPS_SSH", "WA_QR_VPS_SSH_KEY"):
+        assert f"{key}=" in text, key
 
 
 def test_dockerfile_wa_qr_fija_base_por_digest_y_no_guarda_sesiones():
@@ -215,6 +322,26 @@ def test_boot_sin_la_clave_no_intenta_registros(sandbox):
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip().endswith("listo")
     assert not [line for line in sandbox.calls("docker") if "registros" in line]
+
+
+def test_boot_con_wa_qr_gw_que_falla_llega_a_listo(sandbox):
+    _boot_env(sandbox, WA_QR_VPS_ENDPOINT="64.176.22.8:51820")
+    result = sandbox.run("deploy/boot.sh", FAKE_WA_QR_UP_RC="1")
+    assert result.returncode == 0, result.stderr
+    assert "AVISO: wa-qr-gw no arrancó" in result.stdout
+    assert result.stdout.strip().endswith("listo")
+    docker = sandbox.calls("docker")
+    assert any("docker-compose.tunnel.yml up -d tunnel" in line for line in docker)
+    up = [line for line in docker if "--profile wa-qr-gw" in line]
+    assert up == ["docker compose --profile wa-qr-gw up -d --no-deps wa-qr-gw"]
+    assert docker[-1] == up[0]
+
+
+def test_boot_sin_wa_qr_endpoint_no_levanta_el_gw(sandbox):
+    _boot_env(sandbox)
+    result = sandbox.run("deploy/boot.sh")
+    assert result.returncode == 0, result.stderr
+    assert not [line for line in sandbox.calls("docker") if "wa-qr-gw" in line]
 
 
 # --- backup.sh ---
@@ -436,6 +563,31 @@ def test_backup_fetch_baja_audios_con_audios_1(sandbox, tmp_path):
     result = sandbox.run("scripts/ops/backup-fetch.sh", "20260101-0000", str(folder), AUDIOS="1")
     assert result.returncode == 0, result.stderr
     assert any("s3 sync" in line and "audios" in line for line in sandbox.calls("docker"))
+
+
+def test_healthcheck_con_wa_qr_sano_da_ok(sandbox):
+    _health_env(sandbox, WA_QR_VPS_ENDPOINT="64.176.22.8:51820")
+    result = sandbox.run("scripts/ops/healthcheck.sh", FAKE_WG_TS=str(int(time.time())),
+                         FAKE_WAQR_HEALTH='{"status":"ok"}')
+    assert result.returncode == 0, result.stderr
+    assert (sandbox.state / "health.state").read_text().strip() == "ok"
+
+
+def test_healthcheck_con_wa_qr_sin_handshake_ni_health_da_falla(sandbox):
+    _health_env(sandbox, WA_QR_VPS_ENDPOINT="64.176.22.8:51820")
+    result = sandbox.run("scripts/ops/healthcheck.sh")
+    assert result.returncode != 0
+    log = (sandbox.state / "health.log").read_text()
+    assert "túnel de WhatsApp por QR sin handshake reciente" in log
+    assert "sidecar de WhatsApp por QR sin /health por el túnel" in log
+
+
+def test_healthcheck_sin_wa_qr_endpoint_no_chequea_el_gw(sandbox):
+    _health_env(sandbox)
+    result = sandbox.run("scripts/ops/healthcheck.sh")
+    assert result.returncode == 0, result.stderr
+    docker = sandbox.calls("docker")
+    assert not [line for line in docker if "wg show" in line or "8090/health" in line or "wa-qr-gw" in line]
 
 
 def test_healthcheck_avisa_si_el_backup_tiene_mas_de_14_h(sandbox):

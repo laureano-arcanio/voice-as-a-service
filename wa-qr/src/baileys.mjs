@@ -9,6 +9,13 @@ import { jidDigits } from './messages.mjs';
 import { isStoreUnreadable } from './store.mjs';
 
 export const DEFAULT_AUDIO_MIME = 'audio/ogg; codecs=opus';
+export const DEFAULT_BROWSER = 'Chrome';
+
+// Perfil de dispositivo que ve WhatsApp: Browsers.macOS(nombre), default Chrome.
+export function browserProfile(name = DEFAULT_BROWSER) {
+  const label = typeof name === 'string' && name.trim() ? name.trim() : DEFAULT_BROWSER;
+  return Browsers.macOS(label);
+}
 
 export class MediaTooLargeError extends Error {
   constructor() {
@@ -58,6 +65,8 @@ function closeCode(info) {
 export async function openSocket({
   sessionId,
   store,
+  browser = DEFAULT_BROWSER,
+  version = null,
   onQr,
   onOpen,
   onClose,
@@ -84,7 +93,8 @@ export async function openSocket({
   const sock = makeWASocket({
     auth: { creds: state.creds, keys },
     logger: quietLogger(),
-    browser: Browsers.macOS('Atentina'),
+    browser: browserProfile(browser),
+    ...(Array.isArray(version) ? { version } : {}),
     markOnlineOnConnect: false,
     syncFullHistory: false,
     shouldSyncHistoryMessage: () => false,
@@ -127,6 +137,9 @@ export async function openSocket({
         ptt: voice,
       });
       return { id: sent?.key?.id ?? null, key: sent?.key ?? null };
+    },
+    async presence(jid, type) {
+      await sock.sendPresenceUpdate(type, jid);
     },
     // Baja el audio del mensaje guardado, cortando en maxBytes sin acumular el resto.
     async downloadMedia(message, maxBytes) {

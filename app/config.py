@@ -313,7 +313,7 @@ class Settings(BaseSettings):
     wa_token_key: str = ""
     # WhatsApp por QR (no oficial, sidecar wa-qr con Baileys; docs/features/WHATSAPP_QR.md). Apagado en produccion.
     wa_qr_enabled: bool = False
-    wa_qr_url: str = "http://wa-qr:8090"
+    wa_qr_url: str = "http://wa-qr-gw:8090"
     wa_qr_token: str = ""
     # Tope global de cuentas QR activas (memoria del sidecar; sin medir, lo fija el despliegue).
     wa_qr_max_sessions: int = 4

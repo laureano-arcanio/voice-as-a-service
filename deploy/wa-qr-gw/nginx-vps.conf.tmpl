@@ -1,0 +1,72 @@
+# Rol vps: atiende al sidecar en la red link, escucha el túnel y reenvía eventos y TCP a server2
+# (docs/features/WHATSAPP_QR.md, sección Túnel).
+load_module /usr/lib/nginx/modules/ngx_stream_module.so;
+pid /run/nginx/nginx.pid;
+error_log stderr warn;
+worker_processes 1;
+
+events { worker_connections 256; }
+
+http {
+    default_type application/octet-stream;
+    server_tokens off;
+    access_log off;
+    client_body_temp_path /var/lib/nginx/client_body_temp;
+    proxy_temp_path /var/lib/nginx/proxy_temp;
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    resolver_timeout 5s;
+
+    server {
+        listen 127.0.0.1:8099;
+        location = /health {
+            default_type application/json;
+            return 200 '{"status":"ok"}';
+        }
+        location / { return 404; }
+    }
+
+    # Audio (por el túnel, solo server2) al sidecar wa-qr de la red link, sin buffering.
+    server {
+        listen __ADDR_VPS__:8090;
+        allow __ADDR_SERVER2__;
+        deny all;
+        client_max_body_size __AUDIO_BODY_MAX__;
+        client_body_timeout 30s;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 30s;
+        proxy_send_timeout 30s;
+        send_timeout 30s;
+        location / {
+            set $wa_qr_upstream wa-qr:8090;
+            proxy_pass http://$wa_qr_upstream;
+            proxy_http_version 1.1;
+            proxy_set_header Host $http_host;
+            proxy_set_header Connection "";
+        }
+    }
+
+    # Eventos del sidecar (red link): solo POST /internal/wa-qr/events, cuerpo hasta 1 MB; por el túnel a server2.
+    server {
+        listen 0.0.0.0:8091;
+        client_max_body_size 1m;
+        location = /internal/wa-qr/events {
+            if ($request_method != POST) { return 404; }
+            proxy_pass http://__ADDR_SERVER2__:8091;
+            proxy_http_version 1.1;
+            proxy_set_header Host $http_host;
+            proxy_set_header Connection "";
+        }
+        location / { return 404; }
+    }
+}
+
+stream {
+    # TCP del store (red link) por el túnel a server2.
+    server {
+        listen 0.0.0.0:5432;
+        proxy_connect_timeout 5s;
+        proxy_timeout 1h;
+        proxy_pass __ADDR_SERVER2__:5432;
+    }
+}

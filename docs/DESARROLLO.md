@@ -21,7 +21,8 @@ y el admin. Volver a verlos: `make dev-login`. Es **http://192.168.1.99:8211** (
 | `make dev-restart S=agent` | Toma cambios en el worker de voz. La API (`app/`) se recarga sola |
 | `make dev-migrate` | Migraciones y seed |
 | `make dev-agents-reference` | Como `make agents-reference` (agentes de `atentina` con la referencia reescrita) sobre la base local: `SLUG=`, `APPLY=1` |
-| `make dev-wa-qr-up`, `dev-wa-qr-logs` | Crea el rol `wa_qr` y levanta el sidecar de WhatsApp por QR (`wa-qr/`, Baileys) en desarrollo; usa `.env.dev` (requiere `make dev-up` antes) |
+| `make dev-wa-qr-up`, `dev-wa-qr-down`, `dev-wa-qr-logs` | Crea el rol `wa_qr`, levanta el bucle local de WhatsApp por QR (gw en `atentina-dev` y el stack del VPS como proyecto `waqr-dev`) y sigue sus logs; usa `.env.dev` y `deploy/wa-qr-vps/.env.dev-local` (requiere `make dev-up` antes) |
+| `make dev-wa-qr-vps-deploy`, `dev-wa-qr-vps-status`, `dev-wa-qr-vps-down`, `dev-wa-qr-tunnel-status` | Operan el stack de WhatsApp por QR en el VPS real con `.env.dev` (el gw de dev en `atentina-dev` apunta a `WA_QR_VPS_ENDPOINT` del `.env.dev`); para la prueba real, `~/waqr/.env` del VPS con los mismos secretos y base de desarrollo ([`docs/features/WHATSAPP_QR.md`](features/WHATSAPP_QR.md), Probar) |
 | `make wa-qr-db` | Crea o actualiza el rol `wa_qr` (solo `wa_qr_auth`) en la base de la plataforma; idempotente |
 | `make wa-qr-test` | Tests del sidecar de WhatsApp por QR (`node --test` en `node:22-alpine` con un `postgres:16-alpine` temporal) |
 | `make dev-health`, `dev-ps`, `dev-logs S=app`, `dev-psql` | Estado y diagnóstico |
@@ -43,15 +44,22 @@ de `app/models/`, constantes, `Settings`) corre al importar y no queda atribuido
 el mapa ⇒ suite completa. El cierre de cada tarea sigue siendo la suite completa.
 
 **Qué corre** (`docker-compose.dev.yml`, proyecto `atentina-dev`): `db`, `migrate`, `app`, `agent`, `tools-runner`,
-`tools-egress` y `livekit`, con base, audios, red y LiveKit propios. El sidecar `wa-qr` (WhatsApp por QR) hereda con
-`extends` el servicio de producción (`docker-compose.yml`: perfil `wa-qr`, `read_only`, sin `env_file` ni volumen) y
-se levanta aparte con `make dev-wa-qr-up`; guarda sus sesiones cifradas en `wa_qr_auth` (Postgres, rol `wa_qr`). En un `.env.dev` existente hay que agregar a mano `WA_QR_ENABLED=true`,
-`WA_QR_URL=http://wa-qr:8090`, `WA_QR_TOKEN` (al azar), `WA_QR_STORE_KEY` (`openssl rand -base64 32`) y
-`WA_QR_DB_PASSWORD` (al azar): `scripts/dev_env.sh` solo los genera al crear uno nuevo.
+`tools-egress` y `livekit`, con base, audios, red y LiveKit propios. El gateway `wa-qr-gw` (WhatsApp por QR) hereda
+con `extends` el servicio de producción (`docker-compose.yml`: perfil `wa-qr-gw`, `read_only`, sin `env_file` ni
+volumen) y el sidecar corre en el stack del VPS local como proyecto `waqr-dev`
+(`deploy/wa-qr-vps/docker-compose.yml`, `.env` propio en `deploy/wa-qr-vps/.env.dev-local`); los levanta juntos
+`make dev-wa-qr-up`. El sidecar guarda sus sesiones cifradas en `wa_qr_auth` (Postgres de desarrollo, rol `wa_qr`)
+por el túnel. `scripts/dev_env.sh` genera los dos pares WireGuard, el token, la store key y la clave del rol al
+crear un `.env.dev` nuevo (y crea `.env.dev-local`). En un `.env.dev` existente hay que agregar a mano
+`WA_QR_ENABLED=true`, `WA_QR_URL=http://wa-qr-gw:8090`, `WA_QR_TOKEN` (al azar), `WA_QR_DB_PASSWORD` (al azar),
+`WA_QR_WG_PRIVATE_KEY`, `WA_QR_VPS_WG_PUBLIC_KEY` y `WA_QR_VPS_ENDPOINT=192.168.1.99:51821`, y crear
+`deploy/wa-qr-vps/.env.dev-local` desde `deploy/wa-qr-vps/.env.example` con el mismo token y clave del rol, base
+`atentina_dev`, `WA_QR_STORE_KEY` (`openssl rand -base64 32`), par WireGuard del VPS, `WA_QR_WG_PUBLIC_KEY` de
+server2 y `WA_QR_WG_PORT=51821`.
 
 **Qué no se puede probar:** teléfono (no hay Asterisk ni SIP; nunca dos Asterisk), WhatsApp Cloud API (Meta), cobros y
 mails (sin clave, no se envían: los mails quedan en `make dev-logs S=app`), túnel ni monitoreo. Eso se valida en
-producción con cuidado. **WhatsApp por QR (no oficial) sí se prueba en local**, con el sidecar `wa-qr` y un número de
+producción con cuidado. **WhatsApp por QR (no oficial) sí se prueba en local**, con el bucle `waqr-dev` (gw y sidecar) y un número de
 prueba descartable; nunca con el número de Atentina ni con uno de un cliente.
 
 **Voz en el navegador:** el micrófono exige HTTPS o `localhost`. Desde otro equipo, por la URL de la LAN, la llamada de

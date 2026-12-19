@@ -30,7 +30,7 @@ from .graph import GraphError, MediaTooLarge
 logger = logging.getLogger(__name__)
 
 SOURCE = "qr"
-DEFAULT_BASE_URL = "http://wa-qr:8090"
+DEFAULT_BASE_URL = "http://wa-qr-gw:8090"
 TIMEOUT = httpx.Timeout(15.0, connect=5.0)
 SID_RE = re.compile(r"^qr[0-9a-f]{30}$")
 SID_PREFIX = "qr"

@@ -31,6 +31,23 @@ code() { curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$1"; }
 registros_url="$(env_get REGISTROS_HEALTH_URL)"
 if [[ -n "$registros_url" && "$(code "$registros_url")" != 200 ]]; then problems+=("Registros sin /health"); fi
 
+# Gateway y túnel del sidecar de WhatsApp por QR (perfil wa-qr-gw, fuera de la lista de arriba). La clave
+# activa el gw en este host. Sin imprimir claves ni DSN.
+if [[ -n "$(env_get WA_QR_VPS_ENDPOINT)" ]]; then
+    gw="voice-as-a-service-wa-qr-gw-1"
+    gw_state="$(docker inspect -f '{{.State.Status}}' "$gw" 2>/dev/null || echo ausente)"
+    if [[ "$gw_state" != running ]]; then
+        problems+=("wa-qr-gw: $gw_state")
+    else
+        hs="$(docker exec "$gw" wg show wg0 latest-handshakes 2>/dev/null | awk '{print $2}' | sort -n | tail -1 || true)"
+        if [[ ! "$hs" =~ ^[0-9]+$ ]] || (( hs == 0 )) || (( $(date +%s) - hs > 300 )); then
+            problems+=("túnel de WhatsApp por QR sin handshake reciente")
+        fi
+        waqr_health="$(docker exec "$gw" wget -T 5 -qO- http://127.0.0.1:8090/health 2>/dev/null || true)"
+        [[ "$waqr_health" == *'"status":"ok"'* ]] || problems+=("sidecar de WhatsApp por QR sin /health por el túnel")
+    fi
+fi
+
 # Disco de datos (DATA_DISK en .env: audios y backups): si no está montado, los audios caen en el disco del sistema.
 disk="$(env_get DATA_DISK)"
 if [[ -n "$disk" ]]; then

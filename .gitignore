@@ -36,3 +36,7 @@ deploy/monitoring/generated/
 
 # Certificado autofirmado de la prueba SIP (make e2e-sip-certs)
 tests/e2e_sip/certs/
+
+# .env del stack del VPS de WhatsApp por QR: solo se versiona el ejemplo
+deploy/wa-qr-vps/.env*
+!deploy/wa-qr-vps/.env.example

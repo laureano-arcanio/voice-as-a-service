@@ -57,6 +57,7 @@ class Sidecar:
         self.message_seq = 0
         self.media: dict[tuple[str, str], bytes] = {}
         self.too_large_media: set[tuple[str, str]] = set()
+        self.send_limit_sessions: set[str] = set()
         self.audio_posts: list[dict] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -97,6 +98,8 @@ class Sidecar:
             state = self.sessions.get(sid)
             if state is None or state["status"] != "connected":
                 return httpx.Response(409, json={"error": "not_connected"})
+            if sid in self.send_limit_sessions:
+                return httpx.Response(429, json={"error": "send_limit"})
             self.message_seq += 1
             return httpx.Response(200, json={"id": f"MSG{self.message_seq}"})
         if request.method == "GET" and sub.startswith("media/"):
@@ -111,6 +114,8 @@ class Sidecar:
             state = self.sessions.get(sid)
             if state is None or state["status"] != "connected":
                 return httpx.Response(409, json={"error": "not_connected"})
+            if sid in self.send_limit_sessions:
+                return httpx.Response(429, json={"error": "send_limit"})
             to = request.url.params.get("to")
             if not to or not request.content:
                 return httpx.Response(400, json={"error": "invalid_request"})
@@ -771,6 +776,38 @@ async def test_qr_message_reply_dedupe_echo_and_status(api, admin, sidecar):
         with api.sessions() as s:
             outbound = s.scalar(select(WaMessage).where(WaMessage.wamid == f"{sid}:MSG1"))
             assert outbound.status == "delivered"
+    finally:
+        await svc.aclose()
+
+
+async def test_qr_send_limit_429_queda_failed_sin_reintento(api, admin, sidecar):
+    c, agent = setup_client(api, admin)
+    acc = create_qr(admin, c, agent)
+    sid = acc["phone_number_id"]
+    sidecar.sessions[sid].update(status="connected", qr_png=None, phone="+54 9 351 555 1234")
+    admin.get(f"{V1}/whatsapp/accounts/{acc['id']}/qr")
+    sidecar.send_limit_sessions.add(sid)
+    api.llm.turns.append(AgentTurn(assistant_message="Hola, ¿en qué te ayudo?"))
+    svc = WhatsAppService(api.engine, api.sessions, graph_factory=lambda token: None, debounce_seconds=0.01)
+    api.app.dependency_overrides[get_service] = lambda: svc
+    try:
+        event = {"session_id": sid, "type": "message", "message_type": "text", "id": "W1", "from": WA_ID,
+                 "name": "Juan", "timestamp": 1700000000, "text": "hola"}
+        svc.handle_payload(qr.translate_event(event))
+        await svc.drain()
+
+        # Un solo intento: el 429 send_limit no se reintenta.
+        sent = sidecar.calls_to("POST", f"/sessions/{sid}/messages")
+        assert len(sent) == 1
+        with api.sessions() as s:
+            inbound = s.scalar(select(WaMessage).where(WaMessage.wamid == f"{sid}:W1"))
+            assert inbound is not None and inbound.status == "error"
+            outbound = s.scalars(select(WaMessage).where(
+                WaMessage.account_id == acc["id"], WaMessage.direction == "out")).all()
+            assert len(outbound) == 1
+            row = outbound[0]
+            assert row.status == "failed" and row.wamid is None and row.wa_id == WA_ID
+            assert row.error == {"code": None, "subcode": None, "message": "send_limit"}
     finally:
         await svc.aclose()
 

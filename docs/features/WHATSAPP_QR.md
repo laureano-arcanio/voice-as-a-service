@@ -2,8 +2,9 @@
 
 Conexión de un número de WhatsApp por QR o código de 8 caracteres, con Baileys en un sidecar Node (`wa-qr/`), como
 otro `source` de `wa_accounts` (`qr`). **Estado: en desarrollo para producción (rama `whatsapp-qr`, solo en
-desarrollo)**: `WA_QR_ENABLED=false` por defecto; el servicio `wa-qr` está en `docker-compose.yml` detrás del perfil
-`wa-qr` (apagado por defecto, no arranca con `make up`). Es un canal no oficial:
+desarrollo)**: `WA_QR_ENABLED=false` por defecto; el gateway `wa-qr-gw` está en `docker-compose.yml` detrás del perfil
+`wa-qr-gw` (apagado por defecto, no arranca con `make up`) y el sidecar corre en el stack del VPS
+(`deploy/wa-qr-vps/`, proyecto `waqr`). Es un canal no oficial:
 WhatsApp puede bloquear el número sin apelación; usar solo números de prueba (ni el de Atentina ni el de un cliente).
 
 ## Riesgos y límites
@@ -22,6 +23,46 @@ WhatsApp puede bloquear el número sin apelación; usar solo números de prueba 
   `not_sent` con `account_is_qr`.
 - `renew` o un desvinculado desde el celular borran las credenciales y generan una vinculación nueva. `app` reinicia
   y pierde los mensajes en debounce como en Cloud API.
+
+## Túnel
+
+El sidecar `wa-qr` corre en un VPS y llega a la base de server2 por un túnel WireGuard entre dos contenedores
+gateway (`deploy/wa-qr-gw/`, imagen `waqr-gw`, Alpine fijada por digest con `wireguard-tools`, `iproute2`, nginx
+con el módulo `stream` y `su-exec`). La misma imagen sirve a las dos puntas; el rol llega por `WA_QR_GW_ROLE`
+(`server2` o `vps`). WireGuard vive dentro del netns de cada gw, no en el host.
+
+- **Direcciones y quién inicia.** `10.77.0.1` es server2 y `10.77.0.2` el VPS (`WA_QR_GW_ADDR_SERVER2`,
+  `WA_QR_GW_ADDR_VPS`), cada uno /32 con `AllowedIPs` /32 del peer y ruta /32 por `wg0`. **Inicia server2** con
+  `WA_QR_GW_PEER_ENDPOINT` (`IP:puerto` literal, sin DNS) y `persistent-keepalive 25`; el VPS solo escucha en
+  `WA_QR_GW_LISTEN_PORT` (default 51820, el único UDP publicado en el VPS). Claves `base64` de 32 bytes
+  (`WA_QR_GW_PRIVATE_KEY`, `WA_QR_GW_PEER_PUBLIC_KEY`); `make wa-qr-wg-keys` imprime un par generado en la imagen.
+  El entrypoint valida claves y endpoint antes de escribir la privada 0600 en `/run` (tmpfs), la borra tras
+  `wg set` y nunca imprime claves, token ni DSN en logs.
+- **Puertos.**
+
+| Rol | Escucha | Acepta de | Reenvía a | Reglas |
+|---|---|---|---|---|
+| server2 | `10.77.0.1:8091` (wg0) | `10.77.0.2` | `http://app:8011` | Solo `POST /internal/wa-qr/events`, cuerpo hasta 1 MB; resto 404 |
+| server2 | `0.0.0.0:8090` (compose) | red de compose; `deny 10.77.0.0/24` | `http://10.77.0.2:8090` | Cuerpo hasta `WA_AUDIO_MAX_BYTES` + 1 MB, sin buffering de pedido ni respuesta, lectura 30 s |
+| server2 | `10.77.0.1:5432` (wg0, stream TCP) | solo `10.77.0.2` | `db:5432` | Connect 5 s, `proxy_timeout` 1 h |
+| vps | `10.77.0.2:8090` (wg0) | solo `10.77.0.1` | `http://wa-qr:8090` | Mismos topes que `:8090` de server2 |
+| vps | `0.0.0.0:8091` (red link) | red link | `http://10.77.0.1:8091` | Solo `POST /internal/wa-qr/events`, 1 MB; resto 404 |
+| vps | `0.0.0.0:5432` (red link, stream TCP) | red link | `10.77.0.1:5432` | Connect 5 s, `proxy_timeout` 1 h |
+| ambos | `127.0.0.1:8099/health` (loopback) | local | (local) | 200 si `wg0` está armada y nginx corre, haya handshake o no; si no 503 con el motivo (`reason`) |
+
+- **Upstreams y headers.** Los nombres (`app`, `db`, `wa-qr`) se resuelven con `resolver 127.0.0.11` y variable en
+  `proxy_pass`: el gw arranca aunque todavía no resuelvan. nginx no agrega `cf-connecting-ip` (la app responde 404
+  a eventos con ese header).
+- **Aislamiento.** `allow`/`deny` por IP del túnel, `deny 10.77.0.0/24` en el `:8090` de server2 y `:5432` sin
+  publicar. `ip_forward=0` y `conf/all/forwarding=0` (sysctls del contenedor; el entrypoint además intenta forzarlos
+  en su netns y no arma `wg0` si no quedan en 0) y WireGuard descarta destinos fuera de `AllowedIPs` del peer.
+  Contenedor `read_only: true` con tmpfs `/run`, `/tmp` y `/var/lib/nginx`, `cap_drop: [ALL]` más `NET_ADMIN`,
+  `SETUID` y `SETGID`, `no-new-privileges`, 64m y 64 pids.
+- **Fallas y módulo del kernel.** Si no puede armar `wg0` (clave o endpoint inválidos, forwarding activo, módulo
+  `wireguard` ausente), el entrypoint loguea el motivo (código sin valores), nginx sirve 503 en `/health` con un
+  servidor mínimo y reintenta cada 30 s sin salir; el contenedor queda vivo. El módulo se carga en el host, no desde
+  el contenedor: `modprobe wireguard` al instante y `wireguard` en `/etc/modules-load.d/` para cada arranque. Prueba
+  aislada del gw (red Docker temporal, limpia todo al terminar): `make wa-qr-gw-test`.
 
 ## Modelo de datos y transporte
 
@@ -90,8 +131,9 @@ sidecar; `tiers.max_wa_qr_accounts` (`Integer`, nullable, `server_default 0`: ni
 
 ## Contrato del sidecar
 
-`http://wa-qr:8090` (red de compose), `Authorization: Bearer $WA_QR_TOKEN` en todo salvo `GET /health`. `sid` valida
-`^qr[0-9a-f]{30}$`.
+La app lo llama en `http://wa-qr-gw:8090` (red de compose de server2; el gw lo reenvía por el túnel al sidecar, que
+en el VPS escucha en `http://wa-qr:8090`, red `link`), con `Authorization: Bearer $WA_QR_TOKEN` en todo salvo
+`GET /health`. `sid` valida `^qr[0-9a-f]{30}$`.
 
 | Pedido | Respuesta |
 |---|---|
@@ -99,10 +141,10 @@ sidecar; `tiers.max_wa_qr_accounts` (`Integer`, nullable, `server_default 0`: ni
 | `POST /sessions/{sid}` | Crea o reanuda (idempotente). 202 `{status}` |
 | `GET /sessions/{sid}` | `{status: starting\|qr\|connected\|disconnected, qr_png, pairing_code, phone, reason}`; 404 si no existe |
 | `POST /sessions/{sid}/pairing-code {phone}` | `{code}`; 409 si no está en `qr` |
-| `POST /sessions/{sid}/messages {to, text}` | `{id}`; 409 `not_connected` |
+| `POST /sessions/{sid}/messages {to, text}` | `{id}`; 409 `not_connected`, 429 `send_limit` |
 | `GET /sessions/{sid}/media/{id}` | Bytes del audio entrante (Content-Type del mensaje, `downloadMediaMessage`), cortados en `WA_AUDIO_MAX_BYTES`; 404 `media_not_found` si venció o no está, 409 `not_connected`, 413 `media_too_large` |
-| `POST /sessions/{sid}/audio?to=<wa_id>&voice=1\|0` | Cuerpo crudo OGG/Opus (tope `WA_AUDIO_MAX_BYTES`, no los 64 KB del JSON); `{id}`; 409 `not_connected`, 413 `audio_too_large`, 400 sin `to` o cuerpo vacío |
-| `POST /sessions/{sid}/read {id}` | 204 |
+| `POST /sessions/{sid}/audio?to=<wa_id>&voice=1\|0` | Cuerpo crudo OGG/Opus (tope `WA_AUDIO_MAX_BYTES`, no los 64 KB del JSON); `{id}`; 409 `not_connected`, 413 `audio_too_large`, 429 `send_limit`, 400 sin `to` o cuerpo vacío |
+| `POST /sessions/{sid}/read {id}` | 204 enseguida; la lectura sale tras un azar y un envío al chat la adelanta |
 | `DELETE /sessions/{sid}` | Logout en WhatsApp y borra las filas de la sesión (también las borra `logged_out`). 204 |
 
 Eventos sidecar → `POST /internal/wa-qr/events` (`{session_id, type, ...}`, mismo Bearer; cola por sesión en orden,
@@ -144,13 +186,16 @@ también pide el `DELETE`.
   la huella de la clave que lo cifró. `keys.set` va en una transacción y las escrituras de una sesión se serializan;
   la lectura usa `makeCacheableSignalKeyStore`. Nada de la sesión queda en el disco del sidecar (sin
   `useMultiFileAuthState`, sin `jids.json`, sin volumen `dev_wa_qr`).
-- **Base y rol.** El sidecar conecta con `WA_QR_DB_DSN` y el rol `wa_qr` (`make wa-qr-db`, idempotente): `CONNECT`
-  en la base principal, `USAGE` en `public` y SELECT/INSERT/UPDATE/DELETE solo en `wa_qr_auth`. Es compatible con
-  `registros_db.sh`, que quita el `CONNECT` de `PUBLIC`, porque el rol tiene `GRANT CONNECT` propio. `make wa-qr-db`
-  toma siempre `WA_QR_DB_PASSWORD` por stdin y actualiza la clave del rol (`ALTER ROLE`), así que rotarla es cambiar
-  `.env`, correr `make wa-qr-db` y después `make up-wa-qr`. Si el sidecar arranca con la clave vieja, `waitForDb`
-  loguea el rechazo `28P01` sin mostrarla. La tabla va en el backup de la base y el rol no: después de restaurar hay
-  que correr `make wa-qr-db` (T5).
+- **Base y rol.** El store sigue en la base de server2: el sidecar del VPS conecta por el túnel con
+  `WA_QR_DB_DSN` (`postgresql://wa_qr:<clave>@gw:5432/<base>` en `deploy/wa-qr-vps/docker-compose.yml`) y el rol
+  `wa_qr` (`make wa-qr-db`, idempotente): `CONNECT` en la base principal, `USAGE` en `public` y
+  SELECT/INSERT/UPDATE/DELETE solo en `wa_qr_auth`. Es compatible con `registros_db.sh`, que quita el `CONNECT` de
+  `PUBLIC`, porque el rol tiene `GRANT CONNECT` propio. `make wa-qr-db` toma siempre `WA_QR_DB_PASSWORD` por stdin y
+  actualiza la clave del rol (`ALTER ROLE`), así que rotarla es cambiar `.env` en server2 y en `~/waqr/.env`, correr
+  `make wa-qr-db` y reiniciar el sidecar del VPS (recrear el gw no corta llamadas). Si el sidecar arranca con la
+  clave vieja, `waitForDb` loguea el rechazo `28P01` sin mostrarla. La tabla va en el backup de la base y el rol no:
+  después de restaurar hay que correr `make wa-qr-db` (T5). `WA_QR_STORE_KEY` vive solo en el `.env` del VPS
+  (`~/waqr/.env`); no está en el compose ni en el `.env` de server2.
 - **Cola de eventos.** Una cola por sesión, en orden, hasta 1000 eventos, con espera creciente hasta ~10 min desde
   que el evento entró a la cola (`enqueuedAt`) y backoff acotado al tiempo que le queda a la ventana. Un evento que ya
   pasó la ventana se descarta sin enviarlo solo si el último intento de la cola falló; si la app viene respondiendo,
@@ -257,15 +302,56 @@ límites del cliente (grupo WhatsApp).
    `ignored`); una cuenta inactiva conserva `account_deactivated` y solo se cierra. `_why_ignore` también descarta
    entrantes y ecos.
 
+## Comportamiento
+
+- **Dispositivo.** `WA_QR_BROWSER` (default `Chrome`) se usa en `Browsers.macOS(...)`. No se manda `available`
+  (`markOnlineOnConnect: false`); falta verificar con celular si el "escribiendo" se ve igual.
+- **Escribiendo/grabando.** En `sendText` y `sendAudio`, el sidecar manda `composing`/`recording` al chat, espera
+  `clamp(largo × WA_QR_TYPING_MS_PER_CHAR, WA_QR_TYPING_MIN_MS, WA_QR_TYPING_MAX_MS)` (techo duro 5000 ms; en audio
+  la duración estimada es `bytes/3` ms × 0,5 y el mismo clamp), envía y manda `paused` cuando terminan los envíos en
+  curso de ese chat. `WA_QR_TYPING_MAX_MS=0` apaga la presencia y la espera. Si la presencia falla, el envío sigue;
+  si la sesión se desconecta durante la espera, responde 409 `not_connected`.
+- **Lectura.** `POST /read` responde 204 enseguida y la lectura sale tras un azar entre
+  `WA_QR_READ_DELAY_MIN_MS` y `WA_QR_READ_DELAY_MAX_MS`; un envío a ese chat la adelanta. Los timers se cancelan al
+  cerrar, borrar o apagar la sesión.
+- **Reconexión.** La espera de reconexión se multiplica por un azar en [0,5; 1,5]; `connection_lost` sigue siendo
+  único. En `resume()`, cada sesión arranca tras un azar en [0, `WA_QR_RESUME_SPREAD_MS`] con
+  `session.reconnectTimer`, que cancelan `remove`, `shutdown` y `create` (este último la arranca ya).
+- **Versión de WhatsApp Web.** Se pide con `fetchLatestWaWebVersion` y `AbortSignal.timeout(5000)` al arrancar (en
+  paralelo con `waitForDb`) y cada 12 h, y se usa en los sockets nuevos. Solo se acepta `[2, 3000, n]` con `n` ≥ la
+  fija de Baileys; si no, queda la fija. `WA_QR_FETCH_WA_VERSION=false` lo apaga. No se usa
+  `fetchLatestBaileysVersion`, que pide a GitHub.
+- **Tope por sesión.** Ventanas móviles de 1 h y 24 h, en memoria: `WA_QR_SENDS_PER_HOUR` (default 100, sin medir) y
+  `WA_QR_SENDS_PER_DAY` (default 600, sin medir); 0 = sin tope. Excedido, `/messages` y `/audio` responden 429
+  `send_limit`; la app lo registra como envío `failed` sin reintento.
+
 ## Configuración
 
-`WA_QR_ENABLED` (false), `WA_QR_URL` (`http://wa-qr:8090`), `WA_QR_TOKEN` (vacíos = el endpoint interno da 404),
-`WA_QR_STORE_KEY` (32 bytes en base64, lista con coma para rotar), `WA_QR_DB_PASSWORD`, `WA_QR_MAX_SESSIONS`
-(default 4, sin medir) y `WA_QR_LINKS_PER_HOUR` (default 10, sin medir). El sidecar recibe además
-`WA_QR_DB_DSN` (`postgresql://wa_qr:<clave>@db:5432/<base>`, armado por el compose) y `APP_URL`, y lee
-`WA_AUDIO_MAX_BYTES` (default 4 MB, el mismo de la app) para el tope de bajada y de cuerpo de `POST /audio`. En desarrollo
-`scripts/dev_env.sh` genera el token, la clave del store y la de la base en `.env.dev`. En desarrollo lo levanta
-`docker-compose.dev.yml`; en producción, `docker-compose.yml` con el perfil `wa-qr` y `make up-wa-qr`.
+En server2 (`.env`): `WA_QR_ENABLED` (false), `WA_QR_URL` (`http://wa-qr-gw:8090`), `WA_QR_TOKEN` (vacíos = el
+endpoint interno da 404), `WA_QR_DB_PASSWORD`, `WA_QR_MAX_SESSIONS` (default 4, sin medir), `WA_QR_LINKS_PER_HOUR`
+(default 10, sin medir), el par WireGuard propio `WA_QR_WG_PRIVATE_KEY`, la pública del VPS
+`WA_QR_VPS_WG_PUBLIC_KEY`, el endpoint `WA_QR_VPS_ENDPOINT` (`IP:puerto` del VPS) y, para los targets del VPS,
+`WA_QR_VPS_SSH` y `WA_QR_VPS_SSH_KEY`. En el `.env` del VPS (`deploy/wa-qr-vps/.env.example`): `WA_QR_TOKEN` y
+`WA_QR_DB_PASSWORD` (los mismos de server2), `WA_QR_DB_NAME`, `WA_QR_STORE_KEY` (32 bytes en base64, lista con coma
+para rotar), `WA_QR_VPS_WG_PRIVATE_KEY`, `WA_QR_WG_PUBLIC_KEY`, `WA_QR_WG_PORT` (default 51820) y
+`WA_AUDIO_MAX_BYTES`. El sidecar recibe además `WA_QR_DB_DSN` (`postgresql://wa_qr:<clave>@gw:5432/<base>`, armado
+por `deploy/wa-qr-vps/docker-compose.yml`) y `APP_URL` (`http://gw:8091`), y lee `WA_AUDIO_MAX_BYTES` (default 4 MB,
+el mismo de la app y del gw) para el tope de bajada y de cuerpo de `POST /audio`. Variables opcionales del sidecar:
+`WA_QR_BROWSER` (`Chrome`), `WA_QR_TYPING_MS_PER_CHAR` (`20`), `WA_QR_TYPING_MIN_MS` (`400`), `WA_QR_TYPING_MAX_MS`
+(`2000`, techo 5000, 0 apaga), `WA_QR_READ_DELAY_MIN_MS` (`300`), `WA_QR_READ_DELAY_MAX_MS` (`1500`),
+`WA_QR_RESUME_SPREAD_MS` (`15000`), `WA_QR_FETCH_WA_VERSION` (`true`; `false` apaga el pedido de versión),
+`WA_QR_SENDS_PER_HOUR` (`100`, sin medir, 0 sin tope) y `WA_QR_SENDS_PER_DAY` (`600`, sin medir, 0 sin tope). En
+desarrollo `scripts/dev_env.sh` genera los dos pares WireGuard, el token, la store key y la clave del rol: lo de
+server2 en `.env.dev` y lo del VPS local en `deploy/wa-qr-vps/.env.dev-local`. El bucle local lo levanta
+`make dev-wa-qr-up`; en producción, `make up-wa-qr-gw` levanta el gateway (`docker-compose.yml`, perfil `wa-qr-gw`) y
+el stack del VPS corre en `~/waqr/` (`deploy/wa-qr-vps/`). En el stack del VPS, `link` es interna (solo gw y sidecar)
+y `egress` da salida; el gw también está en `egress` porque necesita responder el UDP del túnel (con solo una red
+interna no tendría ruta de vuelta hacia el endpoint de server2). `wa-qr-gw` tiene perfil propio fuera de
+`COMPOSE_PROFILES`: `deploy/boot.sh` lo levanta al final, sin `--wait`, solo si `WA_QR_VPS_ENDPOINT` está cargado (su
+falla no cuenta ni traba el boot ni `cloudflared`), y `scripts/ops/healthcheck.sh` chequea gw, handshake y `/health`
+del sidecar por el túnel cuando esa clave está. En server2: `make wa-qr-vps-deploy`, `wa-qr-vps-status`,
+`wa-qr-vps-down` y `wa-qr-tunnel-status` (los cuatro con `solo-principal`); desde .99, sus equivalentes
+`dev-wa-qr-vps-deploy`, `dev-wa-qr-vps-status`, `dev-wa-qr-vps-down` y `dev-wa-qr-tunnel-status` leen `.env.dev`.
 
 ## Trampas
 
@@ -283,6 +369,16 @@ límites del cliente (grupo WhatsApp).
 - Las áreas y las plantillas (campañas y avisos) no usan cuentas QR: `validate_whatsapp` 422 y `not_sent`
   `account_is_qr` sin llamar a Graph.
 - `WA_QR_ENABLED=true` sin `WA_QR_TOKEN` deja el endpoint interno en 404 (el sidecar no puede entregar eventos).
+- `WA_QR_STORE_KEY` vive solo en `~/waqr/.env` del VPS (0600, a mano) y en el gestor de secretos de operaciones, nunca
+  en el `.env` de server2, su compose ni su backup. El `.env` del VPS nunca se copia del de server2: `make wa-qr-vps-deploy`
+  copia solo `docker-compose.yml`, `Makefile` y `.env.example` a `~/waqr/` y deja `.env` intacto; el repo no va al VPS.
+- **Nunca dos sidecars con el mismo store** (`wa_qr_auth` / `WA_QR_STORE_KEY`): no levantar el stack de producción del VPS
+  mientras el de desarrollo esté arriba. Antes del alta de producción: `make dev-wa-qr-vps-down` y borrar `~/waqr/.env`
+  de desarrollo en el VPS.
+- `wa-qr-gw` no va en `COMPOSE_PROFILES`: `make up` y el `--wait` de `boot.sh` nunca lo esperan; `boot.sh` lo levanta al
+  final, sin `--wait`, si `WA_QR_VPS_ENDPOINT` está cargado, y su falla no traba `cloudflared`.
+- En el VPS, `make wa-qr-vps-deploy` falla con mensaje claro si no hay Docker o falta `~/waqr/.env` con permisos 0600.
+  Los procesos del gw y de los targets no imprimen claves, token ni DSN.
 
 ## Probar
 
@@ -306,14 +402,21 @@ límites del cliente (grupo WhatsApp).
 - UI: `make web-afectados ARCHIVOS="web/src/features/whatsapp/WhatsAppPage.tsx web/src/features/whatsapp/QrModal.tsx web/src/features/whatsapp/api.ts web/src/features/whatsapp/labels.ts"` y `make web-check`.
   `WhatsAppPage.test.tsx` cubre el botón oculto sin `config.qr`, el alta con QR, la pestaña Con código, el polling
   hasta conectado, la insignia No oficial, el menú sin plantillas/registro y Generar otro con QR vencido.
-- En desarrollo con el sidecar: `make dev-wa-qr-up` crea o actualiza el rol `wa_qr` y levanta el sidecar (requiere
-  `make dev-up` antes, para la base migrada). `make dev-login` da la URL y el admin; la cuenta se crea por
+- En desarrollo con el bucle local: `make dev-wa-qr-up` crea o actualiza el rol `wa_qr`, levanta el stack del VPS
+  como proyecto `waqr-dev` (gw y sidecar, con `deploy/wa-qr-vps/.env.dev-local`) y el gw de dev en el proyecto
+  `atentina-dev` (requiere `make dev-up` antes, para la base migrada). `make dev-wa-qr-down` baja los dos y
+  `make dev-wa-qr-logs` sigue los logs. `make dev-login` da la URL y el admin; la cuenta se crea por
   `POST /api/v1/whatsapp/accounts/qr` y el QR se lee por `GET /api/v1/whatsapp/accounts/{id}/qr`. Healthcheck sin
-  token: `docker compose --env-file .env.dev -f docker-compose.dev.yml exec -T wa-qr node -e "fetch('http://127.0.0.1:8090/health').then(r=>console.log(r.status))"`.
+  token en el sidecar: `docker compose -p waqr-dev --env-file deploy/wa-qr-vps/.env.dev-local -f deploy/wa-qr-vps/docker-compose.yml exec -T wa-qr node -e "fetch('http://127.0.0.1:8090/health').then(r=>console.log(r.status))"`.
   En `make dev-psql`, el rol `wa_qr` solo tiene permisos en `wa_qr_auth`: con
   `docker compose --env-file .env.dev -f docker-compose.dev.yml exec -T -e PGPASSWORD="$WA_QR_DB_PASSWORD" db psql -h 127.0.0.1 -U wa_qr -d atentina_dev -c 'select count(*) from wa_accounts'`
   da `permission denied`. La prueba con el celular necesita un número de prueba descartable (WhatsApp puede cerrar
   la sesión o bloquear el número sin apelación).
+- **Contra el VPS real desde .99:** `.env.dev` con `WA_QR_VPS_ENDPOINT=64.176.22.8:51820` (y el gw de dev levantado), el
+  `~/waqr/.env` de desarrollo en el VPS con el mismo token, store key, clave del rol, base de desarrollo y el puerto
+  51820; `make dev-wa-qr-vps-deploy`, `make dev-wa-qr-tunnel-status` (0 desde .99 por el NAT de la oficina) y
+  `make dev-wa-qr-vps-down`. Al terminar, borrar `~/waqr/.env` del VPS (las imágenes quedan cargadas) y bajar el gw de
+  dev: nunca dos sidecars con el mismo store.
 
 ### Pendiente de verificar con número desechable (store y reinicio)
 
@@ -322,8 +425,8 @@ Lo verificado sin número está en "Estado de la prueba punta a punto". Falta re
 
 1. `make dev-psql` y comprobar que `wa_qr_auth` tiene filas de la sesión y que `value` es ilegible:
    `select kind, key_id, length(value), position(convert_to('<teléfono>', 'UTF8') in value) from wa_qr_auth where session_id = '<sid>' order by kind, key_id;`
-   (el teléfono no aparece en claro). `make dev-restart S=wa-qr` y un `kill` del proceso
-   (`docker kill --signal KILL atentina-dev-wa-qr-1`): el contenedor vuelve a arrancar (`restart: unless-stopped`) y
+   (el teléfono no aparece en claro). `docker compose -p waqr-dev --env-file deploy/wa-qr-vps/.env.dev-local -f deploy/wa-qr-vps/docker-compose.yml restart wa-qr` y un `kill` del proceso
+   (`docker kill --signal KILL waqr-dev-wa-qr-1`): el contenedor vuelve a arrancar (`restart: unless-stopped`) y
    los mensajes siguen entrando y contestándose sin reescanear.
 2. Reiniciar `app` 30 s con mensajes entrando:
    `docker compose --env-file .env.dev -f docker-compose.dev.yml stop app`, esperar 30 s,
@@ -369,24 +472,60 @@ Lo verificado sin número está en "Estado de la prueba punta a punto". Falta re
   local (4xx sin reintento, 500/429/servidor caído con reintento), rol `wa_qr` rotando clave por red y LID resuelto y
   sin teléfono. Falta la prueba con celular de la reconexión con la base caída (punto 5 de arriba).
 
+## Alta del VPS
+
+El sidecar corre en `gw-scl-01` (`64.176.22.8`, Vultr Santiago, Ubuntu x86_64, 1 vCPU, 950 MB de RAM + 2,3 GB de
+swap). Lo que tiene que cumplir el host (ya configurado en este VPS):
+
+- SSH como `linuxuser` solo con clave (`~/.ssh/id_ed25519_waqr_vps` en server2 y .99), sudo sin contraseña; sin
+  contraseña ni root por SSH.
+- Firewall de Vultr y `ufw`: solo 22/tcp y 51820/udp.
+- Módulo `wireguard` cargado y persistente (`/etc/modules-load.d/wireguard.conf`), NTP sincronizado y swap.
+- Docker instalado una vez: `sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2`, y `linuxuser`
+  en el grupo `docker` (`sudo usermod -aG docker linuxuser`; vale para las sesiones SSH nuevas). Verificar con
+  `docker --version` y `docker compose version`. No va el repo al VPS.
+
+En el VPS, `~/waqr/` (0700) con `.env` creado a mano y permisos 0600, **nunca copiado del de server2**: desde
+`deploy/wa-qr-vps/.env.example` (`cp .env.example .env && chmod 600 .env`) completar `WA_QR_TOKEN` (el mismo de
+server2), `WA_QR_DB_PASSWORD` (la misma clave del rol `wa_qr` en server2), `WA_QR_DB_NAME` (`POSTGRES_DB` de server2),
+`WA_QR_STORE_KEY` (`openssl rand -base64 32`; guardar una copia en el gestor de secretos de operaciones antes de
+vincular: sin ella hay que volver a vincular), el par WireGuard del VPS (`WA_QR_VPS_WG_PRIVATE_KEY` y
+`WA_QR_WG_PUBLIC_KEY`, la pública de server2), `WA_QR_WG_PORT=51820` y `WA_AUDIO_MAX_BYTES` igual que en la app.
+
+Las claves WireGuard se generan con `make wa-qr-wg-keys` (imprime privada y pública; un par para cada punta):
+
+- Server2: `WA_QR_WG_PRIVATE_KEY` = privada del par de server2; `WA_QR_VPS_WG_PUBLIC_KEY` = pública del par del VPS;
+  `WA_QR_VPS_ENDPOINT=64.176.22.8:51820`; `WA_QR_VPS_SSH=linuxuser@64.176.22.8`; `WA_QR_VPS_SSH_KEY` (default
+  `~/.ssh/id_ed25519_waqr_vps`).
+- VPS (`~/waqr/.env`): `WA_QR_VPS_WG_PRIVATE_KEY` = privada del par del VPS; `WA_QR_WG_PUBLIC_KEY` = pública del par
+  de server2.
+
+En server2, cargar el módulo del kernel (el contenedor no puede) y hacerlo persistente:
+`sudo modprobe wireguard` y `echo wireguard | sudo tee /etc/modules-load.d/wireguard.conf`.
+
 ## Desplegar
 
-En server2 (nada de esto toca `agent`: no hace falta `make calls-active`).
+No toca `agent` ni corta llamadas. `WA_QR_ENABLED` sigue en `false` hasta que el usuario lo decida.
 
-1. `.env` (diff enmascarado contra un backup): `WA_QR_TOKEN` (`openssl rand -hex 24`), `WA_QR_STORE_KEY`
-   (`openssl rand -base64 32`), `WA_QR_DB_PASSWORD` (`openssl rand -hex 24`, solo letras, números, `_` y `-`),
-   `WA_QR_MAX_SESSIONS`, `WA_QR_LINKS_PER_HOUR` y `COMPOSE_PROFILES` con `wa-qr` (o `registros,wa-qr`).
-   `WA_QR_ENABLED` sigue en `false`.
-2. `make up-app` (migración 0076 y app).
-3. `make wa-qr-db`.
-4. `make up-wa-qr` (se niega sin `WA_QR_TOKEN`, `WA_QR_STORE_KEY` o `WA_QR_DB_PASSWORD`; corre `wa-qr-db`;
-   recrea solo el sidecar).
-5. Con D1 resuelto y un plan o cliente con `max_wa_qr_accounts > 0`: `WA_QR_ENABLED=true` y `make up-app`.
+1. Alta del VPS (arriba): Docker, `~/waqr/.env` 0600 a mano y módulo `wireguard` en server2.
+2. `.env` de server2 (diff enmascarado contra un backup): `WA_QR_TOKEN`, `WA_QR_DB_PASSWORD`, `WA_QR_MAX_SESSIONS`,
+   `WA_QR_LINKS_PER_HOUR`, `WA_QR_WG_PRIVATE_KEY`, `WA_QR_VPS_WG_PUBLIC_KEY`, `WA_QR_VPS_ENDPOINT`, `WA_QR_VPS_SSH` y
+   `WA_QR_VPS_SSH_KEY`; sin `WA_QR_STORE_KEY` ni `COMPOSE_PROFILES=wa-qr`.
+3. `make up-app` (migración 0076 y app).
+4. `make up-wa-qr-gw` (corre `make wa-qr-db` y levanta `wa-qr-gw` con `--no-deps`; exige `WA_QR_TOKEN`,
+   `WA_QR_WG_PRIVATE_KEY`, `WA_QR_VPS_WG_PUBLIC_KEY` y `WA_QR_VPS_ENDPOINT`).
+5. `make wa-qr-vps-deploy` (construye `waqr-gw` y `waqr-sidecar`, `docker save | ssh … docker load`, copia
+   `deploy/wa-qr-vps/{docker-compose.yml,Makefile,.env.example}` a `~/waqr/` y corre `make up` en el VPS; falla si falta
+   `~/waqr/.env` 0600 o Docker en el VPS) y `make wa-qr-tunnel-status` (handshake, `/health` del sidecar por el túnel y
+   TCP a db desde el VPS; sale distinto de 0 si algo falla). Estado y baja: `make wa-qr-vps-status`,
+   `make wa-qr-vps-down`.
+6. Con D1 resuelto y un plan o cliente con `max_wa_qr_accounts > 0`: `WA_QR_ENABLED=true` y `make up-app`.
 
-Recrear `wa-qr` (`make up-wa-qr` o `make up`) corta las sesiones unos segundos, no llamadas. Volver atrás: primero
-desactivar las cuentas QR (logout, `DELETE` de la sesión), después el revert; el downgrade de 0076 borra
-`wa_qr_auth` y los celulares siguen mostrando el dispositivo vinculado. Después de restaurar la base, correr
-`make wa-qr-db`; nunca dos `wa-qr` con la misma base (`docs/MIGRACION_SERVER.md`). Antes de desplegar: `qa` (nivel 3).
+Recrear `wa-qr-gw` o el sidecar del VPS corta las sesiones unos segundos, no llamadas. **Vuelta atrás:** primero
+desactivar las cuentas QR (logout, `DELETE` de la sesión), `make wa-qr-vps-down`, `docker compose rm -sf wa-qr-gw` en
+server2, revert y deploy. El downgrade de 0076 borra `wa_qr_auth` y los celulares siguen mostrando el dispositivo
+vinculado. Después de restaurar la base, correr `make wa-qr-db`; nunca dos sidecars con el mismo store
+(`docs/MIGRACION_SERVER.md`). El VPS no se migra con server2. Antes de desplegar: `qa` (nivel 3).
 
 ## Pendientes para producción
 

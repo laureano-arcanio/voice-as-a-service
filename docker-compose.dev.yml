@@ -99,13 +99,14 @@ services:
       - "7881:7881"
       - "7882:7882/udp"
 
-  # Sidecar de WhatsApp por QR (docs/DESARROLLO.md): hereda el servicio de producción (perfil wa-qr,
-  # read_only, sin .env ni volumen) y usa la base de desarrollo y .env.dev; lo levanta make dev-wa-qr-up
-  # (corre antes wa_qr_db.sh para el rol wa_qr).
-  wa-qr:
+  # Gateway WireGuard del sidecar de WhatsApp por QR (docs/DESARROLLO.md): hereda el servicio de producción
+  # (perfil wa-qr-gw, rol server2, read_only, sin .env ni volumen) y toma claves y endpoint de .env.dev;
+  # inicia hacia el stack del VPS local (proyecto waqr-dev, endpoint 192.168.1.99:51821). Lo levanta
+  # make dev-wa-qr-up (corre antes wa_qr_db.sh para el rol wa_qr).
+  wa-qr-gw:
     extends:
       file: docker-compose.yml
-      service: wa-qr
+      service: wa-qr-gw
 
   tools-runner:
     extends:

@@ -80,6 +80,14 @@ if [[ -n "$(env_get REGISTROS_HEALTH_URL)" ]]; then
     docker compose --profile registros up -d --no-deps registros || log "AVISO: Registros no arrancó"
 fi
 
+# Gateway del sidecar de WhatsApp por QR (perfil de compose, fuera del up de arriba). La clave significa
+# "activo en este host". Sin --wait y a lo último: su falla (módulo wireguard, clave, peer) no traba el boot
+# ni cloudflared y no cuenta como falla.
+if [[ -n "$(env_get WA_QR_VPS_ENDPOINT)" ]]; then
+    log "gateway de WhatsApp por QR"
+    docker compose --profile wa-qr-gw up -d --no-deps wa-qr-gw || log "AVISO: wa-qr-gw no arrancó"
+fi
+
 if (( ${#failed[@]} )); then
     log "terminó con fallas:"
     printf '  - %s\n' "${failed[@]}"

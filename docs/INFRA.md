@@ -48,7 +48,7 @@ en el `.env` de server2: todos los targets de `make` usan el compose principal (
 La réplica usa `docker-compose.yml:docker-compose.gpu-3080ti.yml:docker-compose.replica.yml`
 y `STACK_ROLE=replica`: solo levanta los modelos y `make up*` se niega. En server2, `make up` levanta todo y
 termina con `make livekit-sip`. Por partes: `make up-agent`, `make up-app`, `make up-inference`, `make up-stt`,
-`make up-nginx`, `make up-pbx`, `make up-wa-qr`, `make up-tools`, `make up-tunnel`, `make up-monitoring`, `make crm-up`,
+`make up-nginx`, `make up-pbx`, `make up-wa-qr-gw`, `make up-tools`, `make up-tunnel`, `make up-monitoring`, `make crm-up`,
 `make registros-up`.
 
 | Servicio | Qué es | Imagen | Puerto host | GPU |
@@ -59,7 +59,7 @@ termina con `make livekit-sip`. Por partes: `make up-agent`, `make up-app`, `mak
 | `agent` | Worker de LiveKit Agents (STT → LLM → TTS) contra el LiveKit propio | build | — | — |
 | `crm` | CRM de ventas: API y UI ([`features/CRM.md`](features/CRM.md)) | build | 127.0.0.1:8030 | — |
 | `registros` | App de fichas (`apps/registros/`, [`features/REGISTROS.md`](features/REGISTROS.md)): perfil de compose `registros`, sin `.env` de la plataforma, rol y base propios, pool de 7 conexiones | build (`apps/registros/`) | 127.0.0.1:8040 | — |
-| `wa-qr` | Sidecar de WhatsApp por QR no oficial (Baileys, [`features/WHATSAPP_QR.md`](features/WHATSAPP_QR.md)): perfil de compose `wa-qr`, sin `.env` de la plataforma, rol `wa_qr`, sesiones cifradas en `wa_qr_auth`, sin puerto ni volumen; `read_only`, `cap_drop: ALL`, 512 MB / 128 pids (provisorio, ver abajo) | build (`wa-qr/`) | — | — |
+| `wa-qr-gw` | Gateway WireGuard/nginx del sidecar de WhatsApp por QR (`deploy/wa-qr-gw/`, [`features/WHATSAPP_QR.md`](features/WHATSAPP_QR.md)): perfil `wa-qr-gw` fuera de `COMPOSE_PROFILES`, rol server2 (el VPS corre el sidecar en `~/waqr/`), sin puertos publicados; `read_only`, `cap_drop: ALL`, 64 MB / 64 pids | build (`deploy/wa-qr-gw/`) | — | — |
 | `tools-runner` | Sandbox de las herramientas de código: un proceso Deno por función, solo en la red interna `atentina-tools` | build (`tools-runner/`) | — | — |
 | `tools-egress` | Única salida de `tools-runner`: Smokescreen, niega IPs privadas, loopback y metadata | build | — | — |
 | `vllm-llm` | LLM `RedHatAI/Qwen3.5-9B-quantized.w4a16`, parser de herramientas `qwen3_coder` | vllm/vllm-openai:latest | 127.0.0.1:8101 | 0 |
@@ -81,21 +81,35 @@ termina con `make livekit-sip`. Por partes: `make up-agent`, `make up-app`, `mak
   reenvía en el router ([`MIGRACION_SERVER.md`](MIGRACION_SERVER.md), 6). `make up-nginx` lo recrea (relee el config) sin
   cortar llamadas: `app` y `agent` no pasan por él.
 
-**WhatsApp por QR (`wa-qr`).** Perfil de compose `wa-qr` (opt-in): `make up-wa-qr` (se niega sin
-`WA_QR_TOKEN`, `WA_QR_STORE_KEY` o `WA_QR_DB_PASSWORD`; corre antes `make wa-qr-db`) o `COMPOSE_PROFILES=wa-qr` en el
-`.env`, con lo que `make up`, `deploy/boot.sh` y `scripts/ops/healthcheck.sh` lo incluyen. Sin `ports`, `env_file` ni
-volumen: recibe solo `WA_QR_TOKEN`, `WA_QR_STORE_KEY`, `APP_URL` y el DSN del rol `wa_qr`; las sesiones se cifran en
-`wa_qr_auth` (va en el `pg_dump` de la base; la clave `WA_QR_STORE_KEY` está en el `.env` del backup; el rol no viaja en
-el dump). Rotar `WA_QR_DB_PASSWORD` es cambiar la clave en `.env`, correr `make wa-qr-db` (actualiza el rol por
-stdin) y después `make up-wa-qr`; el sidecar indica el rechazo `28P01` sin la clave si arranca con la vieja.
-`read_only`, `cap_drop: ALL`, `no-new-privileges`, `/tmp` en tmpfs, `mem_limit` 512 MB y `pids_limit` 128.
-Memoria: RSS en reposo 39 MiB y 47 MiB con una sesión esperando QR (medido el 15-dic-2026, `docker stats`); **con
-sesión vinculada queda PENDIENTE DE MEDIR**: fijar `mem_limit` y `WA_QR_MAX_SESSIONS` (hoy 4, provisorio) con
-`docker stats --no-stream voice-as-a-service-wa-qr-1` tras vincular una cuenta de prueba; el número va también en el
-comentario de `docker-compose.yml`. Recrear `wa-qr` (`make up-wa-qr` o `make up`) corta las sesiones unos segundos, no
-llamadas. Apagar: `WA_QR_ENABLED=false` y `make up-app`; antes de revertir la migración 0076 o retirar el sidecar,
-desactivar las cuentas QR (logout, `DELETE` de la sesión): el downgrade borra `wa_qr_auth` y los celulares quedan
-mostrando el dispositivo vinculado sin servicio.
+**WhatsApp por QR (no oficial).** El sidecar (`wa-qr/`, Baileys) corre en el VPS `gw-scl-01` (`64.176.22.8`, Vultr
+Santiago, 1 vCPU, 950 MB de RAM + 2,3 GB de swap, Docker): stack `deploy/wa-qr-vps/` (proyecto `waqr`, `~/waqr/`), solo
+`gw` (`waqr-gw`, rol vps, 64 MB) y `wa-qr` (`waqr-sidecar`, `read_only`, `cap_drop: ALL`, `no-new-privileges`, 512 MB /
+128 pids, provisorio), sin base, sin volúmenes y sin `env_file`; el único puerto publicado es 51820/udp. En server2 queda
+`wa-qr-gw` (mismo `waqr-gw`, rol server2, perfil `wa-qr-gw` **fuera de `COMPOSE_PROFILES`**: `make up` y el `--wait`
+de `boot.sh` nunca lo esperan; `deploy/boot.sh` lo levanta al final, sin `--wait`, solo si `WA_QR_VPS_ENDPOINT` está
+cargado, y su falla no cuenta; `scripts/ops/healthcheck.sh` chequea gw, handshake y `/health` por el túnel si la clave
+está). `make up-wa-qr-gw` (se niega sin `WA_QR_TOKEN`, `WA_QR_WG_PRIVATE_KEY`, `WA_QR_VPS_WG_PUBLIC_KEY` o
+`WA_QR_VPS_ENDPOINT`; corre `make wa-qr-db` y levanta `wa-qr-gw` con `--no-deps`) no corta llamadas. Del VPS: deploy con
+`make wa-qr-vps-deploy` (construye `waqr-gw` y `waqr-sidecar`, `docker save | ssh docker load`, copia
+`deploy/wa-qr-vps/{docker-compose.yml,Makefile,.env.example}` a `~/waqr/` y corre `make up`; falla si falta `~/waqr/.env`
+0600 o Docker en el VPS), `make wa-qr-vps-status`, `make wa-qr-vps-down` y `make wa-qr-tunnel-status` (handshake,
+`/health` del sidecar por el túnel y TCP a db desde el VPS); en desarrollo, `dev-wa-qr-vps-*` y `dev-wa-qr-tunnel-status`
+leen `.env.dev`. SSH con `WA_QR_VPS_SSH` y `WA_QR_VPS_SSH_KEY`; ningún target ni log imprime claves, token ni DSN.
+La base sigue en server2: el sidecar conecta por el túnel a `gw:5432` con `WA_QR_DB_DSN` del rol `wa_qr` (solo
+`wa_qr_auth`; `make wa-qr-db`, idempotente, con `CONNECT` explícito compatible con `registros_db.sh`). Las sesiones se
+cifran con `WA_QR_STORE_KEY`, que vive solo en `~/waqr/.env` del VPS (0600, a mano, nunca copiado de server2) y en el
+gestor de secretos de operaciones: sin ella hay que volver a vincular; el backup de server2 no la lleva. Rotar
+`WA_QR_DB_PASSWORD` es cambiar la clave en server2 y en el VPS, correr `make wa-qr-db` y reiniciar el sidecar del VPS
+(`docker compose restart wa-qr` en `~/waqr`); recrear el gw no corta llamadas. `wa_qr_auth` va en el `pg_dump` de la
+base; después de restaurar, `make wa-qr-db` y nunca dos sidecars con el mismo store. Memoria del VPS: sidecar 512 MB + gw
+64 MB + dockerd ~100 MB entra en 950 MB + swap. RSS en reposo 39 MiB y 47 MiB con una sesión esperando QR (medido el
+15-dic-2026 con `docker stats`); **con sesión vinculada queda PENDIENTE DE MEDIR**: fijar `mem_limit` y
+`WA_QR_MAX_SESSIONS` (hoy 4, provisorio) con `docker stats --no-stream waqr-wa-qr-1` en el VPS tras vincular una cuenta de
+prueba; el número va también en el comentario de `deploy/wa-qr-vps/docker-compose.yml`. Recrear `wa-qr` en el VPS corta las
+sesiones unos segundos, no llamadas. Apagar: `WA_QR_ENABLED=false` y `make up-app`; antes de revertir la migración 0076 o
+retirar el sidecar, desactivar las cuentas QR (logout, `DELETE` de la sesión): el downgrade borra `wa_qr_auth` y los
+celulares quedan mostrando el dispositivo vinculado sin servicio. El VPS no se migra con server2
+([`MIGRACION_SERVER.md`](MIGRACION_SERVER.md)).
 
 **Overrides en la raíz** (se suman a `COMPOSE_FILE` o con `-f`):
 
@@ -232,7 +246,8 @@ producción: LiveKit Cloud no se usa. Detalle, formatos de número, síntomas y 
 - `atentina-stack.service` (`deploy/boot.sh`): `docker compose up -d --wait` sin build (hasta 15 min; si falla, un
   segundo `up` de hasta 5 min levanta lo que quedó sin crear por una dependencia que Docker reinició), el
   túnel, `make livekit-sip` (hasta 4 intentos), el calentamiento del TTS (solo con `vllm-tts` healthy, espera hasta 5 min) y, si el `.env`
-  tiene `REGISTROS_HEALTH_URL`, Registros (sin `--wait`). Un paso que falla no corta los siguientes: al final sale con 1 y la
+  tiene `REGISTROS_HEALTH_URL`, Registros (sin `--wait`), y si tiene `WA_QR_VPS_ENDPOINT`, `wa-qr-gw` (perfil `wa-qr-gw`,
+  sin `--wait`, a lo último; su falla no cuenta ni traba `cloudflared`). Un paso que falla no corta los siguientes: al final sale con 1 y la
   unidad queda `failed` con la lista en `journalctl -u atentina-stack`. En la réplica, solo los modelos y el calentamiento.
 - `atentina-hostmon.service`: colector del host para Prometheus (`make monitoring-host-install`), solo server2.
 - El monitoreo, el CRM y Registros vuelven por `restart: unless-stopped`.
@@ -246,7 +261,7 @@ producción: LiveKit Cloud no se usa. Detalle, formatos de número, síntomas y 
 | Cuándo | Qué |
 |---|---|
 | 00:00 y 12:00 | `scripts/ops/backup.sh`: base (`pg_dump`), `crm` si existe y las de `BACKUP_EXTRA_DBS` (`registros`), `.env`, `storage/`, certificado SIP, agentes en JSON, embeddings del TTS y checkpoint del TTS, 30 días, en `BACKUP_DIR` (el disco de datos, otro que Docker). Con `BACKUP_R2_BUCKET` en `.env`, sube además una instantánea cifrada y espeja audios y checkpoint a R2 |
-| cada 2 min | `scripts/ops/healthcheck.sh`: contenedores, app local, dashboard y webhook por el túnel, certificado SIP (< 14 días), backup completo en 14 h y Registros si hay `REGISTROS_HEALTH_URL`; avisa por ntfy (`ALERT_NTFY_TOPIC`) |
+| cada 2 min | `scripts/ops/healthcheck.sh`: contenedores, app local, dashboard y webhook por el túnel, certificado SIP (< 14 días), backup completo en 14 h, Registros si hay `REGISTROS_HEALTH_URL` y gw/túnel de WhatsApp por QR (handshake y `/health` del sidecar) si hay `WA_QR_VPS_ENDPOINT`; avisa por ntfy (`ALERT_NTFY_TOPIC`) |
 | cada 5 min | `scripts/ops/livekit-sip-reconcile.sh`: si el Redis de LiveKit perdió los trunks SIP o la dispatch rule, `make livekit-sip`; si están, solo los lista. Escribe en `livekit-sip.log` solo al crear algo o fallar |
 | 04:15 | `scripts/ops/sip-cert-renew.sh`: renueva a 30 días del vencimiento y reinicia Asterisk solo sin llamadas en curso |
 

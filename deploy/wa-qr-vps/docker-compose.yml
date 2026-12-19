@@ -1,0 +1,95 @@
+# Stack del VPS de WhatsApp por QR (proyecto waqr; docs/features/WHATSAPP_QR.md, sección Túnel).
+# Solo dos contenedores: gw (WireGuard + nginx, rol vps) y wa-qr (sidecar, imagen waqr-sidecar).
+# Sin base, sin volúmenes y sin env_file: las variables llegan una por una del .env del proyecto (~/waqr/.env).
+# Las imágenes se construyen en server2 o .99 (build apunta al repo); en el VPS nunca se construye.
+name: waqr
+
+x-gw: &gw
+  restart: unless-stopped
+  read_only: true
+  tmpfs:
+    - /run:size=16m
+    - /tmp:size=8m
+    - /var/lib/nginx:size=8m
+  cap_drop: [ALL]
+  cap_add: [NET_ADMIN, SETUID, SETGID]
+  security_opt: ["no-new-privileges:true"]
+  sysctls:
+    net.ipv4.ip_forward: "0"
+    net.ipv4.conf.all.forwarding: "0"
+  mem_limit: 64m
+  pids_limit: 64
+  healthcheck:
+    test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8099/health"]
+    interval: 10s
+    timeout: 3s
+    start_period: 5s
+    retries: 3
+
+services:
+  gw:
+    <<: *gw
+    image: waqr-gw
+    build: ../wa-qr-gw
+    environment:
+      WA_QR_GW_ROLE: vps
+      WA_QR_GW_PRIVATE_KEY: ${WA_QR_VPS_WG_PRIVATE_KEY:-}
+      WA_QR_GW_PEER_PUBLIC_KEY: ${WA_QR_WG_PUBLIC_KEY:-}
+      WA_QR_GW_LISTEN_PORT: ${WA_QR_WG_PORT:-51820}
+      WA_AUDIO_MAX_BYTES: ${WA_AUDIO_MAX_BYTES:-4194304}
+    # Único puerto publicado del stack: WireGuard. La red egress es necesaria para devolver el UDP del túnel
+    # (link es interna): server2 inicia y el gw del VPS responde a la IP de origen del paquete.
+    ports:
+      - "${WA_QR_WG_PORT:-51820}:${WA_QR_WG_PORT:-51820}/udp"
+    networks:
+      - link
+      - egress
+
+  wa-qr:
+    image: waqr-sidecar
+    build: ../../wa-qr
+    restart: unless-stopped
+    environment:
+      WA_QR_TOKEN: ${WA_QR_TOKEN:-}
+      WA_QR_STORE_KEY: ${WA_QR_STORE_KEY:-}
+      WA_QR_DB_DSN: postgresql://wa_qr:${WA_QR_DB_PASSWORD:-}@gw:5432/${WA_QR_DB_NAME:-}
+      APP_URL: http://gw:8091
+      WA_AUDIO_MAX_BYTES: ${WA_AUDIO_MAX_BYTES:-4194304}
+      WA_QR_BROWSER: ${WA_QR_BROWSER:-}
+      WA_QR_TYPING_MS_PER_CHAR: ${WA_QR_TYPING_MS_PER_CHAR:-}
+      WA_QR_TYPING_MIN_MS: ${WA_QR_TYPING_MIN_MS:-}
+      WA_QR_TYPING_MAX_MS: ${WA_QR_TYPING_MAX_MS:-}
+      WA_QR_READ_DELAY_MIN_MS: ${WA_QR_READ_DELAY_MIN_MS:-}
+      WA_QR_READ_DELAY_MAX_MS: ${WA_QR_READ_DELAY_MAX_MS:-}
+      WA_QR_RESUME_SPREAD_MS: ${WA_QR_RESUME_SPREAD_MS:-}
+      WA_QR_FETCH_WA_VERSION: ${WA_QR_FETCH_WA_VERSION:-}
+      WA_QR_SENDS_PER_HOUR: ${WA_QR_SENDS_PER_HOUR:-}
+      WA_QR_SENDS_PER_DAY: ${WA_QR_SENDS_PER_DAY:-}
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # PROVISORIO / PENDIENTE DE MEDIR con una sesión vinculada (docs/INFRA.md): RSS en reposo
+    # 39 MiB y 47 MiB con una sesión esperando QR (medido el 15-dic-2026 con docker stats); falta el
+    # RSS con la cuenta conectada, que fija mem_limit y WA_QR_MAX_SESSIONS (hoy 4 en .env). Medir con
+    # `docker stats --no-stream waqr-wa-qr-1` y ajustar los dos.
+    mem_limit: 512m
+    # Node en reposo usa 11 pids (medido el 15-dic-2026); 128 deja margen y corta fork/exec si se compromete.
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8090/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    networks:
+      - link
+      - egress
+
+networks:
+  # Entre el gw y el sidecar: sin salida a internet.
+  link:
+    internal: true
+  # Salida a internet: WhatsApp desde el sidecar y el UDP WireGuard del gw.
+  egress: {}

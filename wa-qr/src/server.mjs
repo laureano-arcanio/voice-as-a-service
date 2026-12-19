@@ -2,10 +2,19 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
 import { pathToFileURL } from 'node:url';
+import { DEFAULT_BROWSER } from './baileys.mjs';
+import {
+  READ_DELAY_DEFAULTS,
+  RESUME_SPREAD_MS,
+  SENDS_PER_DAY,
+  SENDS_PER_HOUR,
+  TYPING_DEFAULTS,
+} from './behavior.mjs';
 import { createEventSender } from './events.mjs';
 import { isValidSid, normalizePhone } from './messages.mjs';
 import { createSessionManager, SessionError, SHUTDOWN_TIMEOUT_MS } from './sessions.mjs';
 import { createStore, waitForDb } from './store.mjs';
+import { createVersionTracker } from './version.mjs';
 
 const MAX_BODY_BYTES = 64 * 1024;
 export const DEFAULT_MAX_AUDIO_BYTES = 4 * 1024 * 1024;
@@ -105,6 +114,33 @@ function readBinary(req, maxBytes) {
 function parseByteLimit(raw, fallback) {
   const n = Number(raw);
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
+}
+
+function parseNonNegativeInt(raw, fallback) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
+}
+
+// Variables de comportamiento del sidecar (defaults en docs/features/WHATSAPP_QR.md).
+export function behaviorOptions(env = process.env) {
+  const browser = typeof env.WA_QR_BROWSER === 'string' && env.WA_QR_BROWSER.trim()
+    ? env.WA_QR_BROWSER.trim()
+    : DEFAULT_BROWSER;
+  const fetchRaw = env.WA_QR_FETCH_WA_VERSION;
+  const fetchWaVersion = !(typeof fetchRaw === 'string' && fetchRaw.trim().toLowerCase() === 'false');
+  return {
+    browser,
+    typingMsPerChar: parseNonNegativeInt(env.WA_QR_TYPING_MS_PER_CHAR, TYPING_DEFAULTS.msPerChar),
+    typingMinMs: parseNonNegativeInt(env.WA_QR_TYPING_MIN_MS, TYPING_DEFAULTS.minMs),
+    typingMaxMs: parseNonNegativeInt(env.WA_QR_TYPING_MAX_MS, TYPING_DEFAULTS.maxMs),
+    readDelayMinMs: parseNonNegativeInt(env.WA_QR_READ_DELAY_MIN_MS, READ_DELAY_DEFAULTS.minMs),
+    readDelayMaxMs: parseNonNegativeInt(env.WA_QR_READ_DELAY_MAX_MS, READ_DELAY_DEFAULTS.maxMs),
+    resumeSpreadMs: parseNonNegativeInt(env.WA_QR_RESUME_SPREAD_MS, RESUME_SPREAD_MS),
+    sendsPerHour: parseNonNegativeInt(env.WA_QR_SENDS_PER_HOUR, SENDS_PER_HOUR),
+    sendsPerDay: parseNonNegativeInt(env.WA_QR_SENDS_PER_DAY, SENDS_PER_DAY),
+    fetchWaVersion,
+  };
 }
 
 export function createServer({ token, manager, maxAudioBytes = DEFAULT_MAX_AUDIO_BYTES }) {
@@ -342,10 +378,18 @@ async function main() {
     console.error(`wa-qr: configuracion invalida (${error?.name || 'error'})`);
     process.exit(1);
   }
-  await waitForDb(() => store.ping());
+  const { fetchWaVersion, ...behavior } = behaviorOptions(process.env);
+  const versions = createVersionTracker({ enabled: fetchWaVersion });
+  // La versión de WhatsApp Web se pide al arrancar, en paralelo con la espera de la base, y cada 12 h.
+  await Promise.all([waitForDb(() => store.ping()), versions.start()]);
 
   const emit = createEventSender({ appUrl, token });
-  const manager = createSessionManager({ store, emit });
+  const manager = createSessionManager({
+    store,
+    emit,
+    ...behavior,
+    getVersion: () => versions.version,
+  });
   await manager.resume();
   const server = createServer({ token, manager, maxAudioBytes });
   server.listen(port, '0.0.0.0', () => {
@@ -355,6 +399,7 @@ async function main() {
   const shutdown = () => {
     if (shuttingDown) return;
     shuttingDown = true;
+    versions.stop();
     void shutdownSidecar({ server, manager, emit, store });
   };
   process.on('SIGTERM', shutdown);

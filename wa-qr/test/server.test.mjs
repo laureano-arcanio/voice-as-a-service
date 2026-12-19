@@ -75,6 +75,10 @@ async function startServer(t, { fakeSocket, managerOptions = {}, serverOptions =
     openSocket,
     qrToDataUrl: async () => 'data:image/png;base64,QR',
     reconnectDelay: () => 60_000,
+    typingMaxMs: 0,
+    readDelayMinMs: 0,
+    readDelayMaxMs: 0,
+    resumeSpreadMs: 0,
     ...managerOptions,
   });
   const server = createServer({ token: TOKEN, manager, ...serverOptions });
@@ -213,7 +217,7 @@ test('flujo QR, pairing-code, envío, eco propio descartado y conexión', async 
 
   const read = await request('POST', `/sessions/${SID}/read`, { body: { id: 'IN1' } });
   assert.equal(read.status, 204);
-  assert.equal(sockets[0].driver.calls.at(-1)[0], 'markRead');
+  await waitFor(() => sockets[0].driver.calls.some(([name]) => name === 'markRead'));
 });
 
 test('desvinculado (logged_out) borra las filas del store y pasa a disconnected', async (t) => {
@@ -402,6 +406,62 @@ test('GET /media: 409 sin conectar y 413 si pasa el tope', async (t) => {
   const tooLarge = await request('GET', `/sessions/${SID}/media/A1`);
   assert.equal(tooLarge.status, 413);
   assert.equal(tooLarge.json.error, 'media_too_large');
+});
+
+test('POST /read responde 204 enseguida y la lectura sale después del azar', async (t) => {
+  const timers = [];
+  const fakeSetTimer = (fn, ms) => {
+    const handle = { fn, ms, unref() {} };
+    timers.push(handle);
+    return handle;
+  };
+  const fakeClearTimer = (handle) => { if (handle) handle.cleared = true; };
+  const { request, sockets, waitFor } = await startServer(t, {
+    managerOptions: {
+      readDelayMinMs: 300,
+      readDelayMaxMs: 1500,
+      setTimer: fakeSetTimer,
+      clearTimer: fakeClearTimer,
+      random: () => 0.5,
+    },
+  });
+  assert.equal((await request('POST', `/sessions/${SID}`)).status, 202);
+  await waitFor(() => sockets.length === 1);
+  sockets[0].handlers.onOpen({ phone: '5493510001111' });
+  const sent = await request('POST', `/sessions/${SID}/messages`, {
+    body: { to: '5493511234567', text: 'hola' },
+  });
+  assert.equal(sent.status, 200);
+  const read = await request('POST', `/sessions/${SID}/read`, { body: { id: 'OUT1' } });
+  assert.equal(read.status, 204);
+  assert.equal(timers.length, 1);
+  assert.equal(timers[0].ms, 900);
+  assert.equal(sockets[0].driver.calls.some(([name]) => name === 'markRead'), false);
+  timers[0].fn();
+  await waitFor(() => sockets[0].driver.calls.some(([name]) => name === 'markRead'));
+});
+
+test('tope de envíos: 429 send_limit en /messages y /audio', async (t) => {
+  const { request, sockets, waitFor } = await startServer(t, {
+    managerOptions: { sendsPerHour: 1, sendsPerDay: 0, typingMaxMs: 0 },
+  });
+  assert.equal((await request('POST', `/sessions/${SID}`)).status, 202);
+  await waitFor(() => sockets.length === 1);
+  sockets[0].handlers.onOpen({ phone: '5493510001111' });
+  const ok = await request('POST', `/sessions/${SID}/messages`, {
+    body: { to: '5493511234567', text: 'uno' },
+  });
+  assert.equal(ok.status, 200);
+  const limited = await request('POST', `/sessions/${SID}/messages`, {
+    body: { to: '5493511234567', text: 'dos' },
+  });
+  assert.equal(limited.status, 429);
+  assert.deepEqual(limited.json, { error: 'send_limit' });
+  const audioLimited = await request('POST', `/sessions/${SID}/audio?to=5493511234567`, {
+    raw: Buffer.from('OggS-res'),
+  });
+  assert.equal(audioLimited.status, 429);
+  assert.deepEqual(audioLimited.json, { error: 'send_limit' });
 });
 
 test('POST /audio manda nota de voz con tope propio y valida la sesión', async (t) => {
