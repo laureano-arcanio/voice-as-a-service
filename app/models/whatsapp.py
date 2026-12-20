@@ -16,6 +16,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     false,
+    text,
     true,
 )
 from sqlalchemy.orm import Mapped, mapped_column
@@ -34,10 +35,13 @@ class WaAccount(IdMixin, TimestampMixin, Base):
         CheckConstraint("status IN ('connected', 'pending', 'disconnected')", name="ck_wa_accounts_status"),
         CheckConstraint("attendance IN ('agent', 'owner')", name="ck_wa_accounts_attendance"),
         Index("ix_wa_accounts_waba_id", "waba_id"),
+        # El numero es unico entre las no archivadas: uno archivado se vuelve a conectar en una fila nueva.
+        Index("uq_wa_accounts_phone_number_id_live", "phone_number_id", unique=True,
+              postgresql_where=text("archived_at IS NULL"), sqlite_where=text("archived_at IS NULL")),
     )
     client_id: Mapped[str] = mapped_column(String(36), ForeignKey("clients.id", ondelete="RESTRICT"), index=True)
     agent_id: Mapped[str] = mapped_column(String(36), ForeignKey("agents.id", ondelete="RESTRICT"), index=True)
-    phone_number_id: Mapped[str] = mapped_column(String(32), unique=True)   # ID de Meta
+    phone_number_id: Mapped[str] = mapped_column(String(32))   # ID de Meta (sesion qr+30 hex en QR)
     waba_id: Mapped[str] = mapped_column(String(32))
     display_phone_number: Mapped[str] = mapped_column(String(32))
     name: Mapped[str] = mapped_column(String(128), default="", server_default="")
@@ -70,6 +74,8 @@ class WaAccount(IdMixin, TimestampMixin, Base):
     connected_by: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("users.id", ondelete="SET NULL", name="fk_wa_accounts_connected_by_users"),
         nullable=True)
+    # Archivada (POST /archive): no atiende, no se lista ni se edita (store la ignora) y conserva el historial.
+    archived_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class WaQrAuth(Base):

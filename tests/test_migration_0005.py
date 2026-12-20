@@ -60,7 +60,9 @@ def test_0005_upgrade_downgrade_upgrade(tmp_path):
              "Column('call_minutes',", "Column('unified_minutes',",
              "Column('client_role',", "uq_team_members_user_id",
              # 0068 (ecos del dueño en Mensajes).
-             "Column('show_owner_messages',")
+             "Column('show_owner_messages',",
+             # 0077 (cuentas archivadas).
+             "Column('archived_at',", "uq_wa_accounts_phone_number_id_live")
     touched = [d for d in diff if not (isinstance(d, tuple) and d[0] == "add_table")
                and ("wa_accounts" in repr(d) or "'users'" in repr(d)) and not any(c in repr(d) for c in later)]
     assert touched == []

@@ -421,7 +421,7 @@ def validate_whatsapp(s: Session, client_id: str, raw: dict | None, delivery: st
             raise Invalid("Un área que avisa por WhatsApp necesita su cuenta y su plantilla")
         return None
     account = s.get(WaAccount, raw.get("account_id") or "")
-    if account is None or account.client_id != client_id:
+    if account is None or account.client_id != client_id or account.archived_at is not None:
         raise Invalid("whatsapp.account_id: la cuenta no existe o es de otro cliente")
     if account.source == "qr":
         raise Invalid("whatsapp.account_id: una cuenta de WhatsApp por QR (no oficial) no sirve para áreas: "
@@ -642,7 +642,7 @@ def areas_usage(s: Session, areas: list[HandoffArea]) -> dict[str, dict]:
         for n in s.scalars(select(PhoneNumber).where(PhoneNumber.agent_id.in_(agent_ids))
                            .order_by(PhoneNumber.e164)):
             numbers.setdefault(n.agent_id, []).append(n)
-        for w in s.scalars(select(WaAccount).where(WaAccount.agent_id.in_(agent_ids))
+        for w in s.scalars(select(WaAccount).where(WaAccount.agent_id.in_(agent_ids), WaAccount.archived_at.is_(None))
                            .order_by(WaAccount.display_phone_number, WaAccount.id)):
             accounts.setdefault(w.agent_id, []).append(w)
     for area in areas:

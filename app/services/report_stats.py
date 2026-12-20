@@ -572,7 +572,9 @@ def messages(s: Session, flt: ReportFilter) -> dict:
 
     accounts = []
     if wa is not None:
-        q = select(WaAccount).order_by(WaAccount.display_phone_number)
+        # Una archivada antes del periodo no figura; archivada durante el periodo, si (su historial es del periodo).
+        q = (select(WaAccount).where(or_(WaAccount.archived_at.is_(None), WaAccount.archived_at >= flt.start))
+             .order_by(WaAccount.display_phone_number))
         if flt.client_id:
             q = q.where(WaAccount.client_id == flt.client_id)
         if flt.agent_id:

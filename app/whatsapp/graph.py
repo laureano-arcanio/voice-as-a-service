@@ -278,6 +278,10 @@ class GraphClient:
         """Suscribe nuestra app a los webhooks de la WABA: sin esto no llega ningun mensaje."""
         return await self._request("POST", self._url(waba_id, "subscribed_apps"))
 
+    async def unsubscribe_app(self, waba_id: str) -> dict:
+        """Quita la suscripcion de la app del token a la WABA: Meta deja de mandar sus webhooks."""
+        return await self._request("DELETE", self._url(waba_id, "subscribed_apps"))
+
     async def list_phone_numbers(self, waba_id: str) -> list[dict]:
         data = await self._request("GET", self._url(waba_id, "phone_numbers"),
                                    params={"fields": "id,display_phone_number,verified_name,quality_rating"})

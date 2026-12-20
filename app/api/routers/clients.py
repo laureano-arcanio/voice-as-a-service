@@ -156,7 +156,7 @@ def delete_client(client_id: str, p: AdminPrincipal, db: DB):
         (CallRow, "llamadas"),
         (WaThread, "conversaciones de WhatsApp"),
         (Campaign, "campañas (las borradores se pueden borrar)"),
-        (WaAccount, "números de WhatsApp conectados"),
+        (WaAccount, "números de WhatsApp (también los archivados)"),
     )
     for model, what in in_use:
         if db.scalar(select(func.count()).select_from(model).where(model.client_id == client.id)):

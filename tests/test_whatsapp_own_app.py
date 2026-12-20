@@ -152,6 +152,25 @@ def test_webhook_por_cuenta(api, meta, acme, recorded):  # noqa: F811
     assert [c["value"]["metadata"]["phone_number_id"] for c in got["entry"][0]["changes"]] == [PNID]
 
 
+def test_archivar_own_app_apaga_su_webhook_sin_llamar_a_meta(api, meta, acme):  # noqa: F811
+    """La URL de webhook de una own_app archivada deja de responder (403, como una clave inexistente) y no se
+    desuscribe su app (es del cliente)."""
+    _, agent, user = acme
+    out = connect(user, agent).json()
+    path = "/wa/webhook/" + out["webhook_url"].rsplit("/", 1)[1]
+    meta.calls.clear()
+    assert user.post(f"{V1}/whatsapp/accounts/{out['id']}/archive").status_code == 204
+    assert meta.calls == []
+    assert api.client.get(path, params={"hub.mode": "subscribe", "hub.verify_token": out["verify_token"],
+                                        "hub.challenge": "7"}).status_code == 403
+    raw = json.dumps({"object": "whatsapp_business_account", "entry": []}).encode()
+    assert api.client.post(path, content=raw, headers=sign(raw, SECRET)).status_code == 403
+    # Se vuelve a conectar en una cuenta nueva, con otra URL.
+    again = connect(user, agent)
+    assert again.status_code == 201 and again.json()["id"] != out["id"]
+    assert again.json()["webhook_url"] != out["webhook_url"]
+
+
 def test_embedded_signup_apagado_por_defecto(api, acme, monkeypatch):  # noqa: F811
     monkeypatch.setattr(settings, "wa_embedded_signup", False)
     _, _, user = acme

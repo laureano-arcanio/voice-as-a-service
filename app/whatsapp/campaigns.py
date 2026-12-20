@@ -60,6 +60,8 @@ from . import signup, store
 
 PLACEHOLDER_RE = re.compile(r"\{\{\s*(\d+)\s*\}\}")
 STATUSES = ("draft", "scheduled", "running", "paused", "done", "cancelled")
+# Campañas que pueden enviar en cualquier momento (con la plantilla, por la cuenta).
+LIVE_STATUSES = ("draft", "scheduled", "running", "paused")
 CHANNEL = "whatsapp"
 # Lo que se toma como pedido de baja: el mensaje entero, normalizado (sin acentos ni signos).
 OPTOUT_TEXTS = {

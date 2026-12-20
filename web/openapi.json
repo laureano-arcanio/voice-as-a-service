@@ -5245,7 +5245,7 @@
      "whatsapp"
     ],
     "summary": "Update Account",
-    "description": "access_token \"\" o null lo borra (vuelve a WA_ACCESS_TOKEN). Usuario del cliente:\nsolo agent_id, name, attendance y active.",
+    "description": "access_token \"\" o null lo borra (vuelve a WA_ACCESS_TOKEN). Usuario del cliente:\nsolo agent_id, name, attendance y active. En una cuenta QR los campos de admin dan 409 account_is_qr;\nactive=false cierra la sesion en el sidecar y active=true vuelve a chequear cliente y cupo (409 client_inactive)\ny queda disconnected.",
     "operationId": "update_account_api_v1_whatsapp_accounts__account_id__patch",
     "security": [
      {
@@ -5331,6 +5331,47 @@
         }
        }
       }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/whatsapp/accounts/{account_id}/archive": {
+   "post": {
+    "tags": [
+     "whatsapp"
+    ],
+    "summary": "Archive Account",
+    "description": "Archiva el numero (baja logica, sin desarchivar): deja de atender y de listarse, libera el numero (se puede\nvolver a conectar en una cuenta nueva) y el cupo QR. Conversaciones, mensajes, campañas y reportes quedan como\nestaban. Cierra las conversaciones abiertas y las derivaciones en curso, borra las reglas de ruteo y los\nsecretos (token, app secret, verify token y la URL de webhook de own_app); conserva el PIN. Despues de\nresponder: QR pide el DELETE de la sesion al sidecar; embedded_signup y coexistence con token propio desuscriben\nla app de la WABA en Meta si ningun otro numero vivo la usa; manual y own_app no llaman a Meta. No da de baja el\nnumero en Meta (deregister). 409 account_in_use con los usos (errors: [{kind: campaign|followup|area|platform,\nid, name}]); 404 si es de otro cliente o ya esta archivada.",
+    "operationId": "archive_account_api_v1_whatsapp_accounts__account_id__archive_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "account_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Account Id"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
      },
      "422": {
       "description": "Validation Error",
@@ -5961,7 +6002,7 @@
      "whatsapp"
     ],
     "summary": "Create Qr Account",
-    "description": "Alta de una cuenta por QR: queda pending (vinculación desde la UI). 201 también si el sidecar no responde\n(status_reason wa_qr_unavailable, se reintenta con renew). 403 en modo soporte (acepta el cliente, D1);\n422 wa_qr_risk_required sin la casilla; 404 si el agente o el cliente no son; 429 por plan, cupo o tope\nglobal; 429 rate_limited por el tope por hora.",
+    "description": "Alta de una cuenta por QR: queda pending (vinculación desde la UI). 201 también si el sidecar no responde\n(status_reason wa_qr_unavailable, se reintenta con renew). 403 en modo soporte o si el usuario no es del\ncliente (support_read_only / wa_qr_client_user_required; la aceptación la hace un Admin del cliente, D1);\n422 wa_qr_risk_required sin la casilla; 404 si el agente o el cliente no son; 429 por plan, cupo o tope\nglobal; 429 rate_limited por el tope por hora.",
     "operationId": "create_qr_account_api_v1_whatsapp_accounts_qr_post",
     "requestBody": {
      "content": {
@@ -6008,7 +6049,7 @@
      "whatsapp"
     ],
     "summary": "Get Qr",
-    "description": "Estado de la sesión en el sidecar (QR en PNG data URL o código) y sincroniza el estado de la cuenta.",
+    "description": "Estado de la sesión en el sidecar (QR en PNG data URL o código) y sincroniza el estado de la cuenta. Una\ncuenta inactiva devuelve disconnected (su motivo o account_deactivated) sin QR ni código y sin consultar el\nsidecar; una bloqueada por cliente o plan queda disconnected con el motivo, se programa el cierre y no se\ndevuelve QR.",
     "operationId": "get_qr_api_v1_whatsapp_accounts__account_id__qr_get",
     "security": [
      {
@@ -6056,7 +6097,7 @@
      "whatsapp"
     ],
     "summary": "Renew Qr",
-    "description": "Borra la sesión en el sidecar y crea una nueva: la cuenta vuelve a pending y la UI espera otro QR.",
+    "description": "Borra la sesión en el sidecar y crea una nueva: la cuenta vuelve a pending y la UI espera otro QR.\n409 account_inactive/client_inactive; 429 whatsapp_not_in_plan/whatsapp_qr_not_in_plan.",
     "operationId": "renew_qr_api_v1_whatsapp_accounts__account_id__qr_renew_post",
     "security": [
      {
@@ -6104,7 +6145,7 @@
      "whatsapp"
     ],
     "summary": "Pairing Code",
-    "description": "Código de 8 caracteres para vincular con el teléfono (en vez de escanear el QR). 409 si la sesión no está\nesperando el QR.",
+    "description": "Código de 8 caracteres para vincular con el teléfono (en vez de escanear el QR). 409 si la sesión no está\nesperando el QR o si la cuenta está desactivada/bloqueada; 429 si el plan no incluye WhatsApp o QR.",
     "operationId": "pairing_code_api_v1_whatsapp_accounts__account_id__qr_pairing_code_post",
     "security": [
      {

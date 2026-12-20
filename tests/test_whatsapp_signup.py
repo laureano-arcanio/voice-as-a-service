@@ -9,6 +9,7 @@ from cryptography.fernet import Fernet
 
 from app.api import deps
 from app.config import settings
+from app.db import utcnow
 from app.models import WaAccount
 from app.whatsapp import crypto, signup, store
 from app.whatsapp.graph import GraphClient, GraphError
@@ -61,6 +62,10 @@ class FakeMeta:
             async def list_phone_numbers(self, waba_id):
                 await self._call("list_phone_numbers", waba_id)
                 return meta.numbers
+
+            async def unsubscribe_app(self, waba_id):
+                await self._call("unsubscribe_app", waba_id)
+                return {"success": True}
 
             async def subscribe_app(self, waba_id):
                 await self._call("subscribe_app", waba_id)
@@ -296,6 +301,145 @@ def test_signup_reconnect_reuses_pin_and_keeps_it_on_failure(api, meta, acme):
     assert third["status"] == "pending"
     with api.sessions() as s:
         assert store.pin_for(s.get(WaAccount, first["id"])) == pin_a
+
+
+def _archive(api_or_sessions, account_id):
+    """Lo que deja POST /archive en la fila (sin el resto de los pasos)."""
+    sessions = getattr(api_or_sessions, "sessions", api_or_sessions)
+    with sessions() as s:
+        row = s.get(WaAccount, account_id)
+        row.archived_at, row.active = utcnow(), False
+        s.commit()
+
+
+def test_signup_after_archive_new_row_with_the_clients_old_pin(api, admin, meta, acme, monkeypatch):  # noqa: F811
+    """El mismo cliente vuelve a conectar un numero archivado: fila nueva, registrada con el PIN de la archivada
+    (el numero ya tiene la verificacion en dos pasos con ese). Otro cliente: PIN nuevo, nunca el ajeno."""
+    _, agent, user = acme
+    first = signup_ok(user, agent)
+    pin_a = next(c for c in meta.calls if c[0] == "register")[3]
+    _archive(api, first["id"])
+    assert user.get(f"{V1}/whatsapp/accounts").json() == []
+    monkeypatch.setattr(crypto, "new_pin", lambda: "000000" if pin_a != "000000" else "111111")
+
+    meta.calls.clear()
+    again = signup_ok(user, agent)
+    assert again["id"] != first["id"] and again["status"] == "connected"
+    assert ("register", BIZ_TOKEN, PNID, pin_a) in meta.calls
+    with api.sessions() as s:
+        assert store.pin_for(s.get(WaAccount, again["id"])) == pin_a
+        assert s.get(WaAccount, first["id"]).archived_at is not None    # la archivada sigue como estaba
+    # Si el registro falla, el reintento usa el de la archivada (la fila nueva no guardo el PIN que fallo).
+    _archive(api, again["id"])
+    meta.fail["register"] = GraphError("temporal", code=2, status=500)
+    pending = signup_ok(user, agent)
+    assert pending["status"] == "pending" and pending["has_pin"] is False
+    del meta.fail["register"]
+    meta.calls.clear()
+    assert user.post(f"{V1}/whatsapp/accounts/{pending['id']}/register", json={}).status_code == 200
+    assert ("register", BIZ_TOKEN, PNID, pin_a) in meta.calls
+
+    _archive(api, pending["id"])
+    other = make_client(admin, slug="otro")
+    other_agent = make_agent(admin, other, template="demo_booking")
+    other_user = client_user(api, admin, other, email="b@otro.com")
+    meta.calls.clear()
+    theirs = signup_ok(other_user, other_agent)
+    assert theirs["client_id"] == other["id"]
+    (register,) = [c for c in meta.calls if c[0] == "register"]
+    assert register[3] != pin_a
+    assert user.get(f"{V1}/whatsapp/accounts").json() == []
+    assert [a["id"] for a in other_user.get(f"{V1}/whatsapp/accounts").json()] == [theirs["id"]]
+
+
+async def test_archived_number_of_a_connected_by_b_routes_to_b(sessions, meta):
+    """A archiva el numero P (con historial); B lo conecta por Embedded Signup. Un mensaje a P lo atiende B y el
+    historial de A no cambia; un status tardio de un saliente de A sigue en la cuenta de A."""
+    from sqlalchemy import select
+
+    from app.agents.templates import reference_data
+    from app.models import Client, ConversationRow, Tier, WaMessage, WaThread
+    from app.services import agents as agent_service
+
+    from .test_whatsapp_service import status_payload
+
+    w = make_wa(sessions, llm=FakeLLM(reply("Hola desde A"), reply("Hola desde B")))
+    await send(w, text_payload("hola A", "wamid.in1"))
+    _archive(sessions, w.account_id)
+    with sessions() as s:
+        (thread_a,) = s.scalars(select(WaThread).where(WaThread.account_id == w.account_id)).all()
+        conv_a = thread_a.conversation_id
+        before = list(s.get(ConversationRow, conv_a).messages)
+        tier = Tier(name="TB", unified_minutes=False)
+        s.add(tier)
+        s.flush()
+        b = Client(name="Otro", slug="otro", tier_id=tier.id)
+        s.add(b)
+        s.flush()
+        agent_b = agent_service.create_agent(s, b, name="B", slug="b", description="",
+                                             definition=reference_data("demo_booking"), template_id=None,
+                                             user_id=None)
+        s.commit()
+        b_id, agent_b_id = b.id, agent_b.id
+    meta.numbers = [{"id": SERVICE_PNID, "display_phone_number": "+1 555 000 0000", "verified_name": "B"}]
+    with sessions() as s:
+        acc_b = await signup.connect(s, client_id=b_id, agent_id=agent_b_id, code=CODE, waba_id=WABA,
+                                     phone_number_id=SERVICE_PNID, event="FINISH")
+        acc_b_id = acc_b.id
+    assert acc_b_id != w.account_id
+
+    await send(w, text_payload("hola B", "wamid.in2"), status_payload("status_read.json", "wamid.out1"))
+    with sessions() as s:
+        inbound = s.scalar(select(WaMessage).where(WaMessage.wamid == "wamid.in2"))
+        assert (inbound.account_id, inbound.client_id) == (acc_b_id, b_id)
+        (thread_b,) = s.scalars(select(WaThread).where(WaThread.account_id == acc_b_id)).all()
+        assert thread_b.client_id == b_id and thread_b.conversation_id != conv_a
+        assert s.get(ConversationRow, thread_b.conversation_id).client_id == b_id
+        # El historial de A, intacto.
+        assert [t.conversation_id for t in s.scalars(
+            select(WaThread).where(WaThread.account_id == w.account_id))] == [conv_a]
+        assert s.get(ConversationRow, conv_a).messages == before
+        out_a = s.scalar(select(WaMessage).where(WaMessage.wamid == "wamid.out1"))
+        assert (out_a.account_id, out_a.status) == (w.account_id, "read")
+    assert w.graph.sent[-1][2] == "Hola desde B"
+
+
+def test_archive_unsubscribes_the_app_unless_the_waba_is_shared(api, meta, acme):
+    """Embedded Signup: archivar pide DELETE subscribed_apps con el token del cliente (leido antes de borrarlo),
+    salvo que otro numero vivo comparta la WABA. Si Meta falla, igual 204."""
+    c, agent, user = acme
+    acc = signup_ok(user, agent)
+    with api.sessions() as s:     # otro numero vivo en la misma WABA
+        shared = store.create_account(s, client_id=c["id"], agent_id=agent["id"], phone_number_id="400000000000002",
+                                      waba_id=WABA, display_phone_number="+54 9 351 555-0001",
+                                      access_token=BIZ_TOKEN, source="embedded_signup")
+        s.commit()
+        shared_id = shared.id
+    meta.calls.clear()
+    assert user.post(f"{V1}/whatsapp/accounts/{acc['id']}/archive").status_code == 204
+    assert "unsubscribe_app" not in meta.names()
+    # El ultimo de la WABA si desuscribe; con Meta caida, igual se archiva.
+    meta.fail["unsubscribe_app"] = GraphError("Service unavailable", code=2, status=500)
+    assert user.post(f"{V1}/whatsapp/accounts/{shared_id}/archive").status_code == 204
+    assert meta.calls == [("unsubscribe_app", BIZ_TOKEN, WABA)]
+    with api.sessions() as s:
+        row = s.get(WaAccount, shared_id)
+        assert row.archived_at is not None and row.access_token is None
+    # Volver a conectar el numero archivado: fila nueva y vuelve a suscribir.
+    meta.calls.clear()
+    again = signup_ok(user, agent)
+    assert again["id"] != acc["id"] and "subscribe_app" in meta.names()
+
+
+def test_archive_manual_account_does_not_call_meta(api, admin, meta, acme):  # noqa: F811
+    """Alta manual (WABA de Atentina), aunque tenga token: no se llama a Meta."""
+    c, agent, _ = acme
+    r = admin.post(f"{V1}/whatsapp/accounts", json={
+        "client_id": c["id"], "agent_id": agent["id"], "phone_number_id": PNID, "waba_id": WABA,
+        "display_phone_number": DISPLAY, "access_token": BIZ_TOKEN})
+    assert r.status_code == 201, r.text
+    assert admin.post(f"{V1}/whatsapp/accounts/{r.json()['id']}/archive").status_code == 204
+    assert meta.calls == []
 
 
 def test_manual_account_actions_are_admin_only(api, admin, meta, acme, monkeypatch):  # noqa: F811

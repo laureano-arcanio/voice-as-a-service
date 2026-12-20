@@ -9,14 +9,14 @@
   (alta manual, token de nuestro portafolio), 403.
 - Envío por API (POST /accounts/{id}/messages): Admin del cliente o API key, solo en un numero con token propio
   (app/whatsapp/api_send.py).
-No hay DELETE (las conversaciones le hacen RESTRICT): se desactiva.
+No hay DELETE (las conversaciones le hacen RESTRICT): se desactiva o se archiva (POST /archive).
 El token y el PIN nunca salen en una respuesta (solo has_token y has_pin).
 Flujo de mensajes: app/whatsapp/service.py; alta: app/whatsapp/signup.py; plan en
 docs/features/WHATSAPP.md.
 """
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, Response
 from sqlalchemy import select
 
 from ...config import settings
@@ -26,7 +26,8 @@ from ...services import limits, phones, wa_routing
 from ...services.errors import Conflict, Forbidden, Invalid, NotFound
 from ...services.ratelimit import Limit
 from ...services.security import Principal
-from ...whatsapp import api_send, handoffs, own_app, qr, signup, store
+from ...whatsapp import api_send, archive, handoffs, own_app, qr, signup, store
+from ...whatsapp import campaigns as wa_campaigns
 from ...whatsapp.service import WhatsAppService, get_service
 from ..deps import (
     DB,
@@ -118,8 +119,7 @@ def _managed_account(account_id: str, p: ClientAdminPrincipal, db: DB) -> WaAcco
     return _get_managed(db, account_id, p)
 
 
-# Campañas que pueden enviar con la plantilla en cualquier momento (models/campaigns.py).
-CAMPAIGN_LIVE_STATUSES = ("draft", "scheduled", "running", "paused")
+CAMPAIGN_LIVE_STATUSES = wa_campaigns.LIVE_STATUSES
 
 
 def _template_usages(db, account: WaAccount, name: str, language: str) -> list[dict]:
@@ -227,6 +227,26 @@ async def deactivate_account(account_id: str, p: ClientAdminPrincipal, db: DB):
         store.update_account(db, a, active=False)
         db.commit()
     return _out(db, a)
+
+
+@router.post("/accounts/{account_id}/archive", status_code=204)
+async def archive_account(account_id: str, p: ClientAdminPrincipal, db: DB, background: BackgroundTasks,
+                          service: Annotated[WhatsAppService, Depends(get_service)]):
+    """Archiva el numero (baja logica, sin desarchivar): deja de atender y de listarse, libera el numero (se puede
+    volver a conectar en una cuenta nueva) y el cupo QR. Conversaciones, mensajes, campañas y reportes quedan como
+    estaban. Cierra las conversaciones abiertas y las derivaciones en curso, borra las reglas de ruteo y los
+    secretos (token, app secret, verify token y la URL de webhook de own_app); conserva el PIN. Despues de
+    responder: QR pide el DELETE de la sesion al sidecar; embedded_signup y coexistence con token propio desuscriben
+    la app de la WABA en Meta si ningun otro numero vivo la usa; manual y own_app no llaman a Meta. No da de baja el
+    numero en Meta (deregister). 409 account_in_use con los usos (errors: [{kind: campaign|followup|area|platform,
+    id, name}]); 404 si es de otro cliente o ya esta archivada."""
+    a = _get(db, account_id, p)
+    done = archive.archive(db, a.id, service.close_thread)
+    db.commit()
+    for conversation_id in done.conversation_ids:
+        service.end(conversation_id)
+    archive.after_commit(background, a, done)
+    return Response(status_code=204)
 
 
 @router.put("/accounts/{account_id}/routes", response_model=list[WaRouteOut])

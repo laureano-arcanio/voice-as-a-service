@@ -167,8 +167,10 @@ async def connect(s: Session, *, client_id: str, agent_id: str, code: str, waba_
             status, reason = "pending", _reason("subscribed_apps", e)
 
         # 4. Registro (no en coexistencia: el numero sigue en la app). Al reconectar se usa
-        # el PIN guardado: el numero ya tiene la verificacion en dos pasos con ese.
-        previous_pin = store.pin_for(existing) if existing is not None else None
+        # el PIN guardado: el numero ya tiene la verificacion en dos pasos con ese. Si el cliente lo archivo,
+        # el de su ultima cuenta archivada con ese numero (nunca el de otro cliente).
+        previous_pin = (store.pin_for(existing) if existing is not None
+                        else store.archived_pin(s, phone_number_id, client_id))
         pin = pin or previous_pin or crypto.new_pin()
         registered = False
         if source != "coexistence" and status == "connected":
@@ -219,6 +221,20 @@ async def connect(s: Session, *, client_id: str, agent_id: str, code: str, waba_
     return account
 
 
+async def unsubscribe_quiet(waba_id: str, token: str,
+                            graph_factory: Callable[[str], GraphClient] | None = None) -> None:
+    """DELETE /{waba_id}/subscribed_apps con el token del cliente (al archivar). Si falla, solo se loguea: los
+    webhooks que sigan llegando quedan como entrantes ignored sin cuenta."""
+    graph = (graph_factory or graph_for)(token)
+    try:
+        await graph.unsubscribe_app(waba_id)
+        logger.info("wa: app desuscrita de la waba=%s", waba_id)
+    except GraphError as e:
+        logger.warning("wa: no se pudo desuscribir la app de la waba=%s code=%s status=%s", waba_id, e.code, e.status)
+    finally:
+        await _close(graph)
+
+
 def _disconnect_if_auth(s: Session, account: WaAccount, e: GraphError) -> None:
     """Token del cliente rechazado: la cuenta queda desconectada (commit). Con el token
     global solo se loguea: es nuestro, no del cliente."""
@@ -236,10 +252,12 @@ async def retry_register(s: Session, account: WaAccount, pin: str | None = None,
                          graph_factory: Callable[[str], GraphClient] | None = None) -> WaAccount:
     """Reintenta la suscripcion y el registro de una cuenta pending (o los repite); en
     coexistencia y con la app propia del cliente (own_app), solo la suscripcion (el numero ya
-    esta registrado en la app, o lo registro el). PIN: el pedido, el guardado o uno nuevo. Sin token propio (numero de
+    esta registrado en la app, o lo registro el). PIN: el pedido, el guardado, el de la ultima archivada del cliente con
+    ese numero o uno nuevo. Sin token propio (numero de
     nuestro portafolio): el pedido o WA_REGISTRATION_PIN, nunca uno al azar. Hace commit."""
     own = store.has_own_token(account)
-    pin = pin or store.pin_for(account) or (crypto.new_pin() if own else settings.wa_registration_pin)
+    pin = (pin or store.pin_for(account) or store.archived_pin(s, account.phone_number_id, account.client_id)
+           or (crypto.new_pin() if own else settings.wa_registration_pin))
     registers = account.source not in ("coexistence", "own_app")
     if registers and not re.fullmatch(r"\d{6}", pin or ""):
         raise Invalid("Falta el PIN de 6 dígitos del número (WA_REGISTRATION_PIN o el del pedido)")

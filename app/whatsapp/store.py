@@ -48,23 +48,41 @@ def _log_account_status(s: Session, _ctx, _instances) -> None:
                                  quality_rating=obj.quality_rating, messaging_limit=obj.messaging_limit, at=utcnow()))
 
 
+# Una cuenta archivada no existe para la operacion: estas funciones la ignoran. El historial (Mensajes, reportes,
+# campañas) la lee con db.get o un join.
+LIVE = WaAccount.archived_at.is_(None)
+
+
 def list_accounts(s: Session, client_id: str | None = None) -> list[WaAccount]:
-    q = select(WaAccount).order_by(WaAccount.created_at)
+    q = select(WaAccount).where(LIVE).order_by(WaAccount.created_at)
     if client_id is not None:
         q = q.where(WaAccount.client_id == client_id)
     return list(s.scalars(q))
 
 
 def get_account(s: Session, account_id: str) -> WaAccount | None:
-    return s.get(WaAccount, account_id)
+    account = s.get(WaAccount, account_id)
+    return account if account is not None and account.archived_at is None else None
 
 
 def account_by_pnid(s: Session, phone_number_id: str) -> WaAccount | None:
-    return s.scalar(select(WaAccount).where(WaAccount.phone_number_id == phone_number_id))
+    """La cuenta no archivada con ese phone_number_id (a lo sumo una: indice unico parcial). Por aca pasa el ruteo
+    de cada entrante: nunca devuelve una archivada, que puede compartir el numero con la viva de otro cliente."""
+    return s.scalar(select(WaAccount).where(WaAccount.phone_number_id == phone_number_id, LIVE))
 
 
 def accounts_by_waba(s: Session, waba_id: str) -> list[WaAccount]:
-    return list(s.scalars(select(WaAccount).where(WaAccount.waba_id == waba_id)))
+    return list(s.scalars(select(WaAccount).where(WaAccount.waba_id == waba_id, LIVE)))
+
+
+def archived_pin(s: Session, phone_number_id: str, client_id: str) -> str | None:
+    """El PIN de dos pasos de la ultima cuenta archivada del mismo cliente con ese numero (para volver a registrarlo
+    con el PIN que ya tiene). Nunca el de otro cliente."""
+    account = s.scalar(select(WaAccount).where(
+        WaAccount.phone_number_id == phone_number_id, WaAccount.client_id == client_id,
+        WaAccount.archived_at.is_not(None), WaAccount.pin_enc.is_not(None))
+        .order_by(WaAccount.archived_at.desc()).limit(1))
+    return pin_for(account) if account is not None else None
 
 
 def digits(value: str | None) -> str:
@@ -157,7 +175,9 @@ def has_own_token(account: WaAccount) -> bool:
 
 def token_for(account: WaAccount) -> str:
     """El token de la cuenta (descifrado) o el del system user. TokenKeyMissing si hay
-    uno cifrado y WA_TOKEN_KEY no esta o no lo descifra."""
+    uno cifrado y WA_TOKEN_KEY no esta o no lo descifra. Archivada: "" (Meta da 401; nunca sale con el nuestro)."""
+    if account.archived_at is not None:
+        return ""
     return crypto.decrypt(account.access_token) or settings.wa_access_token
 
 

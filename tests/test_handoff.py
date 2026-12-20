@@ -422,6 +422,12 @@ def test_area_used_by(api, admin):
         "account_id": account, "template": {"name": "rotacion", "language": "es_AR"}}})
     assert r.status_code == 200, r.text
     assert r.json()["used_by"]["whatsapp_accounts"] == [{"id": account, "display_phone_number": "+54 351 000"}]
+    # Una cuenta archivada no figura en los usos (el area ya no puede avisar por ella).
+    with api.sessions() as s:
+        s.execute(sa.text("UPDATE wa_accounts SET archived_at=CURRENT_TIMESTAMP, active=false WHERE id=:i"),
+                  {"i": account})
+        s.commit()
+    assert used_by(admin, area["id"])["whatsapp_accounts"] == []
     # La lista sin client_id (admin) separa a los clientes.
     theirs = new_area(admin, other["id"], "Ajena")
     listed = {a["id"]: a["used_by"] for a in admin.get(f"{V1}/handoff-areas").json()}
@@ -448,8 +454,14 @@ def template(*params):
 
 def test_area_whatsapp_rules(api, admin):
     c, other = make_client(admin), make_client(admin, slug="otro")
-    account = wa_account(api, c, make_agent(admin, c))
+    own_agent = make_agent(admin, c)
+    account = wa_account(api, c, own_agent)
     foreign = wa_account(api, other, make_agent(admin, other), pnid="333")
+    archived = wa_account(api, c, own_agent, pnid="444")
+    with api.sessions() as s:
+        s.execute(sa.text("UPDATE wa_accounts SET archived_at=CURRENT_TIMESTAMP, active=false WHERE id=:i"),
+                  {"i": archived})
+        s.commit()
     area = new_area(admin, c["id"])
 
     def patch(**body):
@@ -459,6 +471,7 @@ def test_area_whatsapp_rules(api, admin):
     bad = [
         ({"account_id": foreign, "template": template("area")}, "call"),         # cuenta de otro cliente
         ({"account_id": "no-existe", "template": template("area")}, "call"),
+        ({"account_id": archived, "template": template("area")}, "call"),       # cuenta archivada
         ({"account_id": account}, "call"),                                       # sin plantillas
         ({**good, "wait_seconds": 29}, "call"),
         ({**good, "wait_seconds": 3601}, "call"),

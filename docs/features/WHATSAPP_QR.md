@@ -96,6 +96,10 @@ sidecar; `tiers.max_wa_qr_accounts` (`Integer`, nullable, `server_default 0`: ni
   `qr.ensure_linkable` (409 `client_inactive`) y `limits.check_wa_qr` (429 `whatsapp_not_in_plan` si el plan no
   incluye WhatsApp, o de cupo/tope global), y la deja `disconnected` hasta volver a vincular; no crea la sesión en el
   sidecar.
+- **Archivar.** `POST /accounts/{id}/archive` ([WHATSAPP.md](WHATSAPP.md#archivar-un-número)) deja la cuenta
+  `disconnected`/`account_archived` y pide el `DELETE` de la sesión al sidecar con `qr.close_later` (logout y borrado de
+  `wa_qr_auth`). Libera el cupo `max_wa_qr_accounts` y el número; una cuenta nueva usa otro `sid`. Si el sidecar no
+  responde, el próximo evento `connection` de esa sesión no encuentra cuenta y vuelve a pedir el cierre.
 - **Campos.** En una cuenta QR, `PATCH` de campos fuera de `CLIENT_PATCH_FIELDS` (`display_phone_number`,
   `access_token`) da 409 `account_is_qr`; agente, nombre, atención, `show_owner_messages` y `active` se editan.
 - **Cliente o plan que deja de admitirla.** `service.block_reason` (lo usa `_why_ignore`) devuelve `cliente inactivo`,

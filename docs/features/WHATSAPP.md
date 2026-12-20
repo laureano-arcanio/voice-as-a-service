@@ -25,7 +25,7 @@ Modelos en `app/models/whatsapp.py`. El texto de los mensajes no está acá: va 
 
 | Tabla | Qué guarda | Migración |
 |---|---|---|
-| `wa_accounts` | Un número conectado: `client_id`, `agent_id` (agente por defecto), `phone_number_id` (único), `waba_id`, `display_phone_number`, `access_token` (cifrado; NULL = `WA_ACCESS_TOKEN`), `attendance` (`agent` u `owner`: quién atiende), `on_biz_app` (sigue en la app de WhatsApp Business), `status` (`connected`, `pending`, `disconnected`) y `status_reason`, `quality_rating`, `messaging_limit`, `source` (`manual`, `embedded_signup`, `coexistence`, `own_app`, `qr`), `pin_enc`, `show_owner_messages` (ecos del dueño visibles en Mensajes; default falso); en `own_app`, `app_secret` y `verify_token` cifrados y `webhook_key` única | 0004, 0005, 0038, 0061, 0068 |
+| `wa_accounts` | Un número conectado: `client_id`, `agent_id` (agente por defecto), `phone_number_id` (único entre las no archivadas: índice parcial), `waba_id`, `display_phone_number`, `access_token` (cifrado; NULL = `WA_ACCESS_TOKEN`), `attendance` (`agent` u `owner`: quién atiende), `on_biz_app` (sigue en la app de WhatsApp Business), `status` (`connected`, `pending`, `disconnected`) y `status_reason`, `quality_rating`, `messaging_limit`, `source` (`manual`, `embedded_signup`, `coexistence`, `own_app`, `qr`), `pin_enc`, `show_owner_messages` (ecos del dueño visibles en Mensajes; default falso); en `own_app`, `app_secret` y `verify_token` cifrados y `webhook_key` única; `archived_at` (archivada: ver [Archivar un número](#archivar-un-número)) | 0004, 0005, 0038, 0061, 0068, 0077 |
 | `wa_threads` | Una fila por conversación de WhatsApp: `account_id`, `wa_id` (como lo manda Meta, `549…`), `contact_name`, `last_user_at`, `closed_at` (cerrada: el próximo mensaje abre otra). La derivación a una persona del equipo vive acá: `handoff_status`, `handoff_area_id`, `handoff_leg_id`, `handoff_started_at`, `handoff_closed_at`, `handoff_deadline`, `handoff_voice_note`, `handoff_delivery_tries` y `handoff_retakes` | 0004, 0007, 0048, 0049 |
 | `wa_messages` | Por `wamid` (único): dedupe y estados. `direction` (`in`/`out`), `type` (`text`, `audio`, `template`…; `team_notice` y `team_relay` para lo que se le envía al equipo), `origin` (`app` en el eco de lo que el dueño manda desde la app), `status` (entrante: `received`, `answered`, `ignored`, `error`; saliente: `sent`, `delivered`, `read`, `failed` si lo rechazó Meta, `not_sent` si falló antes de llegar a Meta: sin `wamid`, `error` `{reason}`), `error` de Meta, `client_id` (nullable; en la lectura, `coalesce` con el de la cuenta) y `detail` (qué se mandó y por qué: `purpose`, área y persona con su nombre, plantilla con valores, `body`, campaña; valores de 1024 caracteres y `body` de 4096, `store.clip_detail`) | 0004, 0061, 0068 |
 | `wa_routes` | Ruteo por contacto: `account_id`, `agent_id` y `contacts` (lista de `wa_id`) | 0015 |
@@ -43,6 +43,7 @@ de una cuenta sin token propio (alta manual, WABA de Atentina) son solo de admin
 | `GET /config` | Si Embedded Signup está disponible y por qué no (`enabled`, `reason`), `app_id`, `config_id`, y si ofrece coexistencia (`coexistence`) |
 | `GET/POST /accounts`, `PATCH /accounts/{id}` | Lista para todos; alta manual y cambios (agente, nombre, quién atiende) solo Admin del cliente (la API key cuenta como Admin); un Usuario da 403 `client_admin_required` |
 | `POST /accounts/{id}/deactivate` | Desactiva el número (deja de atender) |
+| `POST /accounts/{id}/archive` | Archiva el número (204): ver [Archivar un número](#archivar-un-número) |
 | `POST /accounts/own-app` | Alta con la app de Meta del cliente: devuelve URL de webhook y verify token |
 | `POST /signup` | Alta por Embedded Signup, solo Admin del cliente (tope `WA_SIGNUP_PER_HOUR` por cliente) |
 | `POST /accounts/{id}/register` | Reintenta suscripción y registro (PIN opcional) sin repetir el popup |
@@ -269,7 +270,7 @@ también `PATCH /accounts/{id}` (panel y MCP `update_whatsapp_account`) de una c
 (`active=false` → `true`) o cambiar `display_phone_number` si ese número está en una QR activa, mientras que reactivar
 sin QR en el número sigue andando. Al conectar una cuenta QR con un número que ya tiene otra cuenta activa, la QR queda
 `disconnected`/`numero_ya_conectado` y su sesión se cierra. Para pasar un número de QR a la API oficial, desactivar la
-cuenta QR y conectar el número (las conversaciones quedan en la cuenta vieja). Las áreas (`validate_whatsapp`) no admiten
+cuenta QR (o archivarla) y conectar el número (las conversaciones quedan en la cuenta vieja). Las áreas (`validate_whatsapp`) no admiten
 cuentas QR, `signup.list_templates` da 409 `account_is_qr` sin llamar a Graph y los envíos de plantilla de campañas o
 avisos al equipo no llaman a Meta con una cuenta QR: quedan `not_sent` con `account_is_qr`. Ver
 [WHATSAPP_QR.md](WHATSAPP_QR.md).
@@ -423,6 +424,12 @@ cliente 409; `signup_no_phone`, `signup_mismatch`, `signup_code_expired` (400); 
 (`FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING`) el número sale de `GET /{waba_id}/phone_numbers` y la cuenta queda
 `connected` tras suscribir; `/register` solo reintenta la suscripción.
 
+**Volver a conectar un número archivado:** `signup.connect` y `own_app.connect` buscan solo cuentas no archivadas, así
+que el número (del mismo cliente o de otro) entra en una fila nueva y la archivada conserva su historial. El registro
+usa el PIN de la última cuenta archivada **del mismo cliente** con ese `phone_number_id` (`store.archived_pin`; también
+en `/register`): el número ya tiene la verificación en dos pasos con ese PIN, que el cliente nunca vio. Otro cliente
+registra con uno nuevo. Que Meta rechace `register` con otro PIN no se midió.
+
 **Estados de la cuenta:** un 190 o 401 con el token del cliente la pasa a `disconnected` y deja de responder;
 también `account_update` con `PARTNER_REMOVED`, `PARTNER_APP_UNINSTALLED`, `ACCOUNT_OFFBOARDED`, `ACCOUNT_DELETED` o
 `DISABLED_UPDATE` con `DISABLE`. `PARTNER_REMOVED` guarda el motivo de Meta si viene
@@ -451,6 +458,44 @@ días). Una en uso responde 409 `template_in_use` con las campañas vivas (draft
 de la cuenta que la referencian; `force=true` borra igual. Un 502 `meta_error` lleva el mensaje de Meta y su código en
 `errors`; si Meta lo manda vacío (visto una vez, código 100/2388293), el detalle lleva el código: nunca un `detail`
 vacío.
+
+### Archivar un número
+
+`POST /accounts/{id}/archive` (`app/whatsapp/archive.py`) es la única baja: nunca se borra la fila y no hay
+desarchivar. Admin del cliente, API key, admin y soporte "ver como cliente"; un Usuario recibe 403
+`client_admin_required`; otro cliente, una ya archivada o una inexistente, 404. Con la fila bloqueada (`FOR UPDATE`),
+en una transacción:
+
+1. **409 `account_in_use`** si algo envía por la cuenta, con `errors: [{kind, id, name}]`: campañas vivas de la cuenta
+   (`campaign`; `draft`, `scheduled`, `running` o `paused`), campañas de voz vivas con seguimiento por ella
+   (`followup`), áreas que avisan por ella (`area`) y los códigos de Primera vez (`platform`,
+   `PHONE_VERIFY_WA_NUMBER_ID`). Sin `force`: las campañas se cancelan o se borran y las áreas se cambian antes.
+2. Cierra las conversaciones abiertas (`service.close_thread` y `service.end` después del commit, como
+   `/threads/{id}/close`) y las rotaciones y reenvíos (`handoff_status` `sending`, `waiting`, `delivering` o
+   `accepted` → `closed`, con `handoff_deadline` = ahora: nadie la toma tarde).
+3. `archived_at`, `active=false` y `disconnected`/`account_archived` (queda en `wa_account_status_log`); borra las
+   `wa_routes` y los secretos (`access_token`, `app_secret`, `verify_token`, `webhook_key`) y conserva `pin_enc`.
+4. Después de responder (`BackgroundTasks`; si falla, solo se loguea): en QR, el `DELETE` de la sesión al sidecar;
+   en `embedded_signup` y `coexistence` con token propio, `DELETE /{waba_id}/subscribed_apps` con el token leído antes
+   de borrarlo, salvo que otro número no archivado comparta la WABA. Manual (WABA de Atentina) y `own_app` (app del
+   cliente) no llaman a Meta; la URL de webhook de una `own_app` archivada responde 403.
+
+Una archivada no existe para la operación: `store.get_account`, `account_by_pnid`, `list_accounts` y
+`accounts_by_waba` la ignoran (404 en `PATCH`, `/deactivate`, `/routes`, `/register`, `/refresh`, plantillas,
+`/messages` y `/qr/*`), `store.token_for` da `""` (nunca sale con `WA_ACCESS_TOKEN`), las áreas no la aceptan y no
+figura en los números publicados del agente ni en los usos de un área. El reporte de estado de los números la muestra
+solo si se archivó dentro del período. Mensajes, el detalle, los reportes y las campañas la siguen mostrando
+(`db.get` o join). El número queda libre: se vuelve a conectar en una fila nueva ([Alta de un
+número](#alta-de-un-número)) y, en QR, libera el cupo `max_wa_qr_accounts`.
+
+**Del lado de Meta**, archivar no da de baja el número (`deregister`): en coexistencia Meta lo bloquea mientras el
+número está en la app, y en los demás casos es irreversible para el número del cliente. Desuscribir la app solo corta
+los webhooks y no toca la app del celular. La baja completa la hace el dueño desde la app de WhatsApp Business o su
+WABA.
+
+**Agente y cliente:** `wa_accounts.agent_id` y `client_id` son RESTRICT, así que un agente o un cliente con una cuenta,
+aunque esté archivada y sin historial, no se borra: `DELETE /agents/{id}` responde 409 `agent_in_use` ("atendió un
+número de WhatsApp archivado: archivá el agente") y `DELETE /clients/{id}`, 409 `client_in_use` (se desactiva).
 
 ### Llamadas de WhatsApp por SIP
 
@@ -606,4 +651,6 @@ Al editar `.env`: diff enmascarado contra el backup antes de reiniciar.
   de una plantilla, un acuse o un reenvío, y si Meta lo envía antes de responder al envío. Los tests y el QA local usan un
   Graph simulado. Sin medir: la capacidad con rotaciones y reenvíos en curso junto a las llamadas.
 - **Aviso al administrador** si el operador que tomó una emergencia no actúa durante el reenvío de 24 h.
+- **Desuscripción fallida al archivar:** si `DELETE subscribed_apps` falla, Meta sigue mandando los webhooks del número
+  archivado; quedan como entrantes `ignored` sin cuenta, sin texto ni respuesta, y nada lo reintenta.
 - **Doble canal:** la persona que escribe por una emergencia ya tomada y además llama.

@@ -175,9 +175,13 @@ def delete_agent(s: Session, agent: Agent) -> None:
     """Solo sin conversaciones; si tiene historial, se archiva."""
     if s.scalar(select(func.count()).select_from(ConversationRow).where(ConversationRow.agent_id == agent.id)):
         raise Conflict("El agente tiene conversaciones: archivalo en vez de borrarlo", "agent_in_use")
-    # wa_accounts.agent_id es RESTRICT: sin esto, IntegrityError (500) en PostgreSQL.
-    if s.scalar(select(func.count()).select_from(WaAccount).where(WaAccount.agent_id == agent.id)):
+    # wa_accounts.agent_id es RESTRICT: sin esto, IntegrityError (500) en PostgreSQL. Una cuenta archivada no se
+    # borra nunca: el agente que la atendio se archiva.
+    archived = list(s.scalars(select(WaAccount.archived_at).where(WaAccount.agent_id == agent.id)))
+    if any(a is None for a in archived):
         raise Conflict("El agente atiende un número de WhatsApp: conectá el número a otro agente", "agent_in_use")
+    if archived:
+        raise Conflict("El agente atendió un número de WhatsApp archivado: archivá el agente", "agent_in_use")
     # Igual con wa_routes.agent_id (reglas de ruteo por contacto).
     if s.scalar(select(func.count()).select_from(WaRoute).where(WaRoute.agent_id == agent.id)):
         raise Conflict("El agente atiende contactos de un número de WhatsApp: quitá la regla de ruteo",

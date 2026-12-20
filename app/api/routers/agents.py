@@ -64,7 +64,8 @@ def _published(db, agent_ids: list[str]) -> dict[str, AgentPublished]:
         for agent_id, e164 in rows:
             phones.setdefault(agent_id, []).append(e164)
         rows = db.execute(select(WaAccount.agent_id, WaAccount.display_phone_number)
-                          .where(WaAccount.agent_id.in_(agent_ids)).order_by(WaAccount.display_phone_number))
+                          .where(WaAccount.agent_id.in_(agent_ids), WaAccount.archived_at.is_(None))
+                          .order_by(WaAccount.display_phone_number))
         for agent_id, number in rows:
             whatsapp.setdefault(agent_id, []).append(number)
     return {agent_id: AgentPublished(phone_numbers=phones.get(agent_id, []),

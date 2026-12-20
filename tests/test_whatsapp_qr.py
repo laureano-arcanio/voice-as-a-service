@@ -348,6 +348,38 @@ def test_qr_account_routes_meta_409_and_deactivate_deletes_sidecar(api, admin, s
     assert r.json()["status"] == "disconnected" and r.json()["status_reason"] == "account_deactivated"
 
 
+def test_archive_qr_closes_the_session_and_frees_the_quota(api, admin, sidecar):
+    """Archivar una QR pide el DELETE de la sesion al sidecar (despues de responder) y libera el cupo
+    max_wa_qr_accounts; la sesion archivada no se vincula mas. Con el sidecar caido, igual 204, y el proximo
+    evento de esa sesion la vuelve a cerrar."""
+    c = make_client(admin, slug="cupo_archivo", max_wa_qr_accounts=1)
+    agent = make_agent(admin, c, template="demo_booking")
+    acc = create_qr(admin, c, agent)
+    sid = acc["phone_number_id"]
+    owner = client_admin_for(admin, c)
+    r = owner.post(f"{V1}/whatsapp/accounts/qr",
+                   json={"client_id": c["id"], "agent_id": agent["id"], "accept_risk": True})
+    assert (r.status_code, r.json()["code"]) == (429, "whatsapp_qr_limit")
+    assert owner.post(f"{V1}/whatsapp/accounts/{acc['id']}/archive").status_code == 204
+    assert sidecar.calls_to("DELETE", f"/sessions/{sid}") and sid not in sidecar.sessions
+    assert owner.get(f"{V1}/whatsapp/accounts/{acc['id']}/qr").status_code == 404
+    with api.sessions() as s:
+        row = s.get(WaAccount, acc["id"])
+        assert row.archived_at is not None and row.status_reason == "account_archived"
+
+    second = create_qr(admin, c, agent, name="QR2")
+    assert second["phone_number_id"] != sid
+    sidecar.down = True
+    assert owner.post(f"{V1}/whatsapp/accounts/{second['id']}/archive").status_code == 204
+    sidecar.down = False
+    sidecar.calls.clear()
+    event = {"session_id": second["phone_number_id"], "type": "connection", "status": "connected", "phone": WA_ID}
+    assert api.client.post("/internal/wa-qr/events", json=event, headers=EVENT_HEADERS).status_code == 204
+    assert sidecar.calls_to("DELETE", f"/sessions/{second['phone_number_id']}")
+    with api.sessions() as s:
+        assert s.get(WaAccount, second["id"]).status_reason == "account_archived"
+
+
 def test_qr_routes_only_the_panel_session_of_a_client_admin(api, admin, sidecar):
     c, agent = setup_client(api, admin)
     acc = create_qr(admin, c, agent)

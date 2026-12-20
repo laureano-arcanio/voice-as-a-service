@@ -206,6 +206,8 @@ de la conversación. MCP: `list_blocked_numbers`, `block_number`, `unblock_numbe
 - **Contestador:** es una lista de frases, no AMD: un humano que dice "no está disponible" en su primer turno se toma
   por buzón; sin detección, un buzón queda `answered`.
 - **Una llamada que termina con la campaña `cancelled` o `done`** no se reintenta (y en `cancelled`, sin seguimiento).
+- **Número en uso:** una cuenta de WhatsApp con una campaña viva (o una de voz viva con seguimiento por ella) no se
+  archiva: 409 `account_in_use` ([WHATSAPP.md](WHATSAPP.md#archivar-un-número)).
 - **Trunk saliente:** tras reiniciar el host sin `make livekit-sip` no existe `anura-asterisk-outbound`; la racha de
   fallas pausa la campaña sin quemar la lista.
 - **Costo de Meta:** cada plantilla entregada la cobra Meta a la WABA del número (Marketing ~USD 0,062 en

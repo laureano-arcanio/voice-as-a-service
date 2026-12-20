@@ -467,6 +467,23 @@ def test_messages_report(api, data):
     assert report(data["admin"], "messages", client_id=data["acme"], channel="voice")["delivery"]["failed"] == 0
 
 
+def test_messages_report_with_archived_accounts(api, data):
+    """Una cuenta archivada antes del periodo no figura en el estado de los numeros; archivada durante el periodo,
+    si. Sus mensajes siguen contando (historial)."""
+    with api.sessions() as s:
+        acc = s.scalar(select(WaAccount).where(WaAccount.client_id == data["acme"]))
+        acc.archived_at, acc.active = T(5, 12), False
+        s.commit()
+    out = report(data["admin"], "messages", client_id=data["acme"])
+    assert [a["account_id"] for a in out["accounts"]] == [acc.id]
+    assert out["delivery"]["failed"] == 1
+    with api.sessions() as s:
+        s.get(WaAccount, acc.id).archived_at = datetime.datetime(2026, 9, 30)
+        s.commit()
+    out = report(data["admin"], "messages", client_id=data["acme"])
+    assert out["accounts"] == [] and out["delivery"]["failed"] == 1
+
+
 def test_transfers_report(api, data):
     out = report(data["admin"], "transfers", client_id=data["acme"])
     assert out["kpis"] == {"requested": 2, "answered": 1, "not_answered": 0, "unavailable": 1, "answer_pct": 50.0,

@@ -19,11 +19,11 @@ from ..agents.templates import voice_name
 from ..config import settings
 from ..conversation.engine import ConversationEngine
 from ..db import utcnow
-from ..models import Agent, CallMode, CallRow, CallStatus, Client, User, WaAccount
+from ..models import Agent, CallMode, CallRow, CallStatus, Client, User
 from ..whatsapp.graph import GraphError
 from ..whatsapp.service import recipient
 from ..whatsapp.signup import graph_for
-from ..whatsapp.store import token_for
+from ..whatsapp.store import account_by_pnid, token_for
 from . import agents as agents_service
 from . import calls as calls_service
 from . import quota, voices
@@ -163,7 +163,7 @@ async def send_code(s: Session, user: User | None, raw_phone: str) -> CodeSent:
     code = new_account_code()
     challenge, expires = create_account_code_token(user, PURPOSE, code, phone)
     pnid = settings.phone_verify_wa_number_id
-    account = s.scalar(select(WaAccount).where(WaAccount.phone_number_id == pnid))
+    account = account_by_pnid(s, pnid)
     token = token_for(account) if account is not None else settings.wa_access_token
     try:
         await graph_for(token).send_auth_code(pnid, recipient(wa_id(phone)), settings.phone_verify_wa_template,
