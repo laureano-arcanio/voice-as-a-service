@@ -4,19 +4,22 @@ import {
   Chip,
   Group,
   NumberInput,
+  Paper,
   SegmentedControl,
   SimpleGrid,
   Stack,
   Table,
   Text,
+  Textarea,
   TextInput,
 } from '@mantine/core';
-import { IconInfoCircle } from '@tabler/icons-react';
+import { IconAlertTriangle, IconInfoCircle } from '@tabler/icons-react';
 import { ModalSelect } from '@/components/ModalDropdown';
 import type { VariableSpec } from '@/features/agents/definition';
-import type { CsvColumn, MappingAlerts } from './campaignVariables';
+import { placeholderNumbers } from '@/features/whatsapp/templates';
+import { type CsvColumn, type MappingAlerts, WA_TEXT_MAX } from './campaignVariables';
 import type { FieldApi, VoiceRunValues } from './campaignForm';
-import { CONTACT_RESULT, RETRY_RESULTS, WEEKDAYS } from './labels';
+import { CONTACT_RESULT, renderTemplate, RETRY_RESULTS, WEEKDAYS } from './labels';
 
 /** Horario permitido, dias, ritmo y fechas de inicio y fin. */
 export function ScheduleFields({
@@ -289,6 +292,86 @@ export function VariableMappingFields({
           El backend ignora estas columnas:{' '}
           {alerts.ignored.map((c) => `${c.header || '(sin nombre)'} (${c.problem})`).join(', ')}.
         </Text>
+      )}
+    </Stack>
+  );
+}
+
+/** Aviso del riesgo de enviar por una cuenta de WhatsApp por QR (no oficial). */
+export function QrRiskAlert() {
+  return (
+    <Alert color="yellow" icon={<IconAlertTriangle size={18} />} title="WhatsApp por QR (no oficial)">
+      <Text size="sm">
+        Los envíos salen por el canal no oficial de WhatsApp: puede bloquear el número o cerrar la cuenta
+        sin apelación. El número comparte un tope de envíos con las respuestas del agente, los avisos y la
+        API: las campañas dejan una reserva para que se pueda responder y, si la llenan, esperan sin
+        pausarse.
+      </Text>
+    </Alert>
+  );
+}
+
+/**
+ * Texto de una campaña o seguimiento por una cuenta QR (no oficial): el cuerpo, el dato del contacto
+ * de cada {{n}} (los mismos campos que el seguimiento de Meta) y la vista previa con las variables.
+ */
+export function WhatsappTextFields({
+  label,
+  description,
+  text,
+  onText,
+  params,
+  onParams,
+  error,
+}: {
+  label: string;
+  description: string;
+  text: string;
+  onText: (text: string) => void;
+  /** El dato del contacto de cada {{n}}, en orden. */
+  params: string[];
+  onParams: (params: string[]) => void;
+  error?: string;
+}) {
+  const numbers = placeholderNumbers(text);
+  const preview = numbers.map((_, i) => (params[i] ?? '').trim() || `{{${i + 1}}}`);
+  return (
+    <Stack gap="sm">
+      <Textarea
+        label={label}
+        description={description}
+        placeholder="Escribí el texto. Podés usar {{1}}, {{2}}..."
+        autosize
+        minRows={3}
+        maxRows={10}
+        maxLength={WA_TEXT_MAX}
+        value={text}
+        error={error}
+        onChange={(e) => onText(e.currentTarget.value)}
+      />
+      {numbers.map((n, i) => (
+        <TextInput
+          key={n}
+          label={`Dato para {{${n}}}`}
+          description="Dato del contacto que completa la variable: nombre, telefono o email."
+          placeholder={i === 0 ? 'nombre' : 'telefono'}
+          value={params[i] ?? ''}
+          onChange={(e) => {
+            const next = [...params];
+            next[i] = e.currentTarget.value;
+            onParams(next);
+          }}
+        />
+      ))}
+      {text.trim() && (
+        <Paper p="sm" bg="var(--app-surface-2)">
+          <Text size="xs" c="dimmed" mb={4}>
+            Vista previa
+          </Text>
+          <Text size="sm" style={{ whiteSpace: 'pre-line' }}>
+            {renderTemplate(text, preview)}
+          </Text>
+        </Paper>
       )}
     </Stack>
   );

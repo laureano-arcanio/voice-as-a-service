@@ -65,6 +65,11 @@ OPS = {"ana": "+5493515551111", "juan": "+5493515552222", "eva": "+5493515553333
 TO = {"ana": "543515551111", "juan": "543515552222", "eva": "543515553333"}
 FROM = {"ana": "5493515551111", "juan": "5493515552222", "eva": "5493515553333"}
 PERSON_PHONE = f"+{WA_ID}"
+QR_SID = "qr" + "f" * 30
+QR_TEMPLATE = {"text": "Derivación de {{area}}: {{resumen}}. Contacto: {{cliente}}. "
+                        "Respondé este mensaje para tomarlo."}
+QR_OP = {key: phone.lstrip("+") for key, phone in OPS.items()}
+OTHER_WA = "5493510000001"
 
 
 def rejected() -> GraphError:
@@ -298,6 +303,94 @@ async def cancel_tasks(w) -> None:
 
 async def accept(w, wamid="wamid.tpl1", op="ana", tap_id="wamid.tap1") -> None:
     await send(w, tap_payload(wamid, op, tap_id))
+
+
+class QrFake:
+    """Cliente del sidecar QR falso: lo enviado y lo marcado leido, con frenos para el toque concurrente."""
+
+    def __init__(self, session_id: str):
+        self.session_id = session_id
+        self.texts: list[tuple[str, str]] = []
+        self.reads: list[str] = []
+        self.closed = 0
+        self.read_gate: asyncio.Event | None = None
+        self.read_waiters = 0
+        self.send_gate: asyncio.Event | None = None
+        self.send_entered = asyncio.Event()
+        self._send_gated = False
+
+    async def send_text(self, to: str, body: str) -> str:
+        if self.send_gate is not None and not self._send_gated:
+            self._send_gated = True
+            self.send_entered.set()
+            await self.send_gate.wait()
+        self.texts.append((to, body))
+        return f"M{len(self.texts)}"
+
+    async def send_audio(self, to: str, data: bytes, voice: bool = True) -> str:
+        self.texts.append((to, ""))
+        return f"M{len(self.texts)}"
+
+    async def mark_read(self, raw_id: str) -> None:
+        self.reads.append(raw_id)
+        if self.read_gate is not None:
+            self.read_waiters += 1
+            await self.read_gate.wait()
+
+    async def download(self, media_id: str, max_bytes: int) -> bytes:
+        return b""
+
+    async def aclose(self) -> None:
+        self.closed += 1
+
+
+def qr_payload(body: str, raw_id: str, sender: str = WA_ID, pnid: str = QR_SID) -> dict:
+    p = text_payload(body, f"{pnid}:{raw_id}", pnid)
+    value = p["entry"][0]["changes"][0]["value"]
+    value["messages"][0]["from"] = sender
+    value["contacts"][0]["wa_id"] = sender
+    return p
+
+
+@pytest.fixture
+def qh(sessions, monkeypatch):
+    """Cuenta QR con un area de dos personas y un agente que puede derivar."""
+    monkeypatch.setattr(settings, "post_call_wait_seconds", 0.2)
+    w = make_wa(sessions, graph=Graph(), llm=FakeLLM())
+    from app.models import Client, Tier
+    with sessions() as s:
+        account = s.get(WaAccount, w.account_id)
+        tier = s.get(Tier, s.get(Client, w.client_id).tier_id)
+        tier.max_wa_qr_accounts = 5
+        account.source = "qr"
+        account.phone_number_id = QR_SID
+        account.waba_id = ""
+        account.display_phone_number = ""
+        s.commit()
+    w.qrs: dict[str, QrFake] = {QR_SID: QrFake(QR_SID)}
+    w.qr = w.qrs[QR_SID]
+
+    def qr_factory(session_id: str) -> QrFake:
+        return w.qrs.setdefault(session_id, QrFake(session_id))
+
+    w.service._qr_factory = qr_factory
+    w.area_id = make_area(w, "Guardia", ["ana", "juan"], template=QR_TEMPLATE)
+    configure(w, [w.area_id])
+    w.tools = Tools(w)
+    return w
+
+
+async def derive_qr(w, wa_id: str = WA_ID, raw_id: str = "IN1") -> None:
+    w.llm.turns[:] = [reply("Te paso con el equipo.", handoff="Guardia")]
+    await send(w, qr_payload("me desmayé", raw_id, sender=wa_id))
+
+
+def thread_for(w, wa_id: str) -> WaThread:
+    with w.sessions() as s:
+        thread = s.scalars(select(WaThread).where(WaThread.wa_id == wa_id)
+                           .order_by(WaThread.created_at.desc())).first()
+        s.expunge(thread)
+        return thread
 
 
 # --- Pre-call y fin de la conversacion -------------------------------------------------------------
@@ -832,6 +925,124 @@ async def test_campaign_button_unchanged(h):
     assert h.graph.texts(TO["ana"]) == ["Te ayudo"]
     with h.sessions() as s:
         assert s.scalar(select(WaThread).where(WaThread.wa_id == FROM["ana"])) is not None
+
+
+async def test_qr_answer_takes_rotation_and_delivers(qh):
+    await derive_qr(qh)
+    assert thread_of(qh).handoff_status == "waiting"
+    [leg] = legs(qh)
+    assert leg.wamid == f"{QR_SID}:M2" and leg.answered_at is None
+    qh.qr.texts.clear()
+    await send(qh, qr_payload("lo tomo", "TAP1", sender=FROM["ana"]))
+    assert thread_of(qh).handoff_status == "accepted"
+    [leg] = legs(qh)
+    assert leg.result == "connected" and leg.answered_at is not None
+    operator = [body for to, body in qh.qr.texts if to == QR_OP["ana"]]
+    assert operator[0].startswith("Recibido.")
+    assert f"+{WA_ID}" in operator[-1]
+    customer = [body for to, body in qh.qr.texts if to == WA_ID]
+    assert any("recibió tu pedido" in body for body in customer)
+    assert "TAP1" in qh.qr.reads
+
+
+async def test_qr_second_quick_text_gets_tap_wait(qh):
+    await derive_qr(qh)
+    qh.qr.read_gate = asyncio.Event()
+    qh.qr.send_gate = asyncio.Event()
+    qh.service.handle_payload(qr_payload("lo tomo", "TAP1", sender=FROM["ana"]))
+    qh.service.handle_payload(qr_payload("lo tomo!", "TAP2", sender=FROM["ana"]))
+    await until(lambda: qh.qr.read_waiters == 2)
+    qh.qr.read_gate.set()
+    await until(lambda: qh.qr.send_entered.is_set())
+    qh.qr.send_gate.set()
+    await qh.service.drain()
+    assert thread_of(qh).handoff_status == "accepted"
+    operator = [body for to, body in qh.qr.texts if to == QR_OP["ana"]]
+    assert "Estamos confirmando, te paso los datos en un momento." in operator
+
+
+@pytest.mark.parametrize("case", ["accepted", "expired"])
+async def test_qr_text_outside_rotation_goes_to_team_reply(qh, case):
+    await derive_qr(qh)
+    if case == "accepted":
+        await send(qh, qr_payload("lo tomo", "TAP1", sender=FROM["ana"]))
+        assert thread_of(qh).handoff_status == "accepted"
+    else:
+        await expire(qh)
+        await expire(qh)
+        set_thread(qh, handoff_deadline=utcnow() - datetime.timedelta(seconds=1))
+        assert thread_of(qh).handoff_status == "closed"
+    qh.qr.texts.clear()
+    qh.qr.reads.clear()
+    before = [(leg.id, leg.result) for leg in legs(qh)]
+    await send(qh, qr_payload("gracias", "TAP2", sender=FROM["ana"]))
+    assert [body for to, body in qh.qr.texts if to == QR_OP["ana"]] == [settings.wa_team_reply]
+    assert thread_of(qh).handoff_status == ("accepted" if case == "accepted" else "closed")
+    assert [(leg.id, leg.result) for leg in legs(qh)] == before
+    assert qh.qr.reads == ["TAP2"]      # no se marco dos veces
+
+
+async def test_qr_answer_from_other_account_does_not_take(qh):
+    await derive_qr(qh)
+    other_sid = "qr" + "e" * 30
+    with qh.sessions() as s:
+        s.add(WaAccount(client_id=qh.client_id, agent_id=qh.agent_id, phone_number_id=other_sid, waba_id="1",
+                        display_phone_number="+1", active=True, source="qr"))
+        s.commit()
+    qh.llm.turns.append(reply("Hola"))
+    await send(qh, qr_payload("lo tomo", "TAP1", sender=FROM["ana"], pnid=other_sid))
+    assert thread_of(qh).handoff_status == "waiting" and legs(qh)[0].answered_at is None
+    assert qh.qrs[other_sid].texts == [(QR_OP["ana"], "Hola")]
+
+
+async def test_qr_answer_from_other_client_does_not_take(qh, sessions):
+    await derive_qr(qh)
+    with sessions() as s:
+        from app.models import Client, Tier
+        tier = Tier(name="O", unified_minutes=False)
+        s.add(tier)
+        s.flush()
+        other = Client(name="Otro", slug="otro", tier_id=tier.id)
+        s.add(other)
+        s.flush()
+        s.scalar(select(HandoffLeg)).client_id = other.id
+        s.commit()
+    await send(qh, qr_payload("lo tomo", "TAP1", sender=FROM["ana"]))
+    assert thread_of(qh).handoff_status == "waiting" and legs(qh)[0].answered_at is None
+    assert [body for to, body in qh.qr.texts if to == QR_OP["ana"]][-1] == settings.wa_team_reply
+
+
+async def test_qr_with_two_pending_takes_the_latest(qh):
+    await derive_qr(qh, wa_id=WA_ID, raw_id="IN1")
+    await derive_qr(qh, wa_id=OTHER_WA, raw_id="IN2")
+    first, second = thread_for(qh, WA_ID), thread_for(qh, OTHER_WA)
+    assert (first.handoff_status, second.handoff_status) == ("waiting", "waiting")
+    now = utcnow()
+    with qh.sessions() as s:
+        leg1 = s.scalar(select(HandoffLeg).where(HandoffLeg.conversation_id == first.conversation_id))
+        leg2 = s.scalar(select(HandoffLeg).where(HandoffLeg.conversation_id == second.conversation_id))
+        leg1.created_at = now - datetime.timedelta(minutes=5)
+        leg2.created_at = now
+        s.commit()
+    await send(qh, qr_payload("lo tomo", "TAP1", sender=FROM["ana"]))
+    assert thread_for(qh, WA_ID).handoff_status == "waiting"
+    assert thread_for(qh, OTHER_WA).handoff_status == "accepted"
+
+
+async def test_qr_text_without_rotation_goes_normal_and_marks_read_once(qh):
+    qh.llm.turns.append(reply("Hola"))
+    await send(qh, qr_payload("hola", "IN1"))
+    assert [body for to, body in qh.qr.texts if to == WA_ID] == ["Hola"]
+    assert qh.qr.reads == ["IN1"]
+
+
+async def test_cloud_text_without_context_is_not_a_tap(h):
+    await derive(h)
+    p = text_payload("lo tomo", "wamid.op1")
+    p["entry"][0]["changes"][0]["value"]["messages"][0]["from"] = FROM["ana"]
+    await send(h, p)
+    assert thread_of(h).handoff_status == "waiting" and legs(h)[0].answered_at is None
+    assert h.graph.texts(TO["ana"]) == [settings.wa_team_reply]
 
 
 async def test_no_post_call_without_acceptance(h):

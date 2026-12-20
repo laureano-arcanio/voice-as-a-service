@@ -4,7 +4,7 @@ El equipo del cliente (personas, áreas, horarios) atiende llamadas de dos forma
 llamada en curso (transferencia atendida) o el número lo **atiende el equipo** sin agente; además, el equipo
 **llama** desde el panel o la app `telefono.` con el número de la empresa. Todo queda en Conversaciones, con
 transcripción, audio por frase, minutos y eventos. Una derivación también puede avisar por WhatsApp a las personas del
-equipo, y por WhatsApp de texto se rota entre ellas con plantillas ([WHATSAPP.md](WHATSAPP.md#derivación-a-personas-del-equipo)).
+equipo, y por WhatsApp de texto se rota entre ellas con plantillas o textos ([WHATSAPP.md](WHATSAPP.md#derivación-a-personas-del-equipo)).
 
 Estado: en producción (derivación desde el 23-oct-2026; llamadas directas desde el 27-oct-2026; app `telefono.`
 desde el 28-oct-2026). La derivación está probada con llamadas reales en producción (30-oct-2026); las llamadas
@@ -20,11 +20,11 @@ Mostrador 1, Sucursal 5, Interno sin tope; cuenta a todas las personas, el dueñ
 |---|---|---|
 | `team_members` | Persona del cliente: `name`, `phone` (E.164 argentino), `user_id` (usuario del panel, opcional; **único**: una persona por usuario, índice parcial), `active`, `whatsapp_notify` (le llegan por WhatsApp, a su `phone`, los avisos y la rotación), `ip_phone_user` e `ip_phone_md5` (su teléfono IP registrado en nuestro Asterisk; único; [TELEFONOS_IP.md](TELEFONOS_IP.md)). Necesita teléfono, teléfono IP o acceso al panel | 0023, 0042, 0048, 0064, 0074 |
 | `users.client_role` | Rol dentro del cliente: `admin` o `user`; nulo cuenta como Usuario. Todo usuario `client` tiene una persona en `team_members` (0064 vincula por nombre o crea la persona) | 0064 |
-| `handoff_areas` | Área ("Ventas"): `description`, `active`, `strategy` (`sequential`/`round_robin`, con `last_member_id`), `ring_seconds` (20), `schedule`, `fallback` (`take_message`), `on_person_hangup` (`resume`/`end`), `return_digits` (`2`), `connect_on_answer` (bool, default `false`: los miembros conectan apenas atienden, para una centralita o IVR), `messages` (JSON, pisa los default); a qué área pasa fuera de horario (`after_hours_area_id`) o si nadie acepta (`no_answer_area_id`, del mismo cliente y no ella misma) o a qué persona se llama (`no_answer_member_id`, del cliente, con teléfono o teléfono IP y fuera del área; excluyente con `no_answer_area_id`); `delivery` (`call` o `whatsapp`: solo aviso) y `whatsapp` (`account_id`, `template`, `call_template`, `accept_template`, `wait_seconds`) | 0023, 0048, 0052, 0063 |
+| `handoff_areas` | Área ("Ventas"): `description`, `active`, `strategy` (`sequential`/`round_robin`, con `last_member_id`), `ring_seconds` (20), `schedule`, `fallback` (`take_message`), `on_person_hangup` (`resume`/`end`), `return_digits` (`2`), `connect_on_answer` (bool, default `false`: los miembros conectan apenas atienden, para una centralita o IVR), `messages` (JSON, pisa los default); a qué área pasa fuera de horario (`after_hours_area_id`) o si nadie acepta (`no_answer_area_id`, del mismo cliente y no ella misma) o a qué persona se llama (`no_answer_member_id`, del cliente, con teléfono o teléfono IP y fuera del área; excluyente con `no_answer_area_id`); `delivery` (`call` o `whatsapp`: solo aviso) y `whatsapp` (`account_id`, `template`, `call_template`, `accept_template`, `wait_seconds`; en una cuenta de Meta cada momento es `{name, language, params}` y en una cuenta QR `{text}`) | 0023, 0048, 0052, 0063 |
 | `handoff_area_members` | Personas del área, con `position` | 0023 |
 | `events` | Línea de tiempo: `client_id`, `at`, `type`, `actor`, `conversation_id`, `area_id`, `team_member_id`, `data` | 0023 |
 | `tiers.max_team_members` | Tope de personas (`NULL` sin tope, `0` no incluido) | 0023 |
-| `handoff_legs` | Un tramo por intento a una persona: `area_id` (nulo en las entrantes al equipo), `team_member_id`, `phone`, `result` (también `whatsapp_sent` e `interrupted` en la rotación por WhatsApp), `sip_status`, `created_at`/`answered_at`/`connected_at`/`ended_at`, `billed_seconds`, `wamid` (la plantilla enviada; único), `ip_phone` (el tramo fue a un teléfono IP: no ocupa canal de Anura) | 0024, 0048, 0074 |
+| `handoff_legs` | Un tramo por intento a una persona: `area_id` (nulo en las entrantes al equipo), `team_member_id`, `phone`, `result` (también `whatsapp_sent` e `interrupted` en la rotación por WhatsApp), `sip_status`, `created_at`/`answered_at`/`connected_at`/`ended_at`, `billed_seconds`, `wamid` (la plantilla o texto enviado; único), `ip_phone` (el tramo fue a un teléfono IP: no ocupa canal de Anura) | 0024, 0048, 0074 |
 | `call_logs.user_id`, `answered_by` (`agent`/`team`), `opted_out_confirmed` | Quién llamó o atendió; quién atendió la entrante; se llamó a una baja con confirmación | 0039 |
 | `phone_numbers.answer_mode` (`team`/`agent`), `ring_first` (`phone`/`panel`), `ring_seconds` (5-60, 20), `schedule`, `team_fallback` (`agent`/`member`/`voicemail`/`hangup`), `team_fallback_message` | Quién atiende el número y cómo (default `agent`, 0045) | 0039 |
 | `phone_numbers.team_fallback_member_id` (FK `team_members`, SET NULL) | Con `team_fallback=member`, la persona a la que se llama si nadie atiende o fuera de horario: del cliente, con teléfono, activa al elegirla y fuera del número | 0053 |
@@ -59,8 +59,8 @@ Todo bajo `/api/v1`. La UI usa la misma API; el MCP tiene una herramienta por fi
 |---|---|---|
 | `GET/POST /team`, `PATCH/DELETE /team/{id}` | Personas del equipo, con `whatsapp_notify` e `ip_phone` (`{user, status}` o `null`; [TELEFONOS_IP.md](TELEFONOS_IP.md)). `POST` con `email` (y `role`, default `user`) crea la persona y su usuario y manda la invitación: responde `invite`; con `ip_phone: true` le crea la cuenta de teléfono IP. `PATCH` con `email` da acceso a una persona sin usuario; `panel_access: false/true` desactiva/reactiva (sube `session_version`); `role` cambia el rol; `email` de una persona con usuario: 422 `email_readonly` (lo cambia en Perfil con un código). `DELETE` de una persona con usuario borra también su acceso. Solo desde el panel (sesión): email, rol, acceso, invitación y borrar con usuario | `list_team`, `create_team_member`, `update_team_member`, `delete_team_member` (escritura solo Admin) |
 | `POST/DELETE /team/{id}/ip-phone` | Crea o regenera el teléfono IP y devuelve los datos **una sola vez** (`{host, port, transport: "tls", srtp, user, password, codec: "PCMA"}`), o lo quita (422 `no_destination` si la persona no tiene otro destino, `no_ip_phone` si no tenía). Solo con la sesión del panel | — |
-| `GET/POST /handoff-areas`, `GET/PATCH/DELETE /handoff-areas/{id}` | Áreas con miembros, horario, mensajes, rutas y `whatsapp`. `used_by` (solo lectura, también en `POST`/`PATCH`): `agents` `[{id, name, when}]` (los del cliente, sin archivar, con el área en `handoff.areas`; `when` vacío = usa la descripción), `phone_numbers` `[{id, e164, label, answer_mode}]` (los de esos agentes) y `whatsapp_accounts` `[{id, display_phone_number}]` (las de esos agentes, solo si el área tiene `template`; las `wa_routes` no cuentan). Es la misma regla que bloquea el borrado. Borrar un área que usa un agente o a la que pasa otra: 409 `area_in_use`. `after_hours_area_id`, `no_answer_area_id`, `no_answer_member_id` y `whatsapp` en `null` quitan la ruta, la persona o las plantillas. «Si nadie atiende» es un área o una persona: los dos juntos, una persona de otro cliente o sin teléfono ni teléfono IP, o que además esté en `member_ids`, dan 422 con `errors[{path: "no_answer_member_id", message}]`; borrar a la persona la limpia. Un mensaje con una variable no admitida o largo da 422 con `detail` (la clave) y `errors[{path: "messages.<clave>", message}]` | `*_handoff_area`, `list_handoff_areas` |
-| `GET /handoff-areas/defaults` | Mensajes por defecto, sus variables, y qué mensajes salen antes de aceptar (`pre_accept_messages`) con las únicas variables que admiten (`pre_accept_variables`: `area`, `persona`, `horario`) | `get_handoff_area_defaults` |
+| `GET/POST /handoff-areas`, `GET/PATCH/DELETE /handoff-areas/{id}` | Áreas con miembros, horario, mensajes, rutas y `whatsapp`. Cada momento de `whatsapp` es una plantilla de Meta (`name`, `language`, `params`) con una cuenta Cloud o un texto (`text`, 1 a 1000 caracteres, con las variables de los mensajes del área) con una cuenta QR; la forma que no corresponde a la cuenta da 422 con `errors[{path: "whatsapp.<clave>", message}]`, como un parámetro inválido o una plantilla que no está aprobada. `used_by` (solo lectura, también en `POST`/`PATCH`): `agents` `[{id, name, when}]` (los del cliente, sin archivar, con el área en `handoff.areas`; `when` vacío = usa la descripción), `phone_numbers` `[{id, e164, label, answer_mode}]` (los de esos agentes) y `whatsapp_accounts` `[{id, display_phone_number}]` (las de esos agentes, solo si el área tiene `template`; las `wa_routes` no cuentan). Es la misma regla que bloquea el borrado. Borrar un área que usa un agente o a la que pasa otra: 409 `area_in_use`. `after_hours_area_id`, `no_answer_area_id`, `no_answer_member_id` y `whatsapp` en `null` quitan la ruta, la persona o las plantillas. «Si nadie atiende» es un área o una persona: los dos juntos, una persona de otro cliente o sin teléfono ni teléfono IP, o que además esté en `member_ids`, dan 422 con `errors[{path: "no_answer_member_id", message}]`; borrar a la persona la limpia. Un mensaje con una variable no admitida o largo da 422 con `detail` (la clave) y `errors[{path: "messages.<clave>", message}]` | `*_handoff_area`, `list_handoff_areas` |
+| `GET /handoff-areas/defaults` | Mensajes por defecto, sus variables, qué mensajes salen antes de aceptar (`pre_accept_messages`) con las únicas variables que admiten (`pre_accept_variables`: `area`, `persona`, `horario`) y los textos sugeridos para las cuentas QR (`team_texts`: `aviso`, `rotacion`, `llamada`, `aceptar`) | `get_handoff_area_defaults` |
 | `GET /hold-music` | Temas de espera (`default` y los `.ogg`) | `list_hold_music` |
 | `GET /events` | Eventos por `conversation_id`, `type` (exacto o prefijo `handoff.`), `since`/`until`, cursor `after_id` | `list_events` |
 | `POST /direct-calls` | Saliente directa `{contact_id \| phone, from_number_id?, confirm_opted_out?, user_id?}` → `{conversation_id, room, status, livekit_url, token?, join_url?}` | `start_direct_call` (destructiva) |
@@ -244,8 +244,8 @@ API responde 422 (`errors` con `path` `messages.<clave>`) y la UI marca el campo
 
 ### Rutas, avisos y WhatsApp al equipo
 
-Código: `Transfer` en `app/voice/handoff.py` (voz) y `app/whatsapp/team_notify.py` (envío de plantillas, común a voz y
-texto).
+Código: `Transfer` en `app/voice/handoff.py` (voz) y `app/whatsapp/team_notify.py` (envío de plantillas o textos,
+común a voz y texto).
 
 - **Rutas:** `Transfer.run` es un bucle sobre las áreas con un conjunto de visitadas. Fuera de horario sigue por
   `after_hours_area_id`; si nadie acepta, no hay personas, no hay canal para los celulares que quedan (y no hay
@@ -256,8 +256,9 @@ texto).
   `handoff.rerouted`, no `handoff.unavailable`; sin rutas, todo queda como antes. El modelo ve un área cerrada que
   redirige como "atiende ahora". Un rango de horario no cruza la medianoche: para cubrir la noche, el área diurna pasa
   fuera de horario a un área sin horario (`schedule: null`).
-- **Área de aviso** (`delivery=whatsapp`, por voz o por texto): no llama ni espera aceptación. Manda una plantilla a
-  **una** persona, la primera de las candidatas con «Recibe WhatsApp» (si Meta la rechaza, a la siguiente), y el agente
+- **Área de aviso** (`delivery=whatsapp`, por voz o por texto): no llama ni espera aceptación. Manda una plantilla o
+  texto a **una** persona, la primera de las candidatas con «Recibe WhatsApp» (si la rechaza, a la siguiente, salvo
+  los fallos de la cuenta), y el agente
   dice `notified` solo si salió; si no, sigue por `no_answer_area_id` o dice `no_answer`. Por voz corre en una tarea
   propia que sobrevive a la derivación: si el cliente corta antes o durante el envío, el aviso sale igual (de mejor
   esfuerzo: `finalize` espera esas tareas hasta 8 s). Antes de enviar se relee a cada persona; quien se fue se saltea, y si
@@ -269,26 +270,38 @@ texto).
   otra derivación de la misma llamada, recibe otra. Sin «Recibe WhatsApp» no sale ni queda falla; si el envío falla,
   `handoff.whatsapp_failed` y la llamada no se entera. Un área de llamada puede tener solo esta plantilla; la entrante al
   equipo no tiene bloque `whatsapp`, así que no sale nunca.
-- **Plantillas** (`handoff_areas.whatsapp`): `params` es una lista ordenada (Meta recibe por posición): `area`, `persona`,
-  `cliente`, `resumen`, `horario`, `nombre` o cualquier nombre `[a-z][a-z0-9_]*` de una variable del pre-call; sin valor va
-  `-`. `cliente` (el teléfono de quien llama o escribe; en la prueba del panel, el número simulado, si lo hay) puede ir en
-  las cuatro plantillas, también antes de aceptar, para que la persona del equipo pueda devolver el llamado; con menos
-  de 8 dígitos (caller oculto), va `-`. El resumen del LLM
-  (hasta 4 s) solo se pide si una plantilla lo lleva. El envío usa la cuenta del área, que tiene que ser del cliente, estar
-  activa y conectada, con plan con WhatsApp, y no puede ser una cuenta de WhatsApp por QR (no oficial): al guardar el área
-  `validate_whatsapp` la rechaza con 422, y si un aviso llega a una cuenta QR no llama a Meta y queda `not_sent` con
-  `account_is_qr`. Tope de 20 s. Si falla,
-  queda `handoff.whatsapp_failed` con el motivo y la derivación sigue: nada de esto lanza.
+- **Plantillas o textos** (`handoff_areas.whatsapp`): con una cuenta de Meta cada momento es una plantilla (`name`,
+  `language`, `params`); `params` es una lista ordenada (Meta recibe por posición): `area`, `persona`, `cliente`,
+  `resumen`, `horario`, `nombre` o cualquier nombre `[a-z][a-z0-9_]*` de una variable del pre-call; sin valor va `-`.
+  Con una cuenta de WhatsApp por QR (no oficial) cada momento es un texto (`{"text": "..."}`, 1 a 1000 caracteres) con
+  las variables de los mensajes del área (`{{area}}`, `{{persona}}`, `{{cliente}}`, `{{resumen}}`, `{{horario}}`,
+  `{{nombre}}`, las del pre-call y las del sistema); `cliente` sigue la misma regla de `-` con menos de 8 dígitos.
+  `cliente` (el teléfono de quien llama o escribe; en la prueba del panel, el número simulado, si lo hay) puede ir en
+  las cuatro plantillas, también antes de aceptar, para que la persona del equipo pueda devolver el llamado.
+  Textos sugeridos en `handoff.TEAM_TEXTS` (`GET /handoff-areas/defaults`, `team_texts`): `aviso` para un área de aviso,
+  `rotacion` (con «Respondé este mensaje para tomarlo»), `llamada` al sonar y `aceptar` al aceptar.
+  En una cuenta QR la rotación es un texto sin botón: la persona la toma respondiendo un mensaje (el tramo sin contestar
+  más reciente que ese número tiene por esa cuenta, con la rotación vigente); un texto que no corresponde a un tramo
+  sigue el flujo normal de WhatsApp (`wa_team_reply` si recién recibió un aviso).
+  El resumen del LLM (hasta 4 s) solo se pide si una plantilla o un texto lo lleva (`handoff.template_uses`).
+  El envío usa la cuenta del área, que tiene que ser del cliente, estar activa y conectada, con plan con WhatsApp (y con
+  WhatsApp por QR en una cuenta QR: `whatsapp_qr_not_in_plan`). La forma tiene que corresponder a la cuenta: una QR con
+  plantilla queda `_Refused("account_is_qr")` y una Cloud con texto, `template_unsupported`. Tope de 20 s. Si falla,
+  queda `handoff.whatsapp_failed` con el motivo y la derivación sigue: nada de esto lanza. Los fallos de la cuenta del
+  sidecar (`send_limit`, `not_connected`, `channel_unavailable`) y `template_unsupported` cortan el aviso o la rotación
+  sin probar con la siguiente persona; un 400 del sidecar es de la persona y pasa a la siguiente.
   Cada envío (aviso, rotación, complemento, acuse, contacto, respuesta al toque y reenvío) queda en `wa_messages` con
-  cliente, área, persona y lo enviado; una falla previa a Meta queda como `not_sent` con su motivo. Se ve en Mensajes
-  ([`WHATSAPP.md`](WHATSAPP.md), "Qué guarda cada envío saliente").
-  **Al guardar** (API, UI y MCP), las plantillas nuevas o cambiadas (nombre, idioma, `params` o cuenta) se comprueban
-  contra la lista de Meta de la cuenta: tiene que existir, estar `APPROVED` y llevar un valor por cada `{{n}}` del cuerpo;
-  si no, 422 con `errors[].path = whatsapp.<clave>`. Las ya guardadas no se vuelven a comprobar (una pausada por Meta no
-  impide editar el horario). Si Meta no contesta en 5 s, falla o el token no sirve, se guarda sin comprobar (warning en el
-  log); con la lista llena (100, Meta no pagina acá) una plantilla que no aparece no se rechaza; una cuenta de otro
-  cliente no se consulta. Límite: `team_notify` manda solo los parámetros del cuerpo, así que una plantilla con variables o
-  imagen en el encabezado no se rechaza al guardar y falla al enviarse.
+  cliente, área, persona y lo enviado (`detail.template` con sus parámetros, o `detail.body` en un texto por QR); una
+  falla previa al envío queda como `not_sent` con su motivo. `handoff.whatsapp_sent` lleva `template` nulo en un texto.
+  Se ve en Mensajes ([`WHATSAPP.md`](WHATSAPP.md), "Qué guarda cada envío saliente").
+  **Al guardar** (API, UI y MCP), las plantillas nuevas o cambiadas (nombre, idioma, `params` o cuenta) de una cuenta de
+  Meta se comprueban contra la lista de Meta de la cuenta: tiene que existir, estar `APPROVED` y llevar un valor por cada
+  `{{n}}` del cuerpo; si no, 422 con `errors[].path = whatsapp.<clave>`. Los textos por QR no se comprueban con Meta
+  (`changed_templates` los saltea). Las ya guardadas no se vuelven a comprobar (una pausada por Meta no impide editar el
+  horario). Si Meta no contesta en 5 s, falla o el token no sirve, se guarda sin comprobar (warning en el log); con la
+  lista llena (100, Meta no pagina acá) una plantilla que no aparece no se rechaza; una cuenta de otro cliente no se
+  consulta. Límite: `team_notify` manda solo los parámetros del cuerpo, así que una plantilla con variables o imagen en el
+  encabezado no se rechaza al guardar y falla al enviarse.
 - **Datos del pre-call en la voz:** los mensajes y las plantillas leen `progress.tool_vars` en cada área. Un whisper como
   `Derivación de {{area}}: {{resumen}}. {{nota_operador}}. Marcá 1 para atender.` le dice al operador quién es y si está
   al día; **no oye si se cobró**. Un mensaje `whisper` con `{{cliente}}` da el teléfono antes del 1 (comportamiento previo).
@@ -297,8 +310,8 @@ texto).
 - **Reportes:** el pase a un área de llamada no suma como pedida en esa área; la emergencia cuenta una vez, donde terminó.
   A un área de aviso no es un pase: el pedido quedó sin atender y esa área lo cuenta ([REPORTES.md](REPORTES.md)).
   Con conectar al atender cuenta como conectada aunque haya atendido el IVR (`auto: true`), como en la entrante al equipo.
-- **Por texto:** `transfer_call` solo con áreas con `template`; la rotación y el reenvío están en
-  [WHATSAPP.md](WHATSAPP.md#derivación-a-personas-del-equipo).
+- **Por texto:** `transfer_call` solo con áreas con `template` (plantilla o texto de rotación); la rotación y el
+  reenvío están en [WHATSAPP.md](WHATSAPP.md#derivación-a-personas-del-equipo).
 - **Límite aceptado, voz:** un operador desactivado mientras suena la cadena todavía puede ser llamado, oír el whisper con el
   resumen y recibir la plantilla con el resumen y las variables del pre-call. Sale de leer el código; no se reprodujo.
 
@@ -517,11 +530,12 @@ panel, demo y WhatsApp. Sin aviso propio: valen `recording_notice` del agente y 
   hacer si la persona corta; punto verde de presencia. La persona tiene el interruptor **Recibe WhatsApp** (necesita
   teléfono). El área elige **Cómo se avisa** (**Se llama** o **Solo aviso por WhatsApp**), **Fuera de horario, pasa a**,
   **Si nadie atiende** (el agente toma el mensaje, **Otra área** o **Una persona**: con teléfono, activa y fuera del área; si se
-  la suma al área se limpia; en un área de aviso no se ofrece la persona) y su WhatsApp: el número que envía y, en un área de llamada, un switch por momento
+  la suma al área se limpia; en un área de aviso no se ofrece la persona) y su WhatsApp: el número que envía (las cuentas QR van marcadas «· QR») y, en un área de llamada, un switch por momento
   (**Al sonar**, **Al aceptar**, **Rotación por WhatsApp de texto**: la rotación con botón de respuesta rápida, las otras sin
-  botón; apagar uno quita su plantilla, y la rotación es lo que habilita al agente de WhatsApp a derivar al área; en una
+  botón; en una cuenta QR es un texto sin botón que la persona toma respondiendo; apagar uno quita su plantilla, y la
+  rotación es lo que habilita al agente de WhatsApp a derivar al área; en una
   llamada no se usa) o, en un área de aviso, la plantilla del aviso (sin botón), el valor de cada `{{n}}` (una variable base o un dato de la herramienta
-  de «Antes de la conversación»; si no llega, va «-») y la espera por persona. En un área de aviso no se validan ni se
+  de «Antes de la conversación»; si no llega, va «-») y la espera por persona. Con una cuenta QR no se piden plantillas: cada momento es un `Textarea` («Texto del aviso», «Texto al sonar», «Texto al aceptar» o «Texto de rotación») que se llena con `team_texts` al prenderlo, ofrece al tipear `{{` las variables de los mensajes del área y muestra el aviso de riesgo del canal no oficial; la rotación dice que acepta respondiendo el mensaje. Al cambiar de cuenta se limpian las plantillas o textos. En un área de aviso no se validan ni se
   envían como inválidos el timbre, la tecla ni los mensajes ocultos: se conserva lo guardado. La ayuda de los cuatro
   mensajes de antes de aceptar dice qué variables admiten. El área con **Se llama** tiene también **Conectar al
   atender** (apagado por defecto), para una centralita o IVR: el pasajero escucha el mensaje de la central y marca el

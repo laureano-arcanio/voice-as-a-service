@@ -1,13 +1,27 @@
-import { Alert, Anchor, NumberInput, Stack, Switch, Text } from '@mantine/core';
+import {
+  Alert,
+  Anchor,
+  Combobox,
+  NumberInput,
+  Stack,
+  Switch,
+  Text,
+  Textarea,
+  useCombobox,
+} from '@mantine/core';
+import { IconAlertTriangle } from '@tabler/icons-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import type { WaTemplate } from '@/api/types';
+import type { WaAccount, WaTemplate } from '@/api/types';
 import { QueryState } from '@/components/QueryState';
 import { ModalAutocomplete, ModalSelect } from '@/components/ModalDropdown';
+import { filter, insert, openAt } from '@/components/variables';
 import { useFeatureLock } from '@/features/billing/features';
 import { useWaAccounts, useWaTemplates } from '@/features/whatsapp/api';
 import { placeholderNumbers, templateBody } from '@/features/whatsapp/templates';
+import { useAreaDefaults } from './api';
 import { type TemplateVariable, useTemplateVariables } from './templateVariables';
-import { type TemplateDraft, WAIT_SECONDS, type WhatsappDraft } from './whatsappDraft';
+import { TEXT_MAX, textDraft, type TemplateDraft, WAIT_SECONDS, type WhatsappDraft } from './whatsappDraft';
 
 const key = (name: string, language: string) => `${name}::${language}`;
 
@@ -135,6 +149,135 @@ function TemplateField({
   );
 }
 
+/** Texto libre de un momento en una cuenta QR: al tipear `{{` ofrece las variables de los mensajes del area. */
+function TeamTextField({
+  label,
+  description,
+  value,
+  onChange,
+  variables,
+}: {
+  label: string;
+  description: string;
+  value: TemplateDraft | null;
+  onChange: (next: TemplateDraft) => void;
+  /** Lo que ofrece cada variable, con qué es y cuándo llega. */
+  variables: TemplateVariable[];
+}) {
+  const text = value?.text ?? '';
+  const options = useMemo(
+    () => variables.map((v) => ({ name: v.name, detail: v.detail })),
+    [variables],
+  );
+  const combobox = useCombobox({ onDropdownClose: () => combobox.resetSelectedOption() });
+  const [open, setOpen] = useState<{ from: number; query: string } | null>(null);
+  const input = useRef<HTMLTextAreaElement | null>(null);
+  const pendingCursor = useRef<number | null>(null);
+  const shown = useMemo(() => (open ? filter(options, open.query) : []), [open, options]);
+  const visible = !!open && shown.length > 0;
+
+  useEffect(() => {
+    if (visible) {
+      combobox.openDropdown();
+      combobox.selectFirstOption();
+    } else combobox.closeDropdown();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `combobox` cambia en cada render
+  }, [visible, open?.query, shown.length]);
+
+  // Tras insertar, el cursor va al final de lo insertado (el valor se aplica en el render siguiente).
+  useEffect(() => {
+    if (pendingCursor.current !== null && input.current) {
+      input.current.setSelectionRange(pendingCursor.current, pendingCursor.current);
+      pendingCursor.current = null;
+    }
+  }, [text]);
+
+  const track = (target: HTMLTextAreaElement) => {
+    input.current = target;
+    const cursor = target.selectionStart ?? target.value.length;
+    setOpen(openAt(target.value, cursor));
+  };
+
+  const apply = (name: string) => {
+    if (!open || !input.current) return;
+    const cursor = input.current.selectionStart ?? text.length;
+    const r = insert(text, open.from, cursor, name);
+    pendingCursor.current = r.cursor;
+    onChange(textDraft(r.text));
+    setOpen(null);
+    input.current.focus();
+  };
+
+  return (
+    <Stack gap="xs">
+      <Combobox store={combobox} onOptionSubmit={apply} withinPortal position="bottom-start">
+        <Combobox.Target>
+          <Textarea
+            ref={input}
+            label={label}
+            description={description}
+            placeholder="Escribí el texto. Podés usar variables como {{area}}."
+            value={text}
+            onChange={(e) => {
+              onChange(textDraft(e.currentTarget.value));
+              track(e.currentTarget);
+            }}
+            onClick={(e) => track(e.currentTarget)}
+            onKeyUp={(e) => {
+              if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) track(e.currentTarget);
+            }}
+            onKeyDown={(e) => {
+              if (!visible) return;
+              if (e.key === 'Tab' && !e.shiftKey) {
+                const idx = combobox.getSelectedOptionIndex();
+                const opt = shown[idx >= 0 ? idx : 0];
+                if (opt) {
+                  e.preventDefault();
+                  apply(opt.name);
+                }
+              }
+            }}
+            onBlur={() => setOpen(null)}
+            autosize
+            minRows={2}
+            maxRows={6}
+            maxLength={TEXT_MAX}
+            autoComplete="off"
+          />
+        </Combobox.Target>
+        <Combobox.Dropdown hidden={!visible}>
+          <Combobox.Options mah={240} style={{ overflowY: 'auto' }}>
+            {shown.map((o) => (
+              <Combobox.Option key={o.name} value={o.name}>
+                <Text size="sm" className="mono">
+                  {o.name}
+                </Text>
+                {o.detail && (
+                  <Text size="xs" c="dimmed">
+                    {o.detail}
+                  </Text>
+                )}
+              </Combobox.Option>
+            ))}
+          </Combobox.Options>
+        </Combobox.Dropdown>
+      </Combobox>
+      <Text size="xs" c="dimmed">
+        Tipeá {'{{'} para elegir una variable de las que llegan al mensaje. Si el dato no llega, va «-».
+      </Text>
+    </Stack>
+  );
+}
+
+/** Etiqueta de una cuenta en "Número que envía"; las cuentas QR van marcadas. */
+function accountLabel(a: WaAccount): string {
+  const base =
+    a.display_phone_number && a.name
+      ? `${a.display_phone_number} · ${a.name}`
+      : a.display_phone_number || a.name || a.id;
+  return a.source === 'qr' ? `${base} · QR` : base;
+}
+
 /**
  * WhatsApp de un area (docs/features/EQUIPO_TELEFONIA.md): el numero, las plantillas aprobadas y la espera.
  * En un area de llamada, un switch por momento: al sonar (acompana al timbre), al aceptar (le llega a quien toma la
@@ -180,8 +323,13 @@ function WhatsappConnected({
   clientId: string | undefined;
 }) {
   const accounts = useWaAccounts();
+  const defaults = useAreaDefaults();
   const notice = delivery === 'whatsapp';
-  const templates = useWaTemplates(value.accountId || undefined);
+  const teamTexts = defaults.data?.team_texts ?? {};
+  const selected = accounts.data?.find((a) => a.id === value.accountId);
+  const qr = selected?.source === 'qr';
+  // Las cuentas QR no tienen plantillas de Meta: no se piden (y la query quedaría pendiente).
+  const templates = useWaTemplates(accounts.data !== undefined && !qr ? value.accountId || undefined : undefined);
   const approved = (templates.data ?? []).filter((t) => t.status === 'APPROVED');
   // Una sola lista para los cuatro momentos: la plantilla es la misma y el valor se resuelve al enviar.
   const variables = useTemplateVariables(clientId);
@@ -192,11 +340,11 @@ function WhatsappConnected({
         const usable = list.filter((a) => a.active && a.status === 'connected');
         const options = usable.map((a) => ({
           value: a.id,
-          label: a.name ? `${a.display_phone_number} · ${a.name}` : a.display_phone_number,
+          label: accountLabel(a),
         }));
         const saved = list.find((a) => a.id === value.accountId);
         if (saved && !usable.includes(saved))
-          options.push({ value: saved.id, label: `${saved.display_phone_number} (no conectado)` });
+          options.push({ value: saved.id, label: `${accountLabel(saved)} (no conectado)` });
         if (!options.length)
           return (
             <Text size="sm" c="dimmed">
@@ -207,6 +355,169 @@ function WhatsappConnected({
               para avisar a las personas del equipo.
             </Text>
           );
+        const suggested = (moment: 'aviso' | 'rotacion' | 'llamada' | 'aceptar') =>
+          textDraft(teamTexts[moment] ?? '');
+        const moments = (
+          <>
+            {notice ? (
+              qr ? (
+                <TeamTextField
+                  label="Texto del aviso"
+                  description="Es lo que recibe la persona. Texto libre por WhatsApp por QR."
+                  value={value.template}
+                  onChange={(template) => onChange({ ...value, template })}
+                  variables={variables}
+                />
+              ) : (
+                <TemplateField
+                  label="Plantilla del aviso"
+                  description="Es lo que recibe la persona. Sin botón."
+                  templates={approved}
+                  value={value.template}
+                  onChange={(template) => onChange({ ...value, template })}
+                  variables={variables}
+                  expect="no_button"
+                />
+              )
+            ) : (
+              <>
+                <Stack gap="xs">
+                  <Switch
+                    label="Al sonar"
+                    description="Un WhatsApp a cada persona a la que se llama, junto con el timbre. Sin botón, para que no toquen Aceptar en vez de atender."
+                    checked={value.callOn}
+                    onChange={(e) =>
+                      onChange({
+                        ...value,
+                        callOn: e.currentTarget.checked,
+                        ...(e.currentTarget.checked
+                          ? qr && !value.callTemplate
+                            ? { callTemplate: suggested('llamada') }
+                            : {}
+                          : { callTemplate: null }),
+                      })
+                    }
+                  />
+                  {value.callOn &&
+                    (qr ? (
+                      <TeamTextField
+                        label="Texto al sonar"
+                        description="Avisa que están llamando. Texto libre por WhatsApp por QR."
+                        value={value.callTemplate}
+                        onChange={(callTemplate) => onChange({ ...value, callTemplate })}
+                        variables={variables}
+                      />
+                    ) : (
+                      <TemplateField
+                        label="Plantilla al sonar"
+                        description="Avisa que están llamando. Sin botón."
+                        templates={approved}
+                        value={value.callTemplate}
+                        onChange={(callTemplate) => onChange({ ...value, callTemplate })}
+                        variables={variables}
+                        expect="no_button"
+                      />
+                    ))}
+                </Stack>
+                <Stack gap="xs">
+                  <Switch
+                    label="Al aceptar"
+                    description="A quien marca 1 y queda conectada, con los datos de «Antes de la conversación». Sin botón."
+                    checked={value.acceptOn}
+                    onChange={(e) =>
+                      onChange({
+                        ...value,
+                        acceptOn: e.currentTarget.checked,
+                        ...(e.currentTarget.checked
+                          ? qr && !value.acceptTemplate
+                            ? { acceptTemplate: suggested('aceptar') }
+                            : {}
+                          : { acceptTemplate: null }),
+                      })
+                    }
+                  />
+                  {value.acceptOn &&
+                    (qr ? (
+                      <TeamTextField
+                        label="Texto al aceptar"
+                        description="Le llega a la persona que acepta la derivación. Texto libre por WhatsApp por QR."
+                        value={value.acceptTemplate}
+                        onChange={(acceptTemplate) => onChange({ ...value, acceptTemplate })}
+                        variables={variables}
+                      />
+                    ) : (
+                      <TemplateField
+                        label="Plantilla al aceptar"
+                        description="Le llega a la persona que acepta la derivación."
+                        templates={approved}
+                        value={value.acceptTemplate}
+                        onChange={(acceptTemplate) => onChange({ ...value, acceptTemplate })}
+                        variables={variables}
+                        expect="no_button"
+                      />
+                    ))}
+                </Stack>
+                <Stack gap="xs">
+                  <Switch
+                    label="Rotación por WhatsApp de texto"
+                    description={
+                      qr
+                        ? 'Solo cuando el agente de WhatsApp deriva un chat: se manda a una persona por vez y acepta respondiendo el mensaje. Sin esto, el agente de WhatsApp no deriva a esta área. En una llamada no se usa.'
+                        : 'Solo cuando el agente de WhatsApp deriva un chat: se manda a una persona por vez y acepta con el botón de respuesta rápida. Sin esto, el agente de WhatsApp no deriva a esta área. En una llamada no se usa.'
+                    }
+                    checked={value.rotationOn}
+                    onChange={(e) =>
+                      onChange({
+                        ...value,
+                        rotationOn: e.currentTarget.checked,
+                        ...(e.currentTarget.checked
+                          ? qr && !value.template
+                            ? { template: suggested('rotacion') }
+                            : {}
+                          : { template: null }),
+                      })
+                    }
+                  />
+                  {value.rotationOn && (
+                    <>
+                      {qr ? (
+                        <TeamTextField
+                          label="Texto de rotación"
+                          description="Se la manda a una persona por vez; acepta respondiendo el mensaje."
+                          value={value.template}
+                          onChange={(template) => onChange({ ...value, template })}
+                          variables={variables}
+                        />
+                      ) : (
+                        <TemplateField
+                          label="Plantilla de rotación"
+                          description="Se la manda a una persona por vez; acepta tocando el botón de respuesta rápida."
+                          templates={approved}
+                          value={value.template}
+                          onChange={(template) => onChange({ ...value, template })}
+                          variables={variables}
+                          expect="button"
+                        />
+                      )}
+                      <NumberInput
+                        label="Espera por persona"
+                        description="Segundos que espera a que acepte antes de pasar a la siguiente."
+                        min={WAIT_SECONDS.min}
+                        max={WAIT_SECONDS.max}
+                        suffix=" s"
+                        allowDecimal={false}
+                        allowNegative={false}
+                        value={value.waitSeconds}
+                        onChange={(waitSeconds) => onChange({ ...value, waitSeconds })}
+                        w={{ base: '100%', xs: 260 }}
+                      />
+                    </>
+                  )}
+                </Stack>
+              </>
+            )}
+          </>
+        );
         return (
           <Stack gap="sm">
             <ModalSelect
@@ -219,134 +530,45 @@ function WhatsappConnected({
               placeholder="Sin WhatsApp"
               data={options}
               value={value.accountId || null}
-              onChange={(id) =>
-                onChange(
-                  id === value.accountId
-                    ? value
-                    : // Las plantillas son de la cuenta: al cambiarla se eligen de nuevo.
-                      {
-                        ...value,
-                        accountId: id ?? '',
-                        template: null,
-                        callTemplate: null,
-                        acceptTemplate: null,
-                      },
-                )
-              }
+              onChange={(id) => {
+                if (id === value.accountId) return;
+                const account = list.find((a) => a.id === id);
+                const isQr = account?.source === 'qr';
+                // Las plantillas o textos son de la cuenta: al cambiarla se eligen de nuevo (en QR, el sugerido).
+                onChange({
+                  ...value,
+                  accountId: id ?? '',
+                  template:
+                    isQr && (notice || value.rotationOn)
+                      ? suggested(notice ? 'aviso' : 'rotacion')
+                      : null,
+                  callTemplate: isQr && !notice && value.callOn ? suggested('llamada') : null,
+                  acceptTemplate: isQr && !notice && value.acceptOn ? suggested('aceptar') : null,
+                });
+              }}
               clearable
               maw={420}
             />
-            {value.accountId && (
-              <QueryState query={templates}>
-                {() => (
-                  <Stack gap="md">
-                    {notice ? (
-                      <TemplateField
-                        label="Plantilla del aviso"
-                        description="Es lo que recibe la persona. Sin botón."
-                        templates={approved}
-                        value={value.template}
-                        onChange={(template) => onChange({ ...value, template })}
-                        variables={variables}
-                        expect="no_button"
-                      />
-                    ) : (
-                      <>
-                        <Stack gap="xs">
-                          <Switch
-                            label="Al sonar"
-                            description="Un WhatsApp a cada persona a la que se llama, junto con el timbre. Sin botón, para que no toquen Aceptar en vez de atender."
-                            checked={value.callOn}
-                            onChange={(e) =>
-                              onChange({
-                                ...value,
-                                callOn: e.currentTarget.checked,
-                                ...(e.currentTarget.checked ? {} : { callTemplate: null }),
-                              })
-                            }
-                          />
-                          {value.callOn && (
-                            <TemplateField
-                              label="Plantilla al sonar"
-                              description="Avisa que están llamando. Sin botón."
-                              templates={approved}
-                              value={value.callTemplate}
-                              onChange={(callTemplate) => onChange({ ...value, callTemplate })}
-                              variables={variables}
-                              expect="no_button"
-                            />
-                          )}
-                        </Stack>
-                        <Stack gap="xs">
-                          <Switch
-                            label="Al aceptar"
-                            description="A quien marca 1 y queda conectada, con los datos de «Antes de la conversación». Sin botón."
-                            checked={value.acceptOn}
-                            onChange={(e) =>
-                              onChange({
-                                ...value,
-                                acceptOn: e.currentTarget.checked,
-                                ...(e.currentTarget.checked ? {} : { acceptTemplate: null }),
-                              })
-                            }
-                          />
-                          {value.acceptOn && (
-                            <TemplateField
-                              label="Plantilla al aceptar"
-                              description="Le llega a la persona que acepta la derivación."
-                              templates={approved}
-                              value={value.acceptTemplate}
-                              onChange={(acceptTemplate) => onChange({ ...value, acceptTemplate })}
-                              variables={variables}
-                              expect="no_button"
-                            />
-                          )}
-                        </Stack>
-                        <Stack gap="xs">
-                          <Switch
-                            label="Rotación por WhatsApp de texto"
-                            description="Solo cuando el agente de WhatsApp deriva un chat: se manda a una persona por vez y acepta con el botón de respuesta rápida. Sin esto, el agente de WhatsApp no deriva a esta área. En una llamada no se usa."
-                            checked={value.rotationOn}
-                            onChange={(e) =>
-                              onChange({
-                                ...value,
-                                rotationOn: e.currentTarget.checked,
-                                ...(e.currentTarget.checked ? {} : { template: null }),
-                              })
-                            }
-                          />
-                          {value.rotationOn && (
-                            <>
-                              <TemplateField
-                                label="Plantilla de rotación"
-                                description="Se la manda a una persona por vez; acepta tocando el botón de respuesta rápida."
-                                templates={approved}
-                                value={value.template}
-                                onChange={(template) => onChange({ ...value, template })}
-                                variables={variables}
-                                expect="button"
-                              />
-                              <NumberInput
-                                label="Espera por persona"
-                                description="Segundos que espera a que acepte antes de pasar a la siguiente."
-                                min={WAIT_SECONDS.min}
-                                max={WAIT_SECONDS.max}
-                                suffix=" s"
-                                allowDecimal={false}
-                                allowNegative={false}
-                                value={value.waitSeconds}
-                                onChange={(waitSeconds) => onChange({ ...value, waitSeconds })}
-                                w={{ base: '100%', xs: 260 }}
-                              />
-                            </>
-                          )}
-                        </Stack>
-                      </>
-                    )}
-                  </Stack>
-                )}
-              </QueryState>
-            )}
+            {value.accountId &&
+              (qr ? (
+                <Stack gap="md">
+                  <Alert
+                    color="yellow"
+                    icon={<IconAlertTriangle size={18} />}
+                    title="WhatsApp por QR (no oficial)"
+                  >
+                    <Text size="sm">
+                      Los avisos salen por el canal no oficial de WhatsApp: puede bloquear el número o cerrar la
+                      cuenta sin apelación. Con esta cuenta los momentos son texto libre, sin plantillas.
+                    </Text>
+                  </Alert>
+                  {moments}
+                </Stack>
+              ) : (
+                <QueryState query={templates}>
+                  {() => <Stack gap="md">{moments}</Stack>}
+                </QueryState>
+              ))}
           </Stack>
         );
       }}

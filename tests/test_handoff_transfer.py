@@ -780,6 +780,66 @@ def test_complement_failure_does_not_touch_the_call(api, admin, monkeypatch):
     assert "handoff.whatsapp_failed" in chain.types()
 
 
+def test_qr_text_complement_with_summary_waits_for_it(api, admin, monkeypatch):
+    """Por QR, 'al sonar' es un texto: si lleva {{resumen}}, se espera el resumen y sale por el sidecar."""
+    from app.whatsapp import qr
+    chain = Chain(api, admin, monkeypatch, max_wa_qr_accounts=5)
+    with api.sessions() as s:
+        account = s.get(WaAccount, chain.account)
+        account.source = "qr"
+        account.phone_number_id = "qr" + "b" * 30
+        s.commit()
+    sent = []
+
+    class Qr:
+        session_id = "qr" + "b" * 30
+
+        async def send_text(self, to, body):
+            sent.append((to, body))
+            return f"MSG{len(sent)}"
+
+        async def aclose(self):
+            pass
+
+    monkeypatch.setattr(qr, "make_client", lambda sid, http=None: Qr())
+    chain.area("Ventas", ("Ana",), whatsapp=chain.whatsapp(
+        call_template={"text": "Llamada de {{area}}: {{resumen}}. Contacto: {{cliente}}."}))
+    calls, summary = summary_counter()
+    chain.run(FakeLine({ANA: "no_answer"}), "Ventas", summary=summary)
+    assert calls == [1]
+    assert sent == [("5493511111111", "Llamada de Ventas: una consulta. Contacto: +5493513962553.")]
+
+
+def test_qr_text_accept_notice_sends_by_sidecar(api, admin, monkeypatch):
+    """Por QR, 'al aceptar' es un texto: sale al aceptar, por el sidecar, con las variables del área."""
+    from app.whatsapp import qr
+    chain = Chain(api, admin, monkeypatch, max_wa_qr_accounts=5)
+    with api.sessions() as s:
+        account = s.get(WaAccount, chain.account)
+        account.source = "qr"
+        account.phone_number_id = "qr" + "c" * 30
+        s.commit()
+    sent = []
+
+    class Qr:
+        session_id = "qr" + "c" * 30
+
+        async def send_text(self, to, body):
+            sent.append((to, body))
+            return f"MSG{len(sent)}"
+
+        async def aclose(self):
+            pass
+
+    monkeypatch.setattr(qr, "make_client", lambda sid, http=None: Qr())
+    chain.area("Ventas", ("Ana",), whatsapp=chain.whatsapp(
+        accept_template={"text": "Aceptado de {{area}}: {{nombre}}, {{cliente}}."}))
+    line = FakeLine({ANA: "confirm"}, connected=[("dtmf", "PERSON", "2")])
+    outcome, _ = chain.run(line, "Ventas", variables={"nombre": "María"})
+    assert outcome.status == "connected"
+    assert sent == [("5493511111111", "Aceptado de Ventas: María, +5493513962553.")]
+
+
 def test_complement_with_summary_outlives_a_transfer_that_ends_first(api, admin, monkeypatch):
     """La derivacion termina (corta el cliente) y la plantilla todavia espera el resumen: no se cancela."""
     chain = Chain(api, admin, monkeypatch)

@@ -5,6 +5,7 @@ import type { Campaign, CampaignPlan, WaAccount } from '@/api/types';
 import { CATALOG } from '@/components/variables/fixtures';
 import { CLIENT_USER, jsonResponse, renderWithProviders } from '@/test/render';
 import { CampaignDetailPage } from './CampaignDetailPage';
+import { NewCampaignModal } from './CampaignModals';
 import { CampaignsPage } from './CampaignsPage';
 import { formatEta, formatWeekdays, csvHelp, renderTemplate } from './labels';
 import { isoToLocal, localToIso } from './schedule';
@@ -33,6 +34,19 @@ const ACCOUNT: WaAccount = {
   routes: [],
   created_at: '2026-10-01T12:00:00Z',
   updated_at: '2026-10-01T12:00:00Z',
+};
+
+/** Una cuenta de WhatsApp por QR (no oficial): sin token ni plantillas de Meta. */
+const QR_ACCOUNT: WaAccount = {
+  ...ACCOUNT,
+  id: 'wa-qr',
+  phone_number_id: `qr${'a'.repeat(30)}`,
+  waba_id: '',
+  display_phone_number: '+54 9 351 555 1111',
+  name: 'Ventas QR',
+  has_token: false,
+  has_pin: false,
+  source: 'qr',
 };
 
 const BASE = {
@@ -73,6 +87,20 @@ const WA: Campaign = {
   total: 10,
   progress: { pending: 4, in_progress: 0, retry: 0, done: 6, failed: 0, skipped: 0 },
   results: { sent: 6, delivered: 5, read: 3, replied: 2 },
+};
+
+/** Campaña de texto por una cuenta QR: `template_name` vacío y `template_category` TEXT. */
+const QR_WA: Campaign = {
+  ...WA,
+  id: 'cmp-qr',
+  account_id: 'wa-qr',
+  name: 'Promo QR',
+  template_name: '',
+  template_language: '',
+  template_category: 'TEXT',
+  template_body: 'Hola {{1}}, respondé BAJA.',
+  template_params: 1,
+  param_names: ['nombre'],
 };
 
 const VOICE: Campaign = {
@@ -153,6 +181,13 @@ const listRoutes = (rows: Campaign[], plan: CampaignPlan = PLAN) => ({
       },
     ]),
 });
+
+/** Elige una opción de un selector de Mantine por su rótulo (los dropdowns cerrados siguen en el DOM). */
+async function choose(label: RegExp | string, option: RegExp | string) {
+  await userEvent.click(screen.getByRole('textbox', { name: label }));
+  const list = screen.getByRole('listbox', { name: label, hidden: true });
+  await userEvent.click(await within(list).findByRole('option', { name: option, hidden: true }));
+}
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -239,6 +274,115 @@ describe('campañas: lista', () => {
     );
     await userEvent.hover(screen.getByRole('button', { name: /Nueva campaña/ }));
     expect(await screen.findByText(/Hace falta un número de WhatsApp conectado/)).toBeInTheDocument();
+  });
+});
+
+describe('campañas: alta de WhatsApp con una cuenta QR', () => {
+  it('con una cuenta QR no pide plantillas, avisa el riesgo y manda text', async () => {
+    const calls = mockApi({
+      'GET /api/v1/agents': () => jsonResponse([]),
+      'GET /api/v1/whatsapp/accounts/wa-qr/templates': () =>
+        jsonResponse([
+          {
+            id: 't1',
+            name: 'demo',
+            language: 'es_AR',
+            category: 'UTILITY',
+            status: 'APPROVED',
+            components: [],
+          },
+        ]),
+      'POST /api/v1/whatsapp/campaigns': () =>
+        jsonResponse({ added: 1, skipped: [], campaign: QR_WA }, 201),
+    });
+    renderWithProviders(<NewCampaignModal accounts={[ACCOUNT, QR_ACCOUNT]} onClose={() => {}} />, {
+      me: CLIENT_USER,
+    });
+    await choose('Número que envía', /· QR/);
+    expect(screen.getByRole('textbox', { name: 'Número que envía' })).toHaveValue(
+      '+54 9 351 555 1111 · Ventas QR · QR',
+    );
+    expect(await screen.findByText(/canal no oficial de WhatsApp/)).toBeInTheDocument();
+    expect(screen.getByText(/puede bloquear el número o cerrar la cuenta sin apelación/)).toBeInTheDocument();
+    expect(screen.getByText(/reserva para que se pueda responder/)).toBeInTheDocument();
+    const text = screen.getByRole('textbox', { name: 'Texto del mensaje' });
+    expect((text as HTMLTextAreaElement).value).toContain('respondé BAJA');
+    expect(screen.getByRole('textbox', { name: /Dato para \{\{1\}\}/ })).toHaveValue('nombre');
+    expect(screen.getByText(/^Hola nombre, queremos contarte/)).toBeInTheDocument();
+    expect(calls.some((c) => c.path.includes('/templates'))).toBe(false);
+
+    await userEvent.type(screen.getByLabelText('Nombre'), 'Promo QR');
+    await userEvent.type(
+      screen.getByRole('textbox', { name: 'Contactos (CSV)' }),
+      'telefono,nombre\n3515551234,Ana',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Crear campaña' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
+    const body = calls.find((c) => c.method === 'POST')?.body as Record<string, unknown>;
+    expect(body).toMatchObject({
+      account_id: 'wa-qr',
+      name: 'Promo QR',
+      param_names: ['nombre'],
+      csv: 'telefono,nombre\n3515551234,Ana',
+      recipients: [],
+    });
+    expect(String(body.text)).toContain('respondé BAJA');
+    expect(body).not.toHaveProperty('template_name');
+    expect(await screen.findByText('Campaña creada')).toBeInTheDocument();
+  });
+
+  it('la cuenta QR en la lista de números va marcada y no bloquea la campaña de WhatsApp', async () => {
+    const calls = mockApi({
+      ...listRoutes([QR_WA], { ...PLAN, channels: ['whatsapp'] }),
+      'GET /api/v1/whatsapp/accounts': () => jsonResponse([ACCOUNT, QR_ACCOUNT]),
+      'GET /api/v1/agents': () => jsonResponse([]),
+    });
+    renderWithProviders(<CampaignsPage />, { me: CLIENT_USER });
+    expect(await screen.findByRole('link', { name: 'Promo QR' })).toHaveAttribute(
+      'href',
+      '/campaigns/cmp-qr',
+    );
+    expect(screen.getByText('Texto (QR)')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /Nueva campaña/ }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: /Por WhatsApp/, hidden: true }));
+    const dialog = await screen.findByRole('dialog', { name: 'Nueva campaña de WhatsApp' });
+    await choose('Número que envía', /· QR/);
+    expect(within(dialog).getByRole('textbox', { name: 'Número que envía' })).toHaveValue(
+      '+54 9 351 555 1111 · Ventas QR · QR',
+    );
+    expect(await within(dialog).findByText(/canal no oficial de WhatsApp/)).toBeInTheDocument();
+    expect(calls.some((c) => c.path.includes('/wa-qr/templates'))).toBe(false);
+  });
+
+  it('el detalle muestra Texto (QR) en lugar de la plantilla y el texto renderizado', async () => {
+    mockApi({
+      'GET /api/v1/campaigns/cmp-qr': () => jsonResponse(QR_WA),
+      'GET /api/v1/campaigns/cmp-qr/contacts': () =>
+        jsonResponse({
+          total: 1,
+          items: [
+            {
+              id: 'r1',
+              contact_id: 'k1',
+              phone: '+5493515551234',
+              name: 'Ana',
+              vars: { params: ['Ana'] },
+              status: 'done',
+              result: 'sent',
+              error: null,
+              conversation_id: null,
+              attempts: 0,
+              sent_at: '2026-10-07T13:00:00Z',
+              replied_at: null,
+            },
+          ],
+        }),
+    });
+    renderDetail('cmp-qr');
+    expect(await screen.findByText('Texto (QR) por +54 351 555 0000')).toBeInTheDocument();
+    expect(screen.getByText('Categoría')).toBeInTheDocument();
+    expect(screen.getByText('Texto (QR)')).toBeInTheDocument();
+    expect(await screen.findByText('Hola Ana, respondé BAJA.')).toBeInTheDocument();
   });
 });
 
@@ -620,5 +764,41 @@ describe('campañas: alta de llamadas', () => {
     renderWithProviders(<VoiceCampaignModal onClose={() => {}} />, { me: CLIENT_USER });
     expect(await screen.findByText(/no incluye campañas por llamadas/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Guardar borrador' })).toBeDisabled();
+  });
+
+  it('el seguimiento por QR no pide plantillas, avisa el riesgo y manda text', async () => {
+    const calls = mockApi({
+      ...routes({ ...PLAN, followup: true }),
+      'GET /api/v1/whatsapp/accounts': () => jsonResponse([ACCOUNT, QR_ACCOUNT]),
+      'GET /api/v1/whatsapp/accounts/wa1/templates': () => jsonResponse([]),
+      'GET /api/v1/whatsapp/accounts/wa-qr/templates': () => jsonResponse([]),
+    });
+    renderWithProviders(<VoiceCampaignModal onClose={() => {}} />, { me: CLIENT_USER });
+    await fillBasics();
+    await userEvent.click(screen.getByRole('switch', { name: /Escribirle por WhatsApp/ }));
+    await choose('Número de WhatsApp', /· QR/);
+    expect(screen.getByRole('textbox', { name: 'Número de WhatsApp' })).toHaveValue(
+      '+54 9 351 555 1111 · Ventas QR · QR',
+    );
+    expect(await screen.findByText(/canal no oficial de WhatsApp/)).toBeInTheDocument();
+    const text = screen.getByRole('textbox', { name: 'Texto del seguimiento' });
+    expect((text as HTMLTextAreaElement).value).toContain('respondé BAJA');
+    expect(screen.getByRole('textbox', { name: /Dato para \{\{1\}\}/ })).toHaveValue('nombre');
+    expect(screen.getByText(/^Hola nombre, no pudimos hablar/)).toBeInTheDocument();
+    expect(calls.some((c) => c.path.includes('/wa-qr/templates'))).toBe(false);
+    expect(calls.some((c) => c.path.includes('/wa1/templates'))).toBe(false);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar borrador' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
+    const body = calls.find((c) => c.method === 'POST')?.body as {
+      followup: Record<string, unknown>;
+    };
+    expect(body.followup).toMatchObject({
+      account_id: 'wa-qr',
+      params: ['nombre'],
+      after: ['no_answer', 'busy', 'voicemail'],
+    });
+    expect(String(body.followup.text)).toContain('respondé BAJA');
+    expect(body.followup).not.toHaveProperty('template_name');
   });
 });

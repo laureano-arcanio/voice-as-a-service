@@ -86,3 +86,45 @@ describe('whatsapp del área', () => {
     expect(whatsappError({ ...d, waitSeconds: 3600 }, 'call')).toBeNull();
   });
 });
+
+const QR_SAVED = {
+  account_id: 'wa-qr',
+  template: { text: 'Derivación de {{area}}: {{resumen}}.' },
+  call_template: { text: 'Llamada en curso para {{area}}.' },
+  accept_template: { text: 'Contacto: {{nombre}}, {{cliente}}.' },
+  wait_seconds: 90,
+};
+
+describe('whatsapp del área con una cuenta QR', () => {
+  it('ida y vuelta con textos por momento conserva el texto y la espera', () => {
+    const draft = toWhatsappDraft(QR_SAVED);
+    expect(draft.template).toEqual({ name: '', language: '', params: [], text: QR_SAVED.template.text });
+    expect(draft.callTemplate?.text).toBe(QR_SAVED.call_template.text);
+    expect(draft.acceptTemplate?.text).toBe(QR_SAVED.accept_template.text);
+    expect(fromWhatsappDraft(draft, 'call')).toEqual(QR_SAVED);
+    expect(fromWhatsappDraft(draft, 'whatsapp')).toEqual({
+      account_id: 'wa-qr',
+      template: QR_SAVED.template,
+      wait_seconds: 90,
+    });
+  });
+
+  it('valida texto vacío, largo y variables mal escritas; el texto válido pasa', () => {
+    const d = toWhatsappDraft(QR_SAVED);
+    const withText = (text: string) => ({ ...d, template: { ...d.template!, text } });
+    expect(whatsappError(withText('Hola {{area}} y {{ nombre }}'), 'call')).toBeNull();
+    expect(whatsappError(withText('   '), 'call')).toBe('Texto de rotación: escribí el texto.');
+    expect(whatsappError(withText('x'.repeat(1001)), 'call')).toMatch(/pasa de 1000 caracteres/);
+    expect(whatsappError(withText('Hola {{raro nombre}}'), 'call')).toMatch(
+      /«\{\{raro nombre\}\}» no es una variable válida/,
+    );
+    expect(
+      whatsappError(
+        { ...d, template: null, rotationOn: false, callTemplate: { name: '', language: '', params: [], text: '' } },
+        'call',
+      ),
+    ).toBe('Texto de la llamada: escribí el texto.');
+    const notice = toWhatsappDraft({ account_id: 'wa-qr', template: { text: ' ' }, wait_seconds: 120 });
+    expect(whatsappError(notice, 'whatsapp')).toBe('Texto del aviso: escribí el texto.');
+  });
+});

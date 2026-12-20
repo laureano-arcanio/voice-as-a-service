@@ -30,7 +30,7 @@ from ..schemas import (
     WaRecipientsIn,
     WaRecipientSkipped,
 )
-from .whatsapp import _get_managed
+from .whatsapp import _get_sender
 
 router = APIRouter(prefix="/whatsapp", tags=["whatsapp"])
 
@@ -61,7 +61,7 @@ def _get(db, campaign_id: str, p: Principal) -> Campaign:
 
 def _get_editable(db, campaign_id: str, p: Principal) -> tuple[Campaign, WaAccount]:
     c = _get(db, campaign_id, p)
-    return c, _get_managed(db, c.account_id, p)
+    return c, _get_sender(db, c.account_id, p)
 
 
 def _rows(body: WaRecipientsIn) -> list[campaigns.Row]:
@@ -85,12 +85,13 @@ def list_campaigns(p: CurrentPrincipal, db: DB, client_id: str | None = None, ac
 
 @router.post("/campaigns", response_model=WaCampaignCreated, status_code=201)
 async def create_campaign(body: WaCampaignIn, p: ClientAdminPrincipal, db: DB):
-    """Crea la campaña en borrador con sus contactos. Lee la plantilla de Meta: tiene que
-    estar aprobada (422 si no). Los contactos invalidos, repetidos o dados de baja vuelven
-    en `skipped`. Se envia con /start."""
-    account = _get_managed(db, body.account_id, p)
+    """Crea la campaña en borrador con sus contactos. Con una cuenta de Meta lee la plantilla de Meta: tiene
+    que estar aprobada (422 si no). Con una cuenta QR usa `text` (1 a 1000 caracteres) sin llamar a Meta. Los
+    contactos invalidos, repetidos o dados de baja vuelven en `skipped`. Se envia con /start."""
+    account = _get_sender(db, body.account_id, p)
     rows = _rows(body)
-    template = await campaigns.fetch_template(db, account, body.template_name, body.template_language)
+    template = await campaigns.template_for(db, account, name=body.template_name, language=body.template_language,
+                                             text=body.text)
     c = campaigns.create(db, account=account, name=body.name, template=template, agent_id=body.agent_id,
                          rate_per_minute=body.rate_per_minute, window_start=body.window_start,
                          window_end=body.window_end, created_by=p.id if p.kind == "user" else None,
@@ -153,14 +154,10 @@ def list_recipients(campaign_id: str, p: CurrentPrincipal, db: DB,
 
 @router.post("/campaigns/{campaign_id}/start", response_model=WaCampaignOut)
 async def start_campaign(campaign_id: str, p: ClientAdminPrincipal, db: DB):
-    """Empieza o retoma el envio. Relee la plantilla en Meta: si la pausaron, la rechazaron
-    o le cambiaron las variables, no arranca (422)."""
+    """Empieza o retoma el envio. Con una plantilla de Meta la relee: si la pausaron, la rechazaron o le
+    cambiaron las variables, no arranca (422). El texto de una cuenta QR no se relee."""
     c, account = _get_editable(db, campaign_id, p)
-    template = await campaigns.fetch_template(db, account, c.template_name, c.template_language)
-    if template.params != c.template_params:
-        raise Invalid(f"La plantilla ahora tiene {template.params} variables y la campaña se cargó con "
-                      f"{c.template_params}: creá otra campaña")
-    c.template_body, c.template_category = template.body, template.category
+    await campaigns.check_start_template(db, c, account)
     campaigns.start(db, c, account)
     db.commit()
     return _out(db, c)

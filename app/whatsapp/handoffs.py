@@ -55,6 +55,7 @@ from ..models import (
 )
 from ..services import events, handoff, wa_routing
 from . import store, team_notify
+from .channel import capabilities
 
 if TYPE_CHECKING:
     from .service import AccountInfo, WhatsAppService
@@ -233,13 +234,13 @@ class TextHandoffs:
         if info is None:
             logger.warning("derivacion %s: la cuenta del hilo no puede enviar", thread.conversation_id)
             return
-        graph = self.service._client(info)
+        channel = self.service._channel(info)
         state = self.engine.store.get(thread.conversation_id)
         if (thread.handoff_voice_note and state is not None and len(text) <= settings.wa_audio_max_reply_chars
-                and await self.service._send_audio(graph, info, thread.wa_id, state, text)):
+                and await self.service._send_audio(channel, info, thread.wa_id, state, text)):
             self.engine.mark_voice_note(thread.conversation_id)
             return
-        await self.service._send(graph, info, thread.wa_id, thread.conversation_id, text)
+        await self.service._send(channel, info, thread.wa_id, thread.conversation_id, text)
 
     async def _tell(self, thread: WaThread, text: str, *, locked: bool = False) -> None:
         if locked:
@@ -451,10 +452,11 @@ class TextHandoffs:
             return current is not None
 
         values = self._template_values(thread)
-        if "resumen" in ((area.whatsapp or {}).get("template") or {}).get("params", []):
+        if handoff.template_uses((area.whatsapp or {}).get("template"), "resumen"):
             values["resumen"] = await self._summary(thread.conversation_id)
         notice = await team_notify.notify_area(self.sessions, thread.client_id, area.id, values, thread.conversation_id,
-                                               graph_factory=self.service._graph, before_send=still_mine)
+                                               graph_factory=self.service._graph, qr_factory=self.service._qr,
+                                               before_send=still_mine)
         return notice, current
 
     async def _send_next(self, thread: WaThread, step: _Step,
@@ -465,7 +467,7 @@ class TextHandoffs:
         if not template_cfg:
             return False, lease     # sin plantilla: se saltea
         values = self._template_values(thread)
-        if "resumen" in template_cfg.get("params", []) and step.members:
+        if handoff.template_uses(template_cfg, "resumen") and step.members:
             values["resumen"] = await self._summary(thread.conversation_id)
         requested = step.tried
         for member in step.members:
@@ -523,7 +525,7 @@ class TextHandoffs:
         self._event(thread, "handoff.dialing", area_id=area.id, member_id=member.id, person=member.name)
         ok, wamid, error = await team_notify.send(self.sessions, thread.client_id, area, member, template_cfg, values,
                                                   thread.conversation_id, graph_factory=self.service._graph,
-                                                  purpose="rotacion")
+                                                  qr_factory=self.service._qr, purpose="rotacion")
         if ok and wamid:
             self._update_leg(leg_id, result="whatsapp_sent", wamid=wamid)
             return True, leg_id, None
@@ -617,21 +619,46 @@ class TextHandoffs:
 
     # --- Toque ---
 
-    async def on_tap(self, info: AccountInfo, wa_id: str, wamid: str, msg: dict) -> bool:
-        """Toque del boton de una plantilla. True si era de una rotacion y quedo atendido aca; False sigue como cualquier
-        boton (los de campaña). Otro numero, cuenta o cliente no tiene efecto sobre la rotacion."""
+    def _tap_leg(self, s: Session, info: AccountInfo, wa_id: str, msg: dict) -> HandoffLeg | None:
+        """El tramo al que responde el mensaje: por `context.id` (boton de una plantilla de Meta), o si el canal no
+        tiene boton de respuesta rapida, la ultima plantilla enviada a este numero por esta cuenta, sin contestar y
+        con la rotacion vigente. Otro numero, cuenta o cliente no lo encuentra."""
         context = msg.get("context")
         context_id = context.get("id") if isinstance(context, dict) else None
-        if not isinstance(context_id, str) or not context_id:
-            return False
-        with self.sessions() as s:
+        if isinstance(context_id, str) and context_id:
             leg = s.scalar(select(HandoffLeg).where(HandoffLeg.wamid == context_id))
             if (leg is None or leg.client_id != info.client_id or not wa_routing.same_number(leg.phone, wa_id)
                     or not self._sent_by(s, leg, info.id)):
+                return None
+            return leg
+        if capabilities(info.source).quick_reply:
+            return None
+        now = utcnow()
+        since = now - datetime.timedelta(seconds=handoff.WAIT_SECONDS_MAX,
+                                          minutes=settings.wa_handoff_late_minutes)
+        rows = s.scalars(
+            select(HandoffLeg).join(WaThread, WaThread.conversation_id == HandoffLeg.conversation_id).where(
+                HandoffLeg.client_id == info.client_id, HandoffLeg.wamid.is_not(None),
+                HandoffLeg.answered_at.is_(None), HandoffLeg.created_at >= since,
+                or_(WaThread.handoff_status.in_(("waiting", "sending")),
+                    and_(WaThread.handoff_status == "closed", WaThread.handoff_deadline > now)))
+            .order_by(HandoffLeg.created_at.desc())).all()
+        for leg in rows:
+            if wa_routing.same_number(leg.phone, wa_id) and self._sent_by(s, leg, info.id):
+                return leg
+        return None
+
+    async def on_tap(self, info: AccountInfo, wa_id: str, wamid: str, msg: dict) -> bool:
+        """Toque del boton de una plantilla o, sin boton, respuesta de texto a la rotacion. True si era de una
+        rotacion y quedo atendido aca; False sigue como cualquier mensaje (los de campaña, o el flujo normal).
+        Otro numero, cuenta o cliente no tiene efecto sobre la rotacion."""
+        with self.sessions() as s:
+            leg = self._tap_leg(s, info, wa_id, msg)
+            if leg is None:
                 return False
             leg_id, conversation_id, created_at, area_id = leg.id, leg.conversation_id, leg.created_at, leg.area_id
             member_id = leg.team_member_id
-        await self.service._mark_read(self.service._client(info), info, wamid)
+        await self.service._mark_read(self.service._channel(info), info, wamid)
         with self.sessions() as s:
             store.set_inbound(s, [wamid], status="answered")
             s.commit()

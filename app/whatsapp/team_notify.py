@@ -1,4 +1,4 @@
-"""Plantillas de WhatsApp al equipo del cliente: aviso de un area, rotacion y complemento de una llamada.
+"""Plantillas o textos de WhatsApp al equipo del cliente: aviso de un area, rotacion y complemento de una llamada.
 
 Se usa desde `agent` y desde `app`. Nada de esto lanza: quien deriva sigue con la cadena aunque el aviso falle, y
 cada resultado queda en wa_messages (type team_notice) y en eventos (handoff.whatsapp_sent o handoff.whatsapp_failed).
@@ -19,6 +19,7 @@ from ..models import Client, HandoffArea, TeamMember, WaAccount, WaMessage
 from ..services import events, handoff, limits, wa_routing
 from ..services.errors import QuotaExceeded
 from . import store
+from .channel import Channel, QrFactory, capabilities, for_account
 from .crypto import TokenKeyMissing
 from .graph import GraphClient, GraphError
 
@@ -31,8 +32,9 @@ SENT_STATUSES = ("sent", "delivered", "read")
 MIN_PHONE_DIGITS = 8
 # No dependen de la persona: probar con la siguiente solo repetiria la falla.
 ACCOUNT_REASONS = frozenset({"no_template", "account_missing", "account_other_client", "account_inactive",
-                             "account_disconnected", "account_is_qr", "client_inactive", "whatsapp_not_in_plan",
-                             "token_key_missing", "token_rejected"})
+                             "account_disconnected", "account_is_qr", "template_unsupported", "client_inactive",
+                             "whatsapp_not_in_plan", "whatsapp_qr_not_in_plan", "token_key_missing", "token_rejected",
+                             "send_limit", "not_connected", "channel_unavailable"})
 
 # Tope total de un envio (graph.py da 15 s por operacion mas 5 de conexion): tiene que ser menor al lease de la rotacion,
 # para que un paso vencido signifique que el proceso murio y no que el envio sigue en curso. Sin medir.
@@ -78,14 +80,17 @@ def _params(template_cfg: dict, values: dict) -> list[str]:
 
 
 def detail(purpose: str, area: HandoffArea | None, member: TeamMember | None, template_cfg: dict | None = None,
-           params: list[str] | None = None) -> dict:
-    """El `detail` de un envio al equipo, con los nombres de hoy (sobreviven a que borren al area o a la persona)."""
+           params: list[str] | None = None, body: str | None = None) -> dict:
+    """El `detail` de un envio al equipo, con los nombres de hoy (sobreviven a que borren al area o a la persona).
+    Con `body` (texto por QR) en lugar de la plantilla."""
     out: dict = {"purpose": purpose}
     if area is not None:
         out.update(area_id=area.id, area_name=area.name)
     if member is not None:
         out.update(team_member_id=member.id, person_name=member.name)
-    if template_cfg and template_cfg.get("name"):
+    if body is not None:
+        out["body"] = body
+    elif template_cfg and template_cfg.get("name"):
         names = template_cfg.get("params") or []
         values = params or []
         out["template"] = {"name": template_cfg["name"], "language": template_cfg.get("language") or "es_AR",
@@ -94,12 +99,21 @@ def detail(purpose: str, area: HandoffArea | None, member: TeamMember | None, te
     return out
 
 
+def _text_body(template_cfg: dict, values: dict) -> str:
+    """El texto de un momento por QR, con las variables y la misma regla de `cliente` que `_params`: `-` si no hay
+    telefono (caller oculto o identificador)."""
+    names = {k: "" if v is None else v for k, v in values.items()}
+    if len(wa_routing.digits(str(names.get("cliente") or ""))) < MIN_PHONE_DIGITS:
+        names["cliente"] = "-"
+    return handoff.render(str(template_cfg.get("text") or ""), **names)
+
+
 def _check_account(s: Session, client_id: str, area: HandoffArea, member: TeamMember,
                    template_cfg: dict | None) -> WaAccount:
     """La cuenta por la que se envia, siempre del cliente de la derivacion. _Refused si no se puede."""
     if area.client_id != client_id or member.client_id != client_id:
         raise _Refused("other_client")
-    if not template_cfg or not template_cfg.get("name"):
+    if not template_cfg or not (template_cfg.get("name") or template_cfg.get("text")):
         raise _Refused("no_template")
     account_id = (area.whatsapp or {}).get("account_id")
     account = s.get(WaAccount, account_id) if account_id else None
@@ -107,8 +121,12 @@ def _check_account(s: Session, client_id: str, area: HandoffArea, member: TeamMe
         raise _Refused("account_missing")
     if account.client_id != client_id:
         raise _Refused("account_other_client")
-    if account.source == "qr":
-        raise _Refused("account_is_qr")
+    caps = capabilities(account.source)
+    if not caps.templates:
+        if template_cfg.get("name") or not template_cfg.get("text"):
+            raise _Refused("account_is_qr")
+    elif template_cfg.get("text"):
+        raise _Refused("template_unsupported")
     if not account.active:
         raise _Refused("account_inactive")
     if account.status != "connected":
@@ -120,6 +138,9 @@ def _check_account(s: Session, client_id: str, area: HandoffArea, member: TeamMe
         limits.check_whatsapp(s, client_id)
     except QuotaExceeded:
         raise _Refused("whatsapp_not_in_plan") from None
+    # Mismo chequeo del plan que service.block_reason para una cuenta QR.
+    if not caps.templates and limits.effective_limits(s, client).max_wa_qr_accounts == 0:
+        raise _Refused("whatsapp_qr_not_in_plan")
     if not member.whatsapp_notify:
         raise _Refused("member_not_notified")
     if not wa_routing.digits(member.phone):
@@ -155,32 +176,39 @@ def _record_failure(sessions: sessionmaker[Session], client_id: str, area_id: st
         logger.exception("wa: no se pudo registrar la falla de un aviso client=%s area=%s", client_id, area_id)
 
 
+def _default_graph(token: str) -> GraphClient:
+    return GraphClient(token, version=settings.wa_graph_version)
+
+
 async def send(sessions: sessionmaker[Session], client_id: str, area: HandoffArea, member: TeamMember,
                template_cfg: dict | None, values: dict, conversation_id: str | None,
-               *, graph_factory: GraphFactory | None = None, purpose: str = "aviso") -> Result:
-    """Envia una plantilla a una persona del area, por la cuenta del area. (ok, wamid, error); error es
+               *, graph_factory: GraphFactory | None = None, qr_factory: QrFactory | None = None,
+               purpose: str = "aviso") -> Result:
+    """Envia una plantilla o un texto a una persona del area, por la cuenta del area. (ok, wamid, error); error es
     {"reason", "code", "subcode", "message"}. area y member: filas ya leidas, pueden venir de una sesion cerrada.
     Si sale, handoff.whatsapp_sent; si no, handoff.whatsapp_failed. Nunca lanza."""
     area_id = member_id = None
     account_id = wa_id = None
     info = {"purpose": purpose}
     try:
-        info = detail(purpose, area, member, template_cfg)
-        # Aca y no arriba: service.py usa este modulo.
-        from .service import recipient
-
         area_id, member_id = area.id, member.id
+        names = {**values, "area": area.name, "persona": member.name}
+        if handoff.template_uses(template_cfg, "horario") and not names.get("horario"):
+            names["horario"] = handoff.describe_schedule(area.schedule)
+        wa_id = wa_routing.digits(member.phone)
+        body = (_text_body(template_cfg, names)
+                if isinstance(template_cfg, dict) and template_cfg.get("text") is not None else None)
+        info = detail(purpose, area, member, body=body) if body is not None else detail(purpose, area, member,
+                                                                                       template_cfg)
         with sessions() as s:
             account = _check_account(s, client_id, area, member, template_cfg)
+            source = account.source
             token = store.token_for(account)
             account_id, pnid, own_token = account.id, account.phone_number_id, store.has_own_token(account)
-        names = {**values, "area": area.name, "persona": member.name}
-        if "horario" in (template_cfg.get("params") or []) and not names.get("horario"):
-            names["horario"] = handoff.describe_schedule(area.schedule)
-        params = _params(template_cfg, names)
-        info = detail(purpose, area, member, template_cfg, params)
-        wa_id = wa_routing.digits(member.phone)
-        to = recipient(wa_id)
+        params = None
+        if body is None:
+            params = _params(template_cfg, names)
+            info = detail(purpose, area, member, template_cfg, params)
     except _Refused as e:
         error = {"reason": e.reason}
     except TokenKeyMissing:
@@ -190,8 +218,8 @@ async def send(sessions: sessionmaker[Session], client_id: str, area: HandoffAre
         logger.exception("wa: fallo al preparar un aviso client=%s area=%s", client_id, area_id)
         error = {"reason": "internal"}
     else:
-        return await _deliver(sessions, client_id, area_id, member_id, template_cfg, params, conversation_id,
-                              account_id, pnid, token, own_token, wa_id, to, graph_factory, info)
+        return await _deliver(sessions, client_id, area_id, member_id, template_cfg, params, body, conversation_id,
+                              account_id, pnid, source, token, own_token, wa_id, graph_factory, qr_factory, info)
     _record_failure(sessions, client_id, area_id, member_id, conversation_id, error,
                     template=(template_cfg or {}).get("name"), wa_id=wa_id or wa_routing.digits(member.phone) or None,
                     detail=info, not_sent=True)
@@ -199,21 +227,30 @@ async def send(sessions: sessionmaker[Session], client_id: str, area: HandoffAre
 
 
 async def _deliver(sessions: sessionmaker[Session], client_id: str, area_id: str, member_id: str, template_cfg: dict,
-                   params: list[str], conversation_id: str | None, account_id: str, pnid: str, token: str,
-                   own_token: bool, wa_id: str, to: str, graph_factory: GraphFactory | None,
-                   info: dict | None = None) -> Result:
-    name = template_cfg["name"]
-    graph = None
+                   params: list[str] | None, body: str | None, conversation_id: str | None, account_id: str,
+                   pnid: str, source: str, token: str, own_token: bool, wa_id: str, graph_factory: GraphFactory | None,
+                   qr_factory: QrFactory | None, info: dict | None = None) -> Result:
+    name = template_cfg.get("name")
+    channel = None
+    owned = False
     try:
-        graph = graph_factory(token) if graph_factory else GraphClient(token, version=settings.wa_graph_version)
+        owned = (qr_factory if not capabilities(source).templates else graph_factory) is None
+        channel = for_account(source, pnid, token, graph_factory or _default_graph, qr_factory)
         async with asyncio.timeout(SEND_DEADLINE):
-            data = await graph.send_template(pnid, to, name, template_cfg.get("language") or "es_AR", params)
+            if body is not None:
+                wamid = await channel.send_text(wa_id, body)
+            else:
+                wamid = await channel.send_template(wa_id, name, template_cfg.get("language") or "es_AR", params)
     except GraphError as e:
         logger.warning("wa: aviso al equipo no enviado pnid=%s code=%s subcode=%s", pnid, e.code, e.subcode)
-        error = {"reason": "token_rejected" if e.is_auth_error else "meta_rejected",
-                 "code": e.code, "subcode": e.subcode, "message": e.message}
+        reason = "meta_rejected"
+        if channel is not None:
+            reason = channel.account_reason(e) or "meta_rejected"
+        elif e.is_auth_error:
+            reason = "token_rejected"
+        error = {"reason": reason, "code": e.code, "subcode": e.subcode, "message": e.message}
         _record_failure(sessions, client_id, area_id, member_id, conversation_id, error, template=name,
-                        account_id=account_id, wa_id=wa_id, disconnect=e.is_auth_error and own_token,
+                        account_id=account_id, wa_id=wa_id, disconnect=reason == "token_rejected" and own_token,
                         detail=info)
         return False, None, error
     except Exception:
@@ -223,10 +260,8 @@ async def _deliver(sessions: sessionmaker[Session], client_id: str, area_id: str
                         account_id=account_id, wa_id=wa_id, detail=info)
         return False, None, error
     finally:
-        if graph is not None and graph_factory is None:
-            await _close(graph)
-    messages = data.get("messages") if isinstance(data, dict) else None
-    wamid = messages[0].get("id") if isinstance(messages, list) and messages else None
+        if channel is not None and owned:
+            await _close(channel)
     # Ya salio: un problema al registrarlo no lo convierte en falla, o el aviso le llegaria a dos.
     failed = False
     try:
@@ -249,20 +284,22 @@ async def _deliver(sessions: sessionmaker[Session], client_id: str, area_id: str
     return True, wamid, None
 
 
-async def _close(graph: GraphClient) -> None:
+async def _close(channel: Channel) -> None:
     try:
-        await graph.aclose()
+        await channel.aclose()
     except Exception:
-        logger.warning("wa: no se pudo cerrar el cliente de Meta", exc_info=True)
+        logger.warning("wa: no se pudo cerrar el cliente de envio", exc_info=True)
 
 
 async def notify_area(sessions: sessionmaker[Session], client_id: str, area_id: str, values: dict,
                       conversation_id: str | None, *, graph_factory: GraphFactory | None = None,
-                      before_send: BeforeSend | None = None, purpose: str = "aviso") -> Notice:
-    """Aviso de un area delivery=whatsapp: una sola persona, la primera de los candidatos con el toggle. Si Meta la
-    rechaza, prueba con la siguiente. A quien se fue mientras tanto (inactivo o borrado) se lo saltea: el aviso lleva el
-    telefono. Si no se le pudo enviar a nadie por eso, es no_members. Si before_send da False corta sin registrar falla:
-    el paso es de otro. Nunca lanza, salvo lo que lance before_send."""
+                      qr_factory: QrFactory | None = None, before_send: BeforeSend | None = None,
+                      purpose: str = "aviso") -> Notice:
+    """Aviso de un area delivery=whatsapp: una sola persona, la primera de los candidatos con el toggle. Si la
+    rechaza el destino, prueba con la siguiente; una falla de la cuenta (ACCOUNT_REASONS) corta la lista. A quien se
+    fue mientras tanto (inactivo o borrado) se lo saltea: el aviso lleva el telefono. Si no se le pudo enviar a nadie
+    por eso, es no_members. Si before_send da False corta sin registrar falla: el paso es de otro. Nunca lanza, salvo
+    lo que lance before_send."""
     try:
         with sessions() as s:
             area = s.get(HandoffArea, area_id)
@@ -282,11 +319,19 @@ async def notify_area(sessions: sessionmaker[Session], client_id: str, area_id: 
                         detail=detail(purpose, None, None))
         return Notice(False, error=error)
     template_cfg = (area.whatsapp or {}).get("template")
+
+    def notice_detail(member: TeamMember | None = None) -> dict:
+        if isinstance(template_cfg, dict) and template_cfg.get("text") is not None:
+            names = {**values, "area": area.name}
+            if member is not None:
+                names["persona"] = member.name
+            return detail(purpose, area, member, body=_text_body(template_cfg, names))
+        return detail(purpose, area, member, template_cfg)
+
     if not members:
         error = {"reason": "no_members"}
         _record_failure(sessions, client_id, area_id, None, conversation_id, error,
-                        template=(template_cfg or {}).get("name"), not_sent=True,
-                        detail=detail(purpose, area, None, template_cfg))
+                        template=(template_cfg or {}).get("name"), not_sent=True, detail=notice_detail())
         return Notice(False, error=error)
     error = None
     for member in members:
@@ -301,12 +346,12 @@ async def notify_area(sessions: sessionmaker[Session], client_id: str, area_id: 
             error = {"reason": "internal"}
             _record_failure(sessions, client_id, area_id, member.id, conversation_id, error,
                             template=(template_cfg or {}).get("name"), not_sent=True,
-                            wa_id=wa_routing.digits(member.phone), detail=detail(purpose, area, member, template_cfg))
+                            wa_id=wa_routing.digits(member.phone), detail=notice_detail(member))
             continue
         if not active:
             continue
         ok, wamid, error = await send(sessions, client_id, area, member, template_cfg, values, conversation_id,
-                                      graph_factory=graph_factory, purpose=purpose)
+                                      graph_factory=graph_factory, qr_factory=qr_factory, purpose=purpose)
         if ok:
             _record_notified(sessions, client_id, area_id, member.id, conversation_id, wamid)
             return Notice(True, member.id, wamid)
@@ -315,8 +360,7 @@ async def notify_area(sessions: sessionmaker[Session], client_id: str, area_id: 
     if error is None:
         error = {"reason": "no_members"}
         _record_failure(sessions, client_id, area_id, None, conversation_id, error,
-                        template=(template_cfg or {}).get("name"), not_sent=True,
-                        detail=detail(purpose, area, None, template_cfg))
+                        template=(template_cfg or {}).get("name"), not_sent=True, detail=notice_detail())
     return Notice(False, error=error)
 
 

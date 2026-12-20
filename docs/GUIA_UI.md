@@ -1046,11 +1046,15 @@ agente se elige en su definición, **Derivación a personas**.
    - **Fuera de horario, pasa a:** otra área del cliente (vacío: el agente dice el mensaje).
    - **Si nadie atiende:** **El agente toma el mensaje** (por defecto), **Otra área** o **Una persona** (con teléfono
      o teléfono IP, activa y fuera del área; no entra en la rotación). Un solo destino: para más pasos, encadená áreas.
-   - **WhatsApp:** el número que envía (de **WhatsApp**) y, en un área de llamada, un switch por momento, cada uno con
-     su plantilla aprobada: **Al sonar** (a cada persona a la que se llama, sin botón), **Al aceptar** (a quien marca 1
-     y queda conectada, sin botón) y **Rotación por WhatsApp de texto** (solo cuando el agente de WhatsApp deriva un
-     chat; con botón de respuesta rápida para aceptar; sin ella ese agente no deriva al área; en una llamada no se
-     usa). Un área de aviso tiene una sola **Plantilla del aviso** (sin botón). El valor de cada `{{n}}` es cualquier
+   - **WhatsApp:** el número que envía (de **WhatsApp**; las cuentas QR van marcadas «· QR») y, en un área de llamada,
+     un switch por momento, cada uno con su plantilla aprobada (o un texto libre en una cuenta QR): **Al sonar** (a
+     cada persona a la que se llama, sin botón), **Al aceptar** (a quien marca 1 y queda conectada, sin botón) y
+     **Rotación por WhatsApp de texto** (solo cuando el agente de WhatsApp deriva un chat; con botón de respuesta
+     rápida para aceptar —en QR, respondiendo el mensaje—; sin ella ese agente no deriva al área; en una llamada no se
+     usa). Un área de aviso tiene una sola **Plantilla del aviso** (sin botón), o un **Texto del aviso** con una cuenta
+     QR: con una cuenta QR no se piden plantillas, cada momento se llena con el texto sugerido del servidor y ofrece
+     las variables del área al tipear `{{`, con un aviso de riesgo del canal no oficial; cambiar de cuenta limpia las
+     plantillas o textos. El valor de cada `{{n}}` es cualquier
      variable `[a-z][a-z0-9_]*`, en cualquier momento (también `cliente`, el teléfono de quien llama o escribe): el
      campo ofrece las de la plataforma (`area`, `persona`, `cliente`, `nombre`, `resumen`, `horario`), las que asigna
      el pre-call del agente y las de las herramientas de la conversación (sólo si ya corrieron), cada una con qué es y
@@ -1076,15 +1080,19 @@ actualiza cada 5 s.
 
 #### Campaña de WhatsApp
 
-Hace falta un número conectado con su propia cuenta (el cliente) y una plantilla aprobada.
+Hace falta un número conectado: con su propia cuenta (el cliente) y una plantilla aprobada, o por QR (no
+oficial) y un texto. Las cuentas QR van marcadas «· QR» en "Número que envía".
 
 1. **Plantilla:** en WhatsApp > Plantillas > **Nueva plantilla**, categoría Marketing para prospección, con
    botón de enlace (ej. "Probar la demo" → la landing) y el botón "No me interesa". Esperar a que Meta la
-   apruebe.
-2. **Nueva campaña:** nombre, número que envía, plantilla, agente que responde (vacío: el del número),
-   horario (hora de Argentina) y mensajes por minuto. Contactos en CSV con encabezado: `telefono,nombre`
-   y una columna más por cada variable de la plantilla (pegado o en archivo). Al crearla muestra cuántos
-   entraron y los que quedaron afuera, con el motivo.
+   apruebe. Con una cuenta QR no se piden plantillas: el cuerpo es un texto libre con la baja sugerida, un
+   campo **Dato para {{n}}** por cada variable, la vista previa y un aviso del riesgo del canal no oficial
+   (bloqueo sin apelación, tope de envíos compartido con las respuestas y reserva para que se pueda responder).
+2. **Nueva campaña:** nombre, número que envía, plantilla (o el texto), agente que responde (vacío: el del
+   número), horario (hora de Argentina) y mensajes por minuto. Contactos en CSV con encabezado: `telefono,nombre`
+   y una columna más por cada variable de la plantilla (pegado o en archivo); con la cuenta QR los `{{n}}` se
+   completan con el dato del contacto elegido. Al crearla muestra cuántos entraron y los que quedaron afuera,
+   con el motivo.
 3. Queda en **Borrador**: revisar el mensaje y los contactos y usar **Iniciar envío**. **Pausar**,
    **Retomar envío**, **Agregar contactos** (en borrador o pausada) y **Cancelar campaña** (los pendientes
    no se mandan).
@@ -1116,8 +1124,10 @@ recibir mensajes: muchos bloqueos bajan la calidad del número y su límite de e
      horario (o en un feriado de `CAMPAIGN_HOLIDAYS`) no llama.
    - **Llamadas:** de a una, o en paralelo hasta el tope del plan; intentos por contacto, minutos entre intentos
      y en qué resultados se vuelve a llamar (no atendió, ocupado, contestador, falló).
-   - **Seguimiento por WhatsApp** (si el plan lo incluye): número, plantilla aprobada, dato de cada `{{n}}`, en
-     qué resultados se manda y agente que responde. Se le escribe a quien no atendió tras el último intento.
+   - **Seguimiento por WhatsApp** (si el plan lo incluye): número, plantilla aprobada (o texto con una cuenta
+     QR, con el dato de cada `{{n}}`, la vista previa y el aviso de riesgo del canal no oficial), dato de cada
+     `{{n}}`, en qué resultados se manda y agente que responde. Se le escribe a quien no atendió tras el último
+     intento.
    - **Webhook:** URL https pública. Si no se carga un secreto se genera y **se muestra una sola vez**.
 2. Queda en **Borrador**: **Iniciar**, **Pausar**, **Retomar** y **Cancelar** (los pendientes no se llaman). **Editar** en
    el borrador y la pausada.

@@ -319,6 +319,10 @@ class Settings(BaseSettings):
     wa_qr_max_sessions: int = 4
     # Altas, renovaciones y codigos de vinculacion por cliente y por hora (sin medir).
     wa_qr_links_per_hour: int = 10
+    # Reserva para las respuestas del agente y los avisos: envios de campana y seguimiento por QR, por cuenta y
+    # ventana movil. Sin medir: tienen que quedar debajo de WA_QR_SENDS_PER_HOUR/DAY del VPS.
+    wa_qr_campaign_per_hour: int = 60
+    wa_qr_campaign_per_day: int = 400
     wa_signup_per_hour: int = 10      # por cliente
     wa_templates_per_hour: int = 20   # plantillas creadas, por cliente
     # Envios por API (POST /whatsapp/accounts/{id}/messages), por cliente; cuenta tambien los rechazados. Sin medir:

@@ -448,6 +448,15 @@ def wa_account(api, client, agent, pnid="111") -> str:
         return row.id
 
 
+def qr_account(api, client, agent) -> str:
+    with api.sessions() as s:
+        row = WaAccount(client_id=client["id"], agent_id=agent["id"], phone_number_id="qr" + "a" * 30,
+                        waba_id="", display_phone_number="", name="QR", source="qr")
+        s.add(row)
+        s.commit()
+        return row.id
+
+
 def template(*params):
     return {"name": "equipo", "language": "es_AR", "params": list(params)}
 
@@ -555,6 +564,43 @@ def test_area_accept_template(api, admin):
                  whatsapp={"account_id": account, "accept_template": template("area")}).status_code == 422
 
 
+def test_area_whatsapp_qr_text(api, admin):
+    """Con una cuenta QR, cada momento del área es un texto con las variables del área; con Cloud, una plantilla."""
+    c = make_client(admin)
+    agent = make_agent(admin, c)
+    cloud = wa_account(api, c, agent, pnid="555")
+    account = qr_account(api, c, agent)
+    area = new_area(admin, c["id"])
+
+    def patch(**body):
+        return admin.patch(f"{V1}/handoff-areas/{area['id']}", json=body)
+
+    # Cloud con text da 422, nombra el momento y no pide la plantilla.
+    r = patch(whatsapp={"account_id": cloud, "template": {"text": "Hola {{area}}"}})
+    assert r.status_code == 422 and r.json()["errors"][0]["path"] == "whatsapp.template", r.text
+    # QR con plantilla da 422; con text se guarda y la respuesta trae solo text.
+    tpl = {"name": "equipo", "language": "es_AR", "params": ["area"]}
+    r = patch(whatsapp={"account_id": account, "template": tpl})
+    assert r.status_code == 422 and r.json()["errors"][0]["path"] == "whatsapp.template", r.text
+    r = patch(whatsapp={"account_id": account, "template": {"text": "Aviso de {{area}}"},
+                        "call_template": {"text": "Llamada de {{area}}: {{resumen}}"}})
+    assert r.status_code == 200, r.text
+    got = r.json()["whatsapp"]
+    assert got["template"] == {"text": "Aviso de {{area}}"}
+    assert got["call_template"] == {"text": "Llamada de {{area}}: {{resumen}}"}
+    assert admin.get(f"{V1}/handoff-areas/{area['id']}").json()["whatsapp"] == got
+
+    # Un área de aviso necesita template: call_template ni accept_template lo reemplazan.
+    assert patch(delivery="whatsapp", whatsapp={"account_id": account, "call_template": {"text": "Hola"}}
+                 ).status_code == 422
+    # Validaciones del texto: vacío, largo, variable con forma inválida, y las dos formas mezcladas.
+    for bad in ({"text": "  "}, {"text": "x" * 1001}, {"text": "Hola {{con espacio}}"}):
+        r = patch(whatsapp={"account_id": account, "template": bad})
+        assert r.status_code == 422, (bad, r.text)
+    r = patch(whatsapp={"account_id": account, "template": {"text": "Hola", "name": "x", "language": "es_AR"}})
+    assert r.status_code == 422, r.text
+
+
 def test_area_connect_on_answer(api, admin):
     c = make_client(admin)
     account = wa_account(api, c, make_agent(admin, c))
@@ -603,6 +649,9 @@ def test_new_messages_and_events(admin):
     # Los mensajes de antes de aceptar y sus variables salen de las constantes del servicio, no de una copia.
     assert defaults["pre_accept_messages"] == list(handoff.PRE_ACCEPT_MESSAGES)
     assert defaults["pre_accept_variables"] == list(handoff.PRE_ACCEPT_VARIABLES)
+    assert defaults["team_texts"] == handoff.TEAM_TEXTS
+    assert set(handoff.TEAM_TEXTS) == {"aviso", "rotacion", "llamada", "aceptar"}
+    assert "Respondé este mensaje para tomarlo" in handoff.TEAM_TEXTS["rotacion"]
     assert set(defaults["pre_accept_messages"]) <= set(defaults["messages"])
     assert set(defaults["pre_accept_variables"]) <= set(defaults["variables"])
     assert {"post_call_failed", "operator_ack", "operator_contact", "accepted", "notified", "relay_failed",
@@ -932,6 +981,15 @@ def test_check_templates_full_page_and_helpers():
     saved = {"account_id": "a", "template": {"name": "n", "language": "es", "params": []}}
     assert handoff.changed_templates(saved, {"account_id": "a", "template": {"name": " n", "language": "es"}}) == {}
     assert handoff.changed_templates(saved, {"account_id": "b", "template": {"name": "n", "language": "es"}})
+    # Los textos por QR no se comprueban con Meta: no salen en changed_templates.
+    assert handoff.changed_templates(None, {"account_id": "a", "template": {"text": "Hola {{area}}"}}) == {}
+    assert handoff.changed_templates({"account_id": "a", "template": {"text": "Hola"}},
+                                     {"account_id": "a", "template": {"text": "Hola"}}) == {}
+    # template_uses mira los params de una plantilla o las variables del texto.
+    assert handoff.template_uses({"name": "n", "language": "es", "params": ["resumen"]}, "resumen") is True
+    assert handoff.template_uses({"text": "Hola {{area}}: {{resumen}}"}, "resumen") is True
+    assert handoff.template_uses({"text": "Hola {{area}}"}, "resumen") is False
+    assert handoff.template_uses(None, "resumen") is False
 
 
 def test_templates_or_none_falls_back(api, admin, monkeypatch):

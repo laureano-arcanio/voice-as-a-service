@@ -38,7 +38,7 @@ DB_STATUS = {"starting": "pending", "qr": "pending", "connected": "connected", "
 OUT_STATUSES = {"sent", "delivered", "read"}
 EVENT_KINDS = {"connection", "message", "echo", "status"}
 AUDIO_MIME = "audio/ogg; codecs=opus"
-LOCAL_MEDIA_MAX = 8
+AUDIO_UPLOAD_MIME = "audio/ogg"
 
 
 class QrUnavailable(ServiceError):
@@ -72,9 +72,8 @@ def _response_error(resp: httpx.Response, data) -> GraphError:
 
 
 class QrClient:
-    """Cliente HTTP del sidecar wa-qr. Firma de GraphClient en send_text, mark_read y media/audio; las
-    plantillas siguen dando 501. La nota de voz se sube a memoria local (upload_media) y send_audio manda el
-    OGG/Opus al sidecar; el audio entrante se baja por GET /media/{id} con tope y sin aceptar URLs ajenas."""
+    """Cliente HTTP del sidecar wa-qr: sesion, envio de texto y de audio (bytes directos), bajada de media
+    con tope (`download`) y marcar leido. El wamid lo arma `QrChannel` (channel.py)."""
 
     def __init__(self, session_id: str, *, base_url: str | None = None, token: str | None = None,
                  http: httpx.AsyncClient | None = None):
@@ -83,7 +82,6 @@ class QrClient:
         self._token = settings.wa_qr_token if token is None else token
         self._http = http
         self._owns_http = http is None
-        self._media: dict[str, tuple[bytes, str]] = {}
 
     def __repr__(self) -> str:
         return f"QrClient(base_url={self.base_url!r})"
@@ -155,35 +153,34 @@ class QrClient:
             raise GraphError("respuesta del sidecar sin codigo")
         return code
 
-    async def send_text(self, phone_number_id: str, to: str, body: str) -> dict:
+    async def send_text(self, to: str, body: str) -> str:
+        """Manda un texto y devuelve el id del sidecar (el wamid lo arma QrChannel)."""
         data = await self._request("POST", f"{self._path}/messages", json={"to": to, "text": body})
         raw = data.get("id")
         if not isinstance(raw, str) or not raw:
             raise GraphError("envio por QR sin id")
-        wamid = f"{self.session_id}:{raw}"
-        return {"messaging_product": "whatsapp", "contacts": [{"input": to, "wa_id": to}],
-                "messages": [{"id": wamid}]}
+        return raw
 
-    async def mark_read(self, phone_number_id: str, wamid: str) -> dict:
-        raw = wamid
-        prefix = f"{self.session_id}:"
-        if raw.startswith(prefix):
-            raw = raw[len(prefix):]
-        await self._request("POST", f"{self._path}/read", json={"id": raw})
-        return {"success": True}
+    async def send_audio(self, to: str, data: bytes, voice: bool = True) -> str:
+        """Manda los bytes OGG/Opus como nota de voz (`POST /audio`) y devuelve el id del sidecar."""
+        if not isinstance(data, (bytes, bytearray)) or not data:
+            raise GraphError("nota de voz vacia")
+        extra = await self._request("POST", f"{self._path}/audio",
+                                    params={"to": to, "voice": "1" if voice else "0"},
+                                    content=bytes(data), headers={"content-type": AUDIO_UPLOAD_MIME})
+        raw = extra.get("id")
+        if not isinstance(raw, str) or not raw:
+            raise GraphError("envio por QR sin id")
+        return raw
 
-    async def get_media(self, media_id: str, phone_number_id: str | None = None) -> dict:
-        """Metadata del audio entrante: la url apunta al GET /media/{id} del sidecar."""
+    async def mark_read(self, raw_id: str) -> None:
+        await self._request("POST", f"{self._path}/read", json={"id": raw_id})
+
+    async def download(self, media_id: str, max_bytes: int) -> bytes:
+        """Bytes del audio entrante (GET /media/{id} del sidecar), cortando en max_bytes."""
         if not isinstance(media_id, str) or not media_id:
             raise GraphError("media sin id")
         url = f"{self.base_url}{self._path}/media/{quote(media_id, safe='')}"
-        return {"id": media_id, "url": url, "mime_type": AUDIO_MIME}
-
-    async def download_media(self, url: str, max_bytes: int) -> bytes:
-        """Bytes del audio entrante (url de get_media), cortando en max_bytes y solo contra el sidecar."""
-        prefix = f"{self.base_url}{self._path}/media/"
-        if not isinstance(url, str) or not url.startswith(prefix):
-            raise GraphError("url de media invalida")
         try:
             async with self._client().stream("GET", url, headers=self._auth(), timeout=TIMEOUT) as resp:
                 if resp.status_code >= 400:
@@ -206,36 +203,6 @@ class QrClient:
                 return bytes(buf)
         except httpx.HTTPError as e:
             raise GraphError(f"fallo de red en /media: {type(e).__name__}", status=0) from None
-
-    async def upload_media(self, phone_number_id: str, data: bytes, mime_type: str = "audio/ogg",
-                           filename: str = "respuesta.ogg") -> str:
-        """Guarda el OGG/Opus en memoria local y devuelve un id local para send_audio (el sidecar no tiene
-        paso de subida: recibe los bytes directo en POST /audio)."""
-        if not isinstance(data, (bytes, bytearray)) or not data:
-            raise GraphError("nota de voz vacia")
-        media_id = f"local-{secrets.token_hex(8)}"
-        self._media[media_id] = (bytes(data), mime_type if isinstance(mime_type, str) and mime_type else AUDIO_MIME)
-        while len(self._media) > LOCAL_MEDIA_MAX:
-            self._media.pop(next(iter(self._media)))
-        return media_id
-
-    async def send_audio(self, phone_number_id: str, to: str, media_id: str, voice: bool = True) -> dict:
-        entry = self._media.pop(media_id, None)
-        if entry is None:
-            raise GraphError("media local no encontrada", status=404)
-        data, mime_type = entry
-        extra = await self._request("POST", f"{self._path}/audio", params={"to": to, "voice": "1" if voice else "0"},
-                                    content=data, headers={"content-type": mime_type})
-        raw = extra.get("id")
-        if not isinstance(raw, str) or not raw:
-            raise GraphError("envio por QR sin id")
-        wamid = f"{self.session_id}:{raw}"
-        return {"messaging_product": "whatsapp", "contacts": [{"input": to, "wa_id": to}],
-                "messages": [{"id": wamid}]}
-
-    async def send_template(self, phone_number_id: str, to: str, name: str,
-                            language: str, params: list[str] | None = None) -> dict:
-        raise GraphError("WhatsApp por QR no admite plantillas", status=501)
 
 
 def make_client(session_id: str, http: httpx.AsyncClient | None = None) -> QrClient:

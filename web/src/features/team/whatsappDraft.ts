@@ -1,17 +1,24 @@
 import type { HandoffArea } from '@/api/types';
 
 // Borrador del bloque `whatsapp` de un area (app/services/handoff.py, validate_whatsapp): cuenta, plantillas con
-// los valores de cada {{n}} (cualquier variable `[a-z][a-z0-9_]*`, en cualquier momento) y la espera por persona
-// en la rotacion.
+// los valores de cada {{n}} (cualquier variable `[a-z][a-z0-9_]*`, en cualquier momento) o textos libres en una
+// cuenta QR (con las variables de los mensajes del area) y la espera por persona en la rotacion.
 
 export type AreaWhatsapp = NonNullable<HandoffArea['whatsapp']>;
+
+export const TEXT_MAX = 1000;
 
 export interface TemplateDraft {
   name: string;
   language: string;
   /** Un valor por cada {{n}} del cuerpo, en orden. */
   params: string[];
+  /** Texto de una cuenta QR; presente (aunque vacío) cuando el momento es de texto y no una plantilla. */
+  text?: string;
 }
+
+/** Borrador de un momento de texto (cuenta QR). */
+export const textDraft = (text = ''): TemplateDraft => ({ name: '', language: '', params: [], text });
 
 export interface WhatsappDraft {
   /** '' = el area no usa WhatsApp. */
@@ -30,8 +37,11 @@ export interface WhatsappDraft {
 export const WAIT_SECONDS = { default: 120, min: 30, max: 3600 };
 const PARAM_NAME = /^[a-z][a-z0-9_]*$/;
 
-const toTemplate = (t: AreaWhatsapp['template']): TemplateDraft | null =>
-  t ? { name: t.name, language: t.language, params: [...(t.params ?? [])] } : null;
+const toTemplate = (t: AreaWhatsapp['template']): TemplateDraft | null => {
+  if (!t) return null;
+  if (t.text != null) return textDraft(t.text);
+  return { name: t.name ?? '', language: t.language ?? '', params: [...(t.params ?? [])] };
+};
 
 export function toWhatsappDraft(w: HandoffArea['whatsapp'] | undefined): WhatsappDraft {
   return {
@@ -46,11 +56,14 @@ export function toWhatsappDraft(w: HandoffArea['whatsapp'] | undefined): Whatsap
   };
 }
 
-const fromTemplate = (t: TemplateDraft) => ({
-  name: t.name,
-  language: t.language,
-  params: t.params.map((p) => p.trim()),
-});
+const fromTemplate = (t: TemplateDraft) =>
+  t.text !== undefined
+    ? { text: t.text.trim() }
+    : {
+        name: t.name,
+        language: t.language,
+        params: t.params.map((p) => p.trim()),
+      };
 
 /** El bloque a mandar (las plantillas ya son null si su momento esta apagado), o null si el area no usa WhatsApp. En un area de aviso no hay plantilla de llamada ni de aceptar. */
 export function fromWhatsappDraft(d: WhatsappDraft, delivery: string): AreaWhatsapp | null {
@@ -76,6 +89,20 @@ function templateError(t: TemplateDraft, label: string): string | null {
   return null;
 }
 
+function textError(text: string, label: string): string | null {
+  const body = text.trim();
+  if (!body) return `${label}: escribí el texto.`;
+  if (body.length > TEXT_MAX) return `${label}: el texto pasa de ${TEXT_MAX} caracteres.`;
+  for (const m of body.matchAll(/\{\{.*?\}\}/g)) {
+    if (!/^\{\{\s*[\w.]+\s*\}\}$/.test(m[0]))
+      return `${label}: «${m[0]}» no es una variable válida. Escribila como {{nombre}}.`;
+  }
+  return null;
+}
+
+const momentError = (t: TemplateDraft, label: string, textLabel: string): string | null =>
+  t.text !== undefined ? textError(t.text, textLabel) : templateError(t, label);
+
 /** Error del bloque, o null. Espeja lo que valida el servidor, para avisar antes de guardar. */
 export function whatsappError(d: WhatsappDraft, delivery: string): string | null {
   const notice = delivery === 'whatsapp';
@@ -96,10 +123,11 @@ export function whatsappError(d: WhatsappDraft, delivery: string): string | null
     if (!d.template && !call && !accept) return 'Prendé al menos un momento o quitá el número.';
   }
   const label = notice ? 'Plantilla del aviso' : 'Plantilla de rotación';
+  const textLabel = notice ? 'Texto del aviso' : 'Texto de rotación';
   const err =
-    (d.template && templateError(d.template, label)) ||
-    (call && templateError(call, 'Plantilla de la llamada')) ||
-    (accept && templateError(accept, 'Plantilla al aceptar')) ||
+    (d.template && momentError(d.template, label, textLabel)) ||
+    (call && momentError(call, 'Plantilla de la llamada', 'Texto de la llamada')) ||
+    (accept && momentError(accept, 'Plantilla al aceptar', 'Texto al aceptar')) ||
     null;
   if (err) return err;
   const wait = d.waitSeconds;

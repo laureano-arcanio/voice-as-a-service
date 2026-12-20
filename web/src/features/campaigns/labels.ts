@@ -1,5 +1,26 @@
-import type { Campaign, CampaignChannel, CampaignContact } from '@/api/types';
+import type { Campaign, CampaignChannel, CampaignContact, WaAccount } from '@/api/types';
 import type { Label } from '@/lib/labels';
+
+/** Una campaña de texto por una cuenta QR (no oficial): `template_name` vacío y `template_category` TEXT. */
+export function isTextCampaign(c: Pick<Campaign, 'template_category'>): boolean {
+  return String(c.template_category ?? '').toUpperCase() === 'TEXT';
+}
+
+/** Lo que se muestra por la plantilla: «Texto (QR)» en una campaña de texto por QR. */
+export function templateLabel(c: Pick<Campaign, 'template_category' | 'template_name'>): string {
+  return isTextCampaign(c) ? 'Texto (QR)' : c.template_name || '—';
+}
+
+/** Etiqueta de una cuenta en "Número que envía"; las cuentas QR van marcadas. */
+export function waAccountLabel(
+  a: Pick<WaAccount, 'id' | 'name' | 'display_phone_number' | 'source'>,
+): string {
+  const base =
+    a.display_phone_number && a.name
+      ? `${a.display_phone_number} · ${a.name}`
+      : a.display_phone_number || a.name || a.id;
+  return a.source === 'qr' ? `${base} · QR` : base;
+}
 
 export const CHANNEL: Record<CampaignChannel, string> = {
   whatsapp: 'WhatsApp',

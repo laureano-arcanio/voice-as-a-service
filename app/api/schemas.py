@@ -814,12 +814,24 @@ class WaTemplateCreated(BaseModel):
 
 
 class WaSendIn(BaseModel):
-    """Envío de una plantilla UTILITY aprobada de la cuenta a un número (docs/features/WHATSAPP.md)."""
+    """Envío por API (docs/features/WHATSAPP.md): una plantilla UTILITY aprobada de la cuenta de Meta del cliente
+    (`template`, `language` y `params`) o un texto en una cuenta de WhatsApp por QR (`text`, no oficial) a un número."""
     to: str = Field(min_length=1, max_length=32, description="Teléfono: +54 9 11 3671-6644, 11 3671 6644, +34...")
-    template: str = Field(pattern=r"^[a-z0-9_]{1,512}$", description="Nombre de la plantilla")
+    template: str | None = Field(default=None, pattern=r"^[a-z0-9_]{1,512}$",
+                                 description="Nombre de la plantilla (cuenta de Meta)")
     language: str = Field(default="es_AR", pattern=r"^[a-z]{2,3}(_[A-Z]{2})?$")
     params: list[Annotated[str, Field(min_length=1, max_length=1024)]] = Field(
         default=[], max_length=20, description="Valores de {{1}}..{{n}} del cuerpo, en orden")
+    text: str | None = Field(default=None, min_length=1, max_length=4096, description=(
+        "Texto para una cuenta de WhatsApp por QR (no oficial): 1 a 4096 caracteres"))
+
+    @model_validator(mode="after")
+    def _single_form(self):
+        if self.template is not None and self.text is not None:
+            raise ValueError("mandá template (cuenta de Meta) o text (cuenta QR), no los dos")
+        if self.template is None and self.text is None:
+            raise ValueError("indicá template (cuenta de Meta) o text (cuenta QR)")
+        return self
 
 
 class WaSendOut(BaseModel):
@@ -847,8 +859,11 @@ class WaRecipientsIn(BaseModel):
 class WaCampaignIn(WaRecipientsIn):
     account_id: str = Field(description="Numero de WhatsApp que manda la campaña")
     name: str = Field(min_length=1, max_length=128)
-    template_name: str = Field(pattern=r"^[a-z0-9_]{1,512}$", description="Plantilla aprobada de la WABA del numero")
+    template_name: str | None = Field(default=None, pattern=r"^[a-z0-9_]{1,512}$",
+                                      description="Plantilla aprobada de la WABA del numero (cuenta de Meta)")
     template_language: str = Field(default="es_AR", pattern=r"^[a-z]{2,3}(_[A-Z]{2})?$")
+    text: str | None = Field(default=None, min_length=1, max_length=1000, description=(
+        "Texto para una cuenta de WhatsApp por QR (no oficial): 1 a 1000 caracteres, con {{1}}..{{n}} seguidas desde 1"))
     agent_id: str | None = Field(default=None, description="Agente que atiende las respuestas; sin el, el del numero")
     rate_per_minute: int = Field(default=20, ge=1, le=600)
     window_start: int = Field(default=9, ge=0, le=23, description="Hora local de inicio (BILLING_TIMEZONE)")
@@ -857,6 +872,14 @@ class WaCampaignIn(WaRecipientsIn):
         default=None, max_length=20,
         description="Atributo del contacto que completa cada variable ({{1}} = el primero); un contacto "
                     "sin `params` los toma de ahi")
+
+    @model_validator(mode="after")
+    def _single_form(self):
+        if self.text is not None and self.template_name is not None:
+            raise ValueError("mandá text (cuenta QR) o template_name (cuenta de Meta), no los dos")
+        if self.text is None and self.template_name is None:
+            raise ValueError("indicá text (cuenta QR) o template_name (plantilla de Meta)")
+        return self
 
 
 class WaCampaignPatch(BaseModel):
@@ -2741,16 +2764,27 @@ FollowupResult = Literal["no_answer", "busy", "voicemail", "invalid", "rejected"
 
 class FollowupIn(BaseModel):
     """Seguimiento por WhatsApp de una campaña de voz: a quien termino sin atender (`after`) se le manda esta
-    plantilla despues del ultimo intento. Su respuesta abre la conversacion con `agent_id` o, sin el, el agente
-    de la campaña. Lo incluye el plan (`campaign_followup`)."""
+    plantilla (cuenta de Meta) o texto (cuenta QR) despues del ultimo intento. Su respuesta abre la conversacion con
+    `agent_id` o, sin el, el agente de la campaña. Lo incluye el plan (`campaign_followup`)."""
     after: list[FollowupResult] = Field(default=["no_answer", "busy", "voicemail"], min_length=1, max_length=6,
                                         description="Resultados finales de la llamada que disparan el seguimiento")
     account_id: str = Field(description="Numero de WhatsApp del cliente que manda la plantilla")
-    template_name: str = Field(pattern=r"^[a-z0-9_]{1,512}$", description="Plantilla aprobada de ese numero")
+    template_name: str | None = Field(default=None, pattern=r"^[a-z0-9_]{1,512}$",
+                                      description="Plantilla aprobada de ese numero (cuenta de Meta)")
     template_language: str = Field(default="es_AR", pattern=r"^[a-z]{2,3}(_[A-Z]{2})?$")
+    text: str | None = Field(default=None, min_length=1, max_length=1000, description=(
+        "Texto para una cuenta de WhatsApp por QR (no oficial): 1 a 1000 caracteres, con {{1}}..{{n}} seguidas desde 1"))
     params: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(
         default=[], max_length=20, description="Dato del contacto que completa cada variable ({{1}}, {{2}}...)")
     agent_id: str | None = Field(default=None, description="Quien atiende las respuestas; sin el, el agente de la campaña")
+
+    @model_validator(mode="after")
+    def _single_form(self):
+        if self.text is not None and self.template_name is not None:
+            raise ValueError("mandá text (cuenta QR) o template_name (cuenta de Meta), no los dos")
+        if self.text is None and self.template_name is None:
+            raise ValueError("indicá text (cuenta QR) o template_name (plantilla de Meta)")
+        return self
 
 
 class CampaignStartIn(BaseModel):
@@ -2782,9 +2816,9 @@ class CampaignContactsIn(BaseModel):
 
 
 class CampaignIn(CampaignContactsIn):
-    """channel whatsapp: account_id y template_name (la plantilla aprobada); `param_names` dice que
-    dato de cada contacto completa {{1}}, {{2}}... (["nombre", "deuda"]). channel voice: agent_id y,
-    opcional, from_number_id, voice, concurrency (1: de a uno) y reintentos."""
+    """channel whatsapp: account_id y template_name (la plantilla aprobada de Meta) o text (cuenta QR);
+    `param_names` dice que dato de cada contacto completa {{1}}, {{2}}... (["nombre", "deuda"]). channel
+    voice: agent_id y, opcional, from_number_id, voice, concurrency (1: de a uno) y reintentos."""
     channel: CampaignChannel
     name: str = Field(min_length=1, max_length=128)
     client_id: str | None = Field(default=None, description="Solo admin, en voz (en WhatsApp sale del numero)")
@@ -2805,8 +2839,11 @@ class CampaignIn(CampaignContactsIn):
         default=None, min_length=16, max_length=128, description="Firma del webhook (HMAC-SHA256). Sin el, se genera uno y se muestra una sola vez")
     # WhatsApp.
     account_id: str | None = Field(default=None, description="WhatsApp: numero que manda la campaña")
-    template_name: str | None = Field(default=None, pattern=r"^[a-z0-9_]{1,512}$", description="WhatsApp: plantilla aprobada de la WABA del numero")
+    template_name: str | None = Field(default=None, pattern=r"^[a-z0-9_]{1,512}$", description="WhatsApp: plantilla aprobada de la WABA del numero (cuenta de Meta)")
     template_language: str = Field(default="es_AR", pattern=r"^[a-z]{2,3}(_[A-Z]{2})?$")
+    text: str | None = Field(default=None, min_length=1, max_length=1000, description=(
+        "WhatsApp: texto de la campaña para una cuenta por QR (no oficial): 1 a 1000 caracteres, con "
+        "{{1}}..{{n}} seguidas desde 1"))
     param_names: list[Annotated[str, Field(min_length=1, max_length=64)]] | None = Field(
         default=None, max_length=20, description="WhatsApp: dato del contacto (nombre, telefono o email) de cada variable de la plantilla")
     # Voz.
@@ -2817,6 +2854,16 @@ class CampaignIn(CampaignContactsIn):
     retry_minutes: int | None = Field(default=None, ge=1, le=10_080, description="Voz: minutos entre intentos (default 60)")
     retry_on: list[VoiceResult] | None = Field(default=None, description="Voz: resultados que se reintentan (default no_answer, busy, voicemail, failed)")
     followup: FollowupIn | None = Field(default=None, description="Voz: seguimiento por WhatsApp a quien no atendio; sin el, apagado")
+
+    @model_validator(mode="after")
+    def _single_form(self):
+        if self.text is not None and self.template_name is not None:
+            raise ValueError("mandá text (cuenta QR) o template_name (cuenta de Meta), no los dos")
+        if self.channel == "whatsapp" and self.text is None and self.template_name is None:
+            raise ValueError("indicá text (cuenta QR) o template_name (plantilla de Meta)")
+        if self.channel != "whatsapp" and self.text is not None:
+            raise ValueError("text es solo de las campañas de WhatsApp")
+        return self
 
 
 class CampaignPatch(BaseModel):
@@ -3154,17 +3201,37 @@ class HandoffSchedule(BaseModel):
 
 
 class HandoffWhatsappTemplate(BaseModel):
-    """Una plantilla aprobada de Meta de la cuenta del área. Al guardar, las plantillas nuevas o cambiadas tienen que
-    estar aprobadas en la cuenta y llevar un valor por cada {{n}} del cuerpo (si Meta no contesta, se guarda igual)."""
-    name: str = Field(min_length=1, max_length=512)
-    language: str = Field(min_length=1, max_length=16, description="Código de Meta (ej. es_AR)")
-    params: list[str] = Field(default_factory=list, max_length=20, description=(
+    """Un momento del WhatsApp del área: una plantilla aprobada de Meta de la cuenta (`name`, `language` y `params`)
+    o, con una cuenta de WhatsApp por QR (no oficial), un texto con las variables de los mensajes del área (`text`).
+    Al guardar, las plantillas nuevas o cambiadas de una cuenta de Meta tienen que estar aprobadas en la cuenta y
+    llevar un valor por cada {{n}} del cuerpo (si Meta no contesta, se guarda igual)."""
+    name: str | None = Field(default=None, min_length=1, max_length=512, exclude_if=lambda v: v is None)
+    language: str | None = Field(default=None, min_length=1, max_length=16, exclude_if=lambda v: v is None,
+                                  description="Código de Meta (ej. es_AR)")
+    params: list[str] | None = Field(default=None, max_length=20, exclude_if=lambda v: v is None, description=(
         "Valores del cuerpo, en orden: area, persona, cliente, resumen, horario, nombre o un dato del pre-call del agente. "
         "Si el dato no llega, va -"))
+    text: str | None = Field(default=None, min_length=1, max_length=1000, exclude_if=lambda v: v is None, description=(
+        "Texto para una cuenta QR: admite las variables de los mensajes del área ({{area}}, {{persona}}, {{cliente}}, "
+        "{{resumen}}, {{horario}}, {{nombre}}, las del pre-call y las del sistema)"))
+
+    @model_validator(mode="after")
+    def _single_form(self):
+        # La forma que no corresponde no va en la respuesta: Cloud trae name, language y params; QR, text.
+        if self.text is not None:
+            if self.name is not None or self.language is not None or self.params:
+                raise ValueError("mandá text o name, language y params, no los dos")
+            self.params = None
+        else:
+            if self.name is None or self.language is None:
+                raise ValueError("indicá text (cuenta QR) o name y language (plantilla de Meta)")
+            if self.params is None:
+                self.params = []
+        return self
 
 
 class HandoffWhatsapp(BaseModel):
-    """WhatsApp del área: al menos una plantilla."""
+    """WhatsApp del área: al menos una plantilla (cuenta de Meta) o un texto por momento (cuenta QR)."""
     account_id: str = Field(description="Número de WhatsApp conectado del cliente")
     template: HandoffWhatsappTemplate | None = Field(
         default=None, description="Rotación, con botón; en un área delivery=whatsapp, el aviso, sin botón")
@@ -3316,6 +3383,7 @@ class HandoffDefaultsOut(BaseModel):
     variables: list[str] = Field(description="Además, las variables que trae la herramienta de «Antes de la conversación» del agente, por su nombre")
     pre_accept_messages: list[str] = Field(default_factory=list, description="Mensajes que salen antes de que alguien acepte: solo admiten `pre_accept_variables`")
     pre_accept_variables: list[str] = Field(default_factory=list, description="Variables que admiten los mensajes de `pre_accept_messages`")
+    team_texts: dict[str, str] = Field(default_factory=dict, description="Textos sugeridos para las cuentas de WhatsApp por QR, por momento: aviso, rotacion, llamada y aceptar")
 
 
 class EventOut(ORM):

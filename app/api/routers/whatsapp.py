@@ -7,8 +7,8 @@
   y llamadas de WhatsApp, en vez del agente por defecto de la cuenta). Una cuenta de
   otro cliente da 404; registro, /refresh y plantillas en una cuenta sin token propio
   (alta manual, token de nuestro portafolio), 403.
-- Envío por API (POST /accounts/{id}/messages): Admin del cliente o API key, solo en un numero con token propio
-  (app/whatsapp/api_send.py).
+- Envío por API (POST /accounts/{id}/messages): Admin del cliente o API key; plantilla con token propio (cuenta de
+  Meta) o texto en una cuenta por QR (app/whatsapp/api_send.py).
 No hay DELETE (las conversaciones le hacen RESTRICT): se desactiva o se archiva (POST /archive).
 El token y el PIN nunca salen en una respuesta (solo has_token y has_pin).
 Flujo de mensajes: app/whatsapp/service.py; alta: app/whatsapp/signup.py; plan en
@@ -112,6 +112,13 @@ def _get_managed(db, account_id: str, p: Principal) -> WaAccount:
     if not (p.is_admin or p.support) and not store.has_own_token(a):
         raise Forbidden("Este número usa la cuenta de WhatsApp de la plataforma: lo administra un admin")
     return a
+
+
+def _get_sender(db, account_id: str, p: Principal) -> WaAccount:
+    """Para las campañas de WhatsApp: con una cuenta QR, `_get` (el Admin del cliente ya lo exige la ruta);
+    con una de Meta, como las plantillas (`_get_managed`)."""
+    a = _get(db, account_id, p)
+    return a if a.source == qr.SOURCE else _get_managed(db, account_id, p)
 
 
 def _managed_account(account_id: str, p: ClientAdminPrincipal, db: DB) -> WaAccount:
@@ -374,14 +381,17 @@ async def delete_template(account_id: str, template_id: str, p: CurrentPrincipal
 async def send_message(account_id: str, body: WaSendIn, p: ClientAdminPrincipal, db: DB, response: Response,
                        idempotency_key: Annotated[str | None, Header(
                            alias="Idempotency-Key", min_length=1, max_length=255, pattern=r"^[\x20-\x7e]+$")] = None):
-    """Envía una plantilla UTILITY aprobada de la cuenta a un número, fuera de una conversación (el sistema del
-    cliente confirma una reserva, un pago). Solo números conectados con la cuenta de Meta del cliente (403
-    account_not_own). 422 invalid_phone, template_not_utility o template_params; 409 recipient_opted_out (queda la
-    fila not_sent), account_unavailable o idempotency_conflict; 502 meta_rejected (Meta respondió con un error: fila
-    failed), meta_error (al listar plantillas) o meta_timeout (sin respuesta: pudo haber salido; sin fila).
-    Idempotency-Key: el mismo envío en 24 h devuelve el primero con 200 y replayed=true, sin mandarlo de nuevo."""
+    """Envía una plantilla UTILITY aprobada de la cuenta (cuenta de Meta) o un texto (cuenta de WhatsApp por QR),
+    fuera de una conversación (el sistema del cliente confirma una reserva, un pago). Con una cuenta de Meta, solo
+    números conectados con token propio (403 account_not_own); con una por QR, text de 1 a 4096 caracteres. 422
+    invalid_phone, text_not_supported, template_not_supported, template_not_utility o template_params; 409
+    recipient_opted_out (queda la fila not_sent), account_unavailable o idempotency_conflict; 429 send_limit (por QR,
+    el sidecar llegó a su tope); 503 channel_unavailable (QR no vinculado o canal no disponible) o wa_token_key_missing;
+    502 meta_rejected (el canal respondió con un error: fila failed), meta_error (al listar plantillas) o meta_timeout
+    (sin respuesta: pudo haber salido; sin fila). Idempotency-Key: el mismo envío en 24 h devuelve el primero con 200
+    y replayed=true, sin mandarlo de nuevo."""
     a = _get(db, account_id, p)
-    sent = await api_send.send(db, a, to=body.to, template=body.template, language=body.language,
+    sent = await api_send.send(db, a, to=body.to, template=body.template, text=body.text, language=body.language,
                                params=body.params, idempotency_key=idempotency_key)
     m = sent.message
     if sent.replayed:

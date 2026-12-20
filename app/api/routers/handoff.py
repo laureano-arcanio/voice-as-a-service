@@ -14,7 +14,7 @@ from ...services import handoff, ip_phones, team_access
 from ...services.errors import Forbidden, Invalid, NotFound
 from ...services.ratelimit import Limit, RateLimited
 from ...services.security import Principal
-from ...whatsapp import campaigns, signup
+from ...whatsapp import campaigns, channel, signup
 from ..deps import DB, ClientAdminPrincipal, CurrentPrincipal, api_limiter, scoped_client_id
 from ..schemas import (
     EventOut,
@@ -91,7 +91,7 @@ def _check_whatsapp_templates(db, client_id: str, saved: dict | None, raw: dict 
     cliente, Meta caida), no se comprueba: validate_whatsapp da su error o se guarda."""
     changed = handoff.changed_templates(saved, raw)
     account = db.get(WaAccount, raw.get("account_id") or "") if changed else None
-    if account is None or account.client_id != client_id:
+    if account is None or account.client_id != client_id or not channel.capabilities(account.source).templates:
         return
     templates = signup.templates_or_none(db, account)
     if templates is not None:
@@ -243,11 +243,13 @@ def delete_member(member_id: str, p: ClientAdminPrincipal, db: DB):
 @router.get("/handoff-areas/defaults", response_model=HandoffDefaultsOut)
 def area_defaults(p: CurrentPrincipal):
     """Los mensajes por defecto de un área y las variables que aceptan. También aceptan las variables que trae
-    la herramienta de «Antes de la conversación» del agente, por su nombre (`{{nota_operador}}`)."""
+    la herramienta de «Antes de la conversación» del agente, por su nombre (`{{nota_operador}}`). `team_texts` son
+    los textos sugeridos para las cuentas de WhatsApp por QR, por momento."""
     return HandoffDefaultsOut(messages=handoff.DEFAULT_MESSAGES,
                               variables=["area", "persona", "cliente", "resumen", "horario", "nombre"],
                               pre_accept_messages=list(handoff.PRE_ACCEPT_MESSAGES),
-                              pre_accept_variables=list(handoff.PRE_ACCEPT_VARIABLES))
+                              pre_accept_variables=list(handoff.PRE_ACCEPT_VARIABLES),
+                              team_texts=handoff.TEAM_TEXTS)
 
 
 @router.get("/hold-music", response_model=HoldMusicOut)

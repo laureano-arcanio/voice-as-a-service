@@ -107,7 +107,7 @@ app/
   whatsapp/          webhook (firma), graph.py (Cloud API), store.py, service.py (turnos, barrido), audio.py (notas de voz),
                      signup.py (Embedded Signup), own_app.py (app de Meta del cliente), crypto.py, campaigns.py, sender.py,
                      handoffs.py (derivación a personas por texto: rotación, entrega, reenvío), team_notify.py (plantillas al equipo),
-                     api_send.py (envío de una plantilla por API)
+                     api_send.py (envío por API: plantilla de Meta o texto por QR)
   campaigns/         loop.py (por canal), dialer.py (voz), voicemail.py (contestador), callbacks.py (webhook)
   billing/           service.py (ciclo del plan), mp.py (Mercado Pago), webhook.py, loop.py (vencimientos)
   legal/             texts/ (condiciones y privacidad con versión), sync.py (copia a la landing)

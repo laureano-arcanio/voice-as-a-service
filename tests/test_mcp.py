@@ -460,9 +460,10 @@ def test_whatsapp_template_tools(api, admin, meta):
 def test_send_whatsapp_template_tool(api, admin):
     c = make_client(admin, slug="acme", whatsapp=True)
     tool = Mcp(api, new_key(admin, c), "whatsapp").tools()["send_whatsapp_template"]
-    assert tool["annotations"]["destructiveHint"] is True
-    assert set(tool["inputSchema"]["required"]) == {"account_id", "to", "template"}
-    assert set(tool["inputSchema"]["properties"]) == {"account_id", "to", "template", "language", "params"}
+    assert tool["annotations"]["destructiveHint"] is True and tool["title"] == "Enviar un WhatsApp a un número"
+    assert "QR" in tool["description"] and "text" in tool["description"]
+    assert set(tool["inputSchema"]["required"]) == {"account_id", "to"}
+    assert set(tool["inputSchema"]["properties"]) == {"account_id", "to", "template", "language", "params", "text"}
     free = make_client(admin, slug="free", tier=make_tier(admin, **FREE))
     out = Mcp(api, new_key(admin, free), "all").call("send_whatsapp_template", account_id="x", to="3515551234",
                                                       template="aviso")

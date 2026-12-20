@@ -87,6 +87,14 @@ const DEFAULTS = {
   variables: ['area', 'persona', 'cliente', 'resumen', 'horario', 'nombre'],
   pre_accept_messages: ['operator_ack', 'tap_wait', 'tap_taken', 'tap_closed'],
   pre_accept_variables: ['area', 'persona', 'horario'],
+  team_texts: {
+    aviso: 'Aviso de {{area}}: {{resumen}}. Contacto: {{cliente}}.',
+    rotacion:
+      'Derivación de {{area}}: {{resumen}}. Contacto: {{cliente}}. Respondé este mensaje para tomarlo.',
+    llamada: 'Llamada en curso para {{area}}: {{resumen}}. Contacto: {{cliente}}.',
+    aceptar:
+      'Contacto: {{nombre}}, {{cliente}}. Motivo: {{resumen}}. Ya podés responderle desde tu WhatsApp.',
+  },
 };
 
 interface Seen {
@@ -536,6 +544,17 @@ const ACCOUNT = {
   name: 'Guardia',
   active: true,
   status: 'connected',
+};
+
+const QR_ACCOUNT = {
+  ...ACCOUNT,
+  id: 'wa-qr',
+  phone_number_id: `qr${'a'.repeat(30)}`,
+  waba_id: '',
+  display_phone_number: '+54 9 351 555-1111',
+  name: 'Ventas QR',
+  has_token: false,
+  source: 'qr',
 };
 
 const tpl = (name: string, body: string, buttons?: { type: string; text: string }[]) => ({
@@ -1174,6 +1193,129 @@ describe('equipo: áreas con rutas y WhatsApp', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Editar el área Ventas' }));
     const dialog = await screen.findByRole('dialog', { name: 'Editar área Ventas' });
     expect(await within(dialog).findByText(/No hay un número de WhatsApp conectado/)).toBeInTheDocument();
+  });
+
+  it('con una cuenta QR no pide plantillas, el aviso trae el texto sugerido y el aviso de riesgo', async () => {
+    const calls = mockApi({
+      'GET /api/v1/plan/features': PLAN_WA(true),
+      'GET /api/v1/whatsapp/accounts': () => jsonResponse([ACCOUNT, QR_ACCOUNT]),
+      'POST /api/v1/handoff-areas': () => jsonResponse(VENTAS, 201),
+    });
+    renderWithProviders(<TeamPage />, { me: CLIENT_USER });
+    await userEvent.click(await screen.findByRole('button', { name: /Crear área/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Nueva área' });
+    await userEvent.type(within(dialog).getByLabelText('Nombre'), 'Consultas');
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Solo aviso por WhatsApp' }));
+    await choose(dialog, /Número que envía/, /· QR/);
+    // En la lista, la cuenta QR va marcada.
+    expect(within(dialog).getByRole('textbox', { name: /Número que envía/ })).toHaveValue(
+      '+54 9 351 555-1111 · Ventas QR · QR',
+    );
+    expect(
+      await within(dialog).findByRole('textbox', { name: /Texto del aviso/ }),
+    ).toHaveValue(DEFAULTS.team_texts.aviso);
+    expect(within(dialog).getByText(/canal no oficial de WhatsApp/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/puede bloquear el número o cerrar la cuenta/)).toBeInTheDocument();
+    expect(calls.some((c) => c.path.includes('/templates'))).toBe(false);
+
+    const text = within(dialog).getByRole('textbox', { name: /Texto del aviso/ });
+    await userEvent.clear(text);
+    await userEvent.type(text, 'Aviso de area para persona');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Crear área' }));
+    await waitFor(() => expect(sent(calls, 'POST', '/api/v1/handoff-areas')).toBeDefined());
+    expect(sent(calls, 'POST', '/api/v1/handoff-areas')).toMatchObject({
+      name: 'Consultas',
+      delivery: 'whatsapp',
+      whatsapp: {
+        account_id: 'wa-qr',
+        template: { text: 'Aviso de area para persona' },
+        wait_seconds: 120,
+      },
+    });
+  });
+
+  it('en un área de llamada con QR cada momento es texto y al cambiar a Cloud se limpian', async () => {
+    const calls = mockApi({
+      'GET /api/v1/plan/features': PLAN_WA(true),
+      'GET /api/v1/whatsapp/accounts': () => jsonResponse([ACCOUNT, QR_ACCOUNT]),
+      'GET /api/v1/whatsapp/accounts/wa1/templates': () => jsonResponse(TEMPLATES),
+      'PATCH /api/v1/handoff-areas/a1': () => jsonResponse(VENTAS),
+    });
+    renderWithProviders(<TeamPage />, { me: CLIENT_USER });
+    await userEvent.click(await screen.findByRole('button', { name: 'Editar el área Ventas' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Editar área Ventas' });
+    await choose(dialog, /Número que envía/, /· QR/);
+    expect(await within(dialog).findByText(/canal no oficial de WhatsApp/)).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('switch', { name: /Rotación por WhatsApp de texto/ }));
+    expect(
+      within(dialog).getByText(/se manda a una persona por vez y acepta respondiendo el mensaje/),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByRole('textbox', { name: /Texto de rotación/ })).toHaveValue(
+      DEFAULTS.team_texts.rotacion,
+    );
+    await userEvent.click(within(dialog).getByRole('switch', { name: /Al sonar/ }));
+    expect(within(dialog).getByRole('textbox', { name: /Texto al sonar/ })).toHaveValue(
+      DEFAULTS.team_texts.llamada,
+    );
+    await userEvent.click(within(dialog).getByRole('switch', { name: /Al aceptar/ }));
+    expect(within(dialog).getByRole('textbox', { name: /Texto al aceptar/ })).toHaveValue(
+      DEFAULTS.team_texts.aceptar,
+    );
+    expect(calls.some((c) => c.path.includes('/templates'))).toBe(false);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Guardar cambios' }));
+    await waitFor(() => expect(sent(calls, 'PATCH', '/api/v1/handoff-areas/a1')).toBeDefined());
+    expect(sent(calls, 'PATCH', '/api/v1/handoff-areas/a1')).toMatchObject({
+      whatsapp: {
+        account_id: 'wa-qr',
+        template: { text: DEFAULTS.team_texts.rotacion },
+        call_template: { text: DEFAULTS.team_texts.llamada },
+        accept_template: { text: DEFAULTS.team_texts.aceptar },
+        wait_seconds: 120,
+      },
+    });
+
+    // Al cambiar a una cuenta Cloud, los textos de la QR se limpian y se piden plantillas.
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(await screen.findByRole('button', { name: 'Editar el área Ventas' }));
+    const again = await screen.findByRole('dialog', { name: 'Editar área Ventas' });
+    await choose(again, /Número que envía/, /· QR/);
+    await userEvent.click(within(again).getByRole('switch', { name: /Rotación por WhatsApp de texto/ }));
+    expect(within(again).getByRole('textbox', { name: /Texto de rotación/ })).toHaveValue(
+      DEFAULTS.team_texts.rotacion,
+    );
+    await choose(again, /Número que envía/, /555-0000/);
+    expect(within(again).queryByText(/canal no oficial de WhatsApp/)).not.toBeInTheDocument();
+    expect(within(again).queryByRole('textbox', { name: /Texto de rotación/ })).not.toBeInTheDocument();
+    expect(
+      await within(again).findByRole('textbox', { name: /Plantilla de rotación/ }),
+    ).toBeInTheDocument();
+    expect(calls.some((c) => c.path === '/api/v1/whatsapp/accounts/wa1/templates')).toBe(true);
+  });
+
+  it('el texto de un momento QR ofrece al tipear {{ las variables de los mensajes del área', async () => {
+    mockApi({
+      'GET /api/v1/plan/features': PLAN_WA(true),
+      'GET /api/v1/whatsapp/accounts': () => jsonResponse([ACCOUNT, QR_ACCOUNT]),
+      'GET /api/v1/agents': () => jsonResponse([AGENT]),
+      'GET /api/v1/agents/ag-1': () => jsonResponse({ ...AGENT, definition: AGENT_DEFINITION }),
+      'GET /api/v1/clients/c-1/tools': () => jsonResponse([clientTool('nota_previa', ['nota'])]),
+    });
+    renderWithProviders(<TeamPage />, { me: CLIENT_USER });
+    await userEvent.click(await screen.findByRole('button', { name: 'Editar el área Ventas' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Editar área Ventas' });
+    await choose(dialog, /Número que envía/, /· QR/);
+    await userEvent.click(within(dialog).getByRole('switch', { name: /Rotación por WhatsApp de texto/ }));
+    const text = within(dialog).getByRole('textbox', { name: /Texto de rotación/ });
+    await userEvent.clear(text);
+    await userEvent.click(text);
+    await userEvent.type(text, '{{{{');
+    // Las de la plataforma y las del pre-call, como en el valor de una plantilla.
+    const optionNames = () =>
+      screen.queryAllByRole('option', { hidden: true }).map((o) => o.querySelector('p')?.textContent);
+    await waitFor(() => expect(optionNames()).toContain('area'));
+    await waitFor(() => expect(optionNames()).toContain('nota'));
+    await userEvent.keyboard('{Enter}');
+    expect(text).toHaveValue('{{area}}');
   });
 });
 

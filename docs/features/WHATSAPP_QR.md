@@ -12,15 +12,38 @@ WhatsApp puede bloquear el número sin apelación; usar solo números de prueba 
 - Las credenciales de la sesión valen lo que la cuenta de WhatsApp entera. Quedan cifradas con AES-256-GCM en
   `wa_qr_auth` (Postgres, rol `wa_qr`); sin `WA_QR_STORE_KEY` no se descifran y hay que volver a vincular.
 - Notas de voz entrantes y salientes sí (OGG/Opus, con `WA_AUDIO_MAX_BYTES`); imágenes entrantes siguen con respuesta
-  fija. Sin plantillas, campañas, derivaciones ni historial. Un grupo, estado o canal se descarta en el sidecar.
+  fija. Sin plantillas de Meta ni historial; las campañas, los seguimientos por WhatsApp y el envío por API usan texto.
+  Un grupo, estado o canal se descarta en el sidecar.
 - Los contactos que llegan por LID se resuelven a teléfono (`getPNForLID`) antes de armar el evento: el `wa_id`
   siempre es el teléfono, coincide con `wa_routes`, y si no hay teléfono el mensaje, eco o estado se descarta con un
   aviso sin datos. El mapa de contactos guarda teléfono→jid y las respuestas a un chat LID van al jid original (el
   LID). Los lotes de `messages.upsert`/`messages.update` se procesan en orden de llegada por sesión (`session.inbound`),
   también los que no traen LID; un cierre transitorio no descarta un lote ya recibido (solo una sesión borrada), y si
-  la resolución de LID falla el lote se aplica con los LID descartados y su aviso. Las áreas rechazan una cuenta QR al
-  guardar (422 `validate_whatsapp`); campañas y avisos al equipo no llaman a Meta con una cuenta QR: el envío queda
-  `not_sent` con `account_is_qr`.
+  la resolución de LID falla el lote se aplica con los LID descartados y su aviso.
+- **Áreas con cuenta QR.** Un área usa la cuenta QR con un texto por momento (`whatsapp.template = {"text": "..."}`,
+  1 a 1000 caracteres, con las variables de los mensajes del área) en lugar de una plantilla de Meta: al guardar, una
+  plantilla en una cuenta QR da 422 (`validate_whatsapp`) y un texto en una cuenta Cloud también. El aviso y la rotación
+  salen por el sidecar con `detail.body` en `wa_messages` y `template` nulo en el evento; la forma que no corresponde
+  a la cuenta corta con `account_is_qr` o `template_unsupported`. La rotación no tiene botón: la persona la toma
+  respondiendo un texto, con la última rotación enviada a su número por esa cuenta sin contestar y todavía vigente.
+  `send_limit`, `not_connected`, `channel_unavailable`
+  y el plan sin QR (`whatsapp_qr_not_in_plan`) van a `ACCOUNT_REASONS` y cortan la lista sin probar con la siguiente
+  persona. El tope del sidecar (100 por hora y 600 por día por sesión, `wa-qr/behavior.mjs`) lo comparten las
+  respuestas del agente, los avisos y la API: un área que lo agote deja sin respuesta a quien le conteste, y el riesgo
+  de bloqueo es del cliente. El envío por API por QR manda `text` (1 a 4096 caracteres); un 429 del sidecar da 429
+  `send_limit` y una sesión no vinculada o un canal no disponible, 503 `channel_unavailable`, sin fila `failed`.
+- **Campañas y seguimiento por WhatsApp con cuenta QR.** Una campaña de WhatsApp o el `followup` de una de voz usan
+  `text` (1 a 1000 caracteres, `{{1}}..{{n}}` seguidas desde 1) en una cuenta QR y `template_name` en una de Meta; la
+  forma que no corresponde da 422 al crear y al iniciar (si una fila vieja no coincide, el envío no sale: `not_sent`
+  con `template_unsupported`). Salen por el sidecar con el texto renderizado en `detail.body`, tipo `template`. Antes
+  de cada tanda el sender cuenta en `wa_messages` los envíos de campaña y seguimiento (`detail.purpose` `campana` o
+  `seguimiento`, estados `sent`/`delivered`/`read`) de la cuenta en la última hora y el último día: si llega a
+  `WA_QR_CAMPAIGN_PER_HOUR` (60) o `WA_QR_CAMPAIGN_PER_DAY` (400) espera sin pausar, reservando lugar para las
+  respuestas del agente, los avisos y la API, que comparten el tope del sidecar (100 por hora y 600 por día).
+  `send_limit` y `channel_unavailable` devuelven el contacto a `pending` y esperan un minuto; `not_connected` pausa la
+  campaña con «El número de WhatsApp por QR no está vinculado»; un 400 deja ese contacto `failed`; los seguimientos
+  esperan `HOLD_SECONDS` ante un problema de la cuenta. La respuesta abre la conversación con el texto renderizado y la
+  baja por palabra clave funciona.
 - `renew` o un desvinculado desde el celular borran las credenciales y generan una vinculación nueva. `app` reinicia
   y pierde los mensajes en debounce como en Cloud API.
 
@@ -75,16 +98,19 @@ sidecar; `tiers.max_wa_qr_accounts` (`Integer`, nullable, `server_default 0`: ni
 `connected` y `disconnected`; `status_reason` muestra `wa_qr_unavailable`, `numero_ya_conectado`, `logged_out`,
 `qr_timeout`, `store_unreadable`, etc.
 
-- `AccountInfo.source` elige el transporte (`WhatsAppService._client`): `QrClient` (`app/whatsapp/qr.py`) para `qr`,
-  `GraphClient` para el resto. `QrClient` tiene la firma de `GraphClient` en `send_text`, `mark_read`, `get_media`,
-  `download_media`, `upload_media` y `send_audio`; solo `send_template` levanta `GraphError(status=501)`. `get_media`
-  arma la url del sidecar; `download_media` solo acepta esa url y corta en `max_bytes` (`MediaTooLarge`); `upload_media`
-  guarda el OGG/Opus en memoria local (hasta 8, ids `local-<hex>`) y `send_audio` lo manda por `POST /audio`.
-- `recipient()` (quita el 9 de Argentina) se aplica solo a Graph; a una cuenta QR se le manda el `wa_id` tal cual
-  (`_to`): WhatsApp Web usa el jid original.
+- `AccountInfo.source` elige el canal (`WhatsAppService._channel`, `app/whatsapp/channel.py`): `QrChannel` para `qr`
+  y `CloudChannel` (`GraphClient`) para el resto. El `Channel` tiene capacidades (`templates`, `quick_reply`,
+  `window_24h`: Cloud las tiene, QR ninguna), envía texto, nota de voz y plantilla, marca leído, baja un audio
+  (`fetch_audio`) y clasifica una falla de la cuenta (`account_reason`: `token_rejected` en Cloud; en QR `send_limit`,
+  `not_connected` o `channel_unavailable`). `service.recipient` queda re-exportado desde `channel`.
+- `QrClient` (`app/whatsapp/qr.py`) es el cliente HTTP del sidecar: `send_text`, `send_audio(bytes)` (`POST /audio`
+  con el OGG/Opus directo), `download(media_id, max_bytes)` (`GET /media/{id}`, corta en `max_bytes`,
+  `MediaTooLarge`), `mark_read` y la sesión. No simula respuestas de Meta: el wamid lo arma `QrChannel`.
+- `recipient()` (quita el 9 de Argentina) se aplica en `CloudChannel`; `QrChannel` manda el `wa_id` tal cual:
+  WhatsApp Web usa el jid original.
 - `wamid` de una cuenta QR: `<phone_number_id>:<id de WhatsApp>`, armado por el backend al entrar (mensaje, eco,
-  status) y al salir (`QrClient.send_text`, `QrClient.send_audio`). Los id de Baileys no son únicos entre cuentas y
-  `wa_messages.wamid` es único. `mark_read` quita el prefijo antes de pedir `read` al sidecar.
+  status) y al salir (`QrChannel.send_text`, `QrChannel.send_voice_note`). Los id de Baileys no son únicos entre
+  cuentas y `wa_messages.wamid` es único. `QrChannel.mark_read` quita el prefijo antes de pedir `read` al sidecar.
 
 ## Ciclo de vida, coexistencia y bloqueos
 
@@ -126,12 +152,14 @@ sidecar; `tiers.max_wa_qr_accounts` (`Integer`, nullable, `server_default 0`: ni
   `store.check_number_free` al reactivarla (`active=false` → `true`) o cambiar `display_phone_number`, con 409
   `numero_en_qr` si el número está en una QR activa. Para pasar a la oficial: desactivar la cuenta QR y conectar el
   número; las conversaciones quedan en la vieja.
-- **Bloqueado.** `handoff.validate_whatsapp` rechaza una cuenta QR (422 al guardar un área). `signup.list_templates` da
-  409 `account_is_qr` antes de armar el cliente de Graph: bloquea `templates_or_none` (validar plantillas al guardar un
-  área), `campaigns.fetch_template` y el envío por API sin pedido a Meta. `team_notify` y `CampaignSender` no llaman a
-  Graph con una cuenta QR: dejan el envío `not_sent` con `reason=account_is_qr` (y el contacto/campaña con error
-  `account_is_qr`) sin marcarla `token_invalid`. El envío por API ya da 403 `account_not_own` y las campañas se rechazan
-  al crearse (`_get_managed` 409 `account_is_qr`).
+- **Bloqueado.** `handoff.validate_whatsapp` acepta una cuenta QR con textos por momento y rechaza una plantilla de
+  Meta en ella (422 `whatsapp.<clave>`). `signup.list_templates` da 409 `account_is_qr` antes de armar el cliente de
+  Graph: bloquea `templates_or_none` (validar plantillas de un área de Meta).
+  `CampaignSender` y `team_notify` envían por el sidecar con `QrChannel`; una campaña de plantilla en una cuenta QR
+  (o de texto en una de Meta) no sale: `not_sent` con `reason=template_unsupported` (y el contacto/campaña con ese
+  error) sin marcarla `token_invalid`. Las campañas usan `_get_sender` (con QR, `_get`; con Meta, `_get_managed`). El
+  envío por API por QR (`api_send.py`) acepta la cuenta sin token y manda `text`; `template` en una QR y `text` en una
+  de Meta dan 422 `template_not_supported` / `text_not_supported`; `check_account` solo exige token propio en Meta.
 
 ## Contrato del sidecar
 
@@ -173,12 +201,13 @@ también pide el `DELETE`.
   `audio/ogg; codecs=opus`.
 - `GET /media/{id}` baja con `downloadMediaMessage` en modo stream y corta en `WA_AUDIO_MAX_BYTES` (default 4 MB, igual
   que la app; si se cambia en la app, pasarlo también al sidecar). El pipeline de `service.py` no cambia: audio entrante
-  -> `get_media`/`download_media` -> STT -> turno (nota de voz) -> TTS -> `upload_media` local -> `send_audio`
-  (`POST /audio` con cuerpo OGG/Opus). Si el audio pasa el tope, `QrClient.download_media` levanta `MediaTooLarge` y sale
-  la respuesta fija `wa_audio_too_long_reply`; si la descarga falla (p. ej. el sidecar ya no lo tiene), `wa_audio_error_reply`.
+  -> `channel.fetch_audio` (en QR, `GET /media/{id}` por `QrClient.download`) -> STT -> turno (nota de voz) -> TTS ->
+  `QrChannel.send_voice_note` (`POST /audio` con cuerpo OGG/Opus). Si el audio pasa el tope, `QrClient.download`
+  levanta `MediaTooLarge` y sale la respuesta fija `wa_audio_too_long_reply`; si la descarga falla (p. ej. el sidecar
+  ya no lo tiene), `wa_audio_error_reply`.
 - `POST /audio` usa `readBinary` con tope propio (`WA_AUDIO_MAX_BYTES`): no comparte los 64 KB de `readJson`. Manda nota
-  de voz (`ptt: true` con `voice=1`, default) o audio común (`voice=0`). El `upload_media` de `QrClient` no viaja al
-  sidecar: devuelve un id local y `send_audio` consume los bytes de ahí.
+  de voz (`ptt: true` con `voice=1`, default) o audio común (`voice=0`). `QrChannel.send_voice_note` manda los bytes del
+  OGG directo a `POST /audio`, sin subida previa.
 
 ## Store cifrado, cola de eventos y caídas
 
@@ -254,6 +283,7 @@ Las altas, renovaciones y códigos tienen `rate_limit` por cliente (`WA_QR_LINKS
 | `GET /config` | Suma `qr: bool` (`WA_QR_ENABLED`), `qr_risk_url` (la versión vigente exacta del aviso) y `qr_risk_statement` (el texto de la casilla) |
 
 `whatsapp.py` además: `_get_managed` responde 409 `account_is_qr` en una cuenta QR (registro, refresh y plantillas);
+`_get_sender` (campañas) usa `_get` con una QR y `_get_managed` con una de Meta;
 `PATCH /accounts/{id}` da 409 `account_is_qr` en sus campos de admin (también por MCP `update_whatsapp_account`),
 con `active=false` cierra la sesión igual que `POST /accounts/{id}/deactivate`, y con `active=true` pasa por
 `qr.ensure_linkable` (409 `client_inactive`) y `limits.check_wa_qr` (429 `whatsapp_not_in_plan` o de cupo).
@@ -288,11 +318,11 @@ límites del cliente (grupo WhatsApp).
 1. Un texto entrante llega al sidecar como `message`; `/internal/wa-qr/events` lo traduce a `messages` con
    `id = <sid>:<id>` y `metadata.phone_number_id = sid`, y llama a `WhatsAppService.handle_payload`.
 2. El service hace dedupe por wamid, debounce, hilo, ruteo, modo `owner`, LLM (falso en tests) y responde por
-   `QrClient.send_text` (`POST /sessions/{sid}/messages {to, text}`). El wamid saliente es `<sid>:<id>`.
+   `QrChannel.send_text` (`POST /sessions/{sid}/messages {to, text}`). El wamid saliente es `<sid>:<id>`.
    Un audio entra como `message_type: audio` (sin texto), el sidecar guarda el mensaje 10 min/100 por sesión, el
-   payload lleva `audio.id`, `service.py` lo baja por `GET /sessions/{sid}/media/{id}`, lo transcribe y, en mirror, la
-   respuesta sale por TTS -> `upload_media` -> `send_audio` (`POST /sessions/{sid}/audio`). Si no se puede bajar o
-   transcribir, respuesta fija en texto. Las imágenes siguen con respuesta fija.
+   payload lleva `audio.id`, `service.py` lo baja por `channel.fetch_audio` (`GET /sessions/{sid}/media/{id}`), lo
+   transcribe y, en mirror, la respuesta sale por TTS -> `QrChannel.send_voice_note` (`POST /sessions/{sid}/audio`).
+   Si no se puede bajar o transcribir, respuesta fija en texto. Las imágenes siguen con respuesta fija.
 3. El eco del dueño (`echo`) entra al hilo como assistant "Dueño" si hay un hilo abierto; los `status` avanzan
    `sent → delivered → read`.
 4. `GET /accounts/{id}/qr` reconcilia el estado si se perdió un evento de `connection`; si la cuenta está inactiva
@@ -373,8 +403,9 @@ del sidecar por el túnel cuando esa clave está. En server2: `make wa-qr-vps-de
   `disconnected` posterior pise `numero_ya_conectado`.
 - Un número no puede quedar activo en dos cuentas: la comparación de `store.number_in_use`/`check_number_free` ignora
   el 9 argentino (Meta con 9 contra jid de Baileys, en los dos formatos). No comparar `store.digits` a mano.
-- Las áreas y las plantillas (campañas y avisos) no usan cuentas QR: `validate_whatsapp` 422 y `not_sent`
-  `account_is_qr` sin llamar a Graph.
+- Las áreas usan cuentas QR con textos por momento (`{"text"}`) y rechazan una plantilla de Meta; las campañas y
+  seguimientos por QR usan `text` (una plantilla de Meta en una QR no sale: `not_sent` `template_unsupported` sin
+  llamar a Graph) y el envío por API no usa cuentas QR todavía.
 - `WA_QR_ENABLED=true` sin `WA_QR_TOKEN` deja el endpoint interno en 404 (el sidecar no puede entregar eventos).
 - `WA_QR_STORE_KEY` vive solo en `~/waqr/.env` del VPS (0600, a mano) y en el gestor de secretos de operaciones, nunca
   en el `.env` de server2, su compose ni su backup. El `.env` del VPS nunca se copia del de server2: `make wa-qr-vps-deploy`
@@ -395,10 +426,10 @@ del sidecar por el túnel cuando esa clave está. En server2: `make wa-qr-vps-de
   global, el tope por hora, flag apagado, endpoint interno, mensaje/respuesta con el 9, dedupe, eco, estados, número
   repetido, `_get_managed` 409, `deactivate`, ciclo de vida (PATCH panel y MCP, reactivación con cupo, `renew` y código
   inactivos), coexistencia (alta oficial/app propia/manual y reactivar/cambiar número visible de una oficial, 409 en
-  los dos formatos del teléfono), bloqueos (área 422, aviso de área y campaña `not_sent` sin Graph, plantillas de una
-  QR 409 sin Meta, `renew`/código en plan 0 o cliente inactivo, `GET qr` bloqueado, mensaje `ignored` y cierre único en
-  segundo plano) y notas de voz (audio entrante transcripto con STT falso y respuesta en nota de voz; audio de más
-  tamaño con respuesta fija).
+  los dos formatos del teléfono), bloqueos (área QR con plantilla 422, aviso por QR con texto al sidecar falso, campaña
+  `not_sent` sin Graph, plantillas de una QR 409 sin Meta, `renew`/código en plan 0 o cliente inactivo, `GET qr`
+  bloqueado, mensaje `ignored` y cierre único en segundo plano) y notas de voz (audio entrante transcripto con STT
+  falso y respuesta en nota de voz; audio de más tamaño con respuesta fija).
 - Sidecar (Node): `make wa-qr-test` levanta un `postgres:16-alpine` temporal, prueba el rol `wa_qr` (rotación de
   clave por red y que no lea otra tabla) y corre `node --test`: cifrado (ida y vuelta, rotación, blob movido de
   sesión), store (creds, keys, transacción, borrado, aislamiento, clave equivocada, contactos), cola de eventos con
@@ -540,6 +571,6 @@ vinculado. Después de restaurar la base, correr `make wa-qr-db`; nunca dos side
   (comandos en "Pendiente de verificar con número desechable").
 - Verificar con número desechable la nota de voz entrante contestada en nota de voz (descarga con `downloadMediaMessage`,
   STT y TTS reales; en simulado y tests ya está cubierto). Imágenes entrantes siguen con respuesta fija.
-- Plantillas, derivaciones y campañas por una cuenta QR.
+- Campañas, envío por API y toma de la derivación (rotación) respondiendo por una cuenta QR.
 - Medir el RSS con una sesión vinculada y ajustar `mem_limit` y `WA_QR_MAX_SESSIONS` (hoy 512 MiB y 4 son
   provisorios), y `shouldSyncHistoryMessage`/historial.

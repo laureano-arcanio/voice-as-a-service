@@ -6,6 +6,7 @@
 import type { VariableCatalog } from '@/components/variables';
 import type { VariableSpec } from '@/features/agents/definition';
 import { csvDelimiter, formatRows, parseRows, previewCsv } from '@/features/contacts/csv';
+import { placeholderError, placeholderNumbers } from '@/features/whatsapp/templates';
 
 /** Las columnas que no son una variable de usuario (los roles de la agenda y los params de WhatsApp). */
 export const NOT_VARIABLE = new Set(['nombre', 'telefono', 'email', 'params']);
@@ -18,6 +19,25 @@ const RESERVED = ['channel', 'today', 'now'];
 const RESERVED_PREFIXES = ['call.', 'agent.', 'secrets.', 'fields.'];
 const NAME_PATTERN = '^[a-z][a-z0-9_]{0,63}$';
 const MAX_VARIABLES = 30;
+
+/** Largo máximo del texto de una campaña o seguimiento por una cuenta QR (app/whatsapp/campaigns.py, TEXT_MAX). */
+export const WA_TEXT_MAX = 1000;
+
+/**
+ * Error del texto de una campaña o seguimiento por una cuenta QR, o null. Espeja a `TemplateInfo.text` y
+ * `clean_param_names`: 1 a 1000 caracteres, `{{1}}..{{n}}` seguidas desde 1 y el dato de cada una cargado.
+ */
+export function whatsappTextError(text: string, params: string[] = []): string | null {
+  const body = text.trim();
+  if (!body) return 'Escribí el texto del mensaje.';
+  if (body.length > WA_TEXT_MAX) return `El texto va de 1 a ${WA_TEXT_MAX} caracteres.`;
+  const bad = placeholderError(body);
+  if (bad) return bad;
+  const n = placeholderNumbers(body).length;
+  if (n > params.length || params.slice(0, n).some((p) => !p.trim()))
+    return 'Indicá el dato del contacto de cada variable.';
+  return null;
+}
 
 /** El nombre de la variable de una columna: sin acentos ni mayúsculas, con `_` (`Fecha Vence` → `fecha_vence`). */
 export function variableKey(header: string): string {

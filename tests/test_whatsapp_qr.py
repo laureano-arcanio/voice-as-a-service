@@ -1,6 +1,7 @@
 """WhatsApp por QR (no oficial, PoC): alta, API, eventos internos, transporte QrClient y flujo de mensajes.
 El sidecar se simula con httpx.MockTransport; Graph y LLM falsos. Sin red ni contenedores."""
 import asyncio
+import datetime
 import json
 import logging
 import re
@@ -15,20 +16,27 @@ from app import legal
 from app.api.deps import MCP_INTERNAL_HEADER, MCP_INTERNAL_SECRET
 from app.config import settings
 from app.conversation.models import AgentTurn
+from app.db import utcnow
 from app.models import (
+    Agent,
     Campaign,
     CampaignContact,
     Contact,
+    ContactOptout,
     HandoffArea,
     HandoffAreaMember,
+    HandoffLeg,
     LegalAcceptance,
     TeamMember,
     User,
     WaAccount,
     WaMessage,
+    WaThread,
 )
+from app.services import agents as agent_service
 from app.services import legal as legal_service
 from app.whatsapp import own_app, qr, signup, store, team_notify
+from app.whatsapp.channel import QrChannel
 from app.whatsapp.graph import GraphError, MediaTooLarge
 from app.whatsapp.sender import CampaignSender
 from app.whatsapp.service import WhatsAppService, get_service
@@ -58,6 +66,7 @@ class Sidecar:
         self.media: dict[tuple[str, str], bytes] = {}
         self.too_large_media: set[tuple[str, str]] = set()
         self.send_limit_sessions: set[str] = set()
+        self.bad_request_sessions: set[str] = set()
         self.audio_posts: list[dict] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -100,6 +109,8 @@ class Sidecar:
                 return httpx.Response(409, json={"error": "not_connected"})
             if sid in self.send_limit_sessions:
                 return httpx.Response(429, json={"error": "send_limit"})
+            if sid in self.bad_request_sessions:
+                return httpx.Response(400, json={"error": "invalid_request"})
             self.message_seq += 1
             return httpx.Response(200, json={"id": f"MSG{self.message_seq}"})
         if request.method == "GET" and sub.startswith("media/"):
@@ -706,7 +717,7 @@ def test_event_view_solo_acepta_el_contrato_documentado():
 
 # ---------- QrClient y flujo de mensajes ----------
 
-async def test_qr_client_media_audio_and_template_501(monkeypatch):
+async def test_qr_client_media_audio_and_channel(monkeypatch):
     sidecar = Sidecar()
     make_real(monkeypatch, sidecar)
     sid = "qr" + "c" * 30
@@ -715,37 +726,38 @@ async def test_qr_client_media_audio_and_template_501(monkeypatch):
         assert (await client.create())["status"] == "qr"
         sidecar.sessions[sid]["status"] = "connected"
         sidecar.media[(sid, "A1")] = b"OggS-entrante"
-        meta = await client.get_media("A1")
-        assert meta == {"id": "A1", "url": f"http://wa-qr:8090/sessions/{sid}/media/A1",
-                        "mime_type": "audio/ogg; codecs=opus"}
-        assert await client.download_media(meta["url"], 100) == b"OggS-entrante"
+        assert await client.download("A1", 100) == b"OggS-entrante"
         with pytest.raises(MediaTooLarge):
-            await client.download_media(meta["url"], 4)
+            await client.download("A1", 4)
         with pytest.raises(GraphError):
-            await client.download_media("https://evil.example/x", 100)
+            await client.download("", 100)
         # 413 del sidecar también es MediaTooLarge.
         sidecar.too_large_media.add((sid, "A2"))
         with pytest.raises(MediaTooLarge):
-            await client.download_media((await client.get_media("A2"))["url"], 100)
+            await client.download("A2", 100)
         # 404 (media vencido o sin guardar).
         with pytest.raises(GraphError) as err:
-            await client.download_media((await client.get_media("NOPE"))["url"], 100)
+            await client.download("NOPE", 100)
         assert err.value.status == 404
 
-        media_id = await client.upload_media(sid, b"OggS-respuesta")
-        assert isinstance(media_id, str) and media_id
-        sent = await client.send_audio(sid, "5493511234567", media_id)
-        assert sent["messages"][0]["id"] == f"{sid}:MSG1"
+        raw = await client.send_audio("5493511234567", b"OggS-respuesta")
+        assert raw == "MSG1"
         assert len(sidecar.audio_posts) == 1
         post = sidecar.audio_posts[0]
         assert (post["sid"], post["to"], post["voice"], post["data"]) == (
             sid, "5493511234567", "1", b"OggS-respuesta")
-        # Un media local ya consumido no se puede reenviar.
         with pytest.raises(GraphError):
-            await client.send_audio(sid, "5493511234567", media_id)
+            await client.send_audio("5493511234567", b"")
 
+        channel = QrChannel(client)
+        assert await channel.send_text("5493511234567", "hola") == f"{sid}:MSG2"
+        assert await channel.send_voice_note("5493511234567", b"OggS-otra") == f"{sid}:MSG3"
+        await channel.mark_read(f"{sid}:MSG2")
+        assert sidecar.calls_to("POST", f"/sessions/{sid}/read")[-1][2] == {"id": "MSG2"}
+        await channel.mark_read("MSG3")
+        assert sidecar.calls_to("POST", f"/sessions/{sid}/read")[-1][2] == {"id": "MSG3"}
         with pytest.raises(GraphError) as err:
-            await client.send_template(sid, "549", "t", "es_AR")
+            await channel.send_template("549", "t", "es_AR")
         assert err.value.status == 501
     finally:
         await client.aclose()
@@ -808,6 +820,61 @@ async def test_qr_message_reply_dedupe_echo_and_status(api, admin, sidecar):
         with api.sessions() as s:
             outbound = s.scalar(select(WaMessage).where(WaMessage.wamid == f"{sid}:MSG1"))
             assert outbound.status == "delivered"
+    finally:
+        await svc.aclose()
+
+
+async def test_qr_rotation_taken_by_text_answer(api, admin, sidecar):
+    c, agent = setup_client(api, admin)
+    acc = create_qr(admin, c, agent)
+    sid = acc["phone_number_id"]
+    sidecar.sessions[sid].update(status="connected", qr_png=None, phone="+54 9 351 555 1234")
+    assert admin.get(f"{V1}/whatsapp/accounts/{acc['id']}/qr").status_code == 200
+    member = admin.post(f"{V1}/team", params={"client_id": c["id"]},
+                        json={"name": "Ana", "phone": "3515551111", "whatsapp_notify": True})
+    assert member.status_code == 201, member.text
+    r = admin.post(f"{V1}/handoff-areas", params={"client_id": c["id"]}, json={
+        "name": "Guardia", "delivery": "call", "member_ids": [member.json()["id"]],
+        "whatsapp": {"account_id": acc["id"],
+                     "template": {"text": "Derivación de {{area}}: {{resumen}}. Contacto: {{cliente}}. "
+                                          "Respondé este mensaje para tomarlo."}}})
+    assert r.status_code == 201, r.text
+    area = r.json()
+    with api.sessions() as s:
+        row = s.get(Agent, agent["id"])
+        definition = {**row.definition, "handoff": {"areas": [{"area_id": area["id"], "when": "Emergencias"}]}}
+        agent_service.update_definition(s, row, definition, None)
+        s.commit()
+
+    api.llm.turns.append(AgentTurn(assistant_message="Te paso con el equipo.", handoff="Guardia"))
+    svc = WhatsAppService(api.engine, api.sessions, graph_factory=lambda token: None, debounce_seconds=0.01)
+    try:
+        customer = {"session_id": sid, "type": "message", "message_type": "text", "id": "W1", "from": WA_ID,
+                    "name": "Juan", "timestamp": 1700000000, "text": "me desmayé"}
+        svc.handle_payload(qr.translate_event(customer))
+        await svc.drain()
+        sent = sidecar.calls_to("POST", f"/sessions/{sid}/messages")
+        rotation = [call[2] for call in sent if call[2]["to"] == "5493515551111"]
+        assert len(rotation) == 1 and "Respondé este mensaje para tomarlo." in rotation[0]["text"], sent
+
+        tap = {"session_id": sid, "type": "message", "message_type": "text", "id": "T1", "from": "5493515551111",
+               "timestamp": 1700000001, "text": "lo tomo"}
+        svc.handle_payload(qr.translate_event(tap))
+        await svc.drain()
+        with api.sessions() as s:
+            thread = s.scalar(select(WaThread).where(WaThread.wa_id == WA_ID))
+            leg = s.scalar(select(HandoffLeg))
+            assert thread.handoff_status == "accepted"
+            assert leg.answered_at is not None and leg.result == "connected"
+            outbound = list(s.scalars(select(WaMessage).where(WaMessage.account_id == acc["id"],
+                                                               WaMessage.direction == "out")))
+        assert any(m.type == "team_notice" and (m.detail or {}).get("purpose") == "acuse" for m in outbound)
+        assert any(m.type == "team_notice" and "Contacto:" in ((m.detail or {}).get("body") or "")
+                   for m in outbound)
+        sent_after = sidecar.calls_to("POST", f"/sessions/{sid}/messages")
+        assert any(call[2]["to"] == WA_ID and "recibió tu pedido" in call[2]["text"]
+                   for call in sent_after[len(sent):])
+        assert sidecar.calls_to("POST", f"/sessions/{sid}/read")[-1][2] == {"id": "T1"}
     finally:
         await svc.aclose()
 
@@ -1072,38 +1139,53 @@ async def test_qr_area_is_422_and_notify_is_not_sent_without_graph(api, admin, s
     sidecar.sessions[sid].update(status="connected", qr_png=None, phone="5493515551234")
     assert admin.get(f"{V1}/whatsapp/accounts/{acc['id']}/qr").json()["status"] == "connected"
 
-    # Guardar un área con una cuenta QR: 422 (validate_whatsapp).
+    # Guardar un área con una cuenta QR y una plantilla de Meta: 422 (validate_whatsapp, path del momento).
     r = admin.post(f"{V1}/handoff-areas", params={"client_id": c["id"]}, json={
         "name": "Area QR", "delivery": "call",
         "whatsapp": {"account_id": acc["id"],
                      "template": {"name": "equipo", "language": "es_AR", "params": ["area"]}}})
-    assert r.status_code == 422 and "QR" in r.text, r.text
+    assert r.status_code == 422 and r.json()["errors"][0]["path"] == "whatsapp.template", r.text
 
-    # Un área ya apuntando a una cuenta QR no llama a Graph: queda not_sent con account_is_qr.
+    # Con un texto se guarda y el aviso sale por el sidecar, con detail.body en wa_messages.
+    member = admin.post(f"{V1}/team", params={"client_id": c["id"]},
+                        json={"name": "Op", "phone": "3515551111", "whatsapp_notify": True})
+    assert member.status_code == 201, member.text
+    text = "Aviso de {{area}}: {{resumen}}. Contacto: {{cliente}}."
+    r = admin.post(f"{V1}/handoff-areas", params={"client_id": c["id"]}, json={
+        "name": "Aviso QR", "delivery": "whatsapp", "member_ids": [member.json()["id"]],
+        "whatsapp": {"account_id": acc["id"], "template": {"text": text}}})
+    assert r.status_code == 201, r.text
+    area = r.json()
+    assert area["whatsapp"]["template"] == {"text": text}
+    sidecar.calls.clear()
+    notice = await team_notify.notify_area(api.sessions, c["id"], area["id"],
+                                           {"resumen": "consulta", "cliente": "+5493510000000"}, None)
+    assert (notice.ok, notice.wamid) == (True, f"{sid}:MSG1")
+    [call] = sidecar.calls_to("POST", f"/sessions/{sid}/messages")
+    body = "Aviso de Aviso QR: consulta. Contacto: +5493510000000."
+    assert call[2] == {"to": "5493515551111", "text": body}
     with api.sessions() as s:
-        member = TeamMember(client_id=c["id"], name="Op", phone="+5493515551111", whatsapp_notify=True)
-        s.add(member)
-        s.flush()
-        area = HandoffArea(client_id=c["id"], name="Aviso QR", delivery="whatsapp",
-                           whatsapp={"account_id": acc["id"],
-                                     "template": {"name": "equipo_consulta", "language": "es_AR",
-                                                  "params": ["area", "persona", "cliente", "resumen", "ficha"]}})
-        s.add(area)
-        s.flush()
-        s.add(HandoffAreaMember(area_id=area.id, member_id=member.id, position=0))
-        s.commit()
-        area_id = area.id
+        [row] = list(s.scalars(select(WaMessage).where(WaMessage.type == "team_notice")))
+    assert row.status == "sent" and row.detail["body"] == body and "template" not in row.detail
 
-    calls = []
+    # Un área ya guardada con una cuenta QR y una plantilla no llama a Graph: not_sent con account_is_qr.
+    with api.sessions() as s:
+        legacy = HandoffArea(client_id=c["id"], name="Aviso QR viejo", delivery="whatsapp",
+                             whatsapp={"account_id": acc["id"],
+                                       "template": {"name": "equipo_consulta", "language": "es_AR",
+                                                    "params": ["area", "persona", "cliente", "resumen", "ficha"]}})
+        s.add(legacy)
+        s.flush()
+        s.add(HandoffAreaMember(area_id=legacy.id, member_id=member.json()["id"], position=0))
+        s.commit()
+        legacy_id = legacy.id
 
     def factory(token):
-        calls.append(token)
         raise AssertionError("no debe llamar a Graph")
 
-    notice = await team_notify.notify_area(api.sessions, c["id"], area_id, {"cliente": "+5493510000000"}, None,
+    notice = await team_notify.notify_area(api.sessions, c["id"], legacy_id, {"cliente": "+5493510000000"}, None,
                                            graph_factory=factory)
     assert notice.ok is False and notice.error == {"reason": "account_is_qr"}
-    assert calls == []
     with api.sessions() as s:
         rows = list(s.scalars(select(WaMessage).where(WaMessage.status == "not_sent")))
     assert len(rows) == 1
@@ -1180,9 +1262,318 @@ async def test_sender_does_not_call_graph_for_qr_account(api, admin, sidecar):
     assert calls == []
     with api.sessions() as s:
         row = s.get(CampaignContact, cc_id)
-        assert row.status == "failed" and row.error["reason"] == "account_is_qr"
+        assert row.status == "failed" and row.error["reason"] == "template_unsupported"
         msg = s.scalar(select(WaMessage).where(WaMessage.account_id == acc["id"], WaMessage.type == "template"))
-        assert msg is not None and msg.status == "not_sent" and msg.error == {"reason": "account_is_qr"}
+        assert msg is not None and msg.status == "not_sent" and msg.error == {"reason": "template_unsupported"}
+
+
+# ---------- campanas y seguimientos por QR (T5) ----------
+
+def qr_campaign_setup(api, admin, sidecar, *, channels=("whatsapp",), followup=False):
+    """Cliente con plan de campanas, cuenta QR conectada y su admin del cliente."""
+    c, agent = setup_client(api, admin)
+    r = admin.patch(f"{V1}/tiers/{c['tier']['id']}",
+                    json={"campaign_channels": list(channels), "campaign_followup": followup})
+    assert r.status_code == 200, r.text
+    acc = create_qr(admin, c, agent)
+    sid = acc["phone_number_id"]
+    sidecar.sessions[sid].update(status="connected", qr_png=None, phone="+54 9 351 555 1234")
+    assert admin.get(f"{V1}/whatsapp/accounts/{acc['id']}/qr").json()["status"] == "connected"
+    return c, agent, acc, sid
+
+
+def qr_text_campaign(admin, acc, text="Hola {{1}}, probá gratis nuestro agente.", **extra):
+    body = {"channel": "whatsapp", "account_id": acc["id"], "name": "Promo QR", "text": text,
+            "recipients": [{"phone": "+" + WA_ID, "params": ["Ana"]}], "rate_per_minute": 60,
+            "window_start": 0, "window_end": 24, **extra}
+    return admin.post(f"{V1}/campaigns", json=body)
+
+
+def raising_graph(token):
+    raise AssertionError("una cuenta QR no debe llamar a Graph")
+
+
+async def test_qr_campaign_text_created_without_meta_and_sent_via_sidecar(api, admin, sidecar, monkeypatch):
+    c, agent, acc, sid = qr_campaign_setup(api, admin, sidecar)
+
+    async def boom(*a, **k):
+        raise AssertionError("una cuenta QR no debe leer plantillas de Meta")
+
+    monkeypatch.setattr(signup, "list_templates", boom)
+    r = qr_text_campaign(admin, acc)
+    assert r.status_code == 201, r.text
+    created = r.json()
+    assert created["added"] == 1
+    out = created["campaign"]
+    assert (out["template_name"], out["template_category"], out["template_params"]) == ("", "TEXT", 1)
+    assert out["template_body"] == "Hola {{1}}, probá gratis nuestro agente."
+    cid = out["id"]
+    r = admin.post(f"{V1}/campaigns/{cid}/start")
+    assert r.status_code == 200 and r.json()["status"] == "running", r.text
+
+    sender = CampaignSender(api.sessions, graph_factory=raising_graph, hour=lambda: 12, clock=lambda: 1000.0)
+    try:
+        assert await sender.tick() == 1
+    finally:
+        await sender.aclose()
+    [post] = sidecar.calls_to("POST", f"/sessions/{sid}/messages")
+    assert post[2] == {"to": WA_ID, "text": "Hola Ana, probá gratis nuestro agente."}
+    with api.sessions() as s:
+        (cc,) = list(s.scalars(select(CampaignContact).where(CampaignContact.campaign_id == cid)))
+        assert (cc.status, cc.result, cc.wamid) == ("done", "sent", f"{sid}:MSG1")
+        msg = s.scalar(select(WaMessage).where(WaMessage.account_id == acc["id"], WaMessage.type == "template"))
+        assert msg is not None and msg.status == "sent" and msg.wamid == f"{sid}:MSG1"
+        assert msg.detail == {"purpose": "campana", "campaign_id": cid, "campaign_contact_id": cc.id,
+                              "body": "Hola Ana, probá gratis nuestro agente."}
+
+
+def test_qr_campaign_alias_creates_text_and_rejects_template(api, admin, sidecar, monkeypatch):
+    c, agent, acc, sid = qr_campaign_setup(api, admin, sidecar)
+
+    async def boom(*a, **k):
+        raise AssertionError("una cuenta QR no debe leer plantillas de Meta")
+
+    monkeypatch.setattr(signup, "list_templates", boom)
+    r = admin.post(f"{V1}/whatsapp/campaigns", json={
+        "account_id": acc["id"], "name": "Alias QR", "text": "Hola {{1}}",
+        "recipients": [{"phone": "+" + WA_ID, "params": ["Ana"]}]})
+    assert r.status_code == 201, r.text
+    out = r.json()["campaign"]
+    assert (out["template_name"], out["template_category"]) == ("", "TEXT")
+    assert admin.post(f"{V1}/whatsapp/campaigns/{out['id']}/start").status_code == 200
+
+    r = admin.post(f"{V1}/whatsapp/campaigns", json={
+        "account_id": acc["id"], "name": "QR plantilla", "template_name": "demo",
+        "recipients": [{"phone": "+" + WA_ID, "params": ["Ana"]}]})
+    assert r.status_code == 422 and "no admite plantillas" in r.json()["detail"], r.text
+    r = admin.post(f"{V1}/campaigns", json={
+        "channel": "whatsapp", "account_id": acc["id"], "name": "QR plantilla",
+        "template_name": "demo"})
+    assert r.status_code == 422 and "no admite plantillas" in r.json()["detail"], r.text
+
+
+async def test_qr_campaign_reply_opens_with_the_rendered_text(api, admin, sidecar):
+    from app.models import ConversationRow
+
+    c, agent, acc, sid = qr_campaign_setup(api, admin, sidecar)
+    r = qr_text_campaign(admin, acc)
+    assert r.status_code == 201, r.text
+    cid = r.json()["campaign"]["id"]
+    assert admin.post(f"{V1}/campaigns/{cid}/start").status_code == 200
+    sender = CampaignSender(api.sessions, graph_factory=raising_graph, hour=lambda: 12, clock=lambda: 1000.0)
+    try:
+        assert await sender.tick() == 1
+    finally:
+        await sender.aclose()
+    sidecar.calls.clear()
+
+    api.llm.turns.append(AgentTurn(assistant_message="Dale, te anoto."))
+    svc = WhatsAppService(api.engine, api.sessions, graph_factory=raising_graph, debounce_seconds=0.01)
+    try:
+        event = {"session_id": sid, "type": "message", "message_type": "text", "id": "W1", "from": WA_ID,
+                 "name": "Ana", "timestamp": 1700000000, "text": "sí, contame"}
+        svc.handle_payload(qr.translate_event(event))
+        await svc.drain()
+    finally:
+        await svc.aclose()
+    sent = sidecar.calls_to("POST", f"/sessions/{sid}/messages")
+    assert sent[-1][2] == {"to": WA_ID, "text": "Dale, te anoto."}
+    with api.sessions() as s:
+        conv = s.scalars(select(ConversationRow)).one()
+        (cc,) = list(s.scalars(select(CampaignContact).where(CampaignContact.campaign_id == cid)))
+        assert cc.replied_at is not None and cc.conversation_id == conv.id
+        messages = conv.messages
+    assert [(m["role"], m["text"]) for m in messages][:2] == [
+        ("assistant", "Hola Ana, probá gratis nuestro agente."), ("user", "sí, contame")]
+
+
+async def test_qr_campaign_optout_by_text_works(api, admin, sidecar):
+    from app.models import ConversationRow
+
+    c, agent, acc, sid = qr_campaign_setup(api, admin, sidecar)
+    r = qr_text_campaign(admin, acc)
+    assert r.status_code == 201, r.text
+    cid = r.json()["campaign"]["id"]
+    assert admin.post(f"{V1}/campaigns/{cid}/start").status_code == 200
+    sender = CampaignSender(api.sessions, graph_factory=raising_graph, hour=lambda: 12, clock=lambda: 1000.0)
+    try:
+        assert await sender.tick() == 1
+    finally:
+        await sender.aclose()
+    sidecar.calls.clear()
+
+    svc = WhatsAppService(api.engine, api.sessions, graph_factory=raising_graph, debounce_seconds=0.01)
+    try:
+        event = {"session_id": sid, "type": "message", "message_type": "text", "id": "W1", "from": WA_ID,
+                 "name": "Ana", "timestamp": 1700000000, "text": "BAJA"}
+        svc.handle_payload(qr.translate_event(event))
+        await svc.drain()
+    finally:
+        await svc.aclose()
+    [post] = sidecar.calls_to("POST", f"/sessions/{sid}/messages")
+    assert post[2] == {"to": WA_ID, "text": settings.wa_optout_reply}
+    with api.sessions() as s:
+        assert s.scalars(select(ConversationRow)).all() == []
+        optout = s.scalar(select(ContactOptout).where(ContactOptout.client_id == c["id"],
+                                                      ContactOptout.phone == "+" + WA_ID,
+                                                      ContactOptout.channel == "whatsapp"))
+        assert optout is not None and optout.source == "keyword"
+
+
+async def test_qr_campaign_send_limit_waits_and_keeps_running(api, admin, sidecar):
+    c, agent, acc, sid = qr_campaign_setup(api, admin, sidecar)
+    r = qr_text_campaign(admin, acc)
+    assert r.status_code == 201, r.text
+    cid = r.json()["campaign"]["id"]
+    assert admin.post(f"{V1}/campaigns/{cid}/start").status_code == 200
+    sidecar.send_limit_sessions.add(sid)
+    clock = [1000.0]
+    sender = CampaignSender(api.sessions, graph_factory=raising_graph, hour=lambda: 12, clock=lambda: clock[0])
+    try:
+        assert await sender.tick() == 0
+        with api.sessions() as s:
+            (cc,) = list(s.scalars(select(CampaignContact).where(CampaignContact.campaign_id == cid)))
+            assert cc.status == "pending"
+            assert s.get(Campaign, cid).status == "running"
+            assert s.scalars(select(WaMessage).where(WaMessage.account_id == acc["id"])).all() == []
+        # Pasada la espera, sale.
+        sidecar.send_limit_sessions.discard(sid)
+        clock[0] += 61
+        assert await sender.tick() == 1
+        with api.sessions() as s:
+            (cc,) = list(s.scalars(select(CampaignContact).where(CampaignContact.campaign_id == cid)))
+            assert (cc.status, cc.result) == ("done", "sent")
+    finally:
+        await sender.aclose()
+
+
+async def test_qr_campaign_400_fails_only_that_contact(api, admin, sidecar):
+    c, agent, acc, sid = qr_campaign_setup(api, admin, sidecar)
+    r = qr_text_campaign(admin, acc)
+    assert r.status_code == 201, r.text
+    cid = r.json()["campaign"]["id"]
+    assert admin.post(f"{V1}/campaigns/{cid}/start").status_code == 200
+    sidecar.bad_request_sessions.add(sid)
+    sender = CampaignSender(api.sessions, graph_factory=raising_graph, hour=lambda: 12, clock=lambda: 1000.0)
+    try:
+        assert await sender.tick() == 0
+    finally:
+        await sender.aclose()
+    with api.sessions() as s:
+        (cc,) = list(s.scalars(select(CampaignContact).where(CampaignContact.campaign_id == cid)))
+        assert cc.status == "failed" and cc.error["message"] == "invalid_request"
+        assert s.get(Campaign, cid).status == "running"
+        msg = s.scalar(select(WaMessage).where(WaMessage.account_id == acc["id"],
+                                                WaMessage.status == "failed"))
+        assert msg is not None and msg.type == "template" and msg.detail["body"] == "Hola Ana, probá gratis nuestro agente."
+
+
+async def test_qr_campaign_not_connected_pauses_with_reason(api, admin, sidecar):
+    c, agent, acc, sid = qr_campaign_setup(api, admin, sidecar)
+    r = qr_text_campaign(admin, acc)
+    assert r.status_code == 201, r.text
+    cid = r.json()["campaign"]["id"]
+    assert admin.post(f"{V1}/campaigns/{cid}/start").status_code == 200
+    sidecar.sessions[sid]["status"] = "disconnected"
+    sender = CampaignSender(api.sessions, graph_factory=raising_graph, hour=lambda: 12, clock=lambda: 1000.0)
+    try:
+        assert await sender.tick() == 0
+    finally:
+        await sender.aclose()
+    with api.sessions() as s:
+        assert s.get(Campaign, cid).status == "paused"
+        assert s.get(Campaign, cid).status_reason == "El número de WhatsApp por QR no está vinculado"
+        (cc,) = list(s.scalars(select(CampaignContact).where(CampaignContact.campaign_id == cid)))
+        assert cc.status == "pending"
+
+
+@pytest.mark.parametrize(("setting", "age"), [
+    ("wa_qr_campaign_per_hour", datetime.timedelta(minutes=30)),
+    ("wa_qr_campaign_per_day", datetime.timedelta(hours=2)),
+])
+async def test_qr_campaign_reserve_blocks_sends(api, admin, sidecar, monkeypatch, setting, age):
+    c, agent, acc, sid = qr_campaign_setup(api, admin, sidecar)
+    r = qr_text_campaign(admin, acc)
+    assert r.status_code == 201, r.text
+    cid = r.json()["campaign"]["id"]
+    assert admin.post(f"{V1}/campaigns/{cid}/start").status_code == 200
+    with api.sessions() as s:
+        s.add(WaMessage(wamid=None, account_id=acc["id"], client_id=c["id"], direction="out", wa_id=WA_ID,
+                        type="template", status="sent", detail={"purpose": "campana"},
+                        created_at=utcnow() - age))
+        s.commit()
+    monkeypatch.setattr(settings, setting, 1)
+    sidecar.calls.clear()
+    sender = CampaignSender(api.sessions, graph_factory=raising_graph, hour=lambda: 12, clock=lambda: 1000.0)
+    try:
+        assert await sender.tick() == 0
+    finally:
+        await sender.aclose()
+    assert sidecar.calls_to("POST", f"/sessions/{sid}/messages") == []
+    with api.sessions() as s:
+        (cc,) = list(s.scalars(select(CampaignContact).where(CampaignContact.campaign_id == cid)))
+        assert cc.status == "pending"
+        assert s.get(Campaign, cid).status == "running"
+
+
+async def test_qr_voice_followup_text_sends_via_sidecar(api, admin, sidecar, monkeypatch):
+    c, agent, acc, sid = qr_campaign_setup(api, admin, sidecar, channels=("whatsapp", "voice"), followup=True)
+
+    async def boom(*a, **k):
+        raise AssertionError("una cuenta QR no debe leer plantillas de Meta")
+
+    monkeypatch.setattr(signup, "list_templates", boom)
+    text = "Hola {{1}}, no pudimos hablar. Si no querés recibir más mensajes, respondé BAJA."
+    r = admin.post(f"{V1}/campaigns", json={
+        "channel": "voice", "client_id": c["id"], "name": "Voz QR", "agent_id": agent["id"],
+        "contacts": [{"phone": "351 555-1001", "name": "Ana"}],
+        "concurrency": 1, "rate_per_minute": 60, "max_attempts": 1,
+        "followup": {"account_id": acc["id"], "text": text, "params": ["nombre"]}})
+    assert r.status_code == 201, r.text
+    camp = r.json()["campaign"]
+    cid = camp["id"]
+    f = camp["followup_config"]
+    assert (f["template_name"], f["template_category"], f["template_body"], f["params"]) == (
+        "", "TEXT", text, ["nombre"])
+    assert admin.post(f"{V1}/campaigns/{cid}/start").status_code == 200
+    with api.sessions() as s:
+        cc = s.scalar(select(CampaignContact).where(CampaignContact.campaign_id == cid))
+        cc.status, cc.result, cc.followup_status = "done", "no_answer", "pending"
+        s.commit()
+        cc_id = cc.id
+
+    sender = CampaignSender(api.sessions, graph_factory=raising_graph, hour=lambda: 12, clock=lambda: 1000.0)
+    try:
+        assert await sender.tick() == 1
+    finally:
+        await sender.aclose()
+    rendered = "Hola Ana, no pudimos hablar. Si no querés recibir más mensajes, respondé BAJA."
+    [post] = sidecar.calls_to("POST", f"/sessions/{sid}/messages")
+    assert post[2] == {"to": "5493515551001", "text": rendered}
+    with api.sessions() as s:
+        cc = s.get(CampaignContact, cc_id)
+        assert (cc.followup_status, cc.followup_wamid) == ("sent", f"{sid}:MSG1")
+        msg = s.scalar(select(WaMessage).where(WaMessage.detail["purpose"].as_string() == "seguimiento"))
+        assert msg is not None and msg.type == "template" and msg.detail["body"] == rendered
+
+
+def test_qr_campaign_access_other_client_404_and_user_403(api, admin, sidecar):
+    c, agent, acc, sid = qr_campaign_setup(api, admin, sidecar)
+    r = qr_text_campaign(admin, acc)
+    assert r.status_code == 201, r.text
+    cid = r.json()["campaign"]["id"]
+    user = client_user(api, admin, c, client_role="user")
+    body = {"channel": "whatsapp", "account_id": acc["id"], "name": "X", "text": "Hola"}
+    assert user.post(f"{V1}/campaigns", json=body).status_code == 403
+    assert user.post(f"{V1}/campaigns/{cid}/start").status_code == 403
+    assert user.post(f"{V1}/whatsapp/campaigns", json={
+        "account_id": acc["id"], "name": "X", "text": "Hola"}).status_code == 403
+    other = make_client(admin, slug="otro")
+    other_admin = client_user(api, admin, other, email="b@otro.com", client_role="admin")
+    assert other_admin.post(f"{V1}/campaigns", json=body).status_code == 404
+    assert other_admin.post(f"{V1}/campaigns/{cid}/start").status_code == 404
+    assert other_admin.post(f"{V1}/whatsapp/campaigns", json={
+        "account_id": acc["id"], "name": "X", "text": "Hola"}).status_code == 404
 
 
 # ---------- correcciones de la revisión: C5-C7 ----------
@@ -1350,10 +1741,10 @@ async def test_close_later_runs_after_response_and_dedupes_in_progress(sidecar, 
     assert sid not in qr._closing
 
 
-def test_area_with_qr_and_changed_template_is_409_without_meta(api, admin, sidecar, meta, monkeypatch, caplog):
+def test_area_with_qr_and_changed_template_is_422_without_meta(api, admin, sidecar, meta, monkeypatch, caplog):
     c, agent = setup_client(api, admin)
     acc = create_qr(admin, c, agent)
-    # templates_or_none real (el fixture global lo reemplaza por None): list_templates tiene que cortar antes de Meta.
+    # templates_or_none real (el fixture global lo reemplaza por None): una cuenta QR no consulta Meta.
     monkeypatch.setattr(signup, "templates_or_none", signup.templates_or_none.real)
     meta.calls.clear()
     caplog.set_level(logging.WARNING)
@@ -1361,7 +1752,7 @@ def test_area_with_qr_and_changed_template_is_409_without_meta(api, admin, sidec
         "name": "Area QR template", "delivery": "call",
         "whatsapp": {"account_id": acc["id"],
                      "template": {"name": "equipo", "language": "es_AR", "params": ["area"]}}})
-    assert (r.status_code, r.json()["code"]) == (409, "account_is_qr"), r.text
+    assert r.status_code == 422 and r.json()["errors"][0]["path"] == "whatsapp.template", r.text
     assert meta.calls == []
     assert "token global" not in caplog.text.lower()
     assert "no se pudieron listar las plantillas" not in caplog.text.lower()

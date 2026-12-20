@@ -50,7 +50,7 @@ from ..schemas import (
     FollowupIn,
     VoiceResult,
 )
-from .whatsapp import _get_managed
+from .whatsapp import _get_sender
 
 router = APIRouter(prefix="/campaigns", tags=["campaigns"])
 WA_RESULTS = ("sent", "delivered", "read", "replied")
@@ -115,7 +115,7 @@ def _get(db, campaign_id: str, p: Principal) -> Campaign:
 
 def _get_editable(db, campaign_id: str, p: Principal) -> tuple[Campaign, WaAccount | None]:
     c = _get(db, campaign_id, p)
-    return c, (_get_managed(db, c.account_id, p) if c.channel == "whatsapp" else None)
+    return c, (_get_sender(db, c.account_id, p) if c.channel == "whatsapp" else None)
 
 
 def _skipped(items: list[common.Skipped]) -> list[ContactRejected]:
@@ -167,25 +167,22 @@ def _add(db, c: Campaign, body: CampaignContactsIn) -> tuple[int, list[common.Sk
 
 
 async def _followup(db, client_id: str, f: FollowupIn, p: Principal) -> dict:
-    """El seguimiento por WhatsApp de una campaña de voz, validado contra el plan, la cuenta y la plantilla de Meta."""
-    account = _get_managed(db, f.account_id, p)
+    """El seguimiento por WhatsApp de una campaña de voz, validado contra el plan, la cuenta y la plantilla de Meta
+    (o el texto de una cuenta QR)."""
+    account = _get_sender(db, f.account_id, p)
     if account.client_id != client_id:
         raise NotFound("Número de WhatsApp inexistente para este cliente")
-    template = await wa.fetch_template(db, account, f.template_name, f.template_language)
+    template = await wa.template_for(db, account, name=f.template_name, language=f.template_language, text=f.text)
     return wa.followup_config(db, client_id, account, template, after=f.after, params=f.params, agent_id=f.agent_id)
 
 
 async def _launch(db, c: Campaign, account: WaAccount | None, registry_checked: bool = False) -> None:
-    """Inicia o retoma. En WhatsApp relee la plantilla en Meta: si la pausaron, la rechazaron o le
-    cambiaron las variables, no arranca (422). En voz valida el agente y el numero de origen, y el
-    seguimiento por WhatsApp (plan, numero y plantilla de nuevo). Una comercial pide la confirmacion
-    del Registro No Llame."""
+    """Inicia o retoma. En WhatsApp: la forma corresponde a la cuenta y, si es una plantilla de Meta, se relee
+    (si la pausaron, la rechazaron o le cambiaron las variables, no arranca: 422). En voz valida el agente y el
+    numero de origen, y el seguimiento por WhatsApp (plan, numero y plantilla de Meta o texto de nuevo). Una
+    comercial pide la confirmacion del Registro No Llame."""
     if c.channel == "whatsapp":
-        template = await wa.fetch_template(db, account, c.template_name, c.template_language)
-        if template.params != c.template_params:
-            raise Invalid(f"La plantilla ahora tiene {template.params} variables y la campaña se cargó con "
-                          f"{c.template_params}: creá otra campaña")
-        c.template_body, c.template_category = template.body, template.category
+        await wa.check_start_template(db, c, account)
         wa.start(db, c, account, registry_checked=registry_checked)
     else:
         common.check_startable(db, c)
@@ -194,7 +191,7 @@ async def _launch(db, c: Campaign, account: WaAccount | None, registry_checked: 
             follow_account = db.get(WaAccount, f.get("account_id") or "")
             if follow_account is None:
                 raise Conflict("El número de WhatsApp del seguimiento ya no existe: elegí otro")
-            template = await wa.fetch_template(db, follow_account, f["template_name"], f["template_language"])
+            template = await wa.followup_template(db, follow_account, f)
             c.followup = wa.followup_config(db, c.client_id, follow_account, template, after=f["after"],
                                             params=f["params"], agent_id=f.get("agent_id"))
         common.start(db, c, registry_checked=registry_checked)
@@ -228,13 +225,14 @@ async def create_campaign(body: CampaignIn, p: ClientAdminPrincipal, db: DB):
     when = {"weekdays": body.weekdays, "starts_at": _utc(body.starts_at), "ends_at": _utc(body.ends_at)}
     account = None
     if body.channel == "whatsapp":
-        if not body.account_id or not body.template_name:
-            raise Invalid("Una campaña de WhatsApp necesita account_id y template_name")
+        if not body.account_id:
+            raise Invalid("Una campaña de WhatsApp necesita account_id")
         if body.followup is not None:
             raise Invalid("followup es solo de las campañas de voz")
-        account = _get_managed(db, body.account_id, p)
+        account = _get_sender(db, body.account_id, p)
         common.check_channel(db, account.client_id, "whatsapp")     # antes de ir a Meta
-        template = await wa.fetch_template(db, account, body.template_name, body.template_language)
+        template = await wa.template_for(db, account, name=body.template_name, language=body.template_language,
+                                         text=body.text)
         c = wa.create(db, account=account, name=body.name, template=template, agent_id=body.agent_id,
                       created_by=created_by, param_names=body.param_names, purpose=body.purpose, **window, **when)
     else:

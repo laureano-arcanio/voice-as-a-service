@@ -1287,8 +1287,8 @@
   {
    "name": "send_whatsapp_template",
    "toolset": "whatsapp",
-   "title": "Enviar una plantilla de WhatsApp a un número",
-   "description": "Manda una plantilla UTILITY aprobada de la cuenta propia del cliente a un número, fuera de un chat (confirmar una reserva o un pago). Llega a una persona real y Meta se lo cobra al cliente: confirmalo con el usuario antes de llamarla. Por MCP no hay idempotencia: no la repitas si dudás de si salió. Los números dados de baja de WhatsApp responden 409 recipient_opted_out; params son los valores de {{1}}..{{n}} del cuerpo, en orden.",
+   "title": "Enviar un WhatsApp a un número",
+   "description": "Manda una plantilla UTILITY aprobada de la cuenta propia del cliente (cuenta de Meta) o un texto (cuenta de WhatsApp por QR, no oficial) a un número, fuera de un chat (confirmar una reserva o un pago). Según la cuenta va template (con language y params: los valores de {{1}}..{{n}} del cuerpo, en orden) o text (1 a 4096 caracteres). Llega a una persona real: confirmalo con el usuario antes de llamarla; con QR el número puede bloquearse. Por MCP no hay idempotencia: no la repitas si dudás de si salió. Los números dados de baja de WhatsApp responden 409 recipient_opted_out.",
    "kind": "confirmar",
    "features": [
     "whatsapp"
@@ -1509,7 +1509,7 @@
    "name": "create_campaign",
    "toolset": "campaigns",
    "title": "Crear una campaña",
-   "description": "Crea una campaña de WhatsApp o de llamadas en borrador, con sus contactos (de la agenda, nuevos o en CSV). Con `start` la inicia en el acto: confirmalo con el usuario antes.",
+   "description": "Crea una campaña de WhatsApp o de llamadas en borrador, con sus contactos (de la agenda, nuevos o en CSV). En WhatsApp, según la cuenta: con una cuenta de Meta va `template_name` (plantilla aprobada de la WABA) y con una cuenta por QR (no oficial) va `text` (1 a 1000 caracteres, variables {{1}}..{{n}} seguidas desde 1); lo mismo en el `followup` de una campaña de llamadas. Con `start` la inicia en el acto: confirmalo con el usuario antes.",
    "kind": "confirmar",
    "features": [
     "campaigns_voice",
@@ -1720,7 +1720,7 @@
    "name": "get_handoff_area_defaults",
    "toolset": "team",
    "title": "Mensajes por defecto de un área",
-   "description": "Los mensajes por defecto de un área de derivación y las variables que aceptan. También aceptan las que trae la herramienta de «Antes de la conversación» del agente, por su nombre.",
+   "description": "Los mensajes por defecto de un área de derivación y las variables que aceptan. También aceptan las que trae la herramienta de «Antes de la conversación» del agente, por su nombre. `team_texts` trae los textos sugeridos para las cuentas de WhatsApp por QR, por momento.",
    "kind": "lectura",
    "features": [
     "team"
@@ -1744,7 +1744,7 @@
    "name": "create_handoff_area",
    "toolset": "team",
    "title": "Crear un área de derivación",
-   "description": "Crea un área de derivación: a quién se llama, en qué orden y horario, qué dice el agente, a qué área pasa fuera de horario o si nadie acepta (otra área o una persona), y si solo avisa por WhatsApp (`delivery`). El agente deriva a las áreas activas según su descripción. Las plantillas de `whatsapp` tienen que estar aprobadas en la cuenta y llevar un valor por cada {{n}} del cuerpo.",
+   "description": "Crea un área de derivación: a quién se llama, en qué orden y horario, qué dice el agente, a qué área pasa fuera de horario o si nadie acepta (otra área o una persona), y si solo avisa por WhatsApp (`delivery`). El agente deriva a las áreas activas según su descripción. Con una cuenta de WhatsApp de Meta, cada momento de `whatsapp` es una plantilla (`name`, `language` y `params`) aprobada en la cuenta y con un valor por cada {{n}} del cuerpo. Con una cuenta de WhatsApp por QR (no oficial), cada momento lleva un `text` (1 a 1000 caracteres) con las variables de los mensajes del área (`{{area}}`, `{{cliente}}`, `{{resumen}}`...).",
    "kind": "escritura",
    "features": [
     "team"
@@ -1756,7 +1756,7 @@
    "name": "update_handoff_area",
    "toolset": "team",
    "title": "Editar un área de derivación",
-   "description": "Cambia un área. `schedule: null` la deja atendiendo siempre; `member_ids` reemplaza la lista; `after_hours_area_id`, `no_answer_area_id`, `no_answer_member_id` y `whatsapp` en null quitan la ruta, la persona de «si nadie atiende» o las plantillas. `no_answer_area_id` y `no_answer_member_id` son excluyentes. `connect_on_answer` conecta al atender, para una centralita o IVR (sin whisper ni tecla 1); no va con `delivery: whatsapp`. Las plantillas de `whatsapp` nuevas o cambiadas tienen que estar aprobadas en la cuenta y llevar un valor por cada {{n}} del cuerpo.",
+   "description": "Cambia un área. `schedule: null` la deja atendiendo siempre; `member_ids` reemplaza la lista; `after_hours_area_id`, `no_answer_area_id`, `no_answer_member_id` y `whatsapp` en null quitan la ruta, la persona de «si nadie atiende» o las plantillas. `no_answer_area_id` y `no_answer_member_id` son excluyentes. `connect_on_answer` conecta al atender, para una centralita o IVR (sin whisper ni tecla 1); no va con `delivery: whatsapp`. Con una cuenta de WhatsApp de Meta, las plantillas de `whatsapp` nuevas o cambiadas tienen que estar aprobadas en la cuenta y llevar un valor por cada {{n}} del cuerpo. Con una cuenta de WhatsApp por QR, cada momento lleva un `text` con las variables de los mensajes del área.",
    "kind": "escritura",
    "features": [
     "team"

@@ -66,6 +66,7 @@ from ..services import limits, wa_routing
 from . import audio as audio_module
 from . import campaigns, handoffs, qr, store, team_notify
 from .audio import AudioError, AudioTooLong
+from .channel import Channel, capabilities, for_account, recipient
 from .crypto import TokenKeyMissing
 from .graph import GraphClient, GraphError, MediaTooLarge
 from .qr import QrClient
@@ -165,16 +166,7 @@ class AccountInfo:
     # El agente sale de una regla de ruteo por contacto (wa_routes), no del agente por defecto:
     # un hilo abierto con otro agente se corta y sigue con el de la regla (como el operador).
     routed: bool = False
-    source: str = "manual"      # qr: WhatsApp por QR (no oficial), via QrClient
-
-
-def recipient(wa_id: str) -> str:
-    """Destino para enviar a un wa_id. Los celulares de Argentina llegan como 549 + 10
-    dígitos, pero la lista de destinatarios de prueba los tiene sin el 9 y Meta rechaza
-    con 131030; sin el 9 Meta los entrega al mismo contacto (probado el 1-oct-2026)."""
-    if wa_id.startswith("549") and len(wa_id) == 13 and wa_id.isdigit():
-        return "54" + wa_id[3:]
-    return wa_id
+    source: str = "manual"      # qr: WhatsApp por QR (no oficial), via el canal QR
 
 
 def _ts(value) -> datetime.datetime | None:
@@ -195,13 +187,6 @@ def _ordered(items: list[Item]) -> list[Item]:
     """En el orden de Meta: cada mensaje llega en su POST y pueden llegar desordenados.
     El timestamp es en segundos; con el mismo, queda el orden de llegada (sort estable)."""
     return sorted(items, key=lambda item: item.ts)
-
-
-def _size(value) -> int | None:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
 
 
 def _caption_of(msg: dict) -> str | None:
@@ -388,17 +373,14 @@ class WhatsAppService:
             self._graphs[token] = self._graph_factory(token)
         return self._graphs[token]
 
-    def _client(self, info: AccountInfo) -> GraphClient | QrClient:
-        """El transporte de la cuenta: el sidecar QR o la Graph API de Meta."""
-        if info.source == "qr":
-            if info.phone_number_id not in self._qrs:
-                self._qrs[info.phone_number_id] = self._qr_factory(info.phone_number_id)
-            return self._qrs[info.phone_number_id]
-        return self._graph(info.token)
+    def _qr(self, session_id: str) -> QrClient:
+        if session_id not in self._qrs:
+            self._qrs[session_id] = self._qr_factory(session_id)
+        return self._qrs[session_id]
 
-    def _to(self, info: AccountInfo, wa_id: str) -> str:
-        """Destino: a WhatsApp Web se le manda el wa_id tal cual; recipient() solo es para Meta."""
-        return wa_id if info.source == "qr" else recipient(wa_id)
+    def _channel(self, info: AccountInfo) -> Channel:
+        """El canal de la cuenta: el sidecar QR o la Graph API de Meta, con los clientes en cache."""
+        return for_account(info.source, info.phone_number_id, info.token, self._graph, self._qr)
 
     # --- Mensajes ---
 
@@ -433,7 +415,8 @@ class WhatsAppService:
                 # Ruteo por contacto: a este contacto lo atiende el agente de su regla.
                 info = replace(info, agent_id=routed, routed=True)
 
-        if kind == "button" and await self.handoffs.on_tap(info, wa_id, wamid, msg):
+        if (kind == "button" or (text is not None and not capabilities(info.source).quick_reply)) \
+                and await self.handoffs.on_tap(info, wa_id, wamid, msg):
             return
         if attendance == "owner":
             await self._owner_message(info, wa_id, wamid, text)
@@ -471,7 +454,7 @@ class WhatsAppService:
         una vez) y el reporte de la campaña; el entrante queda received, sin conversacion ni mark_read (sigue sin
         leer en el telefono)."""
         if text is not None and campaigns.is_optout_text(text) and self._campaign_optout(info, wa_id):
-            sent = await self._send(self._client(info), info, wa_id, None, settings.wa_optout_reply)
+            sent = await self._send(self._channel(info), info, wa_id, None, settings.wa_optout_reply)
             with self.sessions() as s:
                 store.set_inbound(s, [wamid], status="answered" if sent else "error")
                 s.commit()
@@ -566,25 +549,14 @@ class WhatsAppService:
         largo, no se entiende o falla el STT o Meta: respuesta fija, sin LLM."""
         if self._over_cap(info, wamid, inbox):
             return
-        graph = self._client(info)
+        channel = self._channel(info)
         media = msg.get("audio") if isinstance(msg.get("audio"), dict) else {}
         max_bytes = settings.wa_audio_max_bytes
         text, body, pcm = "", None, b""
         inbox.pending_audio += 1
         started = time.perf_counter()
         try:
-            if not media.get("id"):
-                raise GraphError("audio sin media id")
-            # Sin phone_number_id: Meta lo usa para exigir que coincida con el numero que
-            # *subio* el media, y este lo subio el cliente.
-            meta = await graph.get_media(str(media["id"]))
-            size = _size(meta.get("file_size"))
-            if size is not None and size > max_bytes:
-                raise MediaTooLarge(f"media de {size} bytes, tope {max_bytes}")
-            if not meta.get("url"):
-                raise GraphError("media sin url")
-            data = await graph.download_media(str(meta["url"]), max_bytes)
-            mime = str(meta.get("mime_type") or media.get("mime_type") or "")
+            data, mime = await channel.fetch_audio(media, max_bytes)
             if self._records(info.agent_id):
                 # Con record_audio, la transcripcion devuelve tambien el PCM para grabarlo.
                 text, pcm = await self.audio.transcribe_recording(data, mime)
@@ -597,7 +569,7 @@ class WhatsAppService:
             logger.info("wa: audio demasiado largo pnid=%s wamid=%s (%s)", info.phone_number_id, wamid, e)
         except (AudioError, GraphError) as e:
             if isinstance(e, GraphError):
-                self._auth_failed(info, e)     # la respuesta fija igual falla y queda registrada
+                self._auth_failed(info, channel, e)     # la respuesta fija igual falla y queda registrada
             body = settings.wa_audio_error_reply
             logger.warning("wa: audio sin transcribir pnid=%s wamid=%s error=%s code=%s", info.phone_number_id,
                            wamid, type(e).__name__, getattr(e, "code", None))
@@ -653,14 +625,14 @@ class WhatsAppService:
         """Imagen, audio que no se pudo transcribir, etc.: respuesta fija en texto, sin LLM,
         una por texto y ventana de debounce (body None: ninguna, ej. una reaccion). No entra en
         conversations.messages (escribir fuera del motor romperia el undo del turno)."""
-        graph = self._client(info)
+        channel = self._channel(info)
         now = asyncio.get_running_loop().time()
         # Se decide antes de cualquier await: cinco fotos juntas dan una sola respuesta.
         last = inbox.fixed_sent_at.get(body) if body is not None else None
         reply = body is not None and (last is None or now - last >= self.debounce_seconds)
         if reply:
             inbox.fixed_sent_at[body] = now
-        await self._mark_read(graph, info, wamid)
+        await self._mark_read(channel, info, wamid)
         if not reply:
             with self.sessions() as s:
                 store.set_inbound(s, [wamid], status="ignored")
@@ -670,7 +642,7 @@ class WhatsAppService:
         with self.sessions() as s:
             thread = self._active_thread(s, info.id, wa_id, utcnow())
             conversation_id = thread.conversation_id if thread else None
-        sent = await self._send(graph, info, wa_id, conversation_id, body)
+        sent = await self._send(channel, info, wa_id, conversation_id, body)
         with self.sessions() as s:
             store.set_inbound(s, [wamid], status="answered" if sent else "error", conversation_id=conversation_id)
             s.commit()
@@ -757,7 +729,7 @@ class WhatsAppService:
             store.touch_thread(s, conversation_id, now)
             store.set_inbound(s, wamids, status="received", conversation_id=conversation_id)
             s.commit()
-        await self._mark_read(self._client(info), info, wamids[-1])
+        await self._mark_read(self._channel(info), info, wamids[-1])
         lines = [f"[audio] {item.text}" if item.voice_note else item.text for item in items]
         await self.handoffs.relay(conversation_id, self._text(items), "\n".join(lines),
                                   self._media(items).user_voice_note)
@@ -822,8 +794,8 @@ class WhatsAppService:
         if ended:
             self.end(ended)
 
-        graph = self._client(info)
-        await self._mark_read(graph, info, wamids[-1])
+        channel = self._channel(info)
+        await self._mark_read(channel, info, wamids[-1])
         if created:
             try:
                 # El webhook ya respondio; lo que espera es este contacto, hasta el timeout_ms del pre-call.
@@ -845,7 +817,7 @@ class WhatsAppService:
                 with self.sessions() as s:
                     store.set_inbound(s, wamids, status="received", conversation_id=conversation_id)
                     s.commit()
-                await self._mark_read(graph, info, wamids[-1])
+                await self._mark_read(channel, info, wamids[-1])
                 media = self._media(items)
                 state, turn = await self.engine.process_turn(conversation_id, self._text(items), media=media,
                                                              actor=f"wa:{wa_id}")
@@ -873,14 +845,14 @@ class WhatsAppService:
             reply = self.handoffs.transfer_text(conversation_id, booking.text_area_id)
         sent = True
         if reply and media.reply_voice_note and len(reply) <= settings.wa_audio_max_reply_chars:
-            sent = await self._send_audio(graph, info, wa_id, state, reply)
+            sent = await self._send_audio(channel, info, wa_id, state, reply)
             if sent:
                 self.engine.mark_voice_note(conversation_id)
             else:
                 # Fallback: la misma respuesta en texto (puede quedar con numeros en palabras).
-                sent = await self._send(graph, info, wa_id, conversation_id, reply)
+                sent = await self._send(channel, info, wa_id, conversation_id, reply)
         elif reply:
-            sent = await self._send(graph, info, wa_id, conversation_id, reply)
+            sent = await self._send(channel, info, wa_id, conversation_id, reply)
         with self.sessions() as s:
             store.set_inbound(s, wamids, status="answered" if sent else "error")
             s.commit()
@@ -912,11 +884,10 @@ class WhatsAppService:
         return self.engine.new_conversation(info.agent_id, info.client_id, session=s, channel="whatsapp",
                                             opening=opening, variables=values, call=call)[0]
 
-    def _auth_failed(self, info: AccountInfo, e: GraphError) -> bool:
-        """Meta rechazo el token (190 o 401). Si es del cliente, la cuenta queda desconectada
-        (los mensajes siguientes se ignoran); si es el global, solo se loguea. True si es
-        un error de autenticacion."""
-        if not e.is_auth_error:
+    def _auth_failed(self, info: AccountInfo, channel: Channel, e: GraphError) -> bool:
+        """El canal rechazo el token (190 o 401 de Meta): solo desconecta si es del cliente; si es el
+        global, solo se loguea. True si es un error de autenticacion."""
+        if channel.account_reason(e) != "token_rejected":
             return False
         if not info.own_token:
             logger.error("wa: el token global (WA_ACCESS_TOKEN) fue rechazado pnid=%s code=%s",
@@ -931,26 +902,24 @@ class WhatsAppService:
                                info.phone_number_id, e.code)
         return True
 
-    async def _mark_read(self, graph: GraphClient, info: AccountInfo, wamid: str) -> None:
+    async def _mark_read(self, channel: Channel, info: AccountInfo, wamid: str) -> None:
         try:
-            await graph.mark_read(info.phone_number_id, wamid)
+            await channel.mark_read(wamid)
         except GraphError as e:
             logger.warning("wa: mark_read fallo pnid=%s wamid=%s code=%s", info.phone_number_id, wamid, e.code)
 
-    async def _send(self, graph: GraphClient, info: AccountInfo, wa_id: str,
+    async def _send(self, channel: Channel, info: AccountInfo, wa_id: str,
                     conversation_id: str | None, body: str) -> bool:
         """Manda un texto y lo registra. Si Meta lo rechaza (ej. 131047, fuera de la
         ventana de 24 h) se guarda el error y no se reintenta."""
-        return await self._deliver(info, wa_id, conversation_id, "text",
-                                   graph.send_text(info.phone_number_id, self._to(info, wa_id), body))
+        return await self._deliver(channel, info, wa_id, conversation_id, "text", channel.send_text(wa_id, body))
 
     async def send_team(self, info: AccountInfo, wa_id: str, conversation_id: str | None, body: str, kind: str,
                         detail: dict | None = None) -> bool:
         """Texto libre al equipo, con su tipo en wa_messages (team_notice o team_relay). `detail`: propósito, área y
         persona; el texto (`body`) se guarda siempre."""
-        graph = self._client(info)
-        return await self._deliver(info, wa_id, conversation_id, kind,
-                                   graph.send_text(info.phone_number_id, self._to(info, wa_id), body),
+        channel = self._channel(info)
+        return await self._deliver(channel, info, wa_id, conversation_id, kind, channel.send_text(wa_id, body),
                                    detail=None if detail is None else {**detail, "body": body})
 
     def account_info(self, s: Session, account_id: str | None, client_id: str | None) -> AccountInfo | None:
@@ -982,22 +951,20 @@ class WhatsAppService:
             if self._inbox.get(key) is inbox and inbox.idle(asyncio.get_running_loop().time(), self.debounce_seconds):
                 del self._inbox[key]
 
-    async def _deliver(self, info: AccountInfo, wa_id: str, conversation_id: str | None, kind: str,
-                       request: Coroutine, detail: dict | None = None) -> bool:
-        """Un envío a Meta, registrado en wa_messages (sent o failed, con el error)."""
+    async def _deliver(self, channel: Channel, info: AccountInfo, wa_id: str, conversation_id: str | None,
+                       kind: str, request: Coroutine, detail: dict | None = None) -> bool:
+        """Un envío por el canal, registrado en wa_messages (sent o failed, con el error)."""
         try:
-            data = await request
+            out_wamid = await request
         except GraphError as e:
             logger.warning("wa: envio fallido pnid=%s code=%s subcode=%s", info.phone_number_id, e.code, e.subcode)
-            self._auth_failed(info, e)
+            self._auth_failed(info, channel, e)
             with self.sessions() as s:
                 store.record_outbound(s, wamid=None, account_id=info.id, conversation_id=conversation_id,
                                       wa_id=wa_id, type=kind, status="failed", detail=detail,
                                       error={"code": e.code, "subcode": e.subcode, "message": e.message})
                 s.commit()
             return False
-        messages = data.get("messages")
-        out_wamid = messages[0].get("id") if isinstance(messages, list) and messages else None
         with self.sessions() as s:
             # Un status failed puede llegar antes que esta respuesta: la fila ya esta y no retrocede.
             failed = store.record_outbound(s, wamid=out_wamid, account_id=info.id, conversation_id=conversation_id,
@@ -1006,9 +973,9 @@ class WhatsAppService:
             s.commit()
         return not failed
 
-    async def _send_audio(self, graph: GraphClient, info: AccountInfo, wa_id: str,
+    async def _send_audio(self, channel: Channel, info: AccountInfo, wa_id: str,
                           state: ConversationState, body: str) -> bool:
-        """Sintetiza la respuesta, la sube y la manda como nota de voz. False si algo falla
+        """Sintetiza la respuesta, la manda como nota de voz por el canal. False si algo falla
         (el que llama la manda en texto). Un fallo del TTS no llego a Meta: solo se loguea;
         uno de la subida o el envio queda como fila audio failed. Con record_audio, el PCM
         de la nota enviada se graba y se asocia a la respuesta (_record_incoming, del otro lado)."""
@@ -1023,21 +990,17 @@ class WhatsAppService:
             return False
         tts_ms = round((time.perf_counter() - started) * 1000)
         try:
-            media_id = await graph.upload_media(pnid, ogg)
-            data = await graph.send_audio(pnid, self._to(info, wa_id), media_id,
-                                          voice=settings.wa_audio_voice_flag)
+            out_wamid = await channel.send_voice_note(wa_id, ogg)
         except GraphError as e:
             logger.warning("wa: nota de voz no enviada, va en texto pnid=%s code=%s subcode=%s",
                            pnid, e.code, e.subcode)
-            self._auth_failed(info, e)
+            self._auth_failed(info, channel, e)
             with self.sessions() as s:
                 store.record_outbound(s, wamid=None, account_id=info.id, conversation_id=conversation_id,
                                       wa_id=wa_id, type="audio", status="failed",
                                       error={"code": e.code, "subcode": e.subcode, "message": e.message})
                 s.commit()
             return False
-        messages = data.get("messages")
-        out_wamid = messages[0].get("id") if isinstance(messages, list) and messages else None
         with self.sessions() as s:
             store.record_outbound(s, wamid=out_wamid, account_id=info.id, conversation_id=conversation_id,
                                   wa_id=wa_id, type="audio", status="sent")

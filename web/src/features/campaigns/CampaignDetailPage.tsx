@@ -61,6 +61,7 @@ import {
   formatEta,
   formatWeekdays,
   formatWindow,
+  isTextCampaign,
   PURPOSE,
   pct,
   recipientError,
@@ -271,14 +272,25 @@ function StatsCard({ stats }: { stats: CampaignStats }) {
 
 function FollowupCard({ c }: { c: Campaign }) {
   const f = (c.followup ?? {}) as Record<string, number>;
-  const cfg = c.followup_config as { template_name?: string; after?: string[] } | null | undefined;
+  const cfg = c.followup_config as
+    | { template_name?: string; template_category?: string | null; after?: string[] }
+    | null
+    | undefined;
+  const text = String(cfg?.template_category ?? '').toUpperCase() === 'TEXT';
   return (
     <Card>
       <Title order={4} mb="xs">
         Seguimiento por WhatsApp
       </Title>
       <Text size="sm" c="dimmed" mb="md">
-        Plantilla <span className="mono">{cfg?.template_name}</span> para quien terminó en{' '}
+        {text ? (
+          'Texto (QR)'
+        ) : (
+          <>
+            Plantilla <span className="mono">{cfg?.template_name}</span>
+          </>
+        )}{' '}
+        para quien terminó en{' '}
         {(cfg?.after ?? []).map((r) => CONTACT_RESULT[r]?.label.toLowerCase() ?? r).join(', ')}.
       </Text>
       <SimpleGrid cols={{ base: 2, sm: 5 }} spacing="md">
@@ -594,7 +606,7 @@ export function CampaignDetailPage() {
               description={
                 voice
                   ? `Llamadas del agente ${c.agent_name ?? '–'}`
-                  : `Plantilla ${c.template_name} por ${c.display_phone_number ?? 'WhatsApp'}`
+                  : `${isTextCampaign(c) ? 'Texto (QR)' : `Plantilla ${c.template_name}`} por ${c.display_phone_number ?? 'WhatsApp'}`
               }
               actions={
                 <>
@@ -720,8 +732,10 @@ export function CampaignDetailPage() {
                   </>
                 ) : (
                   <Datum label="Categoría">
-                    {(c.template_category && TEMPLATE_CATEGORY[c.template_category]) ??
-                      c.template_category ?? <Dash />}
+                    {isTextCampaign(c)
+                      ? 'Texto (QR)'
+                      : ((c.template_category && TEMPLATE_CATEGORY[c.template_category]) ??
+                        c.template_category ?? <Dash />)}
                   </Datum>
                 )}
                 <Datum label="Inicio programado">

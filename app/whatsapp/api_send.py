@@ -1,16 +1,18 @@
 """Envío transaccional por API (POST /whatsapp/accounts/{id}/messages, docs/features/WHATSAPP.md): una plantilla
-UTILITY aprobada de la cuenta del cliente a un número, fuera de una conversación.
+UTILITY aprobada de la cuenta de Meta del cliente, o un texto en una cuenta de WhatsApp por QR (no oficial), a un
+número, fuera de una conversación.
 
 Comprobaciones en orden, lo barato y local primero: cuenta propia del cliente (fuente de alta y token suyo: nunca la
-WABA ni el token de Atentina), cuenta conectada, cliente activo, plan, número, idempotencia, baja, plantilla y envío.
+WABA ni el token de Atentina; una cuenta QR no necesita token), cuenta conectada, cliente activo, plan, forma que
+corresponde al canal (`template` en Meta, `text` en QR), número, idempotencia, baja, plantilla (solo Meta) y envío.
 Cada envío queda en wa_messages con detail.purpose "api" (en Mensajes, sin conversación).
 
 Idempotencia: bajo un lock por (cliente, clave) en memoria (la app corre un solo worker de uvicorn, Dockerfile), un
-envío con la misma clave en las últimas 24 h que Meta aceptó (con wamid) se devuelve sin volver a mandar. Al menos una
-vez: sin respuesta de Meta (meta_timeout) no queda fila y el reintento vuelve a mandar; tampoco si `app` se reinicia entre
-la respuesta de Meta y el registro.
+envío con la misma clave en las últimas 24 h que el canal aceptó (con wamid) se devuelve sin volver a mandar. Al menos
+una vez: sin respuesta del canal (meta_timeout) no queda fila y el reintento vuelve a mandar; tampoco si `app` se
+reinicia entre la respuesta y el registro.
 
-Sin teléfonos ni parámetros en los logs.
+Sin teléfonos, textos ni parámetros en los logs.
 """
 from __future__ import annotations
 
@@ -29,9 +31,9 @@ from ..models import Client, WaAccount, WaMessage
 from ..services import limits, phones
 from ..services.errors import Conflict, Forbidden, Invalid, ServiceError, Upstream
 from . import campaigns, signup, store
+from .channel import Channel, GraphFactory, QrFactory, capabilities, for_account
 from .crypto import TokenKeyMissing
 from .graph import GraphError
-from .service import recipient
 from .team_notify import SEND_DEADLINE
 
 logger = logging.getLogger(__name__)
@@ -45,6 +47,16 @@ IDEMPOTENCY_WINDOW = datetime.timedelta(hours=24)
 class MetaRejected(ServiceError):
     status_code = 502
     default_code = "meta_rejected"
+
+
+class SendLimited(ServiceError):
+    status_code = 429
+    default_code = "send_limit"
+
+
+class ChannelUnavailable(ServiceError):
+    status_code = 503
+    default_code = "channel_unavailable"
 
 
 @dataclass(frozen=True)
@@ -82,7 +94,8 @@ async def _key_lock(client_id: str, key: str | None) -> AsyncIterator[None]:
 # --- Comprobaciones ---
 
 def check_account(s: Session, account: WaAccount) -> None:
-    if account.source not in OWN_SOURCES or not store.has_own_token(account):
+    if capabilities(account.source).templates \
+            and (account.source not in OWN_SOURCES or not store.has_own_token(account)):
         raise Forbidden("Este número usa la cuenta de WhatsApp de la plataforma: solo se envía por API desde un "
                         "número conectado con la cuenta de Meta del cliente", code="account_not_own")
     if not account.active or account.status != "connected":
@@ -101,16 +114,20 @@ def normalize_to(raw: str) -> str:
         raise Invalid(f"Teléfono inválido: {e}", code="invalid_phone") from None
 
 
-def _detail(template: str, language: str, params: list[str], key: str | None) -> dict:
-    out: dict = {"purpose": PURPOSE, "template": {"name": template, "language": language,
-                                                  "params": [{"name": None, "value": v} for v in params]}}
+def _detail(template: str | None, language: str, params: list[str], text: str | None, key: str | None) -> dict:
+    out: dict = {"purpose": PURPOSE}
+    if text is not None:
+        out["body"] = text
+    else:
+        out["template"] = {"name": template, "language": language,
+                           "params": [{"name": None, "value": v} for v in params]}
     if key:
         out["idempotency_key"] = key
     return out
 
 
 def _previous(s: Session, account: WaAccount, key: str) -> WaMessage | None:
-    """El envío por API con esta clave que Meta aceptó, en las últimas 24 h."""
+    """El envío por API con esta clave que el canal aceptó, en las últimas 24 h."""
     return s.scalar(
         select(WaMessage)
         .where(WaMessage.client_id == account.client_id, WaMessage.created_at >= utcnow() - IDEMPOTENCY_WINDOW,
@@ -120,10 +137,15 @@ def _previous(s: Session, account: WaAccount, key: str) -> WaMessage | None:
         .order_by(WaMessage.created_at.desc()).limit(1))
 
 
-def _same(msg: WaMessage, account: WaAccount, wa_id: str, template: str, language: str, params: list[str]) -> bool:
-    tpl = (msg.detail or {}).get("template") or {}
-    return (msg.account_id == account.id and msg.wa_id == wa_id and tpl.get("name") == template
-            and tpl.get("language") == language
+def _same(msg: WaMessage, account: WaAccount, wa_id: str, template: str | None, language: str,
+          params: list[str], text: str | None) -> bool:
+    if msg.account_id != account.id or msg.wa_id != wa_id:
+        return False
+    detail = msg.detail or {}
+    if text is not None:
+        return detail.get("body") == text and "template" not in detail
+    tpl = detail.get("template") or {}
+    return ("template" in detail and tpl.get("name") == template and tpl.get("language") == language
             and [p.get("value") for p in tpl.get("params") or []] == params)
 
 
@@ -140,29 +162,47 @@ def _template(templates: list[dict], name: str, language: str, params: list[str]
 # --- Envío ---
 
 def _ambiguous() -> Upstream:
-    return Upstream("Meta no respondió: el mensaje puede haber salido o no", code="meta_timeout")
+    return Upstream("El canal no respondió: el mensaje puede haber salido o no", code="meta_timeout")
 
 
-async def _close(graph) -> None:
-    close = getattr(graph, "aclose", None)
+async def _close(client) -> None:
+    close = getattr(client, "aclose", None)
     if close is not None:
         try:
             await close()
         except Exception:
-            logger.warning("wa api: no se pudo cerrar el cliente de Meta", exc_info=True)
+            logger.warning("wa api: no se pudo cerrar el cliente del canal", exc_info=True)
 
 
-async def send(s: Session, account: WaAccount, *, to: str, template: str, language: str = "es_AR",
-               params: list[str] | None = None, idempotency_key: str | None = None) -> Sent:
-    """Manda la plantilla y registra el envío (hace commit). Errores: ServiceError (403, 409, 422, 429, 502, 503)."""
+def _check_form(caps, template: str | None, text: str | None) -> None:
+    """La forma del pedido corresponde a la cuenta: plantilla en Meta, texto en QR, una sola."""
+    if template is None and text is None:
+        raise Invalid("Indicá template (cuenta de Meta) o text (cuenta por QR)")
+    if template is not None and text is not None:
+        raise Invalid("Mandá template (cuenta de Meta) o text (cuenta por QR), no los dos")
+    if caps.templates and text is not None:
+        raise Invalid("Una cuenta de WhatsApp de Meta no admite text: mandá template (plantilla aprobada)",
+                      code="text_not_supported")
+    if not caps.templates and template is not None:
+        raise Invalid("Una cuenta de WhatsApp por QR no admite plantillas de Meta: mandá text",
+                      code="template_not_supported")
+
+
+async def send(s: Session, account: WaAccount, *, to: str, template: str | None = None, text: str | None = None,
+               language: str = "es_AR", params: list[str] | None = None, idempotency_key: str | None = None,
+               graph_factory: GraphFactory | None = None, qr_factory: QrFactory | None = None) -> Sent:
+    """Manda la plantilla (Meta) o el texto (QR) y registra el envío (hace commit). Errores: ServiceError
+    (403, 409, 422, 429, 502, 503)."""
     check_account(s, account)
+    caps = capabilities(account.source)
+    _check_form(caps, template, text)
     phone = normalize_to(to)
     wa_id = phones.wa_id(phone)
-    values = [campaigns.clean_param(p) for p in params or []]
-    if any(not v for v in values):
+    values = [campaigns.clean_param(p) for p in params or []] if template is not None else []
+    if template is not None and any(not v for v in values):
         raise Invalid("Los parámetros no pueden estar vacíos", code="template_params")
-    client_id, account_id, pnid = account.client_id, account.id, account.phone_number_id
-    detail = _detail(template, language, values, idempotency_key)
+    client_id, account_id = account.client_id, account.id
+    detail = _detail(template, language, values, text, idempotency_key)
 
     async with _key_lock(client_id, idempotency_key):
         if idempotency_key:
@@ -170,7 +210,7 @@ async def send(s: Session, account: WaAccount, *, to: str, template: str, langua
             s.commit()
             prev = _previous(s, account, idempotency_key)
             if prev is not None:
-                if not _same(prev, account, wa_id, template, language, values):
+                if not _same(prev, account, wa_id, template, language, values, text):
                     raise Conflict("Ese Idempotency-Key ya se usó con otro número, cuenta, plantilla o parámetros",
                                    code="idempotency_conflict", details=[{"message_id": prev.id}])
                 return Sent(prev, replayed=True)
@@ -182,53 +222,68 @@ async def send(s: Session, account: WaAccount, *, to: str, template: str, langua
             raise Conflict("El número se dio de baja de los mensajes de WhatsApp de este cliente",
                            code="recipient_opted_out", details=[{"message_id": msg.id}])
 
-        try:
-            token = store.token_for(account)
-        except TokenKeyMissing:
-            logger.error("wa api: no se puede descifrar el token de la cuenta %s (WA_TOKEN_KEY)", account_id)
-            msg = store.record_not_sent(s, client_id=client_id, account_id=account_id, wa_id=wa_id, type="template",
-                                        conversation_id=None, reason="token_key_missing", detail=detail)
-            s.commit()
-            raise TokenKeyMissing("No se pudo leer la credencial del número de WhatsApp: falta configurar "
-                                  "WA_TOKEN_KEY en el servidor") from None
+        token = ""
+        if caps.templates:
+            try:
+                token = store.token_for(account)
+            except TokenKeyMissing:
+                logger.error("wa api: no se puede descifrar el token de la cuenta %s (WA_TOKEN_KEY)", account_id)
+                msg = store.record_not_sent(s, client_id=client_id, account_id=account_id, wa_id=wa_id,
+                                            type="template", conversation_id=None, reason="token_key_missing",
+                                            detail=detail)
+                s.commit()
+                raise TokenKeyMissing("No se pudo leer la credencial del número de WhatsApp: falta configurar "
+                                      "WA_TOKEN_KEY en el servidor") from None
 
-        graph = None
+        channel: Channel | None = None
         try:
             try:
                 async with asyncio.timeout(SEND_DEADLINE):
-                    _template(await signup.list_templates(s, account), template, language, values)
-                    graph = signup.graph_for(token)
-                    data = await graph.send_template(pnid, recipient(wa_id), template, language, values)
+                    if caps.templates:
+                        _template(await signup.list_templates(s, account), template, language, values)
+                    channel = for_account(account.source, account.phone_number_id, token, graph_factory, qr_factory)
+                    if caps.templates:
+                        wamid = await channel.send_template(wa_id, template, language, values)
+                    else:
+                        wamid = await channel.send_text(wa_id, text or "")
             except TimeoutError:
-                logger.warning("wa api: Meta no respondió a tiempo account=%s template=%s", account_id, template)
+                logger.warning("wa api: el canal no respondió a tiempo account=%s template=%s", account_id, template)
                 raise _ambiguous() from None
             except GraphError as e:
                 # Solo el envío: los errores al listar o validar la plantilla (MetaError, Invalid) salen sin fila.
                 if e.no_response or 200 <= e.status < 300:
                     # Sin respuesta (red, timeout de httpx) o un 2xx ilegible: pudo haber salido. Sin fila failed;
                     # un reintento con la misma clave vuelve a enviar (mejor un duplicado que una confirmación perdida).
-                    logger.warning("wa api: envío sin respuesta clara de Meta account=%s template=%s status=%s",
+                    logger.warning("wa api: envío sin respuesta clara account=%s template=%s status=%s",
                                    account_id, template, e.status)
                     raise _ambiguous() from None
-                logger.warning("wa api: plantilla no enviada account=%s template=%s code=%s subcode=%s", account_id,
-                               template, e.code, e.subcode)
+                reason = channel.account_reason(e) if channel is not None else None
+                if reason in ("send_limit", "not_connected", "channel_unavailable"):
+                    logger.warning("wa api: envío no realizado account=%s template=%s status=%s reason=%s",
+                                   account_id, template, e.status, reason)
+                    if reason == "send_limit":
+                        raise SendLimited(
+                            "El número de WhatsApp por QR llegó a su tope de envíos. Probá más tarde.") from None
+                    if reason == "not_connected":
+                        raise ChannelUnavailable("El número de WhatsApp por QR no está vinculado") from None
+                    raise ChannelUnavailable("El canal de WhatsApp no está disponible") from None
+                logger.warning("wa api: plantilla o texto no enviado account=%s template=%s code=%s subcode=%s",
+                               account_id, template, e.code, e.subcode)
                 msg = store.record_outbound(s, wamid=None, account_id=account_id, conversation_id=None, wa_id=wa_id,
                                             type="template", status="failed", client_id=client_id, detail=detail,
                                             error={"code": e.code, "subcode": e.subcode, "message": e.message})
                 if e.is_auth_error:
                     store.mark_status(s, account, "disconnected", f"token_invalid code={e.code}")
                 s.commit()
-                raise MetaRejected(e.message or f"Meta rechazó el envío (código {e.code})",
+                raise MetaRejected(e.message or f"El canal rechazó el envío (código {e.code})",
                                    details=[{"message_id": msg.id, "meta_code": e.code,
                                              "meta_subcode": e.subcode}]) from None
-            messages = data.get("messages") if isinstance(data, dict) else None
-            wamid = messages[0].get("id") if isinstance(messages, list) and messages else None
-            # Ya salio: se registra sin otro await en el medio (cerrar el cliente de Meta va despues).
+            # Ya salio: se registra sin otro await en el medio (cerrar el cliente va despues).
             msg = store.record_outbound(s, wamid=wamid, account_id=account_id, conversation_id=None, wa_id=wa_id,
                                         type="template", status="sent", client_id=client_id, detail=detail)
             s.commit()
-            logger.info("wa api: plantilla enviada account=%s template=%s", account_id, template)
+            logger.info("wa api: %s enviado account=%s", "plantilla" if caps.templates else "texto", account_id)
             return Sent(msg)
         finally:
-            if graph is not None:
-                await _close(graph)
+            if channel is not None:
+                await _close(channel)

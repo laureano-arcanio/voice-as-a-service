@@ -57,8 +57,11 @@ from ..services.contacts import NAME_COLUMNS, PHONE_COLUMNS
 from ..services.contacts import header_key as _key
 from ..services.errors import Conflict, Invalid
 from . import signup, store
+from .channel import capabilities
 
 PLACEHOLDER_RE = re.compile(r"\{\{\s*(\d+)\s*\}\}")
+TEXT_MAX = 1000      # largo del cuerpo de una campaña de texto por una cuenta QR
+TEXT_CATEGORY = "TEXT"   # marca de una campaña de texto en template_category (no es una categoría de Meta)
 STATUSES = ("draft", "scheduled", "running", "paused", "done", "cancelled")
 # Campañas que pueden enviar en cualquier momento (con la plantilla, por la cuenta).
 LIVE_STATUSES = ("draft", "scheduled", "running", "paused")
@@ -104,6 +107,37 @@ class TemplateInfo:
     body: str
     params: int
 
+    @classmethod
+    def text(cls, body: str) -> TemplateInfo:
+        """El cuerpo de una campaña de texto por una cuenta QR: 1 a 1000 caracteres y {{1}}..{{n}} seguidas
+        desde 1 (como las variables de una plantilla de Meta)."""
+        if not isinstance(body, str):
+            raise Invalid("El texto de la campaña tiene que ser texto")
+        body = body.strip()
+        if not 1 <= len(body) <= TEXT_MAX:
+            raise Invalid(f"El texto de la campaña va de 1 a {TEXT_MAX} caracteres")
+        used = {int(n) for n in PLACEHOLDER_RE.findall(body)}
+        if used and used != set(range(1, max(used) + 1)):
+            raise Invalid("Las variables del texto van de {{1}} a {{n}} seguidas, sin saltear números")
+        return cls(name="", language="", category=TEXT_CATEGORY, body=body, params=len(used))
+
+
+def is_text(category: str | None) -> bool:
+    """Si una campaña (o su seguimiento) es de texto por una cuenta QR."""
+    return str(category or "").upper() == TEXT_CATEGORY
+
+
+def form_ok(source: str, category: str | None) -> bool:
+    """Si la forma de la campaña (plantilla de Meta o texto) corresponde a la cuenta."""
+    return capabilities(source).templates != is_text(category)
+
+
+def form_error(source: str) -> Invalid:
+    """El error de una forma que no corresponde a la cuenta."""
+    if capabilities(source).templates:
+        return Invalid("Una cuenta de WhatsApp de Meta no admite text: mandá template_name (plantilla aprobada)")
+    return Invalid("Una cuenta de WhatsApp por QR no admite plantillas de Meta: mandá text")
+
 
 def template_info(templates: list[dict], name: str, language: str) -> TemplateInfo:
     """La plantilla aprobada de la lista de Meta (campañas y envio por API). Invalid si no esta, no esta aprobada o
@@ -138,6 +172,46 @@ def template_info(templates: list[dict], name: str, language: str) -> TemplateIn
 
 async def fetch_template(s: Session, account: WaAccount, name: str, language: str) -> TemplateInfo:
     return template_info(await signup.list_templates(s, account), name, language)
+
+
+async def template_for(s: Session, account: WaAccount, *, name: str | None, language: str,
+                       text: str | None) -> TemplateInfo:
+    """La plantilla de una campaña o de su seguimiento según la cuenta: texto en una cuenta QR (sin llamar a
+    Meta), plantilla aprobada de Meta en una cuenta Cloud. Invalid si la forma no corresponde."""
+    if not capabilities(account.source).templates:
+        if text is None or name:
+            raise form_error(account.source)
+        return TemplateInfo.text(text)
+    if text is not None:
+        raise form_error(account.source)
+    if not name:
+        raise Invalid("Una cuenta de WhatsApp de Meta necesita template_name (la plantilla aprobada)")
+    return await fetch_template(s, account, name, language)
+
+
+async def check_start_template(s: Session, campaign: Campaign, account: WaAccount) -> None:
+    """Al iniciar una campaña de WhatsApp: la forma corresponde a la cuenta y, si es una plantilla de Meta, se
+    relee (422 si la pausaron, la rechazaron o le cambiaron las variables). El texto de una cuenta QR no se relee."""
+    if not form_ok(account.source, campaign.template_category):
+        raise form_error(account.source)
+    if is_text(campaign.template_category):
+        return
+    template = await fetch_template(s, account, campaign.template_name, campaign.template_language)
+    if template.params != campaign.template_params:
+        raise Invalid(f"La plantilla ahora tiene {template.params} variables y la campaña se cargó con "
+                      f"{campaign.template_params}: creá otra campaña")
+    campaign.template_body, campaign.template_category = template.body, template.category
+
+
+async def followup_template(s: Session, account: WaAccount, cfg: dict) -> TemplateInfo:
+    """La plantilla o texto guardado en el `followup` de una campaña de voz: se relee de Meta si es una plantilla
+    de Meta; el texto de una cuenta QR se valida con el cuerpo guardado."""
+    if not form_ok(account.source, cfg.get("template_category")):
+        raise form_error(account.source)
+    if is_text(cfg.get("template_category")):
+        return TemplateInfo.text(str(cfg.get("template_body") or ""))
+    return await fetch_template(s, account, str(cfg.get("template_name") or ""),
+                                str(cfg.get("template_language") or "es_AR"))
 
 
 # --- Contactos ---

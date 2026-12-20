@@ -1755,12 +1755,15 @@ export interface paths {
         put?: never;
         /**
          * Send Message
-         * @description Envía una plantilla UTILITY aprobada de la cuenta a un número, fuera de una conversación (el sistema del
-         *     cliente confirma una reserva, un pago). Solo números conectados con la cuenta de Meta del cliente (403
-         *     account_not_own). 422 invalid_phone, template_not_utility o template_params; 409 recipient_opted_out (queda la
-         *     fila not_sent), account_unavailable o idempotency_conflict; 502 meta_rejected (Meta respondió con un error: fila
-         *     failed), meta_error (al listar plantillas) o meta_timeout (sin respuesta: pudo haber salido; sin fila).
-         *     Idempotency-Key: el mismo envío en 24 h devuelve el primero con 200 y replayed=true, sin mandarlo de nuevo.
+         * @description Envía una plantilla UTILITY aprobada de la cuenta (cuenta de Meta) o un texto (cuenta de WhatsApp por QR),
+         *     fuera de una conversación (el sistema del cliente confirma una reserva, un pago). Con una cuenta de Meta, solo
+         *     números conectados con token propio (403 account_not_own); con una por QR, text de 1 a 4096 caracteres. 422
+         *     invalid_phone, text_not_supported, template_not_supported, template_not_utility o template_params; 409
+         *     recipient_opted_out (queda la fila not_sent), account_unavailable o idempotency_conflict; 429 send_limit (por QR,
+         *     el sidecar llegó a su tope); 503 channel_unavailable (QR no vinculado o canal no disponible) o wa_token_key_missing;
+         *     502 meta_rejected (el canal respondió con un error: fila failed), meta_error (al listar plantillas) o meta_timeout
+         *     (sin respuesta: pudo haber salido; sin fila). Idempotency-Key: el mismo envío en 24 h devuelve el primero con 200
+         *     y replayed=true, sin mandarlo de nuevo.
          */
         post: operations["send_message_api_v1_whatsapp_accounts__account_id__messages_post"];
         delete?: never;
@@ -1893,9 +1896,9 @@ export interface paths {
         put?: never;
         /**
          * Create Campaign
-         * @description Crea la campaña en borrador con sus contactos. Lee la plantilla de Meta: tiene que
-         *     estar aprobada (422 si no). Los contactos invalidos, repetidos o dados de baja vuelven
-         *     en `skipped`. Se envia con /start.
+         * @description Crea la campaña en borrador con sus contactos. Con una cuenta de Meta lee la plantilla de Meta: tiene
+         *     que estar aprobada (422 si no). Con una cuenta QR usa `text` (1 a 1000 caracteres) sin llamar a Meta. Los
+         *     contactos invalidos, repetidos o dados de baja vuelven en `skipped`. Se envia con /start.
          */
         post: operations["create_campaign_api_v1_whatsapp_campaigns_post"];
         delete?: never;
@@ -1958,8 +1961,8 @@ export interface paths {
         put?: never;
         /**
          * Start Campaign
-         * @description Empieza o retoma el envio. Relee la plantilla en Meta: si la pausaron, la rechazaron
-         *     o le cambiaron las variables, no arranca (422).
+         * @description Empieza o retoma el envio. Con una plantilla de Meta la relee: si la pausaron, la rechazaron o le
+         *     cambiaron las variables, no arranca (422). El texto de una cuenta QR no se relee.
          */
         post: operations["start_campaign_api_v1_whatsapp_campaigns__campaign_id__start_post"];
         delete?: never;
@@ -3596,7 +3599,8 @@ export interface paths {
         /**
          * Area Defaults
          * @description Los mensajes por defecto de un área y las variables que aceptan. También aceptan las variables que trae
-         *     la herramienta de «Antes de la conversación» del agente, por su nombre (`{{nota_operador}}`).
+         *     la herramienta de «Antes de la conversación» del agente, por su nombre (`{{nota_operador}}`). `team_texts` son
+         *     los textos sugeridos para las cuentas de WhatsApp por QR, por momento.
          */
         get: operations["area_defaults_api_v1_handoff_areas_defaults_get"];
         put?: never;
@@ -6396,9 +6400,9 @@ export interface components {
         };
         /**
          * CampaignIn
-         * @description channel whatsapp: account_id y template_name (la plantilla aprobada); `param_names` dice que
-         *     dato de cada contacto completa {{1}}, {{2}}... (["nombre", "deuda"]). channel voice: agent_id y,
-         *     opcional, from_number_id, voice, concurrency (1: de a uno) y reintentos.
+         * @description channel whatsapp: account_id y template_name (la plantilla aprobada de Meta) o text (cuenta QR);
+         *     `param_names` dice que dato de cada contacto completa {{1}}, {{2}}... (["nombre", "deuda"]). channel
+         *     voice: agent_id y, opcional, from_number_id, voice, concurrency (1: de a uno) y reintentos.
          */
         CampaignIn: {
             /**
@@ -6508,7 +6512,7 @@ export interface components {
             account_id?: string | null;
             /**
              * Template Name
-             * @description WhatsApp: plantilla aprobada de la WABA del numero
+             * @description WhatsApp: plantilla aprobada de la WABA del numero (cuenta de Meta)
              */
             template_name?: string | null;
             /**
@@ -6516,6 +6520,11 @@ export interface components {
              * @default es_AR
              */
             template_language?: string;
+            /**
+             * Text
+             * @description WhatsApp: texto de la campaña para una cuenta por QR (no oficial): 1 a 1000 caracteres, con {{1}}..{{n}} seguidas desde 1
+             */
+            text?: string | null;
             /**
              * Param Names
              * @description WhatsApp: dato del contacto (nombre, telefono o email) de cada variable de la plantilla
@@ -7849,8 +7858,8 @@ export interface components {
         /**
          * FollowupIn
          * @description Seguimiento por WhatsApp de una campaña de voz: a quien termino sin atender (`after`) se le manda esta
-         *     plantilla despues del ultimo intento. Su respuesta abre la conversacion con `agent_id` o, sin el, el agente
-         *     de la campaña. Lo incluye el plan (`campaign_followup`).
+         *     plantilla (cuenta de Meta) o texto (cuenta QR) despues del ultimo intento. Su respuesta abre la conversacion con
+         *     `agent_id` o, sin el, el agente de la campaña. Lo incluye el plan (`campaign_followup`).
          */
         FollowupIn: {
             /**
@@ -7870,14 +7879,19 @@ export interface components {
             account_id: string;
             /**
              * Template Name
-             * @description Plantilla aprobada de ese numero
+             * @description Plantilla aprobada de ese numero (cuenta de Meta)
              */
-            template_name: string;
+            template_name?: string | null;
             /**
              * Template Language
              * @default es_AR
              */
             template_language?: string;
+            /**
+             * Text
+             * @description Texto para una cuenta de WhatsApp por QR (no oficial): 1 a 1000 caracteres, con {{1}}..{{n}} seguidas desde 1
+             */
+            text?: string | null;
             /**
              * Params
              * @description Dato del contacto que completa cada variable ({{1}}, {{2}}...)
@@ -8129,6 +8143,13 @@ export interface components {
              * @description Variables que admiten los mensajes de `pre_accept_messages`
              */
             pre_accept_variables?: string[];
+            /**
+             * Team Texts
+             * @description Textos sugeridos para las cuentas de WhatsApp por QR, por momento: aviso, rotacion, llamada y aceptar
+             */
+            team_texts?: {
+                [key: string]: string;
+            };
         };
         /** HandoffIn */
         HandoffIn: {
@@ -8193,7 +8214,7 @@ export interface components {
         };
         /**
          * HandoffWhatsapp
-         * @description WhatsApp del área: al menos una plantilla.
+         * @description WhatsApp del área: al menos una plantilla (cuenta de Meta) o un texto por momento (cuenta QR).
          */
         HandoffWhatsapp: {
             /**
@@ -8216,22 +8237,29 @@ export interface components {
         };
         /**
          * HandoffWhatsappTemplate
-         * @description Una plantilla aprobada de Meta de la cuenta del área. Al guardar, las plantillas nuevas o cambiadas tienen que
-         *     estar aprobadas en la cuenta y llevar un valor por cada {{n}} del cuerpo (si Meta no contesta, se guarda igual).
+         * @description Un momento del WhatsApp del área: una plantilla aprobada de Meta de la cuenta (`name`, `language` y `params`)
+         *     o, con una cuenta de WhatsApp por QR (no oficial), un texto con las variables de los mensajes del área (`text`).
+         *     Al guardar, las plantillas nuevas o cambiadas de una cuenta de Meta tienen que estar aprobadas en la cuenta y
+         *     llevar un valor por cada {{n}} del cuerpo (si Meta no contesta, se guarda igual).
          */
         HandoffWhatsappTemplate: {
             /** Name */
-            name: string;
+            name?: string | null;
             /**
              * Language
              * @description Código de Meta (ej. es_AR)
              */
-            language: string;
+            language?: string | null;
             /**
              * Params
              * @description Valores del cuerpo, en orden: area, persona, cliente, resumen, horario, nombre o un dato del pre-call del agente. Si el dato no llega, va -
              */
-            params?: string[];
+            params?: string[] | null;
+            /**
+             * Text
+             * @description Texto para una cuenta QR: admite las variables de los mensajes del área ({{area}}, {{persona}}, {{cliente}}, {{resumen}}, {{horario}}, {{nombre}}, las del pre-call y las del sistema)
+             */
+            text?: string | null;
         };
         /**
          * HoldMusicOut
@@ -13628,14 +13656,19 @@ export interface components {
             name: string;
             /**
              * Template Name
-             * @description Plantilla aprobada de la WABA del numero
+             * @description Plantilla aprobada de la WABA del numero (cuenta de Meta)
              */
-            template_name: string;
+            template_name?: string | null;
             /**
              * Template Language
              * @default es_AR
              */
             template_language?: string;
+            /**
+             * Text
+             * @description Texto para una cuenta de WhatsApp por QR (no oficial): 1 a 1000 caracteres, con {{1}}..{{n}} seguidas desde 1
+             */
+            text?: string | null;
             /**
              * Agent Id
              * @description Agente que atiende las respuestas; sin el, el del numero
@@ -14055,7 +14088,8 @@ export interface components {
         };
         /**
          * WaSendIn
-         * @description Envío de una plantilla UTILITY aprobada de la cuenta a un número (docs/features/WHATSAPP.md).
+         * @description Envío por API (docs/features/WHATSAPP.md): una plantilla UTILITY aprobada de la cuenta de Meta del cliente
+         *     (`template`, `language` y `params`) o un texto en una cuenta de WhatsApp por QR (`text`, no oficial) a un número.
          */
         WaSendIn: {
             /**
@@ -14065,9 +14099,9 @@ export interface components {
             to: string;
             /**
              * Template
-             * @description Nombre de la plantilla
+             * @description Nombre de la plantilla (cuenta de Meta)
              */
-            template: string;
+            template?: string | null;
             /**
              * Language
              * @default es_AR
@@ -14079,6 +14113,11 @@ export interface components {
              * @default []
              */
             params?: string[];
+            /**
+             * Text
+             * @description Texto para una cuenta de WhatsApp por QR (no oficial): 1 a 4096 caracteres
+             */
+            text?: string | null;
         };
         /** WaSendOut */
         WaSendOut: {

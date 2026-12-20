@@ -28,16 +28,31 @@ import { useWaAccounts, useWaTemplates } from '@/features/whatsapp/api';
 import { placeholderNumbers, templateBody } from '@/features/whatsapp/templates';
 import { notifyError } from '@/lib/notify';
 import { useCreateCampaign, usePlan } from './api';
-import { fieldApi, scheduleBody, scheduleDefaults, scheduleErrors, voiceRunDefaults } from './campaignForm';
+import {
+  fieldApi,
+  QR_FOLLOWUP_TEXT,
+  scheduleBody,
+  scheduleDefaults,
+  scheduleErrors,
+  voiceRunDefaults,
+} from './campaignForm';
 import {
   applyMapping,
   csvColumns,
   defaultMapping,
   mappingAlerts,
   variableMapping,
+  whatsappTextError,
 } from './campaignVariables';
-import { ScheduleFields, VariableMappingFields, VoiceRunFields, WebhookFields } from './CampaignFields';
-import { CONTACT_RESULT, PURPOSE } from './labels';
+import {
+  QrRiskAlert,
+  ScheduleFields,
+  VariableMappingFields,
+  VoiceRunFields,
+  WebhookFields,
+  WhatsappTextFields,
+} from './CampaignFields';
+import { CONTACT_RESULT, PURPOSE, waAccountLabel } from './labels';
 import { RecipientsPicker } from './RecipientsPicker';
 import { EMPTY_RECIPIENTS, type Recipients, recipientsCount, recipientsEmpty } from './recipients';
 import { DEFAULT_TZ } from './schedule';
@@ -114,6 +129,7 @@ export function VoiceCampaignModal({ onClose }: { onClose: () => void }) {
       followup: false,
       f_account: '',
       f_template: '',
+      f_text: '',
       f_after: ['no_answer', 'busy', 'voicemail'] as string[],
       f_params: [] as string[],
       f_agent: '',
@@ -139,10 +155,16 @@ export function VoiceCampaignModal({ onClose }: { onClose: () => void }) {
   const accounts = useWaAccounts();
   const connected = (accounts.data ?? []).filter((a) => a.active && a.status === 'connected');
   const account = connected.find((a) => a.id === v.f_account);
-  const templates = useWaTemplates(account?.id);
+  const qrFollowup = account?.source === 'qr';
+  // Las cuentas QR no tienen plantillas de Meta: no se piden (la query quedaría pendiente).
+  const templates = useWaTemplates(qrFollowup ? undefined : account?.id);
   const approved = (templates.data ?? []).filter((t) => t.status === 'APPROVED');
   const template = approved.find((t) => `${t.name}|${t.language}` === v.f_template);
-  const placeholders = template ? placeholderNumbers(templateBody(template.components ?? [])) : [];
+  const placeholders = qrFollowup
+    ? placeholderNumbers(v.f_text)
+    : template
+      ? placeholderNumbers(templateBody(template.components ?? []))
+      : [];
 
   // Variables del agente elegido: el CSV trae una columna por dato y acá se elige de dónde sale cada una.
   const detail = useAgent(v.agent_id || undefined);
@@ -192,13 +214,51 @@ export function VoiceCampaignModal({ onClose }: { onClose: () => void }) {
         setNoRecipients(true);
         return;
       }
-      if (values.followup && (!values.f_account || !values.f_template || values.f_after.length === 0)) {
-        if (!values.f_account) form.setFieldError('f_account', 'Elegí un número');
-        else if (!values.f_template) form.setFieldError('f_template', 'Elegí una plantilla');
-        else form.setFieldError('f_after', 'Elegí al menos un resultado');
-        return;
+      const fAccount = connected.find((a) => a.id === values.f_account);
+      const fQr = fAccount?.source === 'qr';
+      if (values.followup) {
+        const nText = placeholderNumbers(values.f_text).length;
+        const textErr = fQr
+          ? whatsappTextError(values.f_text, values.f_params.slice(0, nText))
+          : null;
+        if (!values.f_account) {
+          form.setFieldError('f_account', 'Elegí un número');
+          return;
+        }
+        if (fQr && textErr) {
+          form.setFieldError('f_text', textErr);
+          return;
+        }
+        if (!fQr && !values.f_template) {
+          form.setFieldError('f_template', 'Elegí una plantilla');
+          return;
+        }
+        if (values.f_after.length === 0) {
+          form.setFieldError('f_after', 'Elegí al menos un resultado');
+          return;
+        }
       }
       const [templateName, templateLanguage] = values.f_template.split('|');
+      const after = values.f_after as ('no_answer' | 'busy' | 'voicemail' | 'failed')[];
+      const nText = placeholderNumbers(values.f_text).length;
+      const followup: NonNullable<CampaignIn['followup']> | null = values.followup
+        ? fQr
+          ? {
+              after,
+              account_id: values.f_account,
+              text: values.f_text.trim(),
+              params: Array.from({ length: nText }, (_, i) => values.f_params[i]?.trim() ?? ''),
+              agent_id: values.f_agent || null,
+            }
+          : {
+              after,
+              account_id: values.f_account,
+              template_name: templateName,
+              template_language: templateLanguage,
+              params: placeholders.map((_, i) => values.f_params[i]?.trim() ?? ''),
+              agent_id: values.f_agent || null,
+            }
+        : null;
       create.mutate(
         {
           channel: 'voice',
@@ -214,16 +274,7 @@ export function VoiceCampaignModal({ onClose }: { onClose: () => void }) {
           max_attempts: values.max_attempts,
           retry_minutes: values.retry_minutes,
           retry_on: values.retry_on as ('no_answer' | 'busy' | 'voicemail' | 'failed')[],
-          followup: values.followup
-            ? {
-                after: values.f_after as ('no_answer' | 'busy' | 'voicemail' | 'failed')[],
-                account_id: values.f_account,
-                template_name: templateName,
-                template_language: templateLanguage,
-                params: placeholders.map((_, i) => values.f_params[i]?.trim() ?? ''),
-                agent_id: values.f_agent || null,
-              }
-            : null,
+          followup,
           callback_url: values.callback_url.trim() || null,
           callback_secret: values.callback_secret.trim() || null,
           contact_ids: recipients.contactIds,
@@ -362,7 +413,7 @@ export function VoiceCampaignModal({ onClose }: { onClose: () => void }) {
           >
             <Switch
               label="Escribirle por WhatsApp a quien no atendió"
-              description="Después del último intento, con una plantilla aprobada por Meta."
+              description="Después del último intento, con una plantilla aprobada por Meta o un texto con una cuenta QR."
               disabled={disabled || followupBlocked}
               {...form.getInputProps('followup', { type: 'checkbox' })}
             />
@@ -373,45 +424,75 @@ export function VoiceCampaignModal({ onClose }: { onClose: () => void }) {
                 <ModalSelect
                   label="Número de WhatsApp"
                   placeholder={connected.length ? 'Elegí un número' : 'No hay números conectados'}
-                  data={connected.map((a) => ({ value: a.id, label: a.display_phone_number }))}
+                  data={connected.map((a) => ({ value: a.id, label: waAccountLabel(a) }))}
                   {...form.getInputProps('f_account')}
                   onChange={(val) => {
-                    form.setFieldValue('f_account', val ?? '');
+                    const id = val ?? '';
+                    const next = connected.find((a) => a.id === id);
+                    const isQr = next?.source === 'qr';
+                    form.setFieldValue('f_account', id);
                     form.setFieldValue('f_template', '');
+                    form.setFieldValue('f_text', isQr ? QR_FOLLOWUP_TEXT : '');
+                    form.setFieldValue('f_params', isQr ? ['nombre'] : []);
                   }}
                 />
-                <ModalSelect
-                  label="Plantilla"
-                  placeholder={templates.isFetching ? 'Leyendo de Meta…' : 'Elegí una plantilla'}
-                  disabled={!account}
-                  data={approved.map((t) => ({
-                    value: `${t.name}|${t.language}`,
-                    label: `${t.name} · ${t.language}`,
-                  }))}
-                  nothingFoundMessage="No hay plantillas aprobadas"
-                  searchable
-                  {...form.getInputProps('f_template')}
-                />
+                {!qrFollowup && (
+                  <ModalSelect
+                    label="Plantilla"
+                    placeholder={templates.isFetching ? 'Leyendo de Meta…' : 'Elegí una plantilla'}
+                    disabled={!account}
+                    data={approved.map((t) => ({
+                      value: `${t.name}|${t.language}`,
+                      label: `${t.name} · ${t.language}`,
+                    }))}
+                    nothingFoundMessage="No hay plantillas aprobadas"
+                    searchable
+                    {...form.getInputProps('f_template')}
+                  />
+                )}
               </Group>
-              {template && (
-                <Text size="sm" c="dimmed" style={{ whiteSpace: 'pre-line' }}>
-                  {templateBody(template.components ?? [])}
-                </Text>
+              {qrFollowup ? (
+                <>
+                  <QrRiskAlert />
+                  <WhatsappTextFields
+                    label="Texto del seguimiento"
+                    description="Es lo que recibe quien no atendió. Texto libre por WhatsApp por QR; cada {{n}} se completa con el dato del contacto que elijas."
+                    text={v.f_text}
+                    onText={(f_text) => {
+                      form.setFieldValue('f_text', f_text);
+                      form.clearFieldError('f_text');
+                    }}
+                    params={v.f_params}
+                    onParams={(f_params) => {
+                      form.setFieldValue('f_params', f_params);
+                      form.clearFieldError('f_text');
+                    }}
+                    error={typeof form.errors.f_text === 'string' ? form.errors.f_text : undefined}
+                  />
+                </>
+              ) : (
+                <>
+                  {template && (
+                    <Text size="sm" c="dimmed" style={{ whiteSpace: 'pre-line' }}>
+                      {templateBody(template.components ?? [])}
+                    </Text>
+                  )}
+                  {placeholders.map((n, i) => (
+                    <TextInput
+                      key={n}
+                      label={`Dato para {{${n}}}`}
+                      description="Dato del contacto que completa la variable: nombre, telefono o email."
+                      placeholder={i === 0 ? 'nombre' : 'telefono'}
+                      value={v.f_params[i] ?? ''}
+                      onChange={(e) => {
+                        const next = [...v.f_params];
+                        next[i] = e.currentTarget.value;
+                        form.setFieldValue('f_params', next);
+                      }}
+                    />
+                  ))}
+                </>
               )}
-              {placeholders.map((n, i) => (
-                <TextInput
-                  key={n}
-                  label={`Dato para {{${n}}}`}
-                  description="Dato del contacto que completa la variable: nombre, telefono o email."
-                  placeholder={i === 0 ? 'nombre' : 'telefono'}
-                  value={v.f_params[i] ?? ''}
-                  onChange={(e) => {
-                    const next = [...v.f_params];
-                    next[i] = e.currentTarget.value;
-                    form.setFieldValue('f_params', next);
-                  }}
-                />
-              ))}
               <ModalMultiSelect
                 label="Se manda si el resultado fue"
                 data={FOLLOWUP_AFTER.map((r) => ({ value: r, label: CONTACT_RESULT[r].label }))}

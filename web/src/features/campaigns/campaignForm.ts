@@ -2,6 +2,14 @@ import type { UseFormReturnType } from '@mantine/form';
 import { RETRY_RESULTS } from './labels';
 import { DEFAULT_TZ, isoToLocal, localToIso } from './schedule';
 
+/** Texto sugerido de una campaña de WhatsApp por una cuenta QR (no oficial), con la instrucción de baja. */
+export const QR_CAMPAIGN_TEXT =
+  'Hola {{1}}, queremos contarte una novedad. Si no querés recibir más mensajes, respondé BAJA.';
+
+/** Texto sugerido del seguimiento por WhatsApp de una campaña de voz por una cuenta QR, con la baja. */
+export const QR_FOLLOWUP_TEXT =
+  'Hola {{1}}, no pudimos hablar. Si no querés recibir más mensajes, respondé BAJA.';
+
 /** Acceso a los campos de un `useForm` sin atarse a su forma: los grupos de campos se comparten entre
  * el alta de WhatsApp, el de llamadas y la edicion. */
 export interface FieldApi {

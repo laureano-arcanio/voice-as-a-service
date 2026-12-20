@@ -29,23 +29,25 @@ Supone un solo worker de uvicorn, como service.py.
 """
 from __future__ import annotations
 
+import datetime
 import logging
 import time
 from collections.abc import Callable
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..config import settings
 from ..db import utcnow
-from ..models import Campaign, CampaignContact, Client, Contact, WaAccount
+from ..models import Campaign, CampaignContact, Client, Contact, WaAccount, WaMessage
 from ..services import campaign_callbacks as callbacks
 from ..services import phones
 from ..services.campaigns import effective, local_hour, local_weekday, roll_schedule
-from . import campaigns, store
+from . import campaigns, qr, store
+from .channel import Channel, QrFactory, capabilities, for_account
 from .crypto import TokenKeyMissing
 from .graph import GraphClient, GraphError
-from .service import recipient
+from .qr import QrClient
 
 logger = logging.getLogger(__name__)
 
@@ -70,24 +72,47 @@ PAUSE_REASONS = {
 }
 
 
-def _detail(purpose: str, info: dict, recipient_id: str, params: list | None) -> dict:
-    """El `detail` de un envio de campaña: la plantilla con sus valores por nombre y el contacto de la campaña."""
+def _detail(purpose: str, info: dict, recipient_id: str, params: list | None,
+            body: str | None = None) -> dict:
+    """El `detail` de un envio de campaña: la plantilla con sus valores por nombre, o el `body` renderizado de
+    una campaña de texto por QR, y el contacto de la campaña."""
+    out = {"purpose": purpose, "campaign_id": info["campaign_id"], "campaign_contact_id": recipient_id}
+    if body is not None:
+        out["body"] = body
+        return out
     names = info.get("param_names") or []
     values = list(params or [])
-    return {"purpose": purpose, "campaign_id": info["campaign_id"], "campaign_contact_id": recipient_id,
-            "template": {"name": info["template"], "language": info["language"],
-                         "params": [{"name": names[i] if i < len(names) else None, "value": str(v)}
-                                    for i, v in enumerate(values)]}}
+    out["template"] = {"name": info["template"], "language": info["language"],
+                       "params": [{"name": names[i] if i < len(names) else None, "value": str(v)}
+                                  for i, v in enumerate(values)]}
+    return out
+
+
+def _qr_sends(s: Session, account_id: str, now: datetime.datetime) -> tuple[int, int]:
+    """Cuantos envios de campana y de seguimiento salieron por la cuenta QR en la ultima hora y en el ultimo
+    dia (una consulta, para la reserva de WA_QR_CAMPAIGN_PER_*)."""
+    hour_ago = now - datetime.timedelta(hours=1)
+    day_ago = now - datetime.timedelta(days=1)
+    purpose = WaMessage.detail["purpose"].as_string()
+    where = (WaMessage.account_id == account_id, WaMessage.direction == "out",
+             WaMessage.status.in_(("sent", "delivered", "read")),
+             WaMessage.created_at >= day_ago, purpose.in_(("campana", "seguimiento")))
+    hour, day = s.execute(select(
+        func.coalesce(func.sum(case((WaMessage.created_at >= hour_ago, 1), else_=0)), 0),
+        func.count()).where(*where)).one()
+    return int(hour or 0), int(day or 0)
 
 
 class CampaignSender:
     def __init__(self, sessions: sessionmaker[Session],
                  graph_factory: Callable[[str], GraphClient] | None = None,
                  hour: Callable[[], int] = local_hour, clock: Callable[[], float] = time.monotonic,
-                 weekday: Callable[[], int] = local_weekday):
+                 weekday: Callable[[], int] = local_weekday, qr_factory: QrFactory | None = None):
         self.sessions = sessions
         self._graph_factory = graph_factory or (lambda token: GraphClient(token, version=settings.wa_graph_version))
         self._graphs: dict[str, GraphClient] = {}
+        self._qr_factory = qr_factory or (lambda session_id: qr.make_client(session_id))
+        self._qrs: dict[str, QrClient] = {}
         self.hour = hour
         self.weekday = weekday
         self.clock = clock
@@ -115,11 +140,32 @@ class CampaignSender:
         for graph in self._graphs.values():
             await graph.aclose()
         self._graphs.clear()
+        for client in self._qrs.values():
+            await client.aclose()
+        self._qrs.clear()
 
     def _graph(self, token: str) -> GraphClient:
         if token not in self._graphs:
             self._graphs[token] = self._graph_factory(token)
         return self._graphs[token]
+
+    def _qr(self, session_id: str) -> QrClient:
+        if session_id not in self._qrs:
+            self._qrs[session_id] = self._qr_factory(session_id)
+        return self._qrs[session_id]
+
+    def _channel(self, info: dict, token: str) -> Channel:
+        return for_account(info["source"], info["pnid"], token, self._graph, self._qr)
+
+    def _qr_reserve_full(self, s: Session, account_id: str, key: str) -> bool:
+        """La reserva de campanas y seguimientos por QR esta llena en la ultima hora o el ultimo dia: espera."""
+        hour, day = _qr_sends(s, account_id, utcnow())
+        if hour < settings.wa_qr_campaign_per_hour and day < settings.wa_qr_campaign_per_day:
+            return False
+        self._wait_until[key] = self.clock() + BACKOFF_SECONDS
+        logger.warning("wa: envio por QR en espera: reserva alcanzada account=%s hour=%d day=%d",
+                       account_id, hour, day)
+        return True
 
     async def tick(self) -> int:
         """Una vuelta: manda lo que toca de cada campaña en curso. Devuelve cuantos envio."""
@@ -188,6 +234,8 @@ class CampaignSender:
                 s.commit()
                 logger.warning("wa: campaña %s pausada: %s", c.id, problem)
                 return 0
+            if not capabilities(account.source).templates and self._qr_reserve_full(s, account.id, c.id):
+                return 0
             n = self._allowance(c)
             if n == 0:
                 return 0
@@ -205,6 +253,7 @@ class CampaignSender:
             info = {"campaign_id": c.id, "client_id": c.client_id, "account_id": account.id,
                     "pnid": account.phone_number_id, "own_token": store.has_own_token(account),
                     "source": account.source, "template": c.template_name, "language": c.template_language,
+                    "category": c.template_category or "", "body": c.template_body or "",
                     "param_names": c.template_param_names or []}
             ids = [r.id for r in batch]
         sent = 0
@@ -241,30 +290,39 @@ class CampaignSender:
             r.status = "in_progress"
             params = r.params
             s.commit()
-        if info.get("source") == "qr":
-            return self._refused_qr(info, recipient_id, wa_id, params)
+        text_form = campaigns.is_text(info.get("category"))
+        body = campaigns.render(info["body"], params) if text_form else None
+        if not campaigns.form_ok(info["source"], info.get("category")):
+            return self._refused(info, recipient_id, wa_id, params, body=body)
+        caps = capabilities(info["source"])
+        channel = self._channel(info, token)
         try:
-            data = await self._graph(token).send_template(info["pnid"], recipient(wa_id), info["template"],
-                                                          info["language"], params)
+            if caps.templates:
+                wamid = await channel.send_template(wa_id, info["template"], info["language"], params)
+            else:
+                wamid = await channel.send_text(wa_id, body)
         except GraphError as e:
-            return self._failed(info, recipient_id, wa_id, e, params)
-        messages = data.get("messages")
-        wamid = messages[0].get("id") if isinstance(messages, list) and messages else None
+            if caps.templates:
+                return self._failed(info, recipient_id, wa_id, e, params)
+            return self._qr_failed(info, recipient_id, wa_id, e, params, body, channel)
         with self.sessions() as s:
             r = s.get(CampaignContact, recipient_id)
             r.status, r.result, r.wamid, r.sent_at, r.error = "done", "sent", wamid, utcnow(), None
             callbacks.enqueue(s, s.get(Campaign, info["campaign_id"]), "contact.finished", r)
             store.record_outbound(s, wamid=wamid, account_id=info["account_id"], conversation_id=None, wa_id=wa_id,
                                   type="template", status="sent", client_id=info["client_id"],
-                                  detail=_detail("campana", info, recipient_id, params))
+                                  detail=_detail("campana", info, recipient_id, params, body=body))
             s.commit()
         return "sent"
 
-    def _refused_qr(self, info: dict, recipient_id: str, wa_id: str, params: list | None = None,
-                    *, followup: bool = False) -> str:
-        """La cuenta QR no admite plantillas: no se llama a Meta; fila not_sent y el contacto queda fallido."""
-        logger.warning("wa: plantilla no enviada por cuenta QR campaign=%s pnid=%s", info["campaign_id"], info["pnid"])
-        error = {"message": "WhatsApp por QR (no oficial) no admite plantillas", "reason": "account_is_qr"}
+    def _refused(self, info: dict, recipient_id: str, wa_id: str, params: list | None = None,
+                 *, followup: bool = False, body: str | None = None) -> str:
+        """La forma de la campana (plantilla de Meta o texto) no corresponde a la cuenta: no se llama al canal;
+        fila not_sent y el contacto queda fallido."""
+        logger.warning("wa: campana no enviada: forma no soportada por la cuenta campaign=%s pnid=%s",
+                       info["campaign_id"], info["pnid"])
+        error = {"message": "La forma de la campaña no corresponde a la cuenta de WhatsApp",
+                 "reason": "template_unsupported"}
         with self.sessions() as s:
             r = s.get(CampaignContact, recipient_id)
             c = s.get(Campaign, info["campaign_id"])
@@ -274,8 +332,45 @@ class CampaignSender:
                 r.status, r.error = "failed", error
                 callbacks.enqueue(s, c, "contact.finished", r)
             store.record_not_sent(s, client_id=info["client_id"], account_id=info["account_id"], wa_id=wa_id,
-                                  type="template", conversation_id=None, reason="account_is_qr",
-                                  detail=_detail("seguimiento" if followup else "campana", info, recipient_id, params))
+                                  type="template", conversation_id=None, reason="template_unsupported",
+                                  detail=_detail("seguimiento" if followup else "campana", info, recipient_id, params,
+                                                 body=body))
+            s.commit()
+        return "failed"
+
+    def _qr_failed(self, info: dict, recipient_id: str, wa_id: str, e: GraphError, params: list | None,
+                   body: str, channel: Channel) -> str:
+        """Error del sidecar en un texto de campana: la cuenta espera o se pausa; un 400 falla ese contacto."""
+        reason = channel.account_reason(e)
+        logger.warning("wa: texto de campana no enviado por QR campaign=%s pnid=%s status=%s reason=%s",
+                       info["campaign_id"], info["pnid"], e.status, reason)
+        if reason in ("send_limit", "channel_unavailable"):
+            with self.sessions() as s:
+                r = s.get(CampaignContact, recipient_id)
+                if r is not None:
+                    r.status = "pending"
+                s.commit()
+            self._wait_until[info["campaign_id"]] = self.clock() + BACKOFF_SECONDS
+            return "stop"
+        if reason == "not_connected":
+            with self.sessions() as s:
+                r = s.get(CampaignContact, recipient_id)
+                if r is not None:
+                    r.status = "pending"
+                c = s.get(Campaign, info["campaign_id"])
+                if c is not None and c.status == "running":
+                    campaigns.pause(s, c, "El número de WhatsApp por QR no está vinculado")
+                s.commit()
+            return "stop"
+        error = {"code": e.code, "subcode": e.subcode, "message": e.message}
+        with self.sessions() as s:
+            r = s.get(CampaignContact, recipient_id)
+            if r is not None:
+                r.status, r.error = "failed", error
+                callbacks.enqueue(s, s.get(Campaign, info["campaign_id"]), "contact.finished", r)
+            store.record_outbound(s, wamid=None, account_id=info["account_id"], conversation_id=None, wa_id=wa_id,
+                                  type="template", status="failed", error=error, client_id=info["client_id"],
+                                  detail=_detail("campana", info, recipient_id, params, body=body))
             s.commit()
         return "failed"
 
@@ -349,6 +444,8 @@ class CampaignSender:
                 self._wait_until[key] = self.clock() + HOLD_SECONDS
                 logger.warning("wa: seguimiento de la campaña %s en espera: %s", c.id, problem)
                 return 0
+            if not capabilities(account.source).templates and self._qr_reserve_full(s, account.id, key):
+                return 0
             n = self._allowance(c, key)
             if n == 0:
                 return 0
@@ -360,6 +457,7 @@ class CampaignSender:
                     "pnid": account.phone_number_id, "own_token": store.has_own_token(account),
                     "source": account.source,
                     "template": f.get("template_name"), "language": f.get("template_language"),
+                    "category": f.get("template_category") or "", "body": f.get("template_body") or "",
                     "template_params": int(f.get("template_params") or 0),
                     "param_names": list(f.get("params") or [])}
         sent = 0
@@ -405,24 +503,54 @@ class CampaignSender:
                 return "skipped"
             r.followup_status = "in_progress"
             s.commit()
-        if info.get("source") == "qr":
-            return self._refused_qr(info, recipient_id, wa_id, params, followup=True)
+        text_form = campaigns.is_text(info.get("category"))
+        body = campaigns.render(info["body"], params) if text_form else None
+        if not campaigns.form_ok(info["source"], info.get("category")):
+            return self._refused(info, recipient_id, wa_id, params, followup=True, body=body)
+        caps = capabilities(info["source"])
+        channel = self._channel(info, token)
         try:
-            data = await self._graph(token).send_template(info["pnid"], recipient(wa_id), info["template"],
-                                                          info["language"], params)
+            if caps.templates:
+                wamid = await channel.send_template(wa_id, info["template"], info["language"], params)
+            else:
+                wamid = await channel.send_text(wa_id, body)
         except GraphError as e:
-            return self._followup_failed(info, recipient_id, wa_id, e, params)
-        messages = data.get("messages")
-        wamid = messages[0].get("id") if isinstance(messages, list) and messages else None
+            if caps.templates:
+                return self._followup_failed(info, recipient_id, wa_id, e, params)
+            return self._qr_followup_failed(info, recipient_id, wa_id, e, params, body, channel)
         with self.sessions() as s:
             r = s.get(CampaignContact, recipient_id)
             r.followup_wamid, r.followup_sent_at = wamid, utcnow()
             self._close_followup(s, s.get(Campaign, info["campaign_id"]), r, "sent")
             store.record_outbound(s, wamid=wamid, account_id=info["account_id"], conversation_id=None, wa_id=wa_id,
                                   type="template", status="sent", client_id=info["client_id"],
-                                  detail=_detail("seguimiento", info, recipient_id, params))
+                                  detail=_detail("seguimiento", info, recipient_id, params, body=body))
             s.commit()
         return "sent"
+
+    def _qr_followup_failed(self, info: dict, recipient_id: str, wa_id: str, e: GraphError, params: list | None,
+                            body: str, channel: Channel) -> str:
+        """Error del sidecar en un seguimiento por QR: la cuenta espera HOLD_SECONDS; un 400 lo deja failed."""
+        reason = channel.account_reason(e)
+        logger.warning("wa: seguimiento no enviado por QR campaign=%s pnid=%s status=%s reason=%s",
+                       info["campaign_id"], info["pnid"], e.status, reason)
+        if reason in ("send_limit", "channel_unavailable", "not_connected"):
+            with self.sessions() as s:
+                r = s.get(CampaignContact, recipient_id)
+                if r is not None:
+                    r.followup_status = "pending"
+                s.commit()
+            self._wait_until[info["key"]] = self.clock() + HOLD_SECONDS
+            return "stop"
+        error = {"code": e.code, "subcode": e.subcode, "message": e.message}
+        with self.sessions() as s:
+            r = s.get(CampaignContact, recipient_id)
+            self._close_followup(s, s.get(Campaign, info["campaign_id"]), r, "failed", error)
+            store.record_outbound(s, wamid=None, account_id=info["account_id"], conversation_id=None, wa_id=wa_id,
+                                  type="template", status="failed", error=error, client_id=info["client_id"],
+                                  detail=_detail("seguimiento", info, recipient_id, params, body=body))
+            s.commit()
+        return "failed"
 
     def _followup_failed(self, info: dict, recipient_id: str, wa_id: str, e: GraphError,
                          params: list | None = None) -> str:

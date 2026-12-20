@@ -5884,7 +5884,7 @@
      "whatsapp"
     ],
     "summary": "Send Message",
-    "description": "Envía una plantilla UTILITY aprobada de la cuenta a un número, fuera de una conversación (el sistema del\ncliente confirma una reserva, un pago). Solo números conectados con la cuenta de Meta del cliente (403\naccount_not_own). 422 invalid_phone, template_not_utility o template_params; 409 recipient_opted_out (queda la\nfila not_sent), account_unavailable o idempotency_conflict; 502 meta_rejected (Meta respondió con un error: fila\nfailed), meta_error (al listar plantillas) o meta_timeout (sin respuesta: pudo haber salido; sin fila).\nIdempotency-Key: el mismo envío en 24 h devuelve el primero con 200 y replayed=true, sin mandarlo de nuevo.",
+    "description": "Envía una plantilla UTILITY aprobada de la cuenta (cuenta de Meta) o un texto (cuenta de WhatsApp por QR),\nfuera de una conversación (el sistema del cliente confirma una reserva, un pago). Con una cuenta de Meta, solo\nnúmeros conectados con token propio (403 account_not_own); con una por QR, text de 1 a 4096 caracteres. 422\ninvalid_phone, text_not_supported, template_not_supported, template_not_utility o template_params; 409\nrecipient_opted_out (queda la fila not_sent), account_unavailable o idempotency_conflict; 429 send_limit (por QR,\nel sidecar llegó a su tope); 503 channel_unavailable (QR no vinculado o canal no disponible) o wa_token_key_missing;\n502 meta_rejected (el canal respondió con un error: fila failed), meta_error (al listar plantillas) o meta_timeout\n(sin respuesta: pudo haber salido; sin fila). Idempotency-Key: el mismo envío en 24 h devuelve el primero con 200\ny replayed=true, sin mandarlo de nuevo.",
     "operationId": "send_message_api_v1_whatsapp_accounts__account_id__messages_post",
     "security": [
      {
@@ -6275,7 +6275,7 @@
      "whatsapp"
     ],
     "summary": "Create Campaign",
-    "description": "Crea la campaña en borrador con sus contactos. Lee la plantilla de Meta: tiene que\nestar aprobada (422 si no). Los contactos invalidos, repetidos o dados de baja vuelven\nen `skipped`. Se envia con /start.",
+    "description": "Crea la campaña en borrador con sus contactos. Con una cuenta de Meta lee la plantilla de Meta: tiene\nque estar aprobada (422 si no). Con una cuenta QR usa `text` (1 a 1000 caracteres) sin llamar a Meta. Los\ncontactos invalidos, repetidos o dados de baja vuelven en `skipped`. Se envia con /start.",
     "operationId": "create_campaign_api_v1_whatsapp_campaigns_post",
     "security": [
      {
@@ -6607,7 +6607,7 @@
      "whatsapp"
     ],
     "summary": "Start Campaign",
-    "description": "Empieza o retoma el envio. Relee la plantilla en Meta: si la pausaron, la rechazaron\no le cambiaron las variables, no arranca (422).",
+    "description": "Empieza o retoma el envio. Con una plantilla de Meta la relee: si la pausaron, la rechazaron o le\ncambiaron las variables, no arranca (422). El texto de una cuenta QR no se relee.",
     "operationId": "start_campaign_api_v1_whatsapp_campaigns__campaign_id__start_post",
     "security": [
      {
@@ -12209,7 +12209,7 @@
      "handoff"
     ],
     "summary": "Area Defaults",
-    "description": "Los mensajes por defecto de un área y las variables que aceptan. También aceptan las variables que trae\nla herramienta de «Antes de la conversación» del agente, por su nombre (`{{nota_operador}}`).",
+    "description": "Los mensajes por defecto de un área y las variables que aceptan. También aceptan las variables que trae\nla herramienta de «Antes de la conversación» del agente, por su nombre (`{{nota_operador}}`). `team_texts` son\nlos textos sugeridos para las cuentas de WhatsApp por QR, por momento.",
     "operationId": "area_defaults_api_v1_handoff_areas_defaults_get",
     "responses": {
      "200": {
@@ -22238,13 +22238,27 @@
        }
       ],
       "title": "Template Name",
-      "description": "WhatsApp: plantilla aprobada de la WABA del numero"
+      "description": "WhatsApp: plantilla aprobada de la WABA del numero (cuenta de Meta)"
      },
      "template_language": {
       "type": "string",
       "pattern": "^[a-z]{2,3}(_[A-Z]{2})?$",
       "title": "Template Language",
       "default": "es_AR"
+     },
+     "text": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 1000,
+        "minLength": 1
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Text",
+      "description": "WhatsApp: texto de la campaña para una cuenta por QR (no oficial): 1 a 1000 caracteres, con {{1}}..{{n}} seguidas desde 1"
      },
      "param_names": {
       "anyOf": [
@@ -22367,7 +22381,7 @@
      "name"
     ],
     "title": "CampaignIn",
-    "description": "channel whatsapp: account_id y template_name (la plantilla aprobada); `param_names` dice que\ndato de cada contacto completa {{1}}, {{2}}... ([\"nombre\", \"deuda\"]). channel voice: agent_id y,\nopcional, from_number_id, voice, concurrency (1: de a uno) y reintentos."
+    "description": "channel whatsapp: account_id y template_name (la plantilla aprobada de Meta) o text (cuenta QR);\n`param_names` dice que dato de cada contacto completa {{1}}, {{2}}... ([\"nombre\", \"deuda\"]). channel\nvoice: agent_id y, opcional, from_number_id, voice, concurrency (1: de a uno) y reintentos."
    },
    "CampaignOut": {
     "properties": {
@@ -25632,16 +25646,37 @@
       "description": "Numero de WhatsApp del cliente que manda la plantilla"
      },
      "template_name": {
-      "type": "string",
-      "pattern": "^[a-z0-9_]{1,512}$",
+      "anyOf": [
+       {
+        "type": "string",
+        "pattern": "^[a-z0-9_]{1,512}$"
+       },
+       {
+        "type": "null"
+       }
+      ],
       "title": "Template Name",
-      "description": "Plantilla aprobada de ese numero"
+      "description": "Plantilla aprobada de ese numero (cuenta de Meta)"
      },
      "template_language": {
       "type": "string",
       "pattern": "^[a-z]{2,3}(_[A-Z]{2})?$",
       "title": "Template Language",
       "default": "es_AR"
+     },
+     "text": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 1000,
+        "minLength": 1
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Text",
+      "description": "Texto para una cuenta de WhatsApp por QR (no oficial): 1 a 1000 caracteres, con {{1}}..{{n}} seguidas desde 1"
      },
      "params": {
       "items": {
@@ -25670,11 +25705,10 @@
     },
     "type": "object",
     "required": [
-     "account_id",
-     "template_name"
+     "account_id"
     ],
     "title": "FollowupIn",
-    "description": "Seguimiento por WhatsApp de una campaña de voz: a quien termino sin atender (`after`) se le manda esta\nplantilla despues del ultimo intento. Su respuesta abre la conversacion con `agent_id` o, sin el, el agente\nde la campaña. Lo incluye el plan (`campaign_followup`)."
+    "description": "Seguimiento por WhatsApp de una campaña de voz: a quien termino sin atender (`after`) se le manda esta\nplantilla (cuenta de Meta) o texto (cuenta QR) despues del ultimo intento. Su respuesta abre la conversacion con\n`agent_id` o, sin el, el agente de la campaña. Lo incluye el plan (`campaign_followup`)."
    },
    "HTTPValidationError": {
     "properties": {
@@ -26295,6 +26329,14 @@
       "type": "array",
       "title": "Pre Accept Variables",
       "description": "Variables que admiten los mensajes de `pre_accept_messages`"
+     },
+     "team_texts": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Team Texts",
+      "description": "Textos sugeridos para las cuentas de WhatsApp por QR, por momento: aviso, rotacion, llamada y aceptar"
      }
     },
     "type": "object",
@@ -26496,40 +26538,71 @@
      "account_id"
     ],
     "title": "HandoffWhatsapp",
-    "description": "WhatsApp del área: al menos una plantilla."
+    "description": "WhatsApp del área: al menos una plantilla (cuenta de Meta) o un texto por momento (cuenta QR)."
    },
    "HandoffWhatsappTemplate": {
     "properties": {
      "name": {
-      "type": "string",
-      "maxLength": 512,
-      "minLength": 1,
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 512,
+        "minLength": 1
+       },
+       {
+        "type": "null"
+       }
+      ],
       "title": "Name"
      },
      "language": {
-      "type": "string",
-      "maxLength": 16,
-      "minLength": 1,
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 16,
+        "minLength": 1
+       },
+       {
+        "type": "null"
+       }
+      ],
       "title": "Language",
       "description": "Código de Meta (ej. es_AR)"
      },
      "params": {
-      "items": {
-       "type": "string"
-      },
-      "type": "array",
-      "maxItems": 20,
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array",
+        "maxItems": 20
+       },
+       {
+        "type": "null"
+       }
+      ],
       "title": "Params",
       "description": "Valores del cuerpo, en orden: area, persona, cliente, resumen, horario, nombre o un dato del pre-call del agente. Si el dato no llega, va -"
+     },
+     "text": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 1000,
+        "minLength": 1
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Text",
+      "description": "Texto para una cuenta QR: admite las variables de los mensajes del área ({{area}}, {{persona}}, {{cliente}}, {{resumen}}, {{horario}}, {{nombre}}, las del pre-call y las del sistema)"
      }
     },
     "type": "object",
-    "required": [
-     "name",
-     "language"
-    ],
     "title": "HandoffWhatsappTemplate",
-    "description": "Una plantilla aprobada de Meta de la cuenta del área. Al guardar, las plantillas nuevas o cambiadas tienen que\nestar aprobadas en la cuenta y llevar un valor por cada {{n}} del cuerpo (si Meta no contesta, se guarda igual)."
+    "description": "Un momento del WhatsApp del área: una plantilla aprobada de Meta de la cuenta (`name`, `language` y `params`)\no, con una cuenta de WhatsApp por QR (no oficial), un texto con las variables de los mensajes del área (`text`).\nAl guardar, las plantillas nuevas o cambiadas de una cuenta de Meta tienen que estar aprobadas en la cuenta y\nllevar un valor por cada {{n}} del cuerpo (si Meta no contesta, se guarda igual)."
    },
    "HoldMusicOut": {
     "properties": {
@@ -40817,16 +40890,37 @@
       "title": "Name"
      },
      "template_name": {
-      "type": "string",
-      "pattern": "^[a-z0-9_]{1,512}$",
+      "anyOf": [
+       {
+        "type": "string",
+        "pattern": "^[a-z0-9_]{1,512}$"
+       },
+       {
+        "type": "null"
+       }
+      ],
       "title": "Template Name",
-      "description": "Plantilla aprobada de la WABA del numero"
+      "description": "Plantilla aprobada de la WABA del numero (cuenta de Meta)"
      },
      "template_language": {
       "type": "string",
       "pattern": "^[a-z]{2,3}(_[A-Z]{2})?$",
       "title": "Template Language",
       "default": "es_AR"
+     },
+     "text": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 1000,
+        "minLength": 1
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Text",
+      "description": "Texto para una cuenta de WhatsApp por QR (no oficial): 1 a 1000 caracteres, con {{1}}..{{n}} seguidas desde 1"
      },
      "agent_id": {
       "anyOf": [
@@ -40885,8 +40979,7 @@
     "type": "object",
     "required": [
      "account_id",
-     "name",
-     "template_name"
+     "name"
     ],
     "title": "WaCampaignIn"
    },
@@ -41879,10 +41972,17 @@
       "description": "Teléfono: +54 9 11 3671-6644, 11 3671 6644, +34..."
      },
      "template": {
-      "type": "string",
-      "pattern": "^[a-z0-9_]{1,512}$",
+      "anyOf": [
+       {
+        "type": "string",
+        "pattern": "^[a-z0-9_]{1,512}$"
+       },
+       {
+        "type": "null"
+       }
+      ],
       "title": "Template",
-      "description": "Nombre de la plantilla"
+      "description": "Nombre de la plantilla (cuenta de Meta)"
      },
      "language": {
       "type": "string",
@@ -41901,15 +42001,28 @@
       "title": "Params",
       "description": "Valores de {{1}}..{{n}} del cuerpo, en orden",
       "default": []
+     },
+     "text": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 4096,
+        "minLength": 1
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Text",
+      "description": "Texto para una cuenta de WhatsApp por QR (no oficial): 1 a 4096 caracteres"
      }
     },
     "type": "object",
     "required": [
-     "to",
-     "template"
+     "to"
     ],
     "title": "WaSendIn",
-    "description": "Envío de una plantilla UTILITY aprobada de la cuenta a un número (docs/features/WHATSAPP.md)."
+    "description": "Envío por API (docs/features/WHATSAPP.md): una plantilla UTILITY aprobada de la cuenta de Meta del cliente\n(`template`, `language` y `params`) o un texto en una cuenta de WhatsApp por QR (`text`, no oficial) a un número."
    },
    "WaSendOut": {
     "properties": {

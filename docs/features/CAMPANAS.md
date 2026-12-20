@@ -1,7 +1,7 @@
 # Campañas y contactos
 
-Agenda de contactos por cliente y campañas salientes a una lista: por **WhatsApp** (una plantilla aprobada por un
-número conectado) o por **voz** (el agente llama solo, de a uno o en paralelo, con reintentos). Una sola tabla para
+Agenda de contactos por cliente y campañas salientes a una lista: por **WhatsApp** (una plantilla aprobada de Meta
+o un texto, según la cuenta) o por **voz** (el agente llama solo, de a uno o en paralelo, con reintentos). Una sola tabla para
 los dos canales, desde la UI, la API o el MCP, con polling, reporte y webhook. Estado: en producción desde el
 7-oct-2026 (WhatsApp) y el 19-oct-2026 (voz). Plan: `tiers.campaign_channels` (`TIER_HAS["campaigns_voice"]`,
 `["campaigns_whatsapp"]`), `max_campaigns_per_month`, `max_campaign_contacts`, `max_campaign_concurrency`,
@@ -67,7 +67,10 @@ MCP: `list_contacts`, `get_contact`, `update_contact`, `import_contacts`, `archi
 UI: `web/src/features/contacts/` (Tus clientes: búsqueda, filtro Activos/Archivados/Todos, CSV con vista
 previa, archivar en lote, ficha con campañas) y `web/src/features/campaigns/` (Canales → Campañas: alta de
 WhatsApp y de llamadas, `VoiceCampaignModal`, detalle con avance, resultados, atendidas por hora, contactos y
-polling cada 5 s).
+polling cada 5 s). Con una cuenta QR la lista de números la marca «· QR», no se piden plantillas a Meta y el
+cuerpo (de la campaña o del seguimiento) es un texto con la baja sugerida, un campo por `{{n}}` con el dato del
+contacto, vista previa y el aviso de riesgo del canal no oficial (bloqueo sin apelación, tope de envíos y
+reserva para respuestas); el detalle dice «Texto (QR)» en lugar de la plantilla.
 
 ## Flujo
 
@@ -90,20 +93,38 @@ plan, variables, seguimiento) en `app/services/campaigns.py`.
 
 ### WhatsApp (`app/whatsapp/campaigns.py`, `app/whatsapp/sender.py`)
 
-- **Quién:** el admin en cualquier número; el cliente solo en los suyos (token propio: `own_app` o Embedded Signup).
-- **Plantilla:** se lee de Meta al crear y al iniciar (tiene que estar `APPROVED`) y se guarda el cuerpo. Variables
-  solo en el cuerpo: por dato del contacto (`template_param_names`: `nombre`, `telefono` o `email`; `{{1}}` = el
-  primero) o posicionales (`vars["params"]`, alias `/whatsapp/campaigns`).
+- **Quién:** el admin en cualquier número; el cliente solo en los suyos: con una cuenta de Meta, con token propio
+  (`own_app` o Embedded Signup); con una cuenta por QR (no oficial), como Admin del cliente o API key (`_get_sender`:
+  con QR `_get`, con Meta `_get_managed`).
+- **Plantilla o texto:** con una cuenta de Meta la plantilla se lee de Meta al crear y al iniciar (tiene que estar
+  `APPROVED`) y se guarda el cuerpo. Con una cuenta por QR el cliente escribe el cuerpo en `text` (1 a 1000
+  caracteres, `{{1}}..{{n}}` seguidas desde 1; queda `template_name=""`, `template_category="TEXT"`), sin leer Meta
+  al crear ni al iniciar. La forma tiene que corresponder a la cuenta: texto en una de Meta o plantilla en una QR da
+  422 al crear y al iniciar; si una fila vieja no coincide, el envío no sale (`not_sent` con
+  `template_unsupported`). Variables solo en el cuerpo: por dato del contacto (`template_param_names`: `nombre`,
+  `telefono` o `email`; `{{1}}` = el primero) o posicionales (`vars["params"]`, alias `/whatsapp/campaigns`).
 - **Destinatarios:** se saltean con motivo los inválidos, repetidos, archivados, con baja de WhatsApp y los que no
   completan las variables. Techo `WA_CAMPAIGN_MAX_RECIPIENTS` (10.000).
 - **Envío:** según `rate_per_minute` (1 a 600, ráfaga máxima de un minuto), dentro del horario y los días. El
   contacto pasa a `in_progress` antes de llamar a Meta: si `app` se reinicia en el medio queda `failed` ("puede
-  haber llegado"), no se reenvía.
+  haber llegado"), no se reenvía. Por QR, el texto se manda por `channel.send_text` con el cuerpo renderizado y
+  `detail.body` en `wa_messages` (tipo `template`).
 - **Errores de Meta:** token rechazado, 131031, 131042, 131048, 132001, 132015, 132016 y 368 pausan la campaña con
   el motivo; 4, 80007, 130429 y 131056 la hacen esperar un minuto; el resto deja ese contacto `failed`.
+- **Errores por QR:** `send_limit` y `channel_unavailable` devuelven el contacto a `pending` y la campaña espera un
+  minuto sin pausarse; `not_connected` pausa con «El número de WhatsApp por QR no está vinculado»; un 400 deja ese
+  contacto `failed` (fila `failed` con `detail.body`); un QR bloqueado o desvinculado pasa a `disconnected` por el
+  evento `connection` y el chequeo de cada vuelta la pausa.
+- **Ritmo y tope (QR):** antes de cada tanda el sender cuenta en `wa_messages` los envíos de campaña y seguimiento
+  (`detail.purpose` `campana` o `seguimiento`, en estado `sent`, `delivered` o `read`) de la cuenta en la última
+  hora y el último día, en una sola consulta: si llega a `WA_QR_CAMPAIGN_PER_HOUR` (60) o
+  `WA_QR_CAMPAIGN_PER_DAY` (400) espera sin pausar. La reserva deja lugar para las respuestas del agente, los avisos
+  y la API, que comparten el tope del sidecar (100 por hora y 600 por día); los dos valores tienen que quedar debajo
+  de `WA_QR_SENDS_PER_*` del VPS. Se suma a `rate_per_minute`, al horario y a los días.
 - **Respuesta:** la conversación se crea recién cuando el contacto responde. Dentro de `WA_CAMPAIGN_REPLY_DAYS` (7)
-  arranca con el cuerpo de la plantilla como apertura y la atiende el agente de la campaña (o el del número si no
-  tiene o está archivado); gana sobre el ruteo por contacto. Queda enlazada al contacto (`replied_at`).
+  arranca con el cuerpo de la plantilla (o el texto) renderizado como apertura y la atiende el agente de la campaña
+  (o el del número si no tiene o está archivado); gana sobre el ruteo por contacto. Queda enlazada al contacto
+  (`replied_at`).
 - **Bajas:** un contacto de una campaña que responde "baja", "stop", "no me interesa"… (el mensaje entero, sin
   acentos ni signos: `OPTOUT_TEXTS`) o toca el botón "No me interesa" entra en `contact_optouts` (whatsapp,
   `keyword`), recibe `WA_OPTOUT_REPLY` sin LLM y ninguna campaña le vuelve a escribir. Solo si no hay conversación
@@ -149,12 +170,14 @@ plan, variables, seguimiento) en `app/services/campaigns.py`.
   señal"…) sobre las primeras 4 transcripciones del que atendió; si matchea, `voicemail`, corta y reintenta.
 - **Baja por voz:** la que pedía la persona en un resultado del agente (`no_contact`) ya no existe: las bajas de voz
   quedan por respuesta del contacto (WhatsApp, `keyword`) o manuales (contacts.py).
-- **Seguimiento por WhatsApp** (`followup`: `after`, `account_id`, `template_name`, `template_language`, `params`,
-  `agent_id`): requiere `campaign_followup` en el plan, cuenta conectada del cliente y plantilla aprobada (se
-  revalida al iniciar y retomar). Al cerrar el último intento con un resultado de `after`, el contacto queda
-  `followup_status=pending` y lo manda el sender con el ritmo, horario y días de la campaña (también ya `done`; no
-  pausada ni cancelada). Se saltean fijos, bajas de WhatsApp, archivados y los que no completan variables. Un
-  problema de Meta frena los seguimientos (1 o 10 min) sin pausar la campaña. La respuesta queda en
+- **Seguimiento por WhatsApp** (`followup`: `after`, `account_id`, `template_name`, `template_language` o `text`,
+  `params`, `agent_id`): requiere `campaign_followup` en el plan, cuenta conectada del cliente y plantilla aprobada
+  o texto (se revalida al iniciar y retomar; con una cuenta QR, el texto se valida con el cuerpo guardado sin leer
+  Meta). Al cerrar el último intento con un resultado de `after`, el contacto queda `followup_status=pending` y lo
+  manda el sender con el ritmo, horario y días de la campaña (también ya `done`; no pausada ni cancelada). Se
+  saltean fijos, bajas de WhatsApp, archivados y los que no completan variables. Un problema de Meta frena los
+  seguimientos (1 o 10 min) sin pausar la campaña; por QR, `send_limit`, `channel_unavailable` y `not_connected`
+  esperan `HOLD_SECONDS` (10 min) y un 400 deja ese seguimiento `failed`. La respuesta queda en
   `followup_conversation_id`.
 
 ### Plan

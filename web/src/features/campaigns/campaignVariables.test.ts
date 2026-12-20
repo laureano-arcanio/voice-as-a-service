@@ -6,8 +6,10 @@ import {
   csvColumns,
   defaultMapping,
   mappingAlerts,
+  WA_TEXT_MAX,
   variableKey,
   variableMapping,
+  whatsappTextError,
 } from './campaignVariables';
 
 const VAR = (name: string, def = ''): VariableSpec => ({ name, default: def, description: '' });
@@ -76,5 +78,20 @@ describe('columnas del CSV de una campaña', () => {
     expect(alerts.ignored.map((c) => c.header)).toEqual(['2cuotas']);
     expect(alerts.overLimit).toBeNull();
     expect(alerts.agendaMissing).toEqual(['nombre_cliente', 'deuda', 'motivo']);
+  });
+});
+
+describe('texto de una campaña o seguimiento por QR', () => {
+  it('valida largo, variables seguidas y el dato de cada una', () => {
+    expect(whatsappTextError('Hola {{1}}, respondé BAJA.', ['nombre'])).toBeNull();
+    expect(whatsappTextError('Hola {{2}} y {{1}}', ['nombre', 'telefono'])).toBeNull();
+    expect(whatsappTextError('Hola, respondé BAJA.')).toBeNull();
+    expect(whatsappTextError('   ', [])).toMatch(/Escribí/);
+    expect(whatsappTextError('x'.repeat(WA_TEXT_MAX + 1))).toMatch(/1000 caracteres/);
+    expect(whatsappTextError('Hola {{1}} y {{3}}', ['nombre', 'telefono'])).toMatch(
+      /\{\{1\}\}, \{\{2\}\}/,
+    );
+    expect(whatsappTextError('Hola {{1}}', [])).toMatch(/dato/);
+    expect(whatsappTextError('Hola {{1}}', ['  '])).toMatch(/dato/);
   });
 });

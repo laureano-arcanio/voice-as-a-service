@@ -97,6 +97,18 @@ def test_template_info_checks():
         campaigns.template_info([dyn], "demo", "es_AR")
 
 
+def test_template_info_text_validates_body():
+    info = campaigns.TemplateInfo.text("  Hola {{1}}, tu código es {{2}} y {{1}}.  ")
+    assert (info.name, info.language, info.category, info.params) == ("", "", "TEXT", 2)
+    assert info.body == "Hola {{1}}, tu código es {{2}} y {{1}}."
+    assert campaigns.is_text(info.category) and not campaigns.is_text("MARKETING")
+    plain = campaigns.TemplateInfo.text("Hola, respondé BAJA")
+    assert plain.params == 0 and campaigns.render(plain.body, []) == plain.body
+    for bad in ("", "   ", "{{2}}", "{{1}} {{3}}", "{{0}}", "x" * 1001):
+        with pytest.raises(Invalid):
+            campaigns.TemplateInfo.text(bad)
+
+
 def test_template_payload_buttons():
     payload = signup.template_payload(
         name="demo", language="es_AR", category="MARKETING", body="Probá", examples=[],
@@ -158,6 +170,25 @@ def test_create_campaign_rejects_unapproved_template(api, meta, account):  # noq
     assert r.status_code == 422 and "aprobada" in r.json()["detail"]
     meta.fail["list_templates"] = GraphError("caido", code=2)
     assert user.post(f"{V1}/whatsapp/campaigns", json=campaign_body(acc)).status_code == 502
+
+
+def test_cloud_campaign_and_followup_reject_text(api, meta, account):  # noqa: F811
+    user, acc, c = account
+    meta.calls.clear()
+    # Una cuenta de Meta no admite text, ni en la campaña ni en el seguimiento; no llama a Meta.
+    r = user.post(f"{V1}/whatsapp/campaigns", json=campaign_body(
+        acc, template_name=None, text="Hola {{1}}", recipients=[{"phone": "351 555-1234", "params": ["Ana"]}]))
+    assert r.status_code == 422 and "no admite text" in r.json()["detail"]
+    r = user.post(f"{V1}/whatsapp/campaigns", json=campaign_body(acc, text="Hola {{1}}"))
+    assert r.status_code == 422   # las dos formas
+    r = user.post(f"{V1}/campaigns", json={"channel": "whatsapp", "account_id": acc["id"], "name": "W",
+                                           "text": "Hola"})
+    assert r.status_code == 422 and "no admite text" in r.json()["detail"]
+    agent_id = user.get(f"{V1}/agents").json()[0]["id"]
+    r = user.post(f"{V1}/campaigns", json={"channel": "voice", "name": "V", "agent_id": agent_id,
+                                           "followup": {"account_id": acc["id"], "text": "Hola"}})
+    assert r.status_code == 422 and "no admite text" in r.json()["detail"]
+    assert meta.calls == []
 
 
 def test_campaign_permissions(api, admin, account):  # noqa: F811

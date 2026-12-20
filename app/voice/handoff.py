@@ -137,8 +137,8 @@ class _Step:
 
 
 def _uses_summary(template_cfg: dict | None) -> bool:
-    """Solo se espera el resumen si la plantilla lo lleva."""
-    return "resumen" in ((template_cfg or {}).get("params") or [])
+    """Solo se espera el resumen si la plantilla o el texto lo lleva."""
+    return handoff.template_uses(template_cfg, "resumen")
 
 
 class Transfer:

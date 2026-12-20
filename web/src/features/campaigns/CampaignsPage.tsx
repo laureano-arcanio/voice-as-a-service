@@ -25,7 +25,7 @@ import { useWaAccounts } from '@/features/whatsapp/api';
 import { formatDate } from '@/lib/format';
 import { useCampaigns, usePlan } from './api';
 import { NewCampaignModal } from './CampaignModals';
-import { CHANNEL, pct, statusLabel } from './labels';
+import { CHANNEL, pct, statusLabel, templateLabel } from './labels';
 import { VoiceCampaignModal } from './VoiceCampaignModal';
 
 export function CampaignStatusBadge({
@@ -98,8 +98,10 @@ export function CampaignsPage() {
   const plan = usePlan();
   const [creating, setCreating] = useState<CampaignChannel | null>(null);
 
-  // Mandan campañas los numeros conectados que el cliente administra (token propio).
-  const senders = (accounts.data ?? []).filter((a) => a.active && a.status === 'connected' && a.has_token);
+  // Mandan campañas los numeros conectados que el cliente administra: con token propio o por QR.
+  const senders = (accounts.data ?? []).filter(
+    (a) => a.active && a.status === 'connected' && (a.has_token || a.source === 'qr'),
+  );
   const noSender = accounts.isSuccess && senders.length === 0;
 
   // Por que un canal no se puede usar (null = se puede). Sin plan cargado, se deja pasar.
@@ -109,7 +111,7 @@ export function CampaignsPage() {
       channels && !channels.includes('whatsapp')
         ? `Tu plan (${plan.data?.tier_name}) no incluye campañas por WhatsApp`
         : noSender
-          ? 'Hace falta un número de WhatsApp conectado con su propia cuenta (Conectar WhatsApp)'
+          ? 'Hace falta un número de WhatsApp conectado (Conectar WhatsApp)'
           : null,
     voice:
       channels && !channels.includes('voice')
@@ -145,7 +147,7 @@ export function CampaignsPage() {
     <Stack gap="md">
       <PageHeader
         title="Campañas"
-        description="Mensajes de WhatsApp con una plantilla aprobada por Meta, o llamadas del agente, a una lista de contactos. Las respuestas y las llamadas las atiende el agente."
+        description="Mensajes de WhatsApp con una plantilla aprobada por Meta o un texto con una cuenta QR, o llamadas del agente, a una lista de contactos. Las respuestas y las llamadas las atiende el agente."
         actions={
           allBlocked ? (
             <Tooltip label={blockedText} multiline w={300} withArrow>
@@ -221,7 +223,7 @@ export function CampaignsPage() {
                               c="dimmed"
                               className={c.channel === 'whatsapp' ? 'mono' : undefined}
                             >
-                              {c.channel === 'whatsapp' ? c.template_name : `Agente ${c.agent_name ?? '–'}`}
+                              {c.channel === 'whatsapp' ? templateLabel(c) : `Agente ${c.agent_name ?? '–'}`}
                             </Text>
                           </Table.Td>
                           <Table.Td>

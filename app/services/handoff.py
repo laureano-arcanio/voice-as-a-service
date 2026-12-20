@@ -79,6 +79,15 @@ DEFAULT_MESSAGES = {
 PRE_ACCEPT_MESSAGES = ("operator_ack", "tap_wait", "tap_taken", "tap_closed")
 PRE_ACCEPT_VARIABLES = ("area", "persona", "horario")
 MESSAGE_MAX = 500
+# Textos sugeridos para las cuentas de WhatsApp por QR (no oficial), por momento: el aviso de un area de aviso,
+# la rotacion de un area de llamada, el complemento al sonar y el aviso al aceptar. Variables: las del area.
+TEAM_TEXTS = {
+    "aviso": "Aviso de {{area}}: {{resumen}}. Contacto: {{cliente}}.",
+    "rotacion": "Derivación de {{area}}: {{resumen}}. Contacto: {{cliente}}. Respondé este mensaje para tomarlo.",
+    "llamada": "Llamada en curso para {{area}}: {{resumen}}. Contacto: {{cliente}}.",
+    "aceptar": "Contacto: {{nombre}}, {{cliente}}. Motivo: {{resumen}}. Ya podés responderle desde tu WhatsApp.",
+}
+TEXT_MAX = 1000
 _VAR = re.compile(r"\{\{\s*([\w.]+)\s*\}\}")     # tambien las del sistema ({{call.phone}})
 _HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 # Nombre de un parametro de plantilla: area, persona, cliente, resumen, horario o una variable del pre-call.
@@ -398,42 +407,77 @@ def _set_members(s: Session, area: HandoffArea, member_ids: list[str]) -> None:
         s.add(HandoffAreaMember(area_id=area.id, member_id=member_id, position=i))
 
 
-def _template(raw, key: str) -> dict:
-    """Una plantilla de `whatsapp`, normalizada. `params` va en orden: Meta los recibe por posicion."""
+TEMPLATE_KEYS = ("template", "call_template", "accept_template")
+
+
+def _whatsapp_invalid(key: str, message: str) -> Invalid:
+    """Error de un momento de `whatsapp`, con el path del campo para la UI."""
+    return Invalid(f"whatsapp.{key}: {message}", details=[{"path": f"whatsapp.{key}", "message": message}])
+
+
+def _text_cfg(text, key: str) -> dict:
+    """Un texto por momento (cuenta QR), con las variables como en los mensajes del area."""
+    if not isinstance(text, str) or not text.strip():
+        raise _whatsapp_invalid(key, f"indicá el texto (1 a {TEXT_MAX} caracteres)")
+    text = text.strip()
+    if len(text) > TEXT_MAX:
+        raise _whatsapp_invalid(key, f"el texto pasa de {TEXT_MAX} caracteres")
+    for m in re.finditer(r"\{\{.*?\}\}", text):
+        if not _VAR.fullmatch(m.group(0)):
+            raise _whatsapp_invalid(key, f"{m.group(0)!r} no es una variable válida (usá {{{{{{nombre}}}}}})")
+    return {"text": text}
+
+
+def _template(raw, key: str, caps=None) -> dict:
+    """Un momento de `whatsapp` normalizado: una plantilla de Meta (`name`, `language`, `params`) o un texto (`text`)
+    para una cuenta QR. Con `caps`, la forma tiene que corresponder a la cuenta."""
     if not isinstance(raw, dict):
-        raise Invalid(f"whatsapp.{key}: tiene que tener name, language y params")
+        raise _whatsapp_invalid(key, "tiene que tener name, language y params, o text en una cuenta QR")
+    text = raw.get("text")
+    if text is not None:
+        if raw.get("name") is not None or raw.get("language") is not None or raw.get("params"):
+            raise _whatsapp_invalid(key, "mandá text o name, language y params, no los dos")
+        if caps is not None and caps.templates:
+            raise _whatsapp_invalid(key, "una cuenta de WhatsApp de Meta no admite text: usá una plantilla "
+                                         "(name, language y params)")
+        return _text_cfg(text, key)
+    if caps is not None and not caps.templates:
+        raise _whatsapp_invalid(key, "una cuenta de WhatsApp por QR no admite el nombre de la plantilla: mandá text "
+                                     "con las variables en el texto")
     name, language, params = raw.get("name"), raw.get("language"), raw.get("params") or []
     if not isinstance(name, str) or not name.strip() or not isinstance(language, str) or not language.strip():
-        raise Invalid(f"whatsapp.{key}: indicá el nombre y el idioma de la plantilla")
+        raise _whatsapp_invalid(key, "indicá el nombre y el idioma de la plantilla")
     if not isinstance(params, list):
-        raise Invalid(f"whatsapp.{key}.params: tiene que ser una lista")
+        raise _whatsapp_invalid(key, "params tiene que ser una lista")
     for param in params:
         if not isinstance(param, str) or not _TEMPLATE_PARAM.fullmatch(param):
-            raise Invalid(f"whatsapp.{key}.params: {param!r} no es un nombre válido (minúsculas, números y _)")
+            raise _whatsapp_invalid(key, f"params: {param!r} no es un nombre válido (minúsculas, números y _)")
     return {"name": name.strip(), "language": language.strip(), "params": params}
 
 
 def validate_whatsapp(s: Session, client_id: str, raw: dict | None, delivery: str) -> dict | None:
-    """El bloque `whatsapp` normalizado, o Invalid. La cuenta tiene que ser del cliente del area. `cliente` (el telefono
-    de quien llama o escribe) puede ir en cualquiera de las plantillas; con menos de 8 digitos (caller oculto) va -."""
+    """El bloque `whatsapp` normalizado, o Invalid. La cuenta tiene que ser del cliente del area y cada momento
+    tiene que ser una plantilla de Meta (cuenta Cloud) o un texto (cuenta QR). `cliente` (el telefono de quien llama o
+    escribe) puede ir en cualquiera; con menos de 8 digitos (caller oculto) va -."""
     if raw is None:
         if delivery == "whatsapp":
-            raise Invalid("Un área que avisa por WhatsApp necesita su cuenta y su plantilla")
+            raise Invalid("Un área que avisa por WhatsApp necesita su cuenta y su plantilla o texto")
         return None
     account = s.get(WaAccount, raw.get("account_id") or "")
     if account is None or account.client_id != client_id or account.archived_at is not None:
         raise Invalid("whatsapp.account_id: la cuenta no existe o es de otro cliente")
-    if account.source == "qr":
-        raise Invalid("whatsapp.account_id: una cuenta de WhatsApp por QR (no oficial) no sirve para áreas: "
-                      "conectá el número con la API de Meta")
+    # Aca y no arriba: services.calls importa este modulo y channel llega a calls por mail y phone_numbers.
+    from ..whatsapp.channel import capabilities
+
+    caps = capabilities(account.source)
     out: dict = {"account_id": account.id}
-    for key in ("template", "call_template", "accept_template"):
+    for key in TEMPLATE_KEYS:
         if raw.get(key) is not None:
-            out[key] = _template(raw[key], key)
-    if not any(k in out for k in ("template", "call_template", "accept_template")):
-        raise Invalid("whatsapp: indicá al menos una plantilla")
+            out[key] = _template(raw[key], key, caps)
+    if not any(k in out for k in TEMPLATE_KEYS):
+        raise Invalid("whatsapp: indicá al menos una plantilla o un texto")
     if delivery == "whatsapp" and "template" not in out:
-        raise Invalid("whatsapp.template: un área que avisa por WhatsApp necesita su plantilla")
+        raise Invalid("whatsapp.template: un área que avisa por WhatsApp necesita su plantilla o su texto")
     wait = raw.get("wait_seconds")
     wait = WAIT_SECONDS_DEFAULT if wait is None else wait
     if isinstance(wait, bool) or not isinstance(wait, int) or not WAIT_SECONDS_MIN <= wait <= WAIT_SECONDS_MAX:
@@ -442,14 +486,22 @@ def validate_whatsapp(s: Session, client_id: str, raw: dict | None, delivery: st
     return out
 
 
-TEMPLATE_KEYS = ("template", "call_template", "accept_template")
 # Meta lista hasta 100 plantillas sin paginar: con la lista llena, una que no aparece puede existir.
 TEMPLATES_PAGE = 100
 
 
+def template_uses(cfg: dict | None, name: str) -> bool:
+    """Si una plantilla de Meta (`params`) o un texto (`text`) usa la variable `name`."""
+    if not isinstance(cfg, dict):
+        return False
+    if cfg.get("text") is not None:
+        return name in _VAR.findall(str(cfg["text"]))
+    return name in (cfg.get("params") or [])
+
+
 def changed_templates(saved: dict | None, raw: dict | None) -> dict[str, dict]:
-    """Las plantillas de `raw` (el `whatsapp` del pedido) nuevas o cambiadas respecto de lo guardado: nombre,
-    idioma, params o cuenta, ya normalizadas. Las demas no se vuelven a comprobar con Meta."""
+    """Las plantillas de Meta de `raw` (el `whatsapp` del pedido) nuevas o cambiadas respecto de lo guardado:
+    nombre, idioma, params o cuenta, ya normalizadas. Los textos de una cuenta QR no se comprueban con Meta."""
     if not isinstance(raw, dict):
         return {}
     saved = saved or {}
@@ -459,6 +511,8 @@ def changed_templates(saved: dict | None, raw: dict | None) -> dict[str, dict]:
         if raw.get(key) is None:
             continue
         cfg = _template(raw[key], key)
+        if "text" in cfg:
+            continue
         before = _template(saved[key], key) if saved.get(key) else None
         if not same_account or before != cfg:
             out[key] = cfg

@@ -50,7 +50,7 @@ de una cuenta sin token propio (alta manual, WABA de Atentina) son solo de admin
 | `POST /accounts/{id}/refresh` | Relee de Meta nombre, calidad y límite |
 | `GET/POST /accounts/{id}/templates`, `PUT/DELETE /accounts/{id}/templates/{template_id}` | Plantillas en vivo contra Meta (sin tabla); alta, edición y borrado con tope `WA_TEMPLATES_PER_HOUR`. Borrar una que usa una campaña viva o un área de la cuenta: 409 `template_in_use` con los usos; `force=true` borra igual |
 | `PUT /accounts/{id}/routes` | Reemplaza la lista completa de reglas de ruteo |
-| `POST /accounts/{id}/messages` | Envía una plantilla `UTILITY` aprobada a un número, fuera de un chat (el sistema del cliente confirma una reserva o un pago). Admin del cliente o API key; tope `WA_API_SENDS_PER_HOUR` por cliente. Ver [Envío por API](#envío-por-api) |
+| `POST /accounts/{id}/messages` | Envía una plantilla `UTILITY` aprobada (cuenta de Meta) o un texto (cuenta QR) a un número, fuera de un chat (el sistema del cliente confirma una reserva o un pago). Admin del cliente o API key; tope `WA_API_SENDS_PER_HOUR` por cliente. Ver [Envío por API](#envío-por-api) |
 | `POST /threads/{conversation_id}/close` | Cierra la conversación: el próximo mensaje abre otra con la versión vigente del agente. También corta el reenvío al operador, aunque el hilo ya esté cerrado: es la salida manual de una emergencia tomada |
 
 ### Qué guarda cada envío saliente
@@ -66,7 +66,7 @@ Todo envío deja una fila en `wa_messages` con `client_id` y `detail`; nada de e
 | Acuse y datos de contacto al operador | `team_notice` | `acuse`, `contacto` |
 | Lo que escribe la persona, reenviado al operador | `team_relay` | `reenvio` |
 | Plantilla de campaña y de su seguimiento (`sender.py`) | `template` | `campana`, `seguimiento` |
-| Envío por API (`api_send.py`) | `template` | `api` (más `idempotency_key` si vino) |
+| Envío por API (`api_send.py`) | `template` | `api` (más `idempotency_key` si vino; en QR, `body` en lugar de `template`) |
 
 Las plantillas guardan `template` (`name`, `language`, `params` con `name` si la variable tiene nombre y su valor), más
 `area_id`/`area_name` y `team_member_id`/`person_name` (los nombres de ese momento); los textos libres, `body`; las
@@ -82,38 +82,46 @@ WhatsApp (`_wa_messages`) excluye `not_sent`.
 ### Envío por API
 
 `POST /api/v1/whatsapp/accounts/{id}/messages` (`app/whatsapp/api_send.py`), cuerpo `{to, template, language
-(es_AR), params}` (hasta 20, de 1 a 1024 caracteres: `{{1}}..{{n}}` del cuerpo, en orden). Responde 201 `{id, wamid,
-status, to, replayed}`; `id` es el de `GET /messages/{id}` y `status` puede ser ya `delivered` o `failed` si el webhook
-llegó antes. Comprueba, en orden:
+(es_AR), params}` (hasta 20, de 1 a 1024 caracteres: `{{1}}..{{n}}` del cuerpo, en orden) en una cuenta de Meta, o
+`{to, text}` (1 a 4096 caracteres) en una cuenta de WhatsApp por QR (no oficial; ver [WHATSAPP_QR.md](WHATSAPP_QR.md)).
+Tiene que venir una sola de las dos formas y la que corresponde a la cuenta: `text` en una de Meta da 422
+`text_not_supported`; `template` en una QR da 422 `template_not_supported`. Responde 201 `{id, wamid, status, to,
+replayed}`; `id` es el de `GET /messages/{id}` y `status` puede ser ya `delivered` o `failed` si el webhook llegó
+antes. Comprueba, en orden:
 
 | Comprobación | Error | Fila en `wa_messages` |
 |---|---|---|
 | Cuenta de otro cliente | 404 | no |
-| Número sin token propio o con alta `manual` (usaría el token y las plantillas de Atentina) | 403 `account_not_own` | no |
+| Número de Meta sin token propio o con alta `manual` (usaría el token y las plantillas de Atentina); una cuenta QR no necesita token | 403 `account_not_own` | no |
 | Número inactivo o no `connected`; cliente inactivo; plan sin WhatsApp | 409 `account_unavailable`; 403 `client_inactive`; 429 `whatsapp_not_in_plan` | no |
+| `text` en una cuenta de Meta o `template` en una cuenta QR | 422 `text_not_supported` / `template_not_supported` | no |
 | Teléfono: `phones.normalize_strict` (la de la plataforma, sin 8 dígitos sin área, sin el 15 y sin `+549` seguido de `0` o de un `1` que no sea `11`) | 422 `invalid_phone` con el motivo | no |
 | Dado de baja de WhatsApp en el cliente | 409 `recipient_opted_out`, `errors: [{message_id}]` | `not_sent`, `reason: optout` |
-| `WA_TOKEN_KEY` no descifra el token | 503 `wa_token_key_missing` | `not_sent`, `reason: token_key_missing` |
-| Plantilla inexistente, no aprobada, con variables fuera del cuerpo, no `UTILITY` o con otra cantidad de `params` | 422 (`template_not_utility`, `template_params`) | no |
-| Meta falla al listar las plantillas | 502 `meta_error` | no |
-| El envío queda sin respuesta de Meta: error de red, timeout de httpx (15 s), `SEND_DEADLINE` (20 s, listar y enviar) o un 2xx ilegible | 502 `meta_timeout` | no |
-| Meta responde el envío con un error (190: la cuenta queda `disconnected`) | 502 `meta_rejected`, `errors: [{message_id, meta_code, meta_subcode}]` | `failed` |
+| `WA_TOKEN_KEY` no descifra el token (cuenta de Meta) | 503 `wa_token_key_missing` | `not_sent`, `reason: token_key_missing` |
+| Plantilla inexistente, no aprobada, con variables fuera del cuerpo, no `UTILITY` o con otra cantidad de `params` (cuenta de Meta) | 422 (`template_not_utility`, `template_params`) | no |
+| Meta falla al listar las plantillas (cuenta de Meta) | 502 `meta_error` | no |
+| El envío queda sin respuesta del canal (Meta o sidecar): error de red, timeout de httpx (15 s), `SEND_DEADLINE` (20 s, listar y enviar) o un 2xx ilegible | 502 `meta_timeout` | no |
+| El sidecar QR está en su tope (`send_limit`) | 429 `send_limit` | no |
+| La cuenta QR no está vinculada (sidecar 404 o 409) o el canal no está disponible (401 o 5xx) | 503 `channel_unavailable` | no |
+| El canal responde el envío con un error (Meta 190: la cuenta queda `disconnected`; en QR, un 400 del destino) | 502 `meta_rejected`, `errors: [{message_id, meta_code, meta_subcode}]` | `failed` |
 
 - **Idempotencia:** header `Idempotency-Key` (1 a 255 caracteres imprimibles). Con un envío del mismo cliente con esa
-  clave en las últimas 24 h que Meta aceptó (con `wamid`), responde 200 con ese envío y `replayed: true`, sin mandar; si
-  cambian la cuenta, el número, la plantilla, el idioma o los `params`, 409 `idempotency_conflict`. Si los anteriores
-  no llegaron a Meta, vuelve a intentar. Un lock en memoria por clave serializa los pedidos en paralelo (la app corre
-  un solo worker). **Hueco:** si `app` se reinicia entre la respuesta de Meta y el registro (segundos), no queda fila y
-  el reintento vuelve a mandar.
+  clave en las últimas 24 h que el canal aceptó (con `wamid`), responde 200 con ese envío y `replayed: true`, sin
+  mandar; si cambian la cuenta, el número, la plantilla, el idioma, los `params` o el `text`, 409
+  `idempotency_conflict`. Si los anteriores no llegaron al canal, vuelve a intentar. Un lock en memoria por clave
+  serializa los pedidos en paralelo (la app corre un solo worker). **Hueco:** si `app` se reinicia entre la respuesta
+  del canal y el registro (segundos), no queda fila y el reintento vuelve a mandar.
 - **`meta_timeout` es ambiguo:** el mensaje pudo haber salido, y no queda fila. Un reintento con la misma clave vuelve
   a enviar (al menos una vez): para una confirmación, un duplicado a la persona correcta es menos grave que un mensaje
   perdido. Si salió, el status del webhook crea una fila `other` sin detalle.
 - El tope `WA_API_SENDS_PER_HOUR` (60 por cliente, sin medir) cuenta también los rechazados; está en memoria y se
-  reinicia con `app`.
+  reinicia con `app`. Por QR el sidecar suma el suyo (100 por hora y 600 por día por sesión), compartido con las
+  respuestas del agente, los avisos y las campañas: un 429 no deja fila ni reintenta.
 - Si la persona responde, abre un chat normal con el agente de la cuenta, sin contexto del envío (`reply_target` solo
   mira campañas), y escribir "baja" no la da de baja (solo vale tras una campaña).
 - Las plantillas se leen de Meta en cada envío (la categoría de hoy) y solo las primeras 100 de la WABA
-  (`graph.list_templates`): en una WABA con más, una existente puede dar "No existe".
+  (`graph.list_templates`): en una WABA con más, una existente puede dar "No existe". Con una cuenta QR no se lee
+  Meta: `text` sale tal cual (sin variables) por el sidecar, que manda el `wa_id` sin quitar el 9.
 
 ### Mensajes (`GET /api/v1/messages`)
 
@@ -163,7 +171,7 @@ MCP: `list_whatsapp_accounts`, `update_whatsapp_account`, `set_whatsapp_routes`,
 
 ```text
 cliente final (WhatsApp) <-> Meta Cloud API <-> Cloudflare Tunnel (wa.atentina.com.ar) <-> app: /wa/webhook[/{key}]
-                                     app/whatsapp/service.py -> ConversationEngine -> app/whatsapp/graph.py
+                     app/whatsapp/service.py -> ConversationEngine -> app/whatsapp/channel.py -> graph.py / qr.py
 ```
 
 Todo corre en `app` (no en `agent`): el webhook es HTTP y no hay room.
@@ -172,6 +180,7 @@ Todo corre en `app` (no en `agent`): el webhook es HTTP y no hay room.
 |---|---|
 | `app/whatsapp/webhook.py` | Challenge y firma; responde 200 enseguida y procesa en segundo plano |
 | `app/whatsapp/service.py` | Del webhook al motor y de vuelta: dedupe, lock por contacto, debounce, ventana, audios, eventos de cuenta, barrido |
+| `app/whatsapp/channel.py` | Canal por cuenta: `CloudChannel` (Graph) o `QrChannel` (sidecar); capacidades, destino, envíos, lectura, audio y motivo de falla de la cuenta |
 | `app/whatsapp/graph.py` | Cliente de la Graph API (`WA_GRAPH_VERSION`, v25.0): texto, audio, plantillas, media, registro |
 | `app/whatsapp/audio.py` | OGG/Opus → WAV 16 kHz → STT; TTS → WAV → OGG/Opus (PyAV, sin ffmpeg) |
 | `app/whatsapp/store.py` | Acceso a `wa_accounts`, `wa_threads`, `wa_messages` |
@@ -270,9 +279,11 @@ también `PATCH /accounts/{id}` (panel y MCP `update_whatsapp_account`) de una c
 (`active=false` → `true`) o cambiar `display_phone_number` si ese número está en una QR activa, mientras que reactivar
 sin QR en el número sigue andando. Al conectar una cuenta QR con un número que ya tiene otra cuenta activa, la QR queda
 `disconnected`/`numero_ya_conectado` y su sesión se cierra. Para pasar un número de QR a la API oficial, desactivar la
-cuenta QR (o archivarla) y conectar el número (las conversaciones quedan en la cuenta vieja). Las áreas (`validate_whatsapp`) no admiten
-cuentas QR, `signup.list_templates` da 409 `account_is_qr` sin llamar a Graph y los envíos de plantilla de campañas o
-avisos al equipo no llaman a Meta con una cuenta QR: quedan `not_sent` con `account_is_qr`. Ver
+cuenta QR (o archivarla) y conectar el número (las conversaciones quedan en la cuenta vieja). Las áreas (`validate_whatsapp`)
+admiten cuentas QR con un texto por momento (`{"text": ...}`) en lugar de plantillas de Meta; los avisos al equipo salen
+por el sidecar `QrChannel` y quedan en `wa_messages` con `detail.body`. Las campañas de WhatsApp y los seguimientos de voz
+usan texto en una cuenta QR (y plantilla de Meta en una Cloud: ver [CAMPANAS.md](CAMPANAS.md)); el envío por API manda
+`text` en una QR y `template` en una de Meta. `signup.list_templates` da 409 `account_is_qr` sin llamar a Graph. Ver
 [WHATSAPP_QR.md](WHATSAPP_QR.md).
 
 ### Ruteo por contacto (`wa_routes`)
@@ -294,14 +305,15 @@ WhatsApp; la voz de Anura sigue con el agente del número.
 ### Derivación a personas del equipo
 
 Con `transfer_call` el agente pasa una conversación de texto a una persona del equipo (personas con «Recibe WhatsApp» y
-áreas con plantillas: [EQUIPO_TELEFONIA.md](EQUIPO_TELEFONIA.md)). El estado vive en `wa_threads`, fuera de
-`store.save`; cada transición es un `UPDATE ... WHERE` y, si afecta 0 filas, ese camino no hace nada. Un loop de `app`
-(`handoff_loop`, cada `WA_HANDOFF_TICK_SECONDS`) retoma lo vencido.
+áreas con plantillas o textos por momento: [EQUIPO_TELEFONIA.md](EQUIPO_TELEFONIA.md)). El estado vive en `wa_threads`,
+fuera de `store.save`; cada transición es un `UPDATE ... WHERE` y, si afecta 0 filas, ese camino no hace nada. Un loop de
+`app` (`handoff_loop`, cada `WA_HANDOFF_TICK_SECONDS`) retoma lo vencido.
 
 - **Quién deriva:** `transfer_call` solo está en una conversación **nueva** que no sea respuesta a una campaña, y solo
-  con las áreas del agente que tienen `template` (en un área de aviso, es el aviso). Un hilo abierto antes de configurar
-  deriva recién en su próxima conversación; **Cerrar conversación** lo fuerza. Sin texto del modelo, sale el mensaje
-  `transfer` del área. La respuesta a la persona sale en su formato (nota de voz si el turno lo fue).
+  con las áreas del agente que tienen `template` (plantilla de Meta o texto por QR; en un área de aviso, es el aviso). Un
+  hilo abierto antes de configurar deriva recién en su próxima conversación; **Cerrar conversación** lo fuerza. Sin
+  texto del modelo, sale el mensaje `transfer` del área. La respuesta a la persona sale en su formato (nota de voz si el
+  turno lo fue).
 - **Reserva antes de responder:** `reserve` deja la rotación en `sending` antes de contestarle a la persona, y `start`
   la arranca en su propia tarea después de enviar la respuesta. Si `app` muere en el medio, el barrido la retoma. Solo
   deriva el último turno: una retracción del turno no despacha dos. Si falla el segundo intento de un turno rehecho,
@@ -323,18 +335,24 @@ Con `transfer_call` el agente pasa una conversación de texto a una persona del 
 cerrado (`ended_at`): no ocupa canal ni descuenta minutos. Se le manda a una persona por vez (`candidates` con el toggle,
 menos las ya intentadas en esta rotación) y se espera `wait_seconds`. Sigue por `after_hours_area_id` fuera de horario y
 por `no_answer_area_id` si nadie acepta o no hay a quién, con un tope de 10 pases (sin repetir áreas); al final, a la
-persona se le dice `no_answer` o `after_hours`. Un área de aviso (`delivery=whatsapp`) manda una plantilla sin botón a
-**una** persona (si Meta la rechaza, a la siguiente), dice `notified` solo si salió y no arma el post-call salvo que sea
-`always`. Antes de cada plantilla se relee a la persona: la desactivada o borrada se saltea, y si la relectura falla no
-se envía. El envío tiene un tope de `SEND_DEADLINE` (20 s) y el de plantilla va por la cuenta de WhatsApp del área.
+persona se le dice `no_answer` o `after_hours`. Un área de aviso (`delivery=whatsapp`) manda una plantilla o un texto sin
+botón a **una** persona (si la rechaza, a la siguiente, salvo los fallos de la cuenta que cortan la lista), dice
+`notified` solo si salió y no arma el post-call salvo que sea `always`. Antes de cada envío se relee a la persona: la
+desactivada o borrada se saltea, y si la relectura falla no se envía. El envío tiene un tope de `SEND_DEADLINE` (20 s) y
+va por la cuenta de WhatsApp del área (plantilla por Meta, o texto por el sidecar QR).
 
-**Toque.** El botón de la plantilla llega como `button` con `context.id`, que identifica el tramo por su `wamid`. Solo
-cuenta si es del mismo número, cliente y cuenta que envió la plantilla, y mientras la rotación está en `sending`,
-`waiting` o `closed` con toque tardío vigente. El primero que toca pasa la rotación a `delivering`. Los demás reciben un
-texto, fuera de la conversación: `tap_wait` (quien ya tocó, mientras se entrega), `tap_taken` (otro la tomó) o
-`tap_closed` (cerrada, otra rotación o la persona se fue). Quien tocó y perdió queda registrado: recibe la entrega si la
-del otro falla. Un toque de una plantilla cuyo `wamid` todavía no se registró sigue como botón común y no acepta: el
-operador acepta con la plantilla que manda la retoma.
+**Toque.** Con una cuenta de Meta el botón de la plantilla llega como `button` con `context.id`, que identifica el
+tramo por su `wamid`. Con una cuenta QR no hay botón de respuesta rápida: cualquier texto que llega por esa cuenta
+busca, para ese número, el último tramo con `wamid` sin contestar (`answered_at` nulo) y con su hilo en `sending`,
+`waiting` o `closed` con toque tardío vigente, dentro de `WAIT_SECONDS_MAX + WA_HANDOFF_LATE_MINUTES`; si no hay
+ninguno, el texto sigue el flujo normal (por ejemplo `wa_team_reply`) sin marcar leído dos veces. En los dos casos el
+toque solo cuenta si es del mismo número, cliente y cuenta que envió la plantilla o el texto, y mientras la rotación
+está en `sending`, `waiting` o `closed` con toque tardío vigente. El primero que toca pasa la rotación a `delivering`
+(con QR, la entrega, el acuse, el contacto y el reenvío son los mismos). Los demás reciben un texto, fuera de la
+conversación: `tap_wait` (quien ya tocó, mientras se entrega), `tap_taken` (otro la tomó) o `tap_closed` (cerrada, otra
+rotación o la persona se fue). Quien tocó y perdió queda registrado: recibe la entrega si la del otro falla. Un toque de
+una plantilla cuyo `wamid` todavía no se registró sigue como botón común y no acepta: el operador acepta con la
+plantilla que manda la retoma.
 
 **Entrega**, en este orden: (a) `operator_ack` sin datos de la persona; (b) el análisis del agente (`engine.analyze`) y
 después su post-call, dentro de la misma espera de hasta `POST_CALL_WAIT_SECONDS` (3): el análisis va primero para que
@@ -554,7 +572,7 @@ Apagar: `make wa-calling-disable` (Meta borra la config SIP y el ícono desapare
 - **App sin publicar:** Meta solo manda webhooks de prueba. La app `Atentina` está publicada.
 - **Número nuevo sin registrar** (`status: PENDING`): todo envío da `133010` hasta `POST /{pnid}/register` con el PIN
   de 6 dígitos (`WA_REGISTRATION_PIN`, Meta lo pide al re-registrar). Un PIN que falla no pisa el guardado.
-- **Celulares de Argentina:** Meta manda `wa_id` `549…`; `service.recipient()` responde sin el 9 (`54…`), que Meta
+- **Celulares de Argentina:** Meta manda `wa_id` `549…`; `channel.recipient()` (re-exportada en `service`) responde sin el 9 (`54…`), que Meta
   entrega igual (a `549…` daba `131030` con el número de prueba).
 - **Borrar una plantilla en uso rompe el envío en el momento:** campañas y áreas mandan por nombre en cada envío
   (campañas `sender.py`, áreas `handoffs.py`), y una campaña de WhatsApp sin plantilla viola su CHECK. Por eso el
@@ -599,7 +617,7 @@ Apagar: `make wa-calling-disable` (Meta borra la config SIP y el ícono desapare
 | Embedded Signup y cifrado | `WA_EMBEDDED_SIGNUP` (false), `WA_CONFIG_ID`, `WA_TOKEN_KEY`, `WA_SIGNUP_PER_HOUR`, `WA_TEMPLATES_PER_HOUR`, `WA_API_SENDS_PER_HOUR` (60, envío por API), `WA_SDK_LOCALE`, `WA_COEXISTENCE` (true) |
 | Conversación | `WA_SESSION_HOURS`, `WA_DEBOUNCE_SECONDS`, `WA_UNSUPPORTED_REPLY`, `WA_MAX_REPLY_CHARS`, `WA_MAX_TURN_CHARS`, `WA_MAX_TURNS` |
 | Audios | `WA_AUDIO_REPLY`, `WA_AUDIO_MAX_BYTES`, `WA_AUDIO_MAX_SECONDS`, `WA_AUDIO_MAX_REPLY_CHARS`, `WA_AUDIO_CONCURRENCY`, `WA_AUDIO_VOICE_FLAG`, `WA_AUDIO_TOO_LONG_REPLY`, `WA_AUDIO_EMPTY_REPLY`, `WA_AUDIO_ERROR_REPLY` |
-| Campañas | `WA_CAMPAIGN_TICK_SECONDS`, `WA_CAMPAIGN_REPLY_DAYS`, `WA_CAMPAIGN_MAX_RECIPIENTS`, `WA_OPTOUT_REPLY` ([CAMPANAS.md](CAMPANAS.md)) |
+| Campañas | `WA_CAMPAIGN_TICK_SECONDS`, `WA_CAMPAIGN_REPLY_DAYS`, `WA_CAMPAIGN_MAX_RECIPIENTS`, `WA_OPTOUT_REPLY`, `WA_QR_CAMPAIGN_PER_HOUR` (60) y `WA_QR_CAMPAIGN_PER_DAY` (400) (reserva de campañas y seguimientos por QR) ([CAMPANAS.md](CAMPANAS.md)) |
 | Derivación a personas | `WA_HANDOFF_TICK_SECONDS` (10), `WA_HANDOFF_LATE_MINUTES` (30), `WA_HANDOFF_RELAY_HOURS` (24), `WA_TEAM_NOTICE_HOURS` (24), `WA_TEAM_REPLY`, `POST_CALL_WAIT_SECONDS` (3); el post-call: `WORKFLOW_TICK_SECONDS` ([HERRAMIENTAS.md](HERRAMIENTAS.md)). Valores sin medir |
 | Llamadas por SIP | `WA_SIP_HOST`, `WA_SIP_PORT`, `WA_SIP_USER`, `WA_SIP_PASSWORD`, `CLOUDFLARE_DNS_API_TOKEN` |
 
@@ -621,7 +639,7 @@ Al editar `.env`: diff enmascarado contra el backup antes de reiniciar.
   (sin medir).
 - Cambios del ruteo de llamadas o de Asterisk: `make livekit-sip` y `make up-pbx` (corta las llamadas en curso).
 - Tests (`make test`, Meta, STT y TTS simulados): `tests/test_whatsapp_*.py` (webhook, service, audio, signup,
-  own_app, templates, prompt, graph, api, api_send, handoffs, team_notify) con payloads en `tests/fixtures/wa/` y
+  own_app, templates, prompt, graph, channel, api, api_send, handoffs, team_notify) con payloads en `tests/fixtures/wa/` y
   `tests/fixtures/wa_button_webhook.json` (el toque de un botón).
 - A mano: `make wa-send TO=54351… TEXT="hola"`; escribirle al número y ver la conversación en Conversaciones
   (origen "WhatsApp").

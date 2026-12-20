@@ -787,12 +787,13 @@ _WRITE: tuple[Tool, ...] = (
                  "force": {"type": "boolean", "description": "Borrar aunque la use una campaña o un área "
                                                               "(sin esto, un 409 template_in_use lo impide)."}},
          required=("account_id", "template_id"), features=("whatsapp",), destructive=True),
-    Tool("send_whatsapp_template", "whatsapp", "Enviar una plantilla de WhatsApp a un número",
-         "Manda una plantilla UTILITY aprobada de la cuenta propia del cliente a un número, fuera de un chat "
-         "(confirmar una reserva o un pago). Llega a una persona real y Meta se lo cobra al cliente: confirmalo "
-         "con el usuario antes de llamarla. Por MCP no hay idempotencia: no la repitas si dudás de si salió. "
-         "Los números dados de baja de WhatsApp responden 409 recipient_opted_out; params son los valores de "
-         "{{1}}..{{n}} del cuerpo, en orden.", method="POST",
+    Tool("send_whatsapp_template", "whatsapp", "Enviar un WhatsApp a un número",
+         "Manda una plantilla UTILITY aprobada de la cuenta propia del cliente (cuenta de Meta) o un texto (cuenta de "
+         "WhatsApp por QR, no oficial) a un número, fuera de un chat (confirmar una reserva o un pago). Según la cuenta "
+         "va template (con language y params: los valores de {{1}}..{{n}} del cuerpo, en orden) o text (1 a 4096 "
+         "caracteres). Llega a una persona real: confirmalo con el usuario antes de llamarla; con QR el número puede "
+         "bloquearse. Por MCP no hay idempotencia: no la repitas si dudás de si salió. Los números dados de baja de "
+         "WhatsApp responden 409 recipient_opted_out.", method="POST",
          path="/whatsapp/accounts/{account_id}/messages", params={"account_id": _s("ID de la cuenta.")},
          required=("account_id",), body="WaSendIn", features=("whatsapp",), destructive=True),
     Tool("close_whatsapp_thread", "whatsapp", "Cerrar una conversación de WhatsApp",
@@ -833,7 +834,10 @@ _WRITE: tuple[Tool, ...] = (
     # ---------- campaigns ----------
     Tool("create_campaign", "campaigns", "Crear una campaña",
          "Crea una campaña de WhatsApp o de llamadas en borrador, con sus contactos (de la agenda, "
-         "nuevos o en CSV). Con `start` la inicia en el acto: confirmalo con el usuario antes.",
+         "nuevos o en CSV). En WhatsApp, según la cuenta: con una cuenta de Meta va `template_name` (plantilla "
+         "aprobada de la WABA) y con una cuenta por QR (no oficial) va `text` (1 a 1000 caracteres, variables "
+         "{{1}}..{{n}} seguidas desde 1); lo mismo en el `followup` de una campaña de llamadas. Con `start` la "
+         "inicia en el acto: confirmalo con el usuario antes.",
          method="POST", path="/campaigns", body="CampaignIn", features=_CAMPAIGNS, destructive=True),
     Tool("update_campaign", "campaigns", "Editar una campaña",
          "Cambia la configuración de una campaña en borrador o pausada.", method="PATCH",
@@ -883,23 +887,27 @@ _WRITE: tuple[Tool, ...] = (
          required=("member_id",), features=("team",), destructive=True),
     Tool("get_handoff_area_defaults", "team", "Mensajes por defecto de un área",
          "Los mensajes por defecto de un área de derivación y las variables que aceptan. También aceptan las "
-         "que trae la herramienta de «Antes de la conversación» del agente, por su nombre.",
+         "que trae la herramienta de «Antes de la conversación» del agente, por su nombre. `team_texts` trae "
+         "los textos sugeridos para las cuentas de WhatsApp por QR, por momento.",
          path="/handoff-areas/defaults", features=("team",)),
     Tool("list_hold_music", "team", "Música de espera", "Los temas de música de espera para la derivación.",
          path="/hold-music", features=("team",)),
     Tool("create_handoff_area", "team", "Crear un área de derivación",
          "Crea un área de derivación: a quién se llama, en qué orden y horario, qué dice el agente, a qué área pasa "
          "fuera de horario o si nadie acepta (otra área o una persona), y si solo avisa por WhatsApp (`delivery`). El agente deriva a las "
-         "áreas activas según su descripción. Las plantillas de `whatsapp` tienen que estar aprobadas en la cuenta y "
-         "llevar un valor por cada {{n}} del cuerpo.", method="POST", path="/handoff-areas",
-         body="HandoffAreaIn", features=("team",)),
+         "áreas activas según su descripción. Con una cuenta de WhatsApp de Meta, cada momento de `whatsapp` es una "
+         "plantilla (`name`, `language` y `params`) aprobada en la cuenta y con un valor por cada {{n}} del cuerpo. Con "
+         "una cuenta de WhatsApp por QR (no oficial), cada momento lleva un `text` (1 a 1000 caracteres) con las "
+         "variables de los mensajes del área (`{{area}}`, `{{cliente}}`, `{{resumen}}`...).", method="POST",
+         path="/handoff-areas", body="HandoffAreaIn", features=("team",)),
     Tool("update_handoff_area", "team", "Editar un área de derivación",
          "Cambia un área. `schedule: null` la deja atendiendo siempre; `member_ids` reemplaza la lista; "
          "`after_hours_area_id`, `no_answer_area_id`, `no_answer_member_id` y `whatsapp` en null quitan la ruta, la "
          "persona de «si nadie atiende» o las plantillas. `no_answer_area_id` y `no_answer_member_id` son excluyentes. "
          "`connect_on_answer` conecta al atender, para una centralita o IVR (sin whisper ni tecla 1); no va con "
-         "`delivery: whatsapp`. Las plantillas de `whatsapp` nuevas o cambiadas tienen que estar aprobadas en la cuenta "
-         "y llevar un valor por cada {{n}} del cuerpo.",
+         "`delivery: whatsapp`. Con una cuenta de WhatsApp de Meta, las plantillas de `whatsapp` nuevas o cambiadas "
+         "tienen que estar aprobadas en la cuenta y llevar un valor por cada {{n}} del cuerpo. Con una cuenta de "
+         "WhatsApp por QR, cada momento lleva un `text` con las variables de los mensajes del área.",
          method="PATCH", path="/handoff-areas/{area_id}", params={"area_id": _s("ID del área.")},
          required=("area_id",), body="HandoffAreaPatch", features=("team",)),
     Tool("delete_handoff_area", "team", "Borrar un área de derivación", "Borra un área de derivación.",
