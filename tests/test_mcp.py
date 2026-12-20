@@ -469,6 +469,27 @@ def test_send_whatsapp_template_tool(api, admin):
     assert out["isError"] and out["structuredContent"]["code"] == "feature_not_in_plan"
 
 
+def test_archive_whatsapp_account_tool(api, admin, meta):
+    """Archivar una cuenta por MCP (docs/features/WHATSAPP.md): destructiva, solo Admin del cliente, y la API
+    decide el 404 de una ya archivada."""
+    c = make_client(admin, slug="acme", whatsapp=True, campaign_channels=["whatsapp"])
+    agent = make_agent(admin, c)
+    acc = signup_ok(client_user(api, admin, c), agent)
+    mcp = Mcp(api, new_key(admin, c), "whatsapp")
+    tool = mcp.tools()["archive_whatsapp_account"]
+    assert tool["annotations"]["destructiveHint"] is True
+    assert tool["inputSchema"]["required"] == ["account_id"]
+    assert catalog.BY_NAME["archive_whatsapp_account"].admin_only is True
+    assert ok(mcp.call("archive_whatsapp_account", account_id=acc["id"])) == {}
+    listed = ok(mcp.call("list_whatsapp_accounts"))["items"]
+    assert acc["id"] not in [a["id"] for a in listed]
+    again = mcp.call("archive_whatsapp_account", account_id=acc["id"])
+    assert again["isError"] and again["structuredContent"]["http_status"] == 404
+    free = make_client(admin, slug="free", tier=make_tier(admin, **FREE))
+    out = Mcp(api, new_key(admin, free), "all").call("archive_whatsapp_account", account_id=acc["id"])
+    assert out["isError"] and out["structuredContent"]["code"] == "feature_not_in_plan"
+
+
 def test_free_plan_cannot_write_what_it_does_not_have(api, admin):
     c = make_client(admin, slug="free", tier=make_tier(admin, **FREE))
     agent = make_agent(admin, c)

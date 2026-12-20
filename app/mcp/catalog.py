@@ -752,6 +752,13 @@ _WRITE: tuple[Tool, ...] = (
          "el agente; owner, lo atiende el dueño y el agente no contesta).", method="PATCH",
          path="/whatsapp/accounts/{account_id}", params={"account_id": _s("ID de la cuenta.")},
          required=("account_id",), body="WaAccountPatch", features=("whatsapp",)),
+    Tool("archive_whatsapp_account", "whatsapp", "Archivar una cuenta de WhatsApp",
+         "Archiva la cuenta: deja de atender, sale de la lista y no se reactiva; el historial se conserva y el "
+         "número se puede volver a conectar. Para pausarla, mejor update_whatsapp_account con active=false. "
+         "409 account_in_use si la usa una campaña viva, un seguimiento, un área o la plataforma (`errors` dice "
+         "cuál).", method="POST", path="/whatsapp/accounts/{account_id}/archive",
+         params={"account_id": _s("ID de la cuenta.")}, required=("account_id",), features=("whatsapp",),
+         destructive=True),
     Tool("set_whatsapp_routes", "whatsapp", "Ruteo por contacto de WhatsApp",
          "Reemplaza las reglas de ruteo de una cuenta: los contactos de cada regla los atiende ese agente (el "
          "resto, el agente por defecto). Mandar todas las reglas: las que no van se borran.", method="PUT",
@@ -1061,7 +1068,7 @@ ADMIN_ONLY = frozenset({
     "create_team_member", "update_team_member", "delete_team_member",
     "create_handoff_area", "update_handoff_area", "delete_handoff_area",
     # cuenta de WhatsApp
-    "update_whatsapp_account", "set_whatsapp_routes", "send_whatsapp_template",
+    "update_whatsapp_account", "set_whatsapp_routes", "send_whatsapp_template", "archive_whatsapp_account",
 })
 
 # Por grupo, en el orden de TOOLSETS (y dentro de cada uno, lectura primero).

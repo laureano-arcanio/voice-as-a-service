@@ -1225,6 +1225,18 @@
    "api_key": false
   },
   {
+   "name": "archive_whatsapp_account",
+   "toolset": "whatsapp",
+   "title": "Archivar una cuenta de WhatsApp",
+   "description": "Archiva la cuenta: deja de atender, sale de la lista y no se reactiva; el historial se conserva y el número se puede volver a conectar. Para pausarla, mejor update_whatsapp_account con active=false. 409 account_in_use si la usa una campaña viva, un seguimiento, un área o la plataforma (`errors` dice cuál).",
+   "kind": "confirmar",
+   "features": [
+    "whatsapp"
+   ],
+   "oauth": false,
+   "api_key": false
+  },
+  {
    "name": "set_whatsapp_routes",
    "toolset": "whatsapp",
    "title": "Ruteo por contacto de WhatsApp",
