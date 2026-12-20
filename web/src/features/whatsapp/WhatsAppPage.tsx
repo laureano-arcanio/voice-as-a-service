@@ -13,6 +13,7 @@ import {
   Tooltip,
 } from '@mantine/core';
 import {
+  IconArchive,
   IconBrandWhatsapp,
   IconDots,
   IconKey,
@@ -40,6 +41,7 @@ import { formatDate } from '@/lib/format';
 import { notifyError, notifySuccess } from '@/lib/notify';
 import { EditWaAccountModal, NewWaAccountModal } from './AccountModal';
 import {
+  useArchiveWaAccount,
   useDeactivateWaAccount,
   useRefreshWaAccount,
   useUpdateWaAccount,
@@ -167,6 +169,16 @@ function WaAgentSelect({ account }: { account: WaAccount }) {
   );
 }
 
+// Qué falta hacer del lado de Meta o del dispositivo, según cómo se conectó el número.
+const ARCHIVE_NOTE: Record<string, string> = {
+  qr: 'Se cierra la sesión y el dispositivo desaparece de "Dispositivos vinculados".',
+  coexistence:
+    'El WhatsApp Business del celular sigue andando. Para desconectar la plataforma del todo, hacelo desde la configuración de la cuenta en la app.',
+  embedded_signup:
+    'El número sigue en la cuenta de WhatsApp Business de Meta. Para usarlo en otro lado, gestionalo en WhatsApp Manager.',
+  own_app: 'Quitá la URL de webhook de tu app de Meta.',
+};
+
 export function WhatsAppPage() {
   const me = useCurrentUser();
   // Un admin en soporte opera nuestra WABA compartida (alta manual, edicion, registro).
@@ -174,6 +186,9 @@ export function WhatsAppPage() {
   const accounts = useWaAccounts();
   const config = useWaConfig();
   const deactivate = useDeactivateWaAccount();
+  const archive = useArchiveWaAccount();
+  // Archivar es de quien administra el cliente (el Usuario recibe 403).
+  const canArchive = me.role === 'admin' || support || me.client_role === 'admin';
   const update = useUpdateWaAccount();
   const refresh = useRefreshWaAccount();
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -205,6 +220,30 @@ export function WhatsAppPage() {
     if (ok) {
       deactivate.mutate(a.id, {
         onSuccess: () => notifySuccess(`${a.display_phone_number} desactivado.`),
+        onError: (e) => notifyError(e),
+      });
+    }
+  };
+
+  const doArchive = async (a: WaAccount) => {
+    const ok = await confirmAction({
+      title: `¿Archivar ${a.display_phone_number || a.name}?`,
+      message: (
+        <Stack gap="xs">
+          <Text size="sm">
+            Deja de atender y no se puede volver a activar. Se cierran las conversaciones abiertas y las
+            derivaciones en curso. El historial queda en Mensajes y Reportes, y el número se puede volver a
+            conectar. El agente que lo atiende ya no se va a poder borrar, solo archivar.
+          </Text>
+          {ARCHIVE_NOTE[a.source ?? 'manual'] && <Text size="sm">{ARCHIVE_NOTE[a.source ?? 'manual']}</Text>}
+        </Stack>
+      ),
+      confirmLabel: 'Archivar',
+      danger: true,
+    });
+    if (ok) {
+      archive.mutate(a.id, {
+        onSuccess: () => notifySuccess(`${a.display_phone_number || a.name} archivado.`),
         onError: (e) => notifyError(e),
       });
     }
@@ -455,6 +494,18 @@ export function WhatsAppPage() {
                                   >
                                     Activar
                                   </Menu.Item>
+                                )}
+                                {canArchive && (
+                                  <>
+                                    <Menu.Divider />
+                                    <Menu.Item
+                                      color="red"
+                                      leftSection={<IconArchive size={16} />}
+                                      onClick={() => void doArchive(a)}
+                                    >
+                                      Archivar
+                                    </Menu.Item>
+                                  </>
                                 )}
                               </Menu.Dropdown>
                             </Menu>

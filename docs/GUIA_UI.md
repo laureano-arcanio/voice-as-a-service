@@ -397,6 +397,11 @@ contacto manda un audio, el agente lo transcribe y contesta con una nota de voz 
    contacto"). En modo Dueño el ítem queda deshabilitado: los mensajes no se rutean.
 6. **Desactivar:** los mensajes a ese número dejan de responderse. No hay borrado: las conversaciones
    lo referencian. **Activar** lo vuelve a habilitar.
+   **Archivar** (solo Admin del cliente, al final del menú) saca el número de la lista: deja de atender, cierra las
+   conversaciones abiertas y libera el número y el cupo; el historial queda en Mensajes y Reportes. No se deshace
+   (el número se puede volver a conectar) y el agente que lo atendía ya no se puede borrar, solo archivar. La
+   confirmación indica qué falta hacer en Meta o en el dispositivo según cómo se conectó. Si una campaña, un
+   seguimiento o un área lo usa, responde 409 con el motivo.
 
 Si el cliente está desactivado, sus números de WhatsApp tampoco responden.
 
@@ -747,7 +752,7 @@ otro cliente.
    avisa de la conexión con la última prueba fallida y del modelo inexistente; repeticiones 1×, 3×, 5× (por defecto)
    o 10×; **Publicada sin respaldo**; estimado de turnos). En el detalle de la corrida, cada caso muestra el pasa X/N de cada variante y «empeora» en rojo contra la publicada.
 6. Arriba, **Editar** (nombre y descripción), **Archivar/Desarchivar** y **Borrar** (solo si nunca
-   tuvo conversaciones ni atiende un número de WhatsApp).
+   tuvo conversaciones ni atiende o atendió un número de WhatsApp, aunque esté archivado).
 7. Para que atienda: elegilo en **Números** o en **WhatsApp**.
 
 La pestaña **Prompt**, el slug y **Ver prompt** los ve todo cliente, como el admin. Por API el cliente hace lo
@@ -955,7 +960,8 @@ antes de borrar la vinculación. Ver [`WHATSAPP_QR.md`](features/WHATSAPP_QR.md)
    áreas mandan los parámetros por posición. Al borrar pide confirmación — crear otra con el nombre de una aprobada
    borrada queda bloqueado 30 días — y si la usa una campaña o un área te lo dice al confirmar: **Borrar igual** la
    borra, pero esos envíos fallan en el momento.
-9. **Desactivar** deja de responder ese número; **Activar** lo vuelve a habilitar.
+9. **Desactivar** deja de responder ese número; **Activar** lo vuelve a habilitar; **Archivar** lo quita de la lista sin
+   borrar el historial (no se deshace; ver el punto 6 de WhatsApp).
 10. Con **Embedded Signup** prendido aparece también **Conectar WhatsApp** (ventana de Meta; solo desde
     `https://app.atentina.com.ar`).
 11. Un número de **alta manual** (nuestra WABA, que carga el admin entrando como el cliente) no muestra registro,

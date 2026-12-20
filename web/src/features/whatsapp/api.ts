@@ -79,6 +79,16 @@ export function useDeactivateWaAccount() {
   });
 }
 
+/** Archiva la cuenta: deja de atender, libera el número y conserva el historial. No se deshace. */
+export function useArchiveWaAccount() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.POST('/api/v1/whatsapp/accounts/{account_id}/archive', accountPath(id))),
+    onSuccess: invalidate,
+  });
+}
+
 /** Reemplaza el ruteo por contacto de la cuenta: esos contactos los atiende cada agente,
  * en los mensajes y las llamadas de WhatsApp, en vez del agente por defecto. */
 export function useSetWaRoutes() {
@@ -113,8 +123,7 @@ export function useWaSignup() {
 export function useCreateWaQrAccount() {
   const invalidate = useInvalidate();
   return useMutation({
-    mutationFn: (body: WaQrAccountIn) =>
-      unwrap(api.POST('/api/v1/whatsapp/accounts/qr', { body })),
+    mutationFn: (body: WaQrAccountIn) => unwrap(api.POST('/api/v1/whatsapp/accounts/qr', { body })),
     onSuccess: invalidate,
   });
 }
@@ -124,8 +133,7 @@ export function useCreateWaQrAccount() {
 export function useWaQrState(accountId: string | null | undefined) {
   return useQuery({
     queryKey: waKeys.qr(accountId ?? ''),
-    queryFn: () =>
-      unwrap(api.GET('/api/v1/whatsapp/accounts/{account_id}/qr', accountPath(accountId ?? ''))),
+    queryFn: () => unwrap(api.GET('/api/v1/whatsapp/accounts/{account_id}/qr', accountPath(accountId ?? ''))),
     enabled: !!accountId,
     refetchInterval: (query) => (query.state.data?.status === 'connected' ? false : 2000),
   });
@@ -243,7 +251,15 @@ function parseUsages(raw: unknown): WaTemplateUsage[] {
 export function useEditWaTemplate() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ accountId, templateId, body }: { accountId: string; templateId: string; body: WaTemplateEdit }) =>
+    mutationFn: ({
+      accountId,
+      templateId,
+      body,
+    }: {
+      accountId: string;
+      templateId: string;
+      body: WaTemplateEdit;
+    }) =>
       unwrap(
         api.PUT('/api/v1/whatsapp/accounts/{account_id}/templates/{template_id}', {
           params: { path: { account_id: accountId, template_id: templateId } },
@@ -270,7 +286,12 @@ export function useDeleteWaTemplate() {
     }) => {
       const { response, error } = await api.DELETE(
         '/api/v1/whatsapp/accounts/{account_id}/templates/{template_id}',
-        { params: { path: { account_id: accountId, template_id: templateId }, query: force ? { force: true } : undefined } },
+        {
+          params: {
+            path: { account_id: accountId, template_id: templateId },
+            query: force ? { force: true } : undefined,
+          },
+        },
       );
       if (response.ok) return;
       const err = toApiError(error, response.status);

@@ -3,7 +3,13 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Me, WaAccount, WaConfig } from '@/api/types';
 import { CLIENT_USER, jsonResponse, renderWithProviders } from '@/test/render';
+import { notifyError } from '@/lib/notify';
 import { WhatsAppPage } from './WhatsAppPage';
+
+vi.mock('@/lib/notify', async (orig) => ({
+  ...(await orig<typeof import('@/lib/notify')>()),
+  notifyError: vi.fn(),
+}));
 
 const ACCOUNT: WaAccount = {
   id: 'wa-1',
@@ -320,8 +326,10 @@ describe('WhatsAppPage', () => {
       'GET /api/v1/whatsapp/config': () => jsonResponse({ ...ENABLED, coexistence: true }),
       'GET /api/v1/agents': () => jsonResponse([{ id: 'ag-1', name: 'Turnos' }]),
       'POST /api/v1/whatsapp/signup': () =>
-        jsonResponse({ ...ACCOUNT, status: 'connected', status_reason: null, source: 'coexistence',
-                       on_biz_app: true }, 201),
+        jsonResponse(
+          { ...ACCOUNT, status: 'connected', status_reason: null, source: 'coexistence', on_biz_app: true },
+          201,
+        ),
     });
     let loginCb: ((r: { authResponse?: { code?: string } }) => void) | null = null;
     window.FB = {
@@ -561,8 +569,7 @@ describe('WhatsAppPage', () => {
                 },
           );
         },
-        'POST /api/v1/whatsapp/accounts/wa-qr-1/qr/pairing-code': () =>
-          jsonResponse({ code: 'ABCD1234' }),
+        'POST /api/v1/whatsapp/accounts/wa-qr-1/qr/pairing-code': () => jsonResponse({ code: 'ABCD1234' }),
       });
 
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
@@ -616,8 +623,7 @@ describe('WhatsAppPage', () => {
     mockApi({
       'GET /api/v1/whatsapp/accounts': () => jsonResponse([]),
       'GET /api/v1/whatsapp/config': () => jsonResponse({ ...ENABLED, qr: true }),
-      'GET /api/v1/plan/features': () =>
-        jsonResponse(PLAN_FEATURES(false, 'Disponible en el plan Pro.')),
+      'GET /api/v1/plan/features': () => jsonResponse(PLAN_FEATURES(false, 'Disponible en el plan Pro.')),
       'GET /api/v1/agents': () => jsonResponse([]),
     });
     renderWithProviders(<WhatsAppPage />, { me: CLIENT_USER });
@@ -639,7 +645,9 @@ describe('WhatsAppPage', () => {
     const user = userEvent.setup();
     renderWithProviders(<WhatsAppPage />, { me: CLIENT_USER });
     await user.hover(await screen.findByText('Desconectado'));
-    expect(await screen.findByText(/Se perdió la conexión con WhatsApp; se reconecta sola/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Se perdió la conexión con WhatsApp; se reconecta sola/),
+    ).toBeInTheDocument();
   });
 
   it('QR: start_failed no pide volver a vincular', async () => {
@@ -680,7 +688,9 @@ describe('WhatsAppPage', () => {
     await user.click(await screen.findByRole('button', { name: /Acciones de Ventas QR/ }));
     await user.click(await screen.findByRole('menuitem', { name: /^Volver a vincular/, hidden: true }));
     const confirm = await screen.findByRole('dialog');
-    expect(within(confirm).getByText(/Se borra la vinculación actual y hay que escanear otro QR/)).toBeInTheDocument();
+    expect(
+      within(confirm).getByText(/Se borra la vinculación actual y hay que escanear otro QR/),
+    ).toBeInTheDocument();
     // Cancelar no abre el QR ni renueva la sesión.
     await user.click(within(confirm).getByRole('button', { name: 'Cancelar' }));
     expect(screen.queryByRole('button', { name: 'Generar otro' })).not.toBeInTheDocument();
@@ -691,7 +701,9 @@ describe('WhatsAppPage', () => {
     const confirm2 = await screen.findByRole('dialog');
     await user.click(within(confirm2).getByRole('button', { name: 'Volver a vincular' }));
     const dialog = await screen.findByRole('dialog');
-    expect(await within(dialog).findByText(/Se perdió la conexión con WhatsApp; se reconecta sola/)).toBeInTheDocument();
+    expect(
+      await within(dialog).findByText(/Se perdió la conexión con WhatsApp; se reconecta sola/),
+    ).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Generar otro' })).toBeInTheDocument();
   });
 
@@ -706,7 +718,9 @@ describe('WhatsAppPage', () => {
     renderWithProviders(<WhatsAppPage />, { me: SUPPORT });
     await user.click(await screen.findByRole('button', { name: /Conectar por QR \(no oficial\)/ }));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText(/el alta de WhatsApp por QR \(no oficial\) es de solo lectura/)).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/el alta de WhatsApp por QR \(no oficial\) es de solo lectura/),
+    ).toBeInTheDocument();
     expect(within(dialog).queryByRole('textbox', { name: /Agente/ })).not.toBeInTheDocument();
     expect(within(dialog).queryByRole('checkbox')).not.toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: 'Generar QR' })).not.toBeInTheDocument();
@@ -736,7 +750,9 @@ describe('WhatsAppPage', () => {
     await user.click(await screen.findByRole('option', { name: 'Turnos', hidden: true }));
     await user.click(within(dialog).getByRole('checkbox', { name: /Acepto los riesgos/ }));
     await user.click(within(dialog).getByRole('button', { name: 'Generar QR' }));
-    expect(await within(dialog).findByText(/Ya tenés todas las cuentas de WhatsApp por QR/)).toBeInTheDocument();
+    expect(
+      await within(dialog).findByText(/Ya tenés todas las cuentas de WhatsApp por QR/),
+    ).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Generar QR' }));
     expect(
       await within(dialog).findByText(/La cuenta está desactivada: activala antes de vincularla/),
@@ -762,9 +778,7 @@ describe('WhatsAppPage', () => {
     const user = userEvent.setup();
     renderWithProviders(<WhatsAppPage />, { me: CLIENT_USER });
     await user.click(await screen.findByRole('button', { name: /Acciones de Ventas QR/ }));
-    await user.click(
-      await screen.findByRole('menuitem', { name: /^Volver a vincular/, hidden: true }),
-    );
+    await user.click(await screen.findByRole('menuitem', { name: /^Volver a vincular/, hidden: true }));
     const dialog = await screen.findByRole('dialog');
     expect(
       await within(dialog).findByText(/No se pudo leer la sesión guardada de WhatsApp/),
@@ -779,7 +793,13 @@ describe('WhatsAppPage', () => {
       'GET /api/v1/plan/features': () => jsonResponse(PLAN_FEATURES(true)),
       'GET /api/v1/agents': () => jsonResponse([{ id: 'ag-1', name: 'Turnos' }]),
       'GET /api/v1/whatsapp/accounts/wa-qr-1/qr': () =>
-        jsonResponse({ status: 'disconnected', qr_png: null, pairing_code: null, phone: null, reason: 'qr_timeout' }),
+        jsonResponse({
+          status: 'disconnected',
+          qr_png: null,
+          pairing_code: null,
+          phone: null,
+          reason: 'qr_timeout',
+        }),
       'POST /api/v1/whatsapp/accounts/wa-qr-1/qr/renew': () =>
         jsonResponse({ status: 'starting', qr_png: null, pairing_code: null, phone: null, reason: null }),
     });
@@ -810,9 +830,13 @@ describe('WhatsAppPage', () => {
     expect(await screen.findByText('No oficial')).toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: /Acciones de \+54 351 555 1111/ }));
     expect(screen.queryByRole('menuitem', { name: /Plantillas/, hidden: true })).not.toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: /Reintentar registro/, hidden: true })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('menuitem', { name: /Reintentar registro/, hidden: true }),
+    ).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /Releer datos/, hidden: true })).not.toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: /Volver a vincular/, hidden: true })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('menuitem', { name: /Volver a vincular/, hidden: true }),
+    ).not.toBeInTheDocument();
     expect(calls.some((c) => c.path.endsWith('/templates'))).toBe(false);
   });
 
@@ -856,5 +880,67 @@ describe('WhatsAppPage', () => {
         { agent_id: 'ag-2', contacts: ['5491155551234', '5491155559999'] },
       ]),
     );
+  });
+  it('archivar: confirma con el texto del origen, manda /archive y la fila desaparece', async () => {
+    let archived = false;
+    const calls = mockApi({
+      'GET /api/v1/whatsapp/accounts': () =>
+        jsonResponse(archived ? [] : [{ ...ACCOUNT, source: 'coexistence' }]),
+      'GET /api/v1/whatsapp/config': () => jsonResponse(ENABLED),
+      'GET /api/v1/agents': () => jsonResponse([]),
+      'POST /api/v1/whatsapp/accounts/wa-1/archive': () => {
+        archived = true;
+        return new Response(null, { status: 204 });
+      },
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<WhatsAppPage />, { me: CLIENT_USER });
+    await user.click(await actionItem(user, /Archivar/));
+    const dlg = await screen.findByRole('dialog');
+    expect(within(dlg).getByText(/ya no se va a poder borrar, solo archivar/)).toBeInTheDocument();
+    expect(within(dlg).getByText(/WhatsApp Business del celular sigue andando/)).toBeInTheDocument();
+    await user.click(within(dlg).getByRole('button', { name: 'Archivar' }));
+    await waitFor(() => expect(screen.queryByText('+54 351 555 0000')).not.toBeInTheDocument());
+    expect(calls.filter((c) => c.path.endsWith('/archive'))).toHaveLength(1);
+  });
+
+  it('archivar: cancelar no manda pedido', async () => {
+    const calls = mockApi({
+      'GET /api/v1/whatsapp/accounts': () => jsonResponse([ACCOUNT]),
+      'GET /api/v1/whatsapp/config': () => jsonResponse(ENABLED),
+      'GET /api/v1/agents': () => jsonResponse([]),
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<WhatsAppPage />, { me: CLIENT_USER });
+    await user.click(await actionItem(user, /Archivar/));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancelar' }));
+    expect(calls.some((c) => c.path.endsWith('/archive'))).toBe(false);
+  });
+
+  it('archivar: un 409 account_in_use muestra el motivo del servidor', async () => {
+    mockApi({
+      'GET /api/v1/whatsapp/accounts': () => jsonResponse([ACCOUNT]),
+      'GET /api/v1/whatsapp/config': () => jsonResponse(ENABLED),
+      'GET /api/v1/agents': () => jsonResponse([]),
+      'POST /api/v1/whatsapp/accounts/wa-1/archive': () =>
+        jsonResponse({ detail: 'El número lo usa la campaña "Promo".', code: 'account_in_use' }, 409),
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<WhatsAppPage />, { me: CLIENT_USER });
+    await user.click(await actionItem(user, /Archivar/));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Archivar' }));
+    await waitFor(() => expect(notifyError).toHaveBeenCalled());
+    expect((vi.mocked(notifyError).mock.calls[0][0] as Error).message).toMatch(/lo usa la campaña "Promo"/);
+  });
+
+  it('archivar: el Usuario del cliente no ve la acción', async () => {
+    mockApi({
+      'GET /api/v1/whatsapp/accounts': () => jsonResponse([ACCOUNT]),
+      'GET /api/v1/whatsapp/config': () => jsonResponse(ENABLED),
+      'GET /api/v1/agents': () => jsonResponse([]),
+    });
+    renderWithProviders(<WhatsAppPage />, { me: { ...CLIENT_USER, client_role: 'user' } });
+    await actionItem(userEvent, /Desactivar/);
+    expect(screen.queryByRole('menuitem', { name: /Archivar/, hidden: true })).not.toBeInTheDocument();
   });
 });
