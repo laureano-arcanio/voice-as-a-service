@@ -53,7 +53,7 @@ from ..services.campaigns import (
     contact_vars,
     param_values,
 )
-from ..services.contacts import NAME_COLUMNS, PHONE_COLUMNS
+from ..services.contacts import EMAIL_COLUMNS, NAME_COLUMNS, NOTES_COLUMNS, PHONE_COLUMNS
 from ..services.contacts import header_key as _key
 from ..services.errors import Conflict, Invalid
 from . import signup, store
@@ -240,11 +240,14 @@ class Row:
     name: str | None
     params: list[str]
     line: int | None = None     # fila del CSV (1 = encabezado)
+    email: str | None = None
+    notes: str | None = None
+    from_csv: bool = False      # la fila vino de un CSV: con param_names se mapea del contacto, no posicional
 
 
 def parse_csv(text: str) -> list[Row]:
-    """CSV con encabezado: una columna de telefono (telefono, celular, phone...), una de
-    nombre opcional, y las demas, en orden, son las variables {{1}}, {{2}}... (el nombre
+    """CSV con encabezado: una columna de telefono (telefono, celular, phone...), nombre, email y
+    notas opcionales, y las demas, en orden, son las variables {{1}}, {{2}}... (el nombre
     tambien cuenta si esta entre ellas). Separador coma o punto y coma. Invalid si no hay
     columna de telefono."""
     text = (text or "").lstrip("﻿")
@@ -262,24 +265,30 @@ def parse_csv(text: str) -> list[Row]:
     if phone_col is None:
         raise Invalid("El CSV necesita un encabezado con una columna telefono (o celular, phone, whatsapp)")
     name_col = next((i for i, k in enumerate(keys) if k in NAME_COLUMNS), None)
+    email_col = next((i for i, k in enumerate(keys) if k in EMAIL_COLUMNS), None)
+    notes_col = next((i for i, k in enumerate(keys) if k in NOTES_COLUMNS), None)
     var_cols = [i for i in range(len(keys)) if i != phone_col]
     rows = []
     for line, values in enumerate(reader, start=2):
         if not any(v.strip() for v in values):
             continue
-        def cell(i: int, values: list[str] = values) -> str:
-            return values[i].strip() if i < len(values) else ""
-        rows.append(Row(phone=cell(phone_col), name=(cell(name_col) or None) if name_col is not None else None,
-                        params=[cell(i) for i in var_cols], line=line))
+        def cell(i: int | None, values: list[str] = values) -> str:
+            return values[i].strip() if i is not None and i < len(values) else ""
+        rows.append(Row(phone=cell(phone_col), name=cell(name_col) or None,
+                        params=[cell(i) for i in var_cols], line=line,
+                        email=cell(email_col) or None, notes=cell(notes_col) or None, from_csv=True))
     return rows
 
 
 def add_recipients(s: Session, campaign: Campaign, rows: list[Row]) -> tuple[int, list[Skipped]]:
     """Suma contactos con sus variables a una campaña en borrador o pausada. Cada uno es un contacto
-    de la agenda (se crea si falta). Se saltean los invalidos, los repetidos (en la lista o ya
-    cargados), los archivados, los dados de baja y los que no completan las variables de la
-    plantilla. Las variables de mas se ignoran. Una fila sin variables las toma del contacto, si
-    la campaña tiene param_names. (Desde la agenda: services/campaigns.py, add_contacts.)"""
+    de la agenda (se crea si falta; las filas de CSV lo crean o actualizan con nombre, email y
+    notas). Se saltean los invalidos, los repetidos (en la lista o ya cargados), los archivados,
+    los dados de baja y los que no completan las variables de la plantilla. Las variables de mas
+    se ignoran. Con `template_param_names`, las filas de CSV y las de `recipients` sin `params`
+    se completan con los datos del contacto; los `params` explicitos de `recipients` se
+    conservan, y sin `param_names` mandan por posicion. (Agenda: services/campaigns.py,
+    add_contacts.)"""
     if campaign.status not in ("draft", "paused"):
         raise Conflict("Solo se suman contactos a una campaña en borrador o pausada")
     client = s.get(Client, campaign.client_id)
@@ -304,11 +313,20 @@ def add_recipients(s: Session, campaign: Campaign, rows: list[Row]) -> tuple[int
             skipped.append(Skipped(row.phone, str(phone), row.line))
             continue
         contact = known.get(phone)
-        params = [clean_param(p) for p in row.params][:campaign.template_params]
-        if not any(params) and campaign.template_param_names:
-            name = (row.name or None) and clean_param(row.name)[:128]
-            params = param_values(contact or contacts.new_contact(campaign.client_id, phone, "campaign", name=name),
-                                  campaign.template_param_names)
+        name = (row.name or None) and clean_param(row.name)[:128]
+        email = (row.email or None) and clean_param(row.email)[:254]
+        notes = (row.notes or None) and clean_param(row.notes)[:2000]
+        row_params = [clean_param(p) for p in row.params][:campaign.template_params]
+        params = row_params
+        if campaign.template_param_names and (row.from_csv or not any(row_params)):
+            if row.from_csv:
+                # Como el upsert del CSV: el nombre/email del CSV pisan los del contacto para las variables.
+                base = Contact(client_id=campaign.client_id, phone=phone,
+                               name=name or (contact.name if contact is not None else None),
+                               email=email or (contact.email if contact is not None else None))
+            else:
+                base = contact or contacts.new_contact(campaign.client_id, phone, "campaign", name=name)
+            params = param_values(base, campaign.template_param_names)
         if phone in existing:
             skipped.append(Skipped(row.phone, "repetido", row.line))
         elif contact is not None and contact.archived_at is not None:
@@ -325,13 +343,21 @@ def add_recipients(s: Session, campaign: Campaign, rows: list[Row]) -> tuple[int
         elif contact is None and agenda_room is not None and agenda_room <= 0:
             skipped.append(Skipped(row.phone, "tope de contactos de la agenda del plan", row.line))
         else:
-            name = (row.name or None) and clean_param(row.name)[:128]
             if contact is None:
-                contact = contacts.new_contact(campaign.client_id, phone, "campaign", name=name or None)
+                contact = contacts.new_contact(campaign.client_id, phone,
+                                               "csv" if row.from_csv else "campaign",
+                                               name=name or None, email=email or None, notes=notes or None)
                 s.add(contact)
                 known[phone] = contact
                 if agenda_room is not None:
                     agenda_room -= 1
+            elif row.from_csv:
+                if name:
+                    contact.name = name
+                if email:
+                    contact.email = email
+                if notes:
+                    contact.notes = notes
             s.add(CampaignContact(campaign_id=campaign.id, contact=contact, vars=contact_vars(contact, params)))
             existing.add(phone)
             added += 1

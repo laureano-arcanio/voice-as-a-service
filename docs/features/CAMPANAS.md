@@ -56,7 +56,8 @@ Modelos en `app/models/campaigns.py` (migración 0017; `contacts.notes` en la 00
 | `GET /campaigns/{id}/report.csv` | Una fila por contacto (UTF-8 con BOM; celdas que Excel tomaría por fórmula con `'`) |
 | `POST /campaigns/{id}/start`, `/resume`, `/pause`, `/cancel` | `start`/`resume` validan plan, agente, número o plantilla, horario y, en `comercial`, `no_call_registry_checked: true` |
 
-Alias de WhatsApp (`app/api/routers/wa_campaigns.py`): `/whatsapp/campaigns/*` (con `recipients` posicionales) y
+Alias de WhatsApp (`app/api/routers/wa_campaigns.py`): `/whatsapp/campaigns/*` (con `recipients` y CSV; con
+`param_names` se completan desde los datos del contacto como `/campaigns`, y los `params` explícitos se conservan) y
 `/whatsapp/optouts`. `campaign_id` filtra también `GET /calls`, `/stats` y `/stats/daily`.
 
 MCP: `list_contacts`, `get_contact`, `update_contact`, `import_contacts`, `archive_contacts`, `unarchive_contact`,
@@ -102,7 +103,10 @@ plan, variables, seguimiento) en `app/services/campaigns.py`.
   al crear ni al iniciar. La forma tiene que corresponder a la cuenta: texto en una de Meta o plantilla en una QR da
   422 al crear y al iniciar; si una fila vieja no coincide, el envío no sale (`not_sent` con
   `template_unsupported`). Variables solo en el cuerpo: por dato del contacto (`template_param_names`: `nombre`,
-  `telefono` o `email`; `{{1}}` = el primero) o posicionales (`vars["params"]`, alias `/whatsapp/campaigns`).
+  `telefono` o `email`; `{{1}}` = el primero) o posicionales (`vars["params"]`). Con `template_param_names`, los
+  `recipients` sin `params`, el CSV y las filas de `add_recipients` se completan con los datos del contacto (el CSV
+  crea o actualiza nombre, email y notas en la agenda como `/campaigns`); los `params` explícitos de `recipients` se
+  conservan. Sin `param_names`, el alias `/whatsapp/campaigns` manda `recipients` y columnas del CSV por posición.
 - **Destinatarios:** se saltean con motivo los inválidos, repetidos, archivados, con baja de WhatsApp y los que no
   completan las variables. Techo `WA_CAMPAIGN_MAX_RECIPIENTS` (10.000).
 - **Envío:** según `rate_per_minute` (1 a 600, ráfaga máxima de un minuto), dentro del horario y los días. El

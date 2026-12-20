@@ -1345,6 +1345,46 @@ async def test_qr_campaign_text_created_without_meta_and_sent_via_sidecar(api, a
                               "body": "Hola Ana, probá gratis nuestro agente."}
 
 
+def test_qr_campaign_alias_csv_two_params_maps_from_contact(api, admin, sidecar):
+    c, agent, acc, sid = qr_campaign_setup(api, admin, sidecar)
+    r = admin.post(f"{V1}/whatsapp/campaigns", json={
+        "account_id": acc["id"], "name": "CSV QR dos variables",
+        "text": "Hola {{1}}, tu deuda es {{2}}.",
+        "param_names": ["nombre", "telefono"], "recipients": [],
+        "csv": "telefono,nombre\n351 555-7601,Ana\n"})
+    assert r.status_code == 201, r.text
+    out = r.json()
+    assert (out["added"], out["skipped"]) == (1, [])
+    cid = out["campaign"]["id"]
+    page = admin.get(f"{V1}/whatsapp/campaigns/{cid}/recipients").json()["items"]
+    assert [(i["wa_id"], i["params"]) for i in page] == [("5493515557601", ["Ana", "+5493515557601"])]
+    with api.sessions() as s:
+        contact = s.scalar(select(Contact).where(Contact.client_id == c["id"],
+                                                 Contact.phone == "+5493515557601"))
+        assert contact is not None and contact.name == "Ana" and contact.source == "csv"
+
+
+def test_qr_campaign_alias_csv_phone_param_updates_contact(api, admin, sidecar):
+    c, agent, acc, sid = qr_campaign_setup(api, admin, sidecar)
+    with api.sessions() as s:
+        s.add(Contact(client_id=c["id"], phone="+5493515557602", name="Vieja"))
+        s.commit()
+    r = admin.post(f"{V1}/whatsapp/campaigns", json={
+        "account_id": acc["id"], "name": "CSV QR telefono",
+        "text": "Hola {{1}}", "param_names": ["telefono"], "recipients": [],
+        "csv": "telefono,nombre\n351 555-7602,Eva\n"})
+    assert r.status_code == 201, r.text
+    out = r.json()
+    assert (out["added"], out["skipped"]) == (1, [])
+    cid = out["campaign"]["id"]
+    page = admin.get(f"{V1}/whatsapp/campaigns/{cid}/recipients").json()["items"]
+    assert [(i["wa_id"], i["params"]) for i in page] == [("5493515557602", ["+5493515557602"])]
+    with api.sessions() as s:
+        contact = s.scalar(select(Contact).where(Contact.client_id == c["id"],
+                                                 Contact.phone == "+5493515557602"))
+        assert contact is not None and contact.name == "Eva"
+
+
 def test_qr_campaign_alias_creates_text_and_rejects_template(api, admin, sidecar, monkeypatch):
     c, agent, acc, sid = qr_campaign_setup(api, admin, sidecar)
 
