@@ -217,7 +217,7 @@ y fecha, con filtros por cliente y archivados); **Abrir como el cliente** lo abr
     defecto): tema (**Música de espera estándar** o los que haya en el servidor) y volumen (5 a 100 %). Sin áreas
     marcadas no se guarda nada de esto. **Resumen para el equipo** (con alguna área): el texto sugerido que se le
     pide al modelo para el resumen que recibe la persona; editable (tope 2.000), vacío deja solo el formato de
-    respuesta. Por WhatsApp de texto el agente solo deriva a las áreas que tienen una plantilla
+    respuesta. Por WhatsApp de texto el agente solo deriva a las áreas que tienen una plantilla o un texto de rotación
     de WhatsApp (ver [Tu equipo](#tu-equipo-team)).
   - **Antes y después de la conversación** (también con «Tu propio agente»): dos herramientas del cliente que corre la
     plataforma sola, sin que el modelo las vea ([`HERRAMIENTAS.md`](features/HERRAMIENTAS.md#workflows-antes-y-después-de-la-conversación)).
@@ -505,7 +505,7 @@ alcanza. En la navegación, arriba de todo.
 - Un chat abre la conversación de siempre (su botón vuelve a Mensajes). Un saliente abre `/mensajes/{id}`: destinatario,
   número, línea, tipo, área, fecha, estado y error (código de Meta, o el motivo en español si no llegó a Meta), el link a
   la conversación de origen o a la campaña, y su texto en una burbuja (plantilla con un renglón `nombre: valor` por
-  parámetro).
+  parámetro, o el `body` guardado en un texto por QR).
 - Solo el admin de la plataforma tiene el borrar por fila, únicamente en los chats: confirmación y deshabilitado mientras
   el chat está **Activa**. Se borra el chat con sus mensajes; un saliente no se borra por fila.
 - El Admin del cliente (y el admin) ve en los chats cerrados el ícono **Volver a correr el análisis**, igual que en Conversaciones y Chat web (menú de versión y confirmación). No aparece en chats **Activa**, sin análisis, con la extracción en cola ni en los salientes.
@@ -1027,10 +1027,10 @@ agente se elige en su definición, **Derivación a personas**.
    ~33 s), horario por día con días cerrados (o **Atiende siempre**), qué hace el agente si la persona corta
    (vuelve con "¿Te puedo ayudar con algo más?" o se despide) y la tecla con la que la persona le devuelve la
    llamada a la IA (2 por defecto; nunca con `*`, que la central de Anura toma como código).
-   - **Cómo se avisa:** **Se llama** (se llama a las personas y atiende quien acepta; con una plantilla de WhatsApp se
-     les avisa además por texto) o **Solo aviso por WhatsApp** (una plantilla a una sola persona, la primera con «Recibe
-     WhatsApp», sin esperar que acepte; el agente le dice a la persona que ya avisó). El timbre y la tecla de vuelta no se
-     ven en un área de aviso.
+   - **Cómo se avisa:** **Se llama** (se llama a las personas y atiende quien acepta; con una plantilla o un texto de
+     WhatsApp se les avisa además) o **Solo aviso por WhatsApp** (una plantilla o texto a una sola persona, la primera
+     con «Recibe WhatsApp», sin esperar que acepte; el agente le dice a la persona que ya avisó). El timbre y la tecla
+     de vuelta no se ven en un área de aviso.
    - **Conectar al atender** (solo con **Se llama**; apagado por defecto): para una centralita o IVR. La llamada se
      conecta apenas atiende y el pasajero escucha el mensaje de la central y marca el interno con el teclado: no hay
      aviso a la persona (no le llega el resumen) ni tecla 1. La primera que atiende queda conectada, aunque sea un
@@ -1073,7 +1073,7 @@ agente se elige en su definición, **Derivación a personas**.
 
 ### Campañas (`/campaigns`)
 
-Un lote de contactos al que el agente le escribe por WhatsApp (plantilla) o llama. Las respuestas de
+Un lote de contactos al que el agente le escribe por WhatsApp (plantilla o texto con una cuenta QR) o llama. Las respuestas de
 WhatsApp las atiende el agente. La lista filtra por canal y estado. **Nueva campaña** ofrece los canales; el
 que el plan no incluye aparece deshabilitado con el motivo. Mientras corre o espera su hora, el detalle se
 actualiza cada 5 s.

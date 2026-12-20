@@ -184,8 +184,8 @@ Todo corre en `app` (no en `agent`): el webhook es HTTP y no hay room.
 | `app/whatsapp/graph.py` | Cliente de la Graph API (`WA_GRAPH_VERSION`, v25.0): texto, audio, plantillas, media, registro |
 | `app/whatsapp/audio.py` | OGG/Opus → WAV 16 kHz → STT; TTS → WAV → OGG/Opus (PyAV, sin ffmpeg) |
 | `app/whatsapp/store.py` | Acceso a `wa_accounts`, `wa_threads`, `wa_messages` |
-| `app/whatsapp/handoffs.py` | Derivación a personas del equipo: reserva, rotación por plantillas, toque, entrega, reenvío (`TextHandoffs`) |
-| `app/whatsapp/team_notify.py` | Envío de plantillas al equipo y aviso de un área; lo usan también `agent` y `app/voice/handoff.py` |
+| `app/whatsapp/handoffs.py` | Derivación a personas del equipo: reserva, rotación por plantillas o textos, toque, entrega, reenvío (`TextHandoffs`) |
+| `app/whatsapp/team_notify.py` | Envío de plantillas o textos al equipo y aviso de un área; lo usan también `agent` y `app/voice/handoff.py` |
 | `app/whatsapp/signup.py` | Embedded Signup: código → token, suscripción, registro, plantillas |
 | `app/whatsapp/own_app.py` | Cuentas con la app de Meta del cliente |
 | `app/whatsapp/crypto.py` | Tokens, PIN y secretos cifrados con `WA_TOKEN_KEY` (Fernet) |
@@ -200,7 +200,8 @@ Todo corre en `app` (no en `agent`): el webhook es HTTP y no hay room.
 2. Junta lo que llega en `WA_DEBOUNCE_SECONDS` (2 s) en un turno, ordenado por el timestamp de Meta; un turno a la
    vez por contacto. Si llega texto mientras responde el LLM, deshace el turno y responde todo junto.
 3. Conversación activa del contacto, o una nueva **sin apertura** (el primer mensaje del cliente es el turno 1). Si
-   el contacto responde a una campaña, la apertura es el cuerpo de la plantilla y atiende el agente de la campaña.
+   el contacto responde a una campaña, la apertura es el cuerpo de la plantilla (o el texto renderizado en QR) y
+   atiende el agente de la campaña.
 4. `process_turn` con las instrucciones del canal de la definición (`channels.whatsapp.instructions`; el sugerido:
    texto, solo `*negrita*`, audios transcriptos marcados `[nota de voz transcripta]`). El mismo agente sirve voz y
    WhatsApp. El resumen para la persona del equipo usa `handoff.summary_prompt`, como en voz.
@@ -325,13 +326,13 @@ fuera de `store.save`; cada transición es un `UPDATE ... WHERE` y, si afecta 0 
 
 | `handoff_status` | Significa | `handoff_deadline` | Si vence |
 |---|---|---|---|
-| `sending` | Enviando la siguiente plantilla o el aviso | +30 s | El barrido retoma el avance |
+| `sending` | Enviando la siguiente plantilla, texto o el aviso | +30 s | El barrido retoma el avance |
 | `waiting` | Esperando el toque del tramo vigente | +`wait_seconds` del área (30 a 3600, 120) | El tramo queda `no_answer` y avanza |
 | `delivering` | Alguien tocó; entrega en curso | +20 s | El barrido retoma la entrega |
 | `accepted` | El operador tiene los datos; reenvío vigente | +`WA_HANDOFF_RELAY_HOURS` (24 h) | Fin del reenvío; el barrido no lo mira |
 | `closed` | Rotación terminada | +`WA_HANDOFF_LATE_MINUTES` (30) | Fin del toque tardío |
 
-**Rotación.** Cada intento es un tramo de `handoff_legs` con el `wamid` de la plantilla, creado antes del envío y ya
+**Rotación.** Cada intento es un tramo de `handoff_legs` con el `wamid` de la plantilla o del texto, creado antes del envío y ya
 cerrado (`ended_at`): no ocupa canal ni descuenta minutos. Se le manda a una persona por vez (`candidates` con el toggle,
 menos las ya intentadas en esta rotación) y se espera `wait_seconds`. Sigue por `after_hours_area_id` fuera de horario y
 por `no_answer_area_id` si nadie acepta o no hay a quién, con un tope de 10 pases (sin repetir áreas); al final, a la
@@ -574,9 +575,10 @@ Apagar: `make wa-calling-disable` (Meta borra la config SIP y el ícono desapare
   de 6 dígitos (`WA_REGISTRATION_PIN`, Meta lo pide al re-registrar). Un PIN que falla no pisa el guardado.
 - **Celulares de Argentina:** Meta manda `wa_id` `549…`; `channel.recipient()` (re-exportada en `service`) responde sin el 9 (`54…`), que Meta
   entrega igual (a `549…` daba `131030` con el número de prueba).
-- **Borrar una plantilla en uso rompe el envío en el momento:** campañas y áreas mandan por nombre en cada envío
-  (campañas `sender.py`, áreas `handoffs.py`), y una campaña de WhatsApp sin plantilla viola su CHECK. Por eso el
-  borrado responde 409 `template_in_use` (salvo `force=true`), con las campañas vivas y las áreas que la usan.
+- **Borrar una plantilla en uso rompe el envío en el momento:** en una cuenta de Meta, campañas y áreas mandan por
+  nombre en cada envío (campañas `sender.py`, áreas `handoffs.py`); en QR usan texto y no dependen de plantillas. Por
+  eso el borrado responde 409 `template_in_use` (salvo `force=true`), con las campañas vivas de Meta y las áreas que
+  la usan.
   Editar no se bloquea (Meta re-revisa igual): cambiar la cantidad de variables deja literales los `{{n}}` que
   falten en campañas (render por posición) y en áreas con params fijos; si va a pasar, lo avisa la UI.
 - **Registro del número de Anura:** sin SMS; Meta verifica por llamada de voz, que entra por Anura → Asterisk →

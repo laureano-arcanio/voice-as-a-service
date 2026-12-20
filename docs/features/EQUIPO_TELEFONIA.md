@@ -184,7 +184,7 @@ contesta (early media) lo da por atendido livekit-sip, así que el pasajero se c
 solo hace sonar sin audio (180) no atiende y sigue a la persona de «Si nadie atiende» o a `no_answer_area_id`.
 
 No derivan: loadtest, campañas (metadata `handoff` en `services/calls.py`), la respuesta por WhatsApp a una campaña,
-agentes sin áreas (por WhatsApp de texto, sin áreas con plantilla) y la demo de la landing salvo con `DEMO_HANDOFF=true`.
+agentes sin áreas (por WhatsApp de texto, sin áreas con plantilla o texto de rotación) y la demo de la landing salvo con `DEMO_HANDOFF=true`.
 El WhatsApp de texto deriva por su cuenta ([WHATSAPP.md](WHATSAPP.md#derivación-a-personas-del-equipo)).
 
 **Progreso en pantalla** (tema de datos `handoff_status`). El worker publica un snapshot JSON completo solo al cliente

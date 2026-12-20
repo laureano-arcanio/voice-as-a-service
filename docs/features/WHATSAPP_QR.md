@@ -357,8 +357,9 @@ límites del cliente (grupo WhatsApp).
   `fetchLatestBaileysVersion`, que pide a GitHub.
 - **Tope por sesión.** Ventanas móviles de 1 h y 24 h, en memoria: `WA_QR_SENDS_PER_HOUR` (default 100, sin medir) y
   `WA_QR_SENDS_PER_DAY` (default 600, sin medir); 0 = sin tope. Excedido, `/messages` y `/audio` responden 429
-  `send_limit`; la app lo registra como envío `failed` sin reintento. Un envío que falla (409 o 502) devuelve el
-  cupo.
+  `send_limit`: el envío por API da 429 `send_limit` sin fila, las campañas devuelven el contacto a `pending` y
+  esperan, los avisos quedan `failed` y cortan la lista, y la respuesta del agente queda `failed` sin reintento. Un
+  envío que falla (409 o 502) devuelve el cupo.
 
 ## Configuración
 
@@ -397,15 +398,16 @@ del sidecar por el túnel cuando esa clave está. En server2: `make wa-qr-vps-de
 - No loguear textos, teléfonos, QR, códigos ni tokens (solo `phone_number_id`, `wamid`, cuenta y estado).
 - No usar los dígitos de un `@lid` como `wa_id`: se pide el teléfono con `resolvePn` (`getPNForLID`); sin teléfono no se
   emite el evento y se contesta al jid original (el LID).
-- Una cuenta QR no tiene token propio ni WABA: la API de Meta (registro, refresh, plantillas, envío por API) no
-  aplica (`_get_managed` y `signup.list_templates` 409 `account_is_qr`, sin llamar a Graph).
+- Una cuenta QR no tiene token propio ni WABA: la API de Meta (registro, refresh, plantillas) no aplica
+  (`_get_managed` y `signup.list_templates` 409 `account_is_qr`, sin llamar a Graph); el envío por API por QR manda
+  `text` sin token (`api_send.py`).
 - Al conectar con un número que ya usa otra cuenta activa se corta la sesión en el sidecar; no dejar que ese
   `disconnected` posterior pise `numero_ya_conectado`.
 - Un número no puede quedar activo en dos cuentas: la comparación de `store.number_in_use`/`check_number_free` ignora
   el 9 argentino (Meta con 9 contra jid de Baileys, en los dos formatos). No comparar `store.digits` a mano.
 - Las áreas usan cuentas QR con textos por momento (`{"text"}`) y rechazan una plantilla de Meta; las campañas y
   seguimientos por QR usan `text` (una plantilla de Meta en una QR no sale: `not_sent` `template_unsupported` sin
-  llamar a Graph) y el envío por API no usa cuentas QR todavía.
+  llamar a Graph) y el envío por API por QR manda `text` (una plantilla en una QR da 422 `template_not_supported`).
 - `WA_QR_ENABLED=true` sin `WA_QR_TOKEN` deja el endpoint interno en 404 (el sidecar no puede entregar eventos).
 - `WA_QR_STORE_KEY` vive solo en `~/waqr/.env` del VPS (0600, a mano) y en el gestor de secretos de operaciones, nunca
   en el `.env` de server2, su compose ni su backup. El `.env` del VPS nunca se copia del de server2: `make wa-qr-vps-deploy`
@@ -426,10 +428,11 @@ del sidecar por el túnel cuando esa clave está. En server2: `make wa-qr-vps-de
   global, el tope por hora, flag apagado, endpoint interno, mensaje/respuesta con el 9, dedupe, eco, estados, número
   repetido, `_get_managed` 409, `deactivate`, ciclo de vida (PATCH panel y MCP, reactivación con cupo, `renew` y código
   inactivos), coexistencia (alta oficial/app propia/manual y reactivar/cambiar número visible de una oficial, 409 en
-  los dos formatos del teléfono), bloqueos (área QR con plantilla 422, aviso por QR con texto al sidecar falso, campaña
-  `not_sent` sin Graph, plantillas de una QR 409 sin Meta, `renew`/código en plan 0 o cliente inactivo, `GET qr`
-  bloqueado, mensaje `ignored` y cierre único en segundo plano) y notas de voz (audio entrante transcripto con STT
-  falso y respuesta en nota de voz; audio de más tamaño con respuesta fija).
+  los dos formatos del teléfono), bloqueos (área QR con plantilla 422, aviso y rotación por QR con texto al sidecar
+  falso, campaña y seguimiento QR por el sidecar, forma de campaña no soportada `not_sent` sin Graph, plantillas de una
+  QR 409 sin Meta, `renew`/código en plan 0 o cliente inactivo, `GET qr` bloqueado, mensaje `ignored` y cierre único en
+  segundo plano), envío por API por QR (texto, baja, idempotencia, 429, 503 y otro cliente) y notas de voz (audio
+  entrante transcripto con STT falso y respuesta en nota de voz; audio de más tamaño con respuesta fija).
 - Sidecar (Node): `make wa-qr-test` levanta un `postgres:16-alpine` temporal, prueba el rol `wa_qr` (rotación de
   clave por red y que no lea otra tabla) y corre `node --test`: cifrado (ida y vuelta, rotación, blob movido de
   sesión), store (creds, keys, transacción, borrado, aislamiento, clave equivocada, contactos), cola de eventos con
