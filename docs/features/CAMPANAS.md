@@ -111,16 +111,19 @@ plan, variables, seguimiento) en `app/services/campaigns.py`.
   `detail.body` en `wa_messages` (tipo `template`).
 - **Errores de Meta:** token rechazado, 131031, 131042, 131048, 132001, 132015, 132016 y 368 pausan la campaña con
   el motivo; 4, 80007, 130429 y 131056 la hacen esperar un minuto; el resto deja ese contacto `failed`.
-- **Errores por QR:** `send_limit` y `channel_unavailable` devuelven el contacto a `pending` y la campaña espera un
-  minuto sin pausarse; `not_connected` pausa con «El número de WhatsApp por QR no está vinculado»; un 400 deja ese
-  contacto `failed` (fila `failed` con `detail.body`); un QR bloqueado o desvinculado pasa a `disconnected` por el
-  evento `connection` y el chequeo de cada vuelta la pausa.
+- **Errores por QR:** `send_limit` (429) y `channel_unavailable` (5xx o 401) devuelven el contacto a `pending` y la
+  campaña espera un minuto sin pausarse; `not_connected` pausa con «El número de WhatsApp por QR no está vinculado»;
+  un 400, un timeout o una respuesta del sidecar sin id dejan ese contacto `failed` sin reintento (fila `failed` con
+  `detail.body`; el mensaje pudo haber salido, como en Cloud); un QR bloqueado o desvinculado pasa a `disconnected`
+  por el evento `connection` y el chequeo de cada vuelta la pausa.
 - **Ritmo y tope (QR):** antes de cada tanda el sender cuenta en `wa_messages` los envíos de campaña y seguimiento
   (`detail.purpose` `campana` o `seguimiento`, en estado `sent`, `delivered` o `read`) de la cuenta en la última
   hora y el último día, en una sola consulta: si llega a `WA_QR_CAMPAIGN_PER_HOUR` (60) o
-  `WA_QR_CAMPAIGN_PER_DAY` (400) espera sin pausar. La reserva deja lugar para las respuestas del agente, los avisos
-  y la API, que comparten el tope del sidecar (100 por hora y 600 por día); los dos valores tienen que quedar debajo
-  de `WA_QR_SENDS_PER_*` del VPS. Se suma a `rate_per_minute`, al horario y a los días.
+  `WA_QR_CAMPAIGN_PER_DAY` (400) espera sin pausar. La tanda sale como máximo con lo que queda de reserva
+  (`min(rate_per_minute, reserva horaria, reserva diaria)`) y dos campañas de la misma cuenta comparten el conteo.
+  La reserva deja lugar para las respuestas del agente, los avisos y la API, que comparten el tope del sidecar (100
+  por hora y 600 por día); los dos valores tienen que quedar debajo de `WA_QR_SENDS_PER_*` del VPS. Se suma a
+  `rate_per_minute`, al horario y a los días.
 - **Respuesta:** la conversación se crea recién cuando el contacto responde. Dentro de `WA_CAMPAIGN_REPLY_DAYS` (7)
   arranca con el cuerpo de la plantilla (o el texto) renderizado como apertura y la atiende el agente de la campaña
   (o el del número si no tiene o está archivado); gana sobre el ruteo por contacto. Queda enlazada al contacto
@@ -176,16 +179,19 @@ plan, variables, seguimiento) en `app/services/campaigns.py`.
   Meta). Al cerrar el último intento con un resultado de `after`, el contacto queda `followup_status=pending` y lo
   manda el sender con el ritmo, horario y días de la campaña (también ya `done`; no pausada ni cancelada). Se
   saltean fijos, bajas de WhatsApp, archivados y los que no completan variables. Un problema de Meta frena los
-  seguimientos (1 o 10 min) sin pausar la campaña; por QR, `send_limit`, `channel_unavailable` y `not_connected`
-  esperan `HOLD_SECONDS` (10 min) y un 400 deja ese seguimiento `failed`. La respuesta queda en
-  `followup_conversation_id`.
+  seguimientos (1 o 10 min) sin pausar la campaña; por QR, `send_limit`, `channel_unavailable` (5xx/401) y
+  `not_connected` esperan `HOLD_SECONDS` (10 min), y un 400, un timeout o una respuesta sin id dejan ese seguimiento
+  `failed` sin reintento. La respuesta queda en `followup_conversation_id`.
 
 ### Plan
 
 - Se valida al crear, al sumar contactos y al iniciar (`app/services/limits.py`). `max_campaigns_per_month` cuenta
   al iniciar por primera vez (mes calendario de `BILLING_TIMEZONE`); cancelar no devuelve el cupo.
 - Rige en marcha: con `max_campaign_concurrency` 0 el dialer pausa; los seguimientos esperan mientras el plan no
-  incluya `campaign_followup`.
+  incluya `campaign_followup`. Con una cuenta QR, el plan (y el cliente activo) se chequea con
+  `service.block_reason` al crear y al iniciar campañas o seguimientos (422 si no admite la cuenta) y en cada vuelta
+  del sender: si el plan deja de incluir WhatsApp por QR, la campaña se pausa con «Tu plan no incluye WhatsApp por
+  QR» y los seguimientos esperan `HOLD_SECONDS`.
 - Al cambiar el tier de un cliente o los canales de un tier, las campañas de un canal que ya no incluye pasan a
   `paused` (`pause_campaigns_outside_plan`, desde `billing.fit_numbers` y los routers de tiers y clientes).
 - Las llamadas de campaña cuentan como cualquier saliente: `outbound_minutes`, `max_calls_per_*` y

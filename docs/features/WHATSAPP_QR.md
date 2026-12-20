@@ -31,19 +31,25 @@ WhatsApp puede bloquear el número sin apelación; usar solo números de prueba 
   persona. El tope del sidecar (100 por hora y 600 por día por sesión, `wa-qr/behavior.mjs`) lo comparten las
   respuestas del agente, los avisos y la API: un área que lo agote deja sin respuesta a quien le conteste, y el riesgo
   de bloqueo es del cliente. El envío por API por QR manda `text` (1 a 4096 caracteres); un 429 del sidecar da 429
-  `send_limit` y una sesión no vinculada o un canal no disponible, 503 `channel_unavailable`, sin fila `failed`.
+  `send_limit`, una sesión no vinculada o un canal no disponible, 503 `channel_unavailable`, y un plan que ya no
+  incluye WhatsApp por QR, 403 `whatsapp_qr_not_in_plan` (sin fila `failed`).
 - **Campañas y seguimiento por WhatsApp con cuenta QR.** Una campaña de WhatsApp o el `followup` de una de voz usan
   `text` (1 a 1000 caracteres, `{{1}}..{{n}}` seguidas desde 1) en una cuenta QR y `template_name` en una de Meta; la
   forma que no corresponde da 422 al crear y al iniciar (si una fila vieja no coincide, el envío no sale: `not_sent`
-  con `template_unsupported`). Salen por el sidecar con el texto renderizado en `detail.body`, tipo `template`. Antes
-  de cada tanda el sender cuenta en `wa_messages` los envíos de campaña y seguimiento (`detail.purpose` `campana` o
-  `seguimiento`, estados `sent`/`delivered`/`read`) de la cuenta en la última hora y el último día: si llega a
-  `WA_QR_CAMPAIGN_PER_HOUR` (60) o `WA_QR_CAMPAIGN_PER_DAY` (400) espera sin pausar, reservando lugar para las
-  respuestas del agente, los avisos y la API, que comparten el tope del sidecar (100 por hora y 600 por día).
-  `send_limit` y `channel_unavailable` devuelven el contacto a `pending` y esperan un minuto; `not_connected` pausa la
-  campaña con «El número de WhatsApp por QR no está vinculado»; un 400 deja ese contacto `failed`; los seguimientos
-  esperan `HOLD_SECONDS` ante un problema de la cuenta. La respuesta abre la conversación con el texto renderizado y la
-  baja por palabra clave funciona.
+  con `template_unsupported`). El plan y el cliente activo se chequean con `service.block_reason` al crear y al
+  iniciar campañas o seguimientos (422) y en cada vuelta del sender, que pausa con «Tu plan no incluye WhatsApp por
+  QR» (los seguimientos esperan `HOLD_SECONDS`). Salen por el sidecar con el texto renderizado en `detail.body`, tipo
+  `template`. Antes de cada tanda el sender cuenta en `wa_messages` los envíos de campaña y seguimiento
+  (`detail.purpose` `campana` o `seguimiento`, estados `sent`/`delivered`/`read`) de la cuenta en la última hora y el
+  último día: si llega a `WA_QR_CAMPAIGN_PER_HOUR` (60) o `WA_QR_CAMPAIGN_PER_DAY` (400) espera sin pausar, y la
+  tanda sale como máximo con lo que queda de reserva (`min(rate_per_minute, reserva horaria, reserva diaria)`); dos
+  campañas de la misma cuenta comparten el conteo. La reserva deja lugar para las respuestas del agente, los avisos y
+  la API, que comparten el tope del sidecar (100 por hora y 600 por día). `send_limit` (429) y
+  `channel_unavailable` (5xx/401) devuelven el contacto a `pending` y esperan un minuto; `not_connected` pausa la
+  campaña con «El número de WhatsApp por QR no está vinculado»; un 400, un timeout o una respuesta del sidecar sin id
+  dejan ese contacto `failed` sin reintento (el mensaje pudo haber salido), y los seguimientos esperan `HOLD_SECONDS`
+  ante un problema de la cuenta o quedan `failed` en esos casos. La respuesta abre la conversación con el texto
+  renderizado y la baja por palabra clave funciona.
 - `renew` o un desvinculado desde el celular borran las credenciales y generan una vinculación nueva. `app` reinicia
   y pierde los mensajes en debounce como en Cloud API.
 
@@ -128,8 +134,9 @@ sidecar; `tiers.max_wa_qr_accounts` (`Integer`, nullable, `server_default 0`: ni
   responde, el próximo evento `connection` de esa sesión no encuentra cuenta y vuelve a pedir el cierre.
 - **Campos.** En una cuenta QR, `PATCH` de campos fuera de `CLIENT_PATCH_FIELDS` (`display_phone_number`,
   `access_token`) da 409 `account_is_qr`; agente, nombre, atención, `show_owner_messages` y `active` se editan.
-- **Cliente o plan que deja de admitirla.** `service.block_reason` (lo usa `_why_ignore`) devuelve `cliente inactivo`,
-  `plan sin WhatsApp` o `plan sin WhatsApp por QR` (`max_wa_qr_accounts=0`). `GET /accounts/{id}/qr` de una cuenta
+- **Cliente o plan que deja de admitirla.** `service.block_reason` (lo usan `_why_ignore`, el sender de campañas,
+  `template_for`, `check_start_template` y `api_send.check_account`) devuelve `cliente inactivo`, `plan sin WhatsApp`
+  o `plan sin WhatsApp por QR` (`max_wa_qr_accounts=0`). `GET /accounts/{id}/qr` de una cuenta
   activa bloqueada no sincroniza `connected`: la marca `disconnected` con el motivo, programa el cierre y devuelve
   `disconnected` sin QR. Si la cuenta está inactiva, devuelve `disconnected` con `status_reason` o
   `account_deactivated`, sin QR ni código y sin consultar el sidecar; programa `close_later` sin marcar el estado (no
@@ -431,7 +438,7 @@ del sidecar por el túnel cuando esa clave está. En server2: `make wa-qr-vps-de
   los dos formatos del teléfono), bloqueos (área QR con plantilla 422, aviso y rotación por QR con texto al sidecar
   falso, campaña y seguimiento QR por el sidecar, forma de campaña no soportada `not_sent` sin Graph, plantillas de una
   QR 409 sin Meta, `renew`/código en plan 0 o cliente inactivo, `GET qr` bloqueado, mensaje `ignored` y cierre único en
-  segundo plano), envío por API por QR (texto, baja, idempotencia, 429, 503 y otro cliente) y notas de voz (audio
+  segundo plano), envío por API por QR (texto, baja, idempotencia, 429, 503, plan sin QR y otro cliente) y notas de voz (audio
   entrante transcripto con STT falso y respuesta en nota de voz; audio de más tamaño con respuesta fija).
 - Sidecar (Node): `make wa-qr-test` levanta un `postgres:16-alpine` temporal, prueba el rol `wa_qr` (rotación de
   clave por red y que no lea otra tabla) y corre `node --test`: cifrado (ida y vuelta, rotación, blob movido de

@@ -373,6 +373,12 @@ def render(text: str, /, **values: str) -> str:
     return re.sub(r"\s{2,}", " ", _VAR.sub(lambda m: str(values.get(m.group(1), "")), text)).strip()
 
 
+def render_text(text: str, /, **values: str) -> str:
+    """Reemplaza {{variables}} sin tocar espacios ni saltos de linea (textos al equipo por WhatsApp); una que no
+    venga queda vacia."""
+    return _VAR.sub(lambda m: str(values.get(m.group(1), "")), text)
+
+
 def area_member_ids(s: Session, area_id: str) -> list[str]:
     return list(s.scalars(select(HandoffAreaMember.member_id).where(HandoffAreaMember.area_id == area_id)
                           .order_by(HandoffAreaMember.position)))

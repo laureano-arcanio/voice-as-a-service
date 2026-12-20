@@ -276,6 +276,7 @@ común a voz y texto).
   Con una cuenta de WhatsApp por QR (no oficial) cada momento es un texto (`{"text": "..."}`, 1 a 1000 caracteres) con
   las variables de los mensajes del área (`{{area}}`, `{{persona}}`, `{{cliente}}`, `{{resumen}}`, `{{horario}}`,
   `{{nombre}}`, las del pre-call y las del sistema); `cliente` sigue la misma regla de `-` con menos de 8 dígitos.
+  El texto sale tal cual, con sus saltos de línea y párrafos: solo se reemplazan las variables (`handoff.render_text`).
   `cliente` (el teléfono de quien llama o escribe; en la prueba del panel, el número simulado, si lo hay) puede ir en
   las cuatro plantillas, también antes de aceptar, para que la persona del equipo pueda devolver el llamado.
   Textos sugeridos en `handoff.TEAM_TEXTS` (`GET /handoff-areas/defaults`, `team_texts`): `aviso` para un área de aviso,

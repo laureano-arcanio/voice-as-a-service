@@ -67,6 +67,8 @@ class Sidecar:
         self.too_large_media: set[tuple[str, str]] = set()
         self.send_limit_sessions: set[str] = set()
         self.bad_request_sessions: set[str] = set()
+        self.timeout_sessions: set[str] = set()
+        self.idless_sessions: set[str] = set()
         self.audio_posts: list[dict] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -107,10 +109,14 @@ class Sidecar:
             state = self.sessions.get(sid)
             if state is None or state["status"] != "connected":
                 return httpx.Response(409, json={"error": "not_connected"})
+            if sid in self.timeout_sessions:
+                raise httpx.ReadTimeout("timeout", request=request)
             if sid in self.send_limit_sessions:
                 return httpx.Response(429, json={"error": "send_limit"})
             if sid in self.bad_request_sessions:
                 return httpx.Response(400, json={"error": "invalid_request"})
+            if sid in self.idless_sessions:
+                return httpx.Response(200, json={"ok": True})
             self.message_seq += 1
             return httpx.Response(200, json={"id": f"MSG{self.message_seq}"})
         if request.method == "GET" and sub.startswith("media/"):
@@ -125,8 +131,12 @@ class Sidecar:
             state = self.sessions.get(sid)
             if state is None or state["status"] != "connected":
                 return httpx.Response(409, json={"error": "not_connected"})
+            if sid in self.timeout_sessions:
+                raise httpx.ReadTimeout("timeout", request=request)
             if sid in self.send_limit_sessions:
                 return httpx.Response(429, json={"error": "send_limit"})
+            if sid in self.idless_sessions:
+                return httpx.Response(200, json={"ok": True})
             to = request.url.params.get("to")
             if not to or not request.content:
                 return httpx.Response(400, json={"error": "invalid_request"})
@@ -752,6 +762,14 @@ async def test_qr_client_media_audio_and_channel(monkeypatch):
         channel = QrChannel(client)
         assert await channel.send_text("5493511234567", "hola") == f"{sid}:MSG2"
         assert await channel.send_voice_note("5493511234567", b"OggS-otra") == f"{sid}:MSG3"
+        # Un 2xx sin id lleva el status real (no es una falla de red ambigua).
+        sidecar.idless_sessions.add(sid)
+        for send in (lambda: client.send_text("5493511234567", "hola"),
+                     lambda: client.send_audio("5493511234567", b"OggS-sin-id")):
+            with pytest.raises(GraphError) as err:
+                await send()
+            assert (err.value.status, err.value.no_response) == (200, False)
+        sidecar.idless_sessions.clear()
         await channel.mark_read(f"{sid}:MSG2")
         assert sidecar.calls_to("POST", f"/sessions/{sid}/read")[-1][2] == {"id": "MSG2"}
         await channel.mark_read("MSG3")
@@ -1468,6 +1486,32 @@ async def test_qr_campaign_400_fails_only_that_contact(api, admin, sidecar):
         assert msg is not None and msg.type == "template" and msg.detail["body"] == "Hola Ana, probá gratis nuestro agente."
 
 
+async def test_qr_campaign_timeout_fails_without_retry(api, admin, sidecar):
+    c, agent, acc, sid = qr_campaign_setup(api, admin, sidecar)
+    r = qr_text_campaign(admin, acc)
+    assert r.status_code == 201, r.text
+    cid = r.json()["campaign"]["id"]
+    assert admin.post(f"{V1}/campaigns/{cid}/start").status_code == 200
+    sidecar.timeout_sessions.add(sid)
+    clock = [1000.0]
+    sender = CampaignSender(api.sessions, graph_factory=raising_graph, hour=lambda: 12, clock=lambda: clock[0])
+    try:
+        assert await sender.tick() == 0
+        with api.sessions() as s:
+            (cc,) = list(s.scalars(select(CampaignContact).where(CampaignContact.campaign_id == cid)))
+            assert cc.status == "failed" and "fallo de red" in cc.error["message"]
+            assert s.get(Campaign, cid).status == "running"
+        # Pasada la espera no se reintenta: el mensaje pudo haber salido.
+        clock[0] += 61
+        assert await sender.tick() == 0
+    finally:
+        await sender.aclose()
+    assert len(sidecar.calls_to("POST", f"/sessions/{sid}/messages")) == 1
+    with api.sessions() as s:
+        (cc,) = list(s.scalars(select(CampaignContact).where(CampaignContact.campaign_id == cid)))
+        assert cc.status == "failed"
+
+
 async def test_qr_campaign_not_connected_pauses_with_reason(api, admin, sidecar):
     c, agent, acc, sid = qr_campaign_setup(api, admin, sidecar)
     r = qr_text_campaign(admin, acc)
@@ -1516,6 +1560,76 @@ async def test_qr_campaign_reserve_blocks_sends(api, admin, sidecar, monkeypatch
         assert s.get(Campaign, cid).status == "running"
 
 
+async def test_qr_campaign_reserve_caps_batch_across_campaigns(api, admin, sidecar):
+    c, agent, acc, sid = qr_campaign_setup(api, admin, sidecar)
+    campaign_ids = []
+    for n in range(2):
+        recipients = [{"phone": f"351 555 {7900 + n * 10 + i}", "params": [f"Ana{i}"]} for i in range(4)]
+        r = qr_text_campaign(admin, acc, name=f"Reserva {n}", recipients=recipients, rate_per_minute=100)
+        assert r.status_code == 201, r.text
+        cid = r.json()["campaign"]["id"]
+        campaign_ids.append(cid)
+        assert admin.post(f"{V1}/campaigns/{cid}/start").status_code == 200
+    with api.sessions() as s:
+        for _ in range(55):
+            s.add(WaMessage(wamid=None, account_id=acc["id"], client_id=c["id"], direction="out", wa_id=WA_ID,
+                            type="template", status="sent", detail={"purpose": "campana"}, created_at=utcnow()))
+        s.commit()
+    sidecar.calls.clear()
+    sender = CampaignSender(api.sessions, graph_factory=raising_graph, hour=lambda: 12, clock=lambda: 1000.0)
+    try:
+        assert await sender.tick() == 5
+        assert await sender.tick() == 0
+    finally:
+        await sender.aclose()
+    assert len(sidecar.calls_to("POST", f"/sessions/{sid}/messages")) == 5
+    with api.sessions() as s:
+        contacts = list(s.scalars(select(CampaignContact).where(CampaignContact.campaign_id.in_(campaign_ids))))
+        assert sum(cc.status == "done" for cc in contacts) == 5
+        assert sum(cc.status == "pending" for cc in contacts) == 3
+        assert {s.get(Campaign, cid).status for cid in campaign_ids} == {"running"}
+
+
+async def test_qr_campaign_plan_without_qr_rejects_create_and_start(api, admin, sidecar):
+    c, agent, acc, sid = qr_campaign_setup(api, admin, sidecar)
+    admin.patch(f"{V1}/tiers/{c['tier']['id']}", json={"max_wa_qr_accounts": 0}).raise_for_status()
+    r = qr_text_campaign(admin, acc)
+    assert r.status_code == 422 and "Tu plan no incluye WhatsApp por QR" in r.json()["detail"], r.text
+    r = admin.post(f"{V1}/whatsapp/campaigns", json={
+        "account_id": acc["id"], "name": "Plan sin QR", "text": "Hola"})
+    assert r.status_code == 422 and "Tu plan no incluye WhatsApp por QR" in r.json()["detail"], r.text
+    admin.patch(f"{V1}/tiers/{c['tier']['id']}", json={"max_wa_qr_accounts": 5}).raise_for_status()
+    r = qr_text_campaign(admin, acc)
+    assert r.status_code == 201, r.text
+    cid = r.json()["campaign"]["id"]
+    admin.patch(f"{V1}/tiers/{c['tier']['id']}", json={"max_wa_qr_accounts": 0}).raise_for_status()
+    r = admin.post(f"{V1}/campaigns/{cid}/start")
+    assert r.status_code == 422 and "Tu plan no incluye WhatsApp por QR" in r.json()["detail"], r.text
+    r = admin.post(f"{V1}/whatsapp/campaigns/{cid}/start")
+    assert r.status_code == 422 and "Tu plan no incluye WhatsApp por QR" in r.json()["detail"], r.text
+
+
+async def test_qr_sender_pauses_when_plan_loses_qr(api, admin, sidecar):
+    c, agent, acc, sid = qr_campaign_setup(api, admin, sidecar)
+    r = qr_text_campaign(admin, acc)
+    assert r.status_code == 201, r.text
+    cid = r.json()["campaign"]["id"]
+    assert admin.post(f"{V1}/campaigns/{cid}/start").status_code == 200
+    admin.patch(f"{V1}/tiers/{c['tier']['id']}", json={"max_wa_qr_accounts": 0}).raise_for_status()
+    sidecar.calls.clear()
+    sender = CampaignSender(api.sessions, graph_factory=raising_graph, hour=lambda: 12, clock=lambda: 1000.0)
+    try:
+        assert await sender.tick() == 0
+    finally:
+        await sender.aclose()
+    assert sidecar.calls_to("POST", f"/sessions/{sid}/messages") == []
+    with api.sessions() as s:
+        cmp = s.get(Campaign, cid)
+        assert (cmp.status, cmp.status_reason) == ("paused", "Tu plan no incluye WhatsApp por QR")
+        (cc,) = list(s.scalars(select(CampaignContact).where(CampaignContact.campaign_id == cid)))
+        assert cc.status == "pending"
+
+
 async def test_qr_voice_followup_text_sends_via_sidecar(api, admin, sidecar, monkeypatch):
     c, agent, acc, sid = qr_campaign_setup(api, admin, sidecar, channels=("whatsapp", "voice"), followup=True)
 
@@ -1555,6 +1669,38 @@ async def test_qr_voice_followup_text_sends_via_sidecar(api, admin, sidecar, mon
         assert (cc.followup_status, cc.followup_wamid) == ("sent", f"{sid}:MSG1")
         msg = s.scalar(select(WaMessage).where(WaMessage.detail["purpose"].as_string() == "seguimiento"))
         assert msg is not None and msg.type == "template" and msg.detail["body"] == rendered
+
+
+async def test_qr_voice_followup_timeout_fails_without_retry(api, admin, sidecar):
+    c, agent, acc, sid = qr_campaign_setup(api, admin, sidecar, channels=("whatsapp", "voice"), followup=True)
+    text = "Hola {{1}}, no pudimos hablar."
+    r = admin.post(f"{V1}/campaigns", json={
+        "channel": "voice", "client_id": c["id"], "name": "Voz QR timeout", "agent_id": agent["id"],
+        "contacts": [{"phone": "351 555-1001", "name": "Ana"}],
+        "concurrency": 1, "rate_per_minute": 60, "max_attempts": 1,
+        "followup": {"account_id": acc["id"], "text": text, "params": ["nombre"]}})
+    assert r.status_code == 201, r.text
+    cid = r.json()["campaign"]["id"]
+    assert admin.post(f"{V1}/campaigns/{cid}/start").status_code == 200
+    with api.sessions() as s:
+        cc = s.scalar(select(CampaignContact).where(CampaignContact.campaign_id == cid))
+        cc.status, cc.result, cc.followup_status = "done", "no_answer", "pending"
+        s.commit()
+        cc_id = cc.id
+
+    sidecar.timeout_sessions.add(sid)
+    clock = [1000.0]
+    sender = CampaignSender(api.sessions, graph_factory=raising_graph, hour=lambda: 12, clock=lambda: clock[0])
+    try:
+        assert await sender.tick() == 0
+        clock[0] += 601
+        assert await sender.tick() == 0
+    finally:
+        await sender.aclose()
+    assert len(sidecar.calls_to("POST", f"/sessions/{sid}/messages")) == 1
+    with api.sessions() as s:
+        cc = s.get(CampaignContact, cc_id)
+        assert cc.followup_status == "failed" and "fallo de red" in cc.followup_error["message"]
 
 
 def test_qr_campaign_access_other_client_404_and_user_403(api, admin, sidecar):

@@ -39,7 +39,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from ..config import settings
 from ..db import utcnow
-from ..models import Campaign, CampaignContact, Client, Contact, WaAccount, WaMessage
+from ..models import Campaign, CampaignContact, Contact, WaAccount, WaMessage
 from ..services import campaign_callbacks as callbacks
 from ..services import phones
 from ..services.campaigns import effective, local_hour, local_weekday, roll_schedule
@@ -50,6 +50,13 @@ from .graph import GraphClient, GraphError
 from .qr import QrClient
 
 logger = logging.getLogger(__name__)
+
+# Motivo de pausa o espera de la cuenta segun service.block_reason.
+BLOCK_REASONS = {
+    "cliente inactivo": "El cliente está inactivo",
+    "plan sin WhatsApp": "Tu plan no incluye WhatsApp",
+    "plan sin WhatsApp por QR": "Tu plan no incluye WhatsApp por QR",
+}
 
 # Meta: limite momentaneo (de la app, del numero o de pares); se reintenta despues.
 RETRY_CODES = {4, 80007, 130429, 131056}
@@ -157,15 +164,26 @@ class CampaignSender:
     def _channel(self, info: dict, token: str) -> Channel:
         return for_account(info["source"], info["pnid"], token, self._graph, self._qr)
 
-    def _qr_reserve_full(self, s: Session, account_id: str, key: str) -> bool:
-        """La reserva de campanas y seguimientos por QR esta llena en la ultima hora o el ultimo dia: espera."""
+    def _qr_reserve(self, s: Session, account_id: str, key: str) -> int:
+        """Cuantos envios deja hacer esta tanda la reserva de campanas y seguimientos por QR: 0 y espera si
+        la ultima hora o el ultimo dia ya la llenaron."""
         hour, day = _qr_sends(s, account_id, utcnow())
-        if hour < settings.wa_qr_campaign_per_hour and day < settings.wa_qr_campaign_per_day:
-            return False
-        self._wait_until[key] = self.clock() + BACKOFF_SECONDS
-        logger.warning("wa: envio por QR en espera: reserva alcanzada account=%s hour=%d day=%d",
-                       account_id, hour, day)
-        return True
+        remaining = min(settings.wa_qr_campaign_per_hour - hour, settings.wa_qr_campaign_per_day - day)
+        if remaining <= 0:
+            self._wait_until[key] = self.clock() + BACKOFF_SECONDS
+            logger.warning("wa: envio por QR en espera: reserva alcanzada account=%s hour=%d day=%d",
+                           account_id, hour, day)
+            return 0
+        return remaining
+
+    @staticmethod
+    def _block_reason(s: Session, account: WaAccount) -> str | None:
+        """Motivo para no enviar por la cuenta (cliente o plan), con el texto de pausa."""
+        # Aca y no arriba: service.py importa campaigns.
+        from .service import block_reason
+
+        reason = block_reason(s, account)
+        return BLOCK_REASONS.get(reason, reason) if reason else None
 
     async def tick(self) -> int:
         """Una vuelta: manda lo que toca de cada campaña en curso. Devuelve cuantos envio."""
@@ -218,11 +236,10 @@ class CampaignSender:
             if self._wait_until.get(c.id, 0) > self.clock():
                 return 0
             account = s.get(WaAccount, c.account_id)
-            client = s.get(Client, c.client_id)
             problem = (None if account and account.active and account.status == "connected"
                        else "El número de WhatsApp está inactivo o desconectado")
-            if problem is None and (client is None or not client.active):
-                problem = "El cliente está inactivo"
+            if problem is None:
+                problem = self._block_reason(s, account)
             token = None
             if problem is None:
                 try:
@@ -234,9 +251,13 @@ class CampaignSender:
                 s.commit()
                 logger.warning("wa: campaña %s pausada: %s", c.id, problem)
                 return 0
-            if not capabilities(account.source).templates and self._qr_reserve_full(s, account.id, c.id):
+            reserve = (self._qr_reserve(s, account.id, c.id)
+                       if not capabilities(account.source).templates else None)
+            if reserve == 0:
                 return 0
             n = self._allowance(c)
+            if reserve is not None:
+                n = min(n, reserve)
             if n == 0:
                 return 0
             batch = list(s.scalars(select(CampaignContact).where(
@@ -340,8 +361,9 @@ class CampaignSender:
 
     def _qr_failed(self, info: dict, recipient_id: str, wa_id: str, e: GraphError, params: list | None,
                    body: str, channel: Channel) -> str:
-        """Error del sidecar en un texto de campana: la cuenta espera o se pausa; un 400 falla ese contacto."""
-        reason = channel.account_reason(e)
+        """Error del sidecar en un texto de campana: la cuenta espera o se pausa; un 400 o una respuesta
+        ambigua (sin respuesta) falla ese contacto sin reintento."""
+        reason = None if e.no_response else channel.account_reason(e)
         logger.warning("wa: texto de campana no enviado por QR campaign=%s pnid=%s status=%s reason=%s",
                        info["campaign_id"], info["pnid"], e.status, reason)
         if reason in ("send_limit", "channel_unavailable"):
@@ -427,11 +449,10 @@ class CampaignSender:
             if self._wait_until.get(key, 0) > self.clock():
                 return 0
             account = s.get(WaAccount, f.get("account_id") or "")
-            client = s.get(Client, c.client_id)
             problem = (None if account and account.active and account.status == "connected"
                        else "El número de WhatsApp del seguimiento está inactivo o desconectado")
-            if problem is None and (client is None or not client.active):
-                problem = "El cliente está inactivo"
+            if problem is None:
+                problem = self._block_reason(s, account)
             if problem is None and not effective(s, c.client_id).campaign_followup:
                 problem = "El plan del cliente ya no incluye el seguimiento por WhatsApp"      # los pendientes esperan
             token = None
@@ -444,9 +465,13 @@ class CampaignSender:
                 self._wait_until[key] = self.clock() + HOLD_SECONDS
                 logger.warning("wa: seguimiento de la campaña %s en espera: %s", c.id, problem)
                 return 0
-            if not capabilities(account.source).templates and self._qr_reserve_full(s, account.id, key):
+            reserve = (self._qr_reserve(s, account.id, key)
+                       if not capabilities(account.source).templates else None)
+            if reserve == 0:
                 return 0
             n = self._allowance(c, key)
+            if reserve is not None:
+                n = min(n, reserve)
             if n == 0:
                 return 0
             ids = list(s.scalars(select(CampaignContact.id).where(
@@ -530,8 +555,9 @@ class CampaignSender:
 
     def _qr_followup_failed(self, info: dict, recipient_id: str, wa_id: str, e: GraphError, params: list | None,
                             body: str, channel: Channel) -> str:
-        """Error del sidecar en un seguimiento por QR: la cuenta espera HOLD_SECONDS; un 400 lo deja failed."""
-        reason = channel.account_reason(e)
+        """Error del sidecar en un seguimiento por QR: la cuenta espera HOLD_SECONDS; un 400 o una respuesta
+        ambigua (sin respuesta) lo deja failed sin reintento."""
+        reason = None if e.no_response else channel.account_reason(e)
         logger.warning("wa: seguimiento no enviado por QR campaign=%s pnid=%s status=%s reason=%s",
                        info["campaign_id"], info["pnid"], e.status, reason)
         if reason in ("send_limit", "channel_unavailable", "not_connected"):

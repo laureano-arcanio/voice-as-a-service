@@ -106,6 +106,13 @@ class QrClient:
 
     async def _request(self, method: str, path: str, *, json: dict | None = None, content: bytes | None = None,
                        params: dict | None = None, headers: dict | None = None) -> dict:
+        return (await self._request_status(method, path, json=json, content=content, params=params,
+                                            headers=headers))[0]
+
+    async def _request_status(self, method: str, path: str, *, json: dict | None = None,
+                              content: bytes | None = None, params: dict | None = None,
+                              headers: dict | None = None) -> tuple[dict, int]:
+        """El cuerpo JSON y el status HTTP de la respuesta del sidecar."""
         request_headers = {**self._auth(), **(headers or {})}
         try:
             resp = await self._client().request(method, f"{self.base_url}{path}", json=json, content=content,
@@ -113,7 +120,7 @@ class QrClient:
         except httpx.HTTPError as e:
             raise GraphError(f"fallo de red en {path}: {type(e).__name__}", status=0) from None
         if resp.status_code == 204:
-            return {}
+            return {}, resp.status_code
         try:
             data = resp.json()
         except ValueError:
@@ -122,7 +129,7 @@ class QrClient:
             raise _response_error(resp, data)
         if not isinstance(data, dict):
             raise GraphError("respuesta inesperada del sidecar", status=resp.status_code)
-        return data
+        return data, resp.status_code
 
     async def create(self) -> dict:
         """Crea o reanuda la sesión (idempotente). 202 {status}."""
@@ -155,22 +162,23 @@ class QrClient:
 
     async def send_text(self, to: str, body: str) -> str:
         """Manda un texto y devuelve el id del sidecar (el wamid lo arma QrChannel)."""
-        data = await self._request("POST", f"{self._path}/messages", json={"to": to, "text": body})
+        data, status = await self._request_status("POST", f"{self._path}/messages",
+                                                   json={"to": to, "text": body})
         raw = data.get("id")
         if not isinstance(raw, str) or not raw:
-            raise GraphError("envio por QR sin id")
+            raise GraphError("envio por QR sin id", status=status)
         return raw
 
     async def send_audio(self, to: str, data: bytes, voice: bool = True) -> str:
         """Manda los bytes OGG/Opus como nota de voz (`POST /audio`) y devuelve el id del sidecar."""
         if not isinstance(data, (bytes, bytearray)) or not data:
             raise GraphError("nota de voz vacia")
-        extra = await self._request("POST", f"{self._path}/audio",
-                                    params={"to": to, "voice": "1" if voice else "0"},
-                                    content=bytes(data), headers={"content-type": AUDIO_UPLOAD_MIME})
+        extra, status = await self._request_status(
+            "POST", f"{self._path}/audio", params={"to": to, "voice": "1" if voice else "0"},
+            content=bytes(data), headers={"content-type": AUDIO_UPLOAD_MIME})
         raw = extra.get("id")
         if not isinstance(raw, str) or not raw:
-            raise GraphError("envio por QR sin id")
+            raise GraphError("envio por QR sin id", status=status)
         return raw
 
     async def mark_read(self, raw_id: str) -> None:

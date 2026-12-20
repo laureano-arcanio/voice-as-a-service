@@ -94,6 +94,7 @@ antes. Comprueba, en orden:
 | Cuenta de otro cliente | 404 | no |
 | Número de Meta sin token propio o con alta `manual` (usaría el token y las plantillas de Atentina); una cuenta QR no necesita token | 403 `account_not_own` | no |
 | Número inactivo o no `connected`; cliente inactivo; plan sin WhatsApp | 409 `account_unavailable`; 403 `client_inactive`; 429 `whatsapp_not_in_plan` | no |
+| Cuenta QR con un plan sin WhatsApp por QR (`max_wa_qr_accounts` 0) | 403 `whatsapp_qr_not_in_plan` | no |
 | `text` en una cuenta de Meta o `template` en una cuenta QR | 422 `text_not_supported` / `template_not_supported` | no |
 | Teléfono: `phones.normalize_strict` (la de la plataforma, sin 8 dígitos sin área, sin el 15 y sin `+549` seguido de `0` o de un `1` que no sea `11`) | 422 `invalid_phone` con el motivo | no |
 | Dado de baja de WhatsApp en el cliente | 409 `recipient_opted_out`, `errors: [{message_id}]` | `not_sent`, `reason: optout` |

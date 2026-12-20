@@ -547,6 +547,14 @@ def test_qr_other_client_gets_404(api, admin, qr_sidecar, qr_hotel):  # noqa: F8
     assert qr_sends(qr_sidecar, sid) == [] and rows(api) == []
 
 
+def test_qr_plan_without_qr_is_403_without_row(api, admin, qr_sidecar, qr_hotel):  # noqa: F811
+    c, account_id, sid, headers = qr_hotel
+    admin.patch(f"{V1}/tiers/{c['tier']['id']}", json={"max_wa_qr_accounts": 0}).raise_for_status()
+    r = post_msg(api, account_id, headers, to=TO, text=TEXT)
+    assert (r.status_code, r.json()["code"]) == (403, "whatsapp_qr_not_in_plan"), r.text
+    assert qr_sends(qr_sidecar, sid) == [] and rows(api) == []
+
+
 def test_qr_user_role_is_403(api, admin, qr_sidecar, qr_hotel):  # noqa: F811
     c, account_id, sid, _ = qr_hotel
     user = client_user(api, admin, c, email="operador-qr@hotel.com", client_role="user")

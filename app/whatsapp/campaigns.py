@@ -139,6 +139,20 @@ def form_error(source: str) -> Invalid:
     return Invalid("Una cuenta de WhatsApp por QR no admite plantillas de Meta: mandá text")
 
 
+def _check_plan(s: Session, account: WaAccount) -> None:
+    """Invalid si el cliente o el plan ya no admiten la cuenta (el motivo de `service.block_reason`)."""
+    # Aca y no arriba: service.py importa campaigns.
+    from .service import block_reason
+
+    reason = block_reason(s, account)
+    if reason == "cliente inactivo":
+        raise Invalid("El cliente está inactivo")
+    if reason == "plan sin WhatsApp":
+        raise Invalid("Tu plan no incluye WhatsApp")
+    if reason == "plan sin WhatsApp por QR":
+        raise Invalid("Tu plan no incluye WhatsApp por QR")
+
+
 def template_info(templates: list[dict], name: str, language: str) -> TemplateInfo:
     """La plantilla aprobada de la lista de Meta (campañas y envio por API). Invalid si no esta, no esta aprobada o
     usa algo que no se sabe completar (variables fuera del cuerpo, encabezado con
@@ -177,7 +191,8 @@ async def fetch_template(s: Session, account: WaAccount, name: str, language: st
 async def template_for(s: Session, account: WaAccount, *, name: str | None, language: str,
                        text: str | None) -> TemplateInfo:
     """La plantilla de una campaña o de su seguimiento según la cuenta: texto en una cuenta QR (sin llamar a
-    Meta), plantilla aprobada de Meta en una cuenta Cloud. Invalid si la forma no corresponde."""
+    Meta), plantilla aprobada de Meta en una cuenta Cloud. Invalid si el plan o la forma no corresponden."""
+    _check_plan(s, account)
     if not capabilities(account.source).templates:
         if text is None or name:
             raise form_error(account.source)
@@ -190,8 +205,10 @@ async def template_for(s: Session, account: WaAccount, *, name: str | None, lang
 
 
 async def check_start_template(s: Session, campaign: Campaign, account: WaAccount) -> None:
-    """Al iniciar una campaña de WhatsApp: la forma corresponde a la cuenta y, si es una plantilla de Meta, se
-    relee (422 si la pausaron, la rechazaron o le cambiaron las variables). El texto de una cuenta QR no se relee."""
+    """Al iniciar una campaña de WhatsApp: el plan y la forma corresponden a la cuenta y, si es una plantilla de
+    Meta, se relee (422 si la pausaron, la rechazaron o le cambiaron las variables). El texto de una cuenta QR no
+    se relee."""
+    _check_plan(s, account)
     if not form_ok(account.source, campaign.template_category):
         raise form_error(account.source)
     if is_text(campaign.template_category):
@@ -206,6 +223,7 @@ async def check_start_template(s: Session, campaign: Campaign, account: WaAccoun
 async def followup_template(s: Session, account: WaAccount, cfg: dict) -> TemplateInfo:
     """La plantilla o texto guardado en el `followup` de una campaña de voz: se relee de Meta si es una plantilla
     de Meta; el texto de una cuenta QR se valida con el cuerpo guardado."""
+    _check_plan(s, account)
     if not form_ok(account.source, cfg.get("template_category")):
         raise form_error(account.source)
     if is_text(cfg.get("template_category")):

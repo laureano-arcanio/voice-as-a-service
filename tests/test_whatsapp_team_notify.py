@@ -360,6 +360,21 @@ async def test_qr_text_is_sent_with_body(sessions):
     assert event.data["template"] is None and event.data["wamid"] == f"{w.qr.session_id}:MSG1"
 
 
+async def test_qr_text_keeps_paragraphs_and_blank_lines(sessions):
+    """El texto sale tal cual: solo se reemplazan las variables, sin colapsar espacios ni lineas en blanco."""
+    w = qr_team(sessions)
+    template = {"text": "Aviso de {{area}}\n\nMotivo: {{resumen}}\n\n  Contacto: {{cliente}}\n"}
+    ok, wamid, error = await team_notify.send(
+        w.sessions, w.client_id, w.area, w.members[0], template,
+        {"resumen": "consulta", "cliente": "+5493510000000"}, None,
+        graph_factory=w.factory, qr_factory=w.qr_factory)
+    body = "Aviso de Consultas\n\nMotivo: consulta\n\n  Contacto: +5493510000000\n"
+    assert (ok, wamid, error) == (True, f"{w.qr.session_id}:MSG1", None)
+    assert w.qr.sent == [("5493515551111", body)]
+    [msg] = out_messages(sessions)
+    assert msg.detail["body"] == body and "template" not in msg.detail
+
+
 async def test_qr_send_limit_stops_without_trying_next(sessions):
     w = qr_team(sessions)
     w.qr.fail = GraphError("limite de envios", status=429)

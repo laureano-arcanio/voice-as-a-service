@@ -105,7 +105,7 @@ def _text_body(template_cfg: dict, values: dict) -> str:
     names = {k: "" if v is None else v for k, v in values.items()}
     if len(wa_routing.digits(str(names.get("cliente") or ""))) < MIN_PHONE_DIGITS:
         names["cliente"] = "-"
-    return handoff.render(str(template_cfg.get("text") or ""), **names)
+    return handoff.render_text(str(template_cfg.get("text") or ""), **names)
 
 
 def _check_account(s: Session, client_id: str, area: HandoffArea, member: TeamMember,

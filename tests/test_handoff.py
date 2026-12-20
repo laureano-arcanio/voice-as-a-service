@@ -661,6 +661,8 @@ def test_new_messages_and_events(admin):
     # Las variables de la conversacion y las del sistema entran con el mismo reemplazo; una que no viene, vacia.
     assert handoff.render("{{nota_operador}} {{call.phone}}. {{vars.x}}listo", nota_operador="Al día",
                           **{"call.phone": "+54911"}) == "Al día +54911. listo"
+    # render_text solo reemplaza variables: conserva espacios y lineas en blanco (textos por WhatsApp).
+    assert handoff.render_text("Hola {{nombre}}\n\n  {{falta}}  fin\n", nombre="Ana") == "Hola Ana\n\n    fin\n"
 
 
 def test_pre_accept_message_error_marks_the_field(api, admin):

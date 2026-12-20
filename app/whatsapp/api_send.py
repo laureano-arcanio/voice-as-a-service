@@ -27,13 +27,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import utcnow
-from ..models import Client, WaAccount, WaMessage
-from ..services import limits, phones
-from ..services.errors import Conflict, Forbidden, Invalid, ServiceError, Upstream
+from ..models import WaAccount, WaMessage
+from ..services import phones
+from ..services.errors import Conflict, Forbidden, Invalid, QuotaExceeded, ServiceError, Upstream
 from . import campaigns, signup, store
 from .channel import Channel, GraphFactory, QrFactory, capabilities, for_account
 from .crypto import TokenKeyMissing
 from .graph import GraphError
+from .service import block_reason
 from .team_notify import SEND_DEADLINE
 
 logger = logging.getLogger(__name__)
@@ -100,10 +101,13 @@ def check_account(s: Session, account: WaAccount) -> None:
                         "número conectado con la cuenta de Meta del cliente", code="account_not_own")
     if not account.active or account.status != "connected":
         raise Conflict("El número de WhatsApp no está activo o no está conectado", code="account_unavailable")
-    client = s.get(Client, account.client_id)
-    if client is None or not client.active:
+    reason = block_reason(s, account)
+    if reason == "cliente inactivo":
         raise Forbidden("El cliente está inactivo", code="client_inactive")
-    limits.check_whatsapp(s, account.client_id)
+    if reason == "plan sin WhatsApp":
+        raise QuotaExceeded("Tu plan no incluye WhatsApp.", code="whatsapp_not_in_plan")
+    if reason == "plan sin WhatsApp por QR":
+        raise Forbidden("Tu plan no incluye WhatsApp por QR.", code="whatsapp_qr_not_in_plan")
 
 
 def normalize_to(raw: str) -> str:
