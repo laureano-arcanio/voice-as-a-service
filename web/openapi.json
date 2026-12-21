@@ -2126,6 +2126,58 @@
     }
    }
   },
+  "/api/v1/agents/{agent_id}/analysis-fields": {
+   "get": {
+    "tags": [
+     "agents"
+    ],
+    "summary": "Analysis Fields",
+    "description": "Los datos del análisis del agente de todas sus versiones (vigentes primero), para filtrar las\nconversaciones con `field`.",
+    "operationId": "analysis_fields_api_v1_agents__agent_id__analysis_fields_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "agent_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Agent Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/AnalysisFieldOut"
+         },
+         "title": "Response Analysis Fields Api V1 Agents  Agent Id  Analysis Fields Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/agents/{agent_id}": {
    "get": {
     "tags": [
@@ -3718,6 +3770,27 @@
       "description": "Las del teléfono de ese contacto de la agenda"
      },
      {
+      "name": "field",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "Filtro por un dato del análisis, repetible (AND, hasta 5): `nombre:operador[:valor]`. Operadores: string/email: contains, eq, present, empty; phone: contains, present, empty; integer: eq, gte, lte, present, empty; boolean: eq (true/false), present, empty; choice: eq, present, empty. Exige `agent_id`; los nombres y tipos, en GET /agents/{agent_id}/analysis-fields",
+       "title": "Field"
+      },
+      "description": "Filtro por un dato del análisis, repetible (AND, hasta 5): `nombre:operador[:valor]`. Operadores: string/email: contains, eq, present, empty; phone: contains, present, empty; integer: eq, gte, lte, present, empty; boolean: eq (true/false), present, empty; choice: eq, present, empty. Exige `agent_id`; los nombres y tipos, en GET /agents/{agent_id}/analysis-fields"
+     },
+     {
       "name": "limit",
       "in": "query",
       "required": false,
@@ -4290,6 +4363,45 @@
        "title": "Status"
       },
       "description": "active y closed: chats; el resto, salientes (failed incluye los que no llegaron a Meta)"
+     },
+     {
+      "name": "agent_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "Solo los chats de ese agente (sin los salientes)",
+       "title": "Agent Id"
+      },
+      "description": "Solo los chats de ese agente (sin los salientes)"
+     },
+     {
+      "name": "field",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "Filtro por un dato del análisis, repetible (AND, hasta 5): `nombre:operador[:valor]`. Operadores: string/email: contains, eq, present, empty; phone: contains, present, empty; integer: eq, gte, lte, present, empty; boolean: eq (true/false), present, empty; choice: eq, present, empty. Exige `agent_id`; los nombres y tipos, en GET /agents/{agent_id}/analysis-fields",
+       "title": "Field"
+      },
+      "description": "Filtro por un dato del análisis, repetible (AND, hasta 5): `nombre:operador[:valor]`. Operadores: string/email: contains, eq, present, empty; phone: contains, present, empty; integer: eq, gte, lte, present, empty; boolean: eq (true/false), present, empty; choice: eq, present, empty. Exige `agent_id`; los nombres y tipos, en GET /agents/{agent_id}/analysis-fields"
      },
      {
       "name": "date_from",
@@ -18312,6 +18424,27 @@
       "description": "Zona IANA de las fechas; default BILLING_TIMEZONE"
      },
      {
+      "name": "field",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "Filtro por un dato del análisis, repetible (AND, hasta 5): `nombre:operador[:valor]`. Operadores: string/email: contains, eq, present, empty; phone: contains, present, empty; integer: eq, gte, lte, present, empty; boolean: eq (true/false), present, empty; choice: eq, present, empty. Exige `agent_id`; los nombres y tipos, en GET /agents/{agent_id}/analysis-fields",
+       "title": "Field"
+      },
+      "description": "Filtro por un dato del análisis, repetible (AND, hasta 5): `nombre:operador[:valor]`. Operadores: string/email: contains, eq, present, empty; phone: contains, present, empty; integer: eq, gte, lte, present, empty; boolean: eq (true/false), present, empty; choice: eq, present, empty. Exige `agent_id`; los nombres y tipos, en GET /agents/{agent_id}/analysis-fields"
+     },
+     {
       "name": "limit",
       "in": "query",
       "required": false,
@@ -19203,6 +19336,53 @@
      "created_by"
     ],
     "title": "AgentVersionOut"
+   },
+   "AnalysisFieldOut": {
+    "properties": {
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "type": {
+      "type": "string",
+      "enum": [
+       "string",
+       "integer",
+       "boolean",
+       "email",
+       "email_or_phone",
+       "choice",
+       "phone"
+      ],
+      "title": "Type"
+     },
+     "options": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Options"
+     },
+     "current": {
+      "type": "boolean",
+      "title": "Current",
+      "description": "false: solo está en versiones anteriores del agente"
+     }
+    },
+    "type": "object",
+    "required": [
+     "name",
+     "label",
+     "type",
+     "options",
+     "current"
+    ],
+    "title": "AnalysisFieldOut",
+    "description": "Un dato del análisis por el que se puede filtrar las conversaciones del agente."
    },
    "ApiAudioOut": {
     "properties": {

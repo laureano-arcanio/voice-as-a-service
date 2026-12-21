@@ -34,6 +34,7 @@ from ..schemas import (
     CallPage,
     CallStartedOut,
 )
+from .agents import FieldQuery, field_conditions
 
 router = APIRouter(tags=["calls"])
 
@@ -47,14 +48,15 @@ CampaignQuery = Annotated[str | None, Query(description="Solo las llamadas y con
 
 
 def _filter(p, client_id, agent_id, date_from, date_to, tz, status=None, mode=None, campaign_id=None,
-            user_id=None, answered_by=None, phones_: list[str] | None = None, landing=None) -> CallFilter:
+            user_id=None, answered_by=None, phones_: list[str] | None = None, landing=None,
+            fields=None) -> CallFilter:
     try:
         zone = ZoneInfo(tz or settings.billing_timezone)
     except (ZoneInfoNotFoundError, ValueError):
         raise Invalid(f"Zona horaria inexistente: {tz}") from None
     return CallFilter(client_id=scoped_client_id(p, client_id), agent_id=agent_id, date_from=date_from,
                       date_to=date_to, status=status or [], mode=mode or [], campaign_id=campaign_id, user_id=user_id,
-                      answered_by=answered_by, phones=phones_ or [], landing=landing, tz=zone)
+                      answered_by=answered_by, phones=phones_ or [], landing=landing, fields=fields or [], tz=zone)
 
 
 def _phones(p, db, phone: str | None, contact_id: str | None) -> list[str]:
@@ -101,12 +103,13 @@ def list_calls(p: CurrentPrincipal, db: DB, definitions: Definitions,
                    "E.164: +5493511234567, 351 123-4567)"))] = None,
                contact_id: Annotated[str | None, Query(description="Las del teléfono de ese contacto de la "
                                                                    "agenda")] = None,
+               field: FieldQuery = None,
                limit: int = Query(default=100, ge=1, le=500), offset: int = Query(default=0, ge=0)):
     """Conversaciones con su llamada, de la mas nueva a la mas vieja. `phone` y `contact_id` juntos piden los
     dos telefonos a la vez (si son distintos, no hay ninguna)."""
     items, total = Reports(db, definitions).page(
         _filter(p, client_id, agent_id, date_from, date_to, tz, status, mode, campaign_id, user_id, answered_by,
-                _phones(p, db, phone, contact_id), landing),
+                _phones(p, db, phone, contact_id), landing, field_conditions(db, p, agent_id, field)),
         limit, offset)
     return CallPage(items=items, total=total)
 

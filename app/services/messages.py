@@ -17,7 +17,8 @@ from ..models import (
     WaMessage,
     WaThread,
 )
-from . import phones
+from . import field_filters, phones
+from .field_filters import FieldCondition
 from .reports import Reports, _utc, iso
 
 TEAM_TYPES = ("team_notice", "team_relay")
@@ -29,6 +30,8 @@ FAILED = ("failed", "not_sent")
 class MessageFilter:
     client_id: str | None = None
     account_id: str | None = None
+    agent_id: str | None = None         # solo chats: los salientes no tienen agente ni analisis
+    fields: list[FieldCondition] = field(default_factory=list)   # datos del analisis, en AND
     direction: str | None = None        # in | out
     type: str | None = None             # chat | team_notice | team_relay | template | app | other
     status: str | None = None           # active | closed | sent | delivered | read | failed
@@ -49,7 +52,8 @@ class MessageFilter:
                 and self.status in (None, "active", "closed"))
 
     def wants_messages(self) -> bool:
-        return (self.direction in (None, "out") and self.type != "chat" and self.status not in ("active", "closed"))
+        return (self.direction in (None, "out") and self.type != "chat" and self.status not in ("active", "closed")
+                and not self.agent_id and not self.fields)
 
     def chat_query(self):
         q = (select(literal("chat").label("kind"), ConversationRow.id.label("id"),
@@ -60,6 +64,9 @@ class MessageFilter:
             q = q.where(ConversationRow.client_id == self.client_id)
         if self.account_id:
             q = q.where(WaThread.account_id == self.account_id)
+        if self.agent_id:
+            q = q.where(ConversationRow.agent_id == self.agent_id)
+        q = q.where(*field_filters.conditions(self.fields))
         if self.status == "closed":
             q = q.where(or_(WaThread.closed_at.is_not(None), ConversationRow.status == "completed"))
         elif self.status == "active":

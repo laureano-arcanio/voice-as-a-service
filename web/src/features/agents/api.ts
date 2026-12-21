@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/api/client';
 import { unwrap } from '@/api/request';
+import type { components } from '@/api/schema';
 import type { AgentCreate, AgentUpdate, Definition } from '@/api/types';
 
 export const agentKeys = {
@@ -31,6 +32,20 @@ export function useAgent(id: string | undefined) {
     queryKey: agentKeys.detail(id ?? ''),
     queryFn: () => unwrap(api.GET('/api/v1/agents/{agent_id}', { params: { path: { agent_id: id! } } })),
     enabled: !!id,
+  });
+}
+
+export type AnalysisFieldInfo = components['schemas']['AnalysisFieldOut'];
+
+/** Los datos del análisis del agente de todas sus versiones (para filtrar conversaciones). */
+export function useAnalysisFields(agentId: string | null) {
+  return useQuery({
+    queryKey: ['agents', 'analysis-fields', agentId ?? ''] as const,
+    queryFn: () =>
+      unwrap(
+        api.GET('/api/v1/agents/{agent_id}/analysis-fields', { params: { path: { agent_id: agentId! } } }),
+      ),
+    enabled: !!agentId,
   });
 }
 

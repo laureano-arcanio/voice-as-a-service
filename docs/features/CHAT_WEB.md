@@ -354,7 +354,8 @@ WhatsApp, el link para llamar y el chat web, desde `published`.
 La pestaña **Chat web** del panel (`/chat-web`, `/admin/chat-web`) lista las conversaciones del chat embebible con el
 mismo alcance que Conversaciones: el cliente ve las suyas; el admin elige el cliente o ve todas. `GET /web-chats`
 (`{"items", "total"}`, paginado) filtra por `client_id` (solo admin), `agent_id`, `status` (`active`, `idle`,
-`closed`) y `date_from`/`date_to`/`tz` sobre `web_chats.created_at`. Cada ítem: `id` (la conversación), `client_name`,
+`closed`), `field` (datos del análisis, con `agent_id`: [`FILTRO_ANALISIS.md`](FILTRO_ANALISIS.md)) y
+`date_from`/`date_to`/`tz` sobre `web_chats.created_at`. Cada ítem: `id` (la conversación), `client_name`,
 `agent_name`, `site_host`, `started_at`, `last_message_at`, `turns`, `duration_seconds` (último mensaje del visitante
 menos el inicio), `status` (`active`: abierta con un mensaje en los últimos 5 min; `idle`: abierta; `closed`), `conversion`
 (`complete`/`partial`/`empty`, la columna **Datos**), `has_analysis` y `analysis_status` (los de la conversación: si se

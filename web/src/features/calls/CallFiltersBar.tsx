@@ -6,6 +6,7 @@ import { useCampaigns } from '@/features/campaigns/api';
 import { CHANNEL } from '@/features/campaigns/labels';
 import { useClients } from '@/features/clients/api';
 import { toIsoDate } from '@/lib/format';
+import { AnalysisFieldFilters } from './AnalysisFieldFilters';
 import type { CallFiltersState, RangePreset } from './useCallFilters';
 
 const RANGES = [
@@ -63,54 +64,62 @@ export function CallFiltersBar({
   const campaigns = useCampaigns(filters.client ?? undefined);
 
   return (
-    <Group gap="sm" align="flex-end" wrap="wrap">
-      {isAdmin && (
+    <>
+      <Group gap="sm" align="flex-end" wrap="wrap">
+        {isAdmin && (
+          <Select
+            label="Cliente"
+            data={[
+              { value: '', label: 'Todos' },
+              ...(clients.data ?? []).map((c) => ({ value: c.id, label: c.name })),
+            ]}
+            value={filters.client ?? ''}
+            onChange={(v) => update({ client: v || null, agent: null, campaign: null })}
+            allowDeselect={false}
+            searchable
+            w={200}
+          />
+        )}
         <Select
-          label="Cliente"
+          label="Agente"
           data={[
             { value: '', label: 'Todos' },
-            ...(clients.data ?? []).map((c) => ({ value: c.id, label: c.name })),
-          ]}
-          value={filters.client ?? ''}
-          onChange={(v) => update({ client: v || null, agent: null, campaign: null })}
-          allowDeselect={false}
-          searchable
-          w={200}
-        />
-      )}
-      <Select
-        label="Agente"
-        data={[
-          { value: '', label: 'Todos' },
-          ...(agents.data ?? []).map((a) => ({
-            value: a.id,
-            label: a.archived ? `${a.name} (archivado)` : a.name,
-          })),
-        ]}
-        value={filters.agent ?? ''}
-        onChange={(v) => update({ agent: v || null })}
-        allowDeselect={false}
-        searchable
-        w={220}
-      />
-      {(campaigns.data?.length ?? 0) > 0 && (
-        <Select
-          label="Campaña"
-          data={[
-            { value: '', label: 'Todas' },
-            ...(campaigns.data ?? []).map((c) => ({
-              value: c.id,
-              label: `${c.name} · ${CHANNEL[c.channel]}`,
+            ...(agents.data ?? []).map((a) => ({
+              value: a.id,
+              label: a.archived ? `${a.name} (archivado)` : a.name,
             })),
           ]}
-          value={filters.campaign ?? ''}
-          onChange={(v) => update({ campaign: v || null })}
+          value={filters.agent ?? ''}
+          onChange={(v) => update({ agent: v || null })}
           allowDeselect={false}
           searchable
           w={220}
         />
-      )}
-      <PeriodFilter filters={filters} update={update} />
-    </Group>
+        {(campaigns.data?.length ?? 0) > 0 && (
+          <Select
+            label="Campaña"
+            data={[
+              { value: '', label: 'Todas' },
+              ...(campaigns.data ?? []).map((c) => ({
+                value: c.id,
+                label: `${c.name} · ${CHANNEL[c.channel]}`,
+              })),
+            ]}
+            value={filters.campaign ?? ''}
+            onChange={(v) => update({ campaign: v || null })}
+            allowDeselect={false}
+            searchable
+            w={220}
+          />
+        )}
+        <PeriodFilter filters={filters} update={update} />
+      </Group>
+      <AnalysisFieldFilters
+        key={filters.agent ?? ''}
+        agentId={filters.agent}
+        fields={filters.fields}
+        onChange={(fields) => update({ fields })}
+      />
+    </>
   );
 }

@@ -12,6 +12,7 @@ export interface WebChatListParams {
   client_id?: string;
   agent_id?: string;
   status?: WebChatStatus;
+  field?: string[];
   date_from?: string;
   date_to?: string;
   limit: number;

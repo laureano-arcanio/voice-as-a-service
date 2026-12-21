@@ -821,7 +821,7 @@ configura el admin en la ficha del cliente, pestaña "Marca blanca" (`app/servic
   `forbidden`/`support_read_only`/`scope_missing`, 409 `conflict`/`agent_in_use`/..., 422
   `invalid`/`invalid_definition`, 429 límites del plan, 502 `upstream_error` (LiveKit, TTS o LLM caídos), 500
   `internal_error`. Los 422 de pydantic mantienen el formato de FastAPI.
-- **Listas:** `GET /calls` pagina con `limit`/`offset` y devuelve `{items, total}`, y filtra por uno o varios `mode` y por `landing`; el resto, listas simples. Las
+- **Listas:** `GET /calls` pagina con `limit`/`offset` y devuelve `{items, total}`, y filtra por uno o varios `mode` y por `landing`; `GET /calls`, `/web-chats` y `/messages` filtran también por los datos del análisis (`field`, [`FILTRO_ANALISIS.md`](features/FILTRO_ANALISIS.md)); el resto, listas simples. Las
   fechas de `/calls` y `/reports` toman días locales de `tz` (default `BILLING_TIMEZONE`). Los admins pasan
   `client_id` en las rutas de recursos de un cliente. Cada ítem trae `captured` (datos capturados) y `total` (los del
   análisis de la versión que lo produjo, `progress.analysis_version`) y `has_analysis` (si se puede volver a correr el
@@ -846,7 +846,7 @@ configura el admin en la ficha del cliente, pestaña "Marca blanca" (`app/servic
 | `agent_tests.py` | `/agents/{id}/test-cases*` (preview, crear, lista, detalle, editar, borrar) y `/agents/{id}/test-runs*` (crear — con `models` corre la publicada con otros modelos sin guardar, `published_fallback` —, progreso con `limit`/`include_results`, resultados, cancelar) | [`features/CASOS_DE_PRUEBA.md`](features/CASOS_DE_PRUEBA.md) |
 | `conversations.py` | `/conversations` (texto, turnos) | "Motor conversacional" |
 | `calls.py` | `/calls` (crear, lista, detalle, `join`, `hangup`, `recordings/{n}`, `recording` (completa), `analyze` (re-correr el análisis, admin del cliente, con la versión de la conversación o la última), borrar y `bulk-delete` solo admin) | "Flujos" |
-| `messages.py` | `GET /messages` (filtros `account_id`, `direction`, `type`, `status`, fechas; `{items, total}`) y `GET /messages/{id}` | [`WHATSAPP.md`](features/WHATSAPP.md), "Mensajes" |
+| `messages.py` | `GET /messages` (filtros `account_id`, `agent_id`, `field`, `direction`, `type`, `status`, fechas; `{items, total}`) y `GET /messages/{id}` | [`WHATSAPP.md`](features/WHATSAPP.md), "Mensajes" |
 | `voices.py`, `llm_params.py` | `/voices`, `/tts/preview`, `/llm/params` | |
 | `variables.py` | `GET /variables/catalog` (reglas de nombres, topes, variables del sistema con `applies_to`, textos sugeridos y protocolo) | "Definición de un agente" |
 | `studio.py` | `/studio/speech`, `/studio/transcriptions`, `/studio/items` | Texto a voz y transcripción ([`features/ESTUDIO.md`](features/ESTUDIO.md)) |
@@ -855,7 +855,7 @@ configura el admin en la ficha del cliente, pestaña "Marca blanca" (`app/servic
 | `direct_calls.py` | `/direct-calls` (`join`, `answer`, `decline`), `/me/presence`, `/me/ringing`, `/team/presence`, `/clients/{id}/direct-call-settings` | ídem |
 | `call_links.py` | `/agents/{id}/call-link*`, `/public/call-links/{token}*` | [`LINK_LLAMADA.md`](features/LINK_LLAMADA.md) |
 | `web_widgets.py` | `/agents/{id}/web-widget*` (y `/public/web-widgets/{token}*`: sesión, mensajes SSE y transcripción) | [`CHAT_WEB.md`](features/CHAT_WEB.md) |
-| `web_chats.py` | `GET /web-chats` (filtros `client_id`, `agent_id`, `status`, fechas; `{items, total}`) y `GET /web-chats/{id}` | [`CHAT_WEB.md`](features/CHAT_WEB.md), "Panel: Chat web" |
+| `web_chats.py` | `GET /web-chats` (filtros `client_id`, `agent_id`, `field`, `status`, fechas; `{items, total}`) y `GET /web-chats/{id}` | [`CHAT_WEB.md`](features/CHAT_WEB.md), "Panel: Chat web" |
 | `contacts.py`, `campaigns.py`, `wa_campaigns.py` | `/contacts` (y `optouts`, `import`, `archive`), `/campaigns` (y `plan`, `contacts`, `stats`, `report.csv`, `start|resume|pause|cancel`); `/whatsapp/campaigns` y `/whatsapp/optouts` son alias de lo mismo | [`CAMPANAS.md`](features/CAMPANAS.md) |
 | `whatsapp.py` | `/whatsapp`: `config`, `accounts` (alta, `own-app`, `routes`, `register`, `refresh`, `deactivate`, `archive`, `templates`, `messages`: envío de una plantilla por API), `signup`, `threads/{id}/close` (también corta el reenvío al operador) | [`WHATSAPP.md`](features/WHATSAPP.md) |
 | `tools.py` | `/tools/schema`, `/tools/code-template`, `/clients/{id}/tools*` (prueba, versiones), `/clients/{id}/secrets`, `/clients/{id}/credentials`, `/agents/{id}/secrets` | [`HERRAMIENTAS.md`](features/HERRAMIENTAS.md) |

@@ -34,7 +34,8 @@ from ..models import (
     WaMessage,
     WaThread,
 )
-from . import phones
+from . import field_filters, phones
+from .field_filters import FieldCondition
 
 
 def iso(dt: datetime.datetime | None) -> str | None:
@@ -83,6 +84,8 @@ class CallFilter:
     # Las de esos telefonos (E.164; todos a la vez): la llamada con ese numero o el hilo de WhatsApp con su wa_id.
     # El filtro `phone` y el `contact_id` de GET /calls (el telefono del contacto).
     phones: list[str] = field(default_factory=list)
+    # Datos del analisis (docs/features/FILTRO_ANALISIS.md), en AND; requieren agent_id.
+    fields: list[FieldCondition] = field(default_factory=list)
     # Zona de las fechas: date_from/date_to son dias locales.
     tz: ZoneInfo = field(default_factory=lambda: ZoneInfo("UTC"))
 
@@ -119,6 +122,7 @@ class CallFilter:
         for e164 in self.phones:
             threads = select(WaThread.conversation_id).where(WaThread.wa_id == phones.wa_id(e164))
             conds.append(or_(CallRow.phone.in_(phone_variants(e164)), ConversationRow.id.in_(threads)))
+        conds += field_filters.conditions(self.fields)
         return conds
 
 

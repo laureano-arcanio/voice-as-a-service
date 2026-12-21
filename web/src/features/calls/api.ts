@@ -9,6 +9,8 @@ export interface CallFilters {
   client_id?: string;
   agent_id?: string;
   campaign_id?: string;
+  /** Datos del análisis: `nombre:operador[:valor]`, en AND; con `agent_id`. */
+  field?: string[];
   date_from?: string;
   date_to?: string;
 }

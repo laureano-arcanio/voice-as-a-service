@@ -13,6 +13,7 @@ from ...services.web_chats import WebChatFilter
 from ...services import web_chats as service
 from ..deps import DB, CurrentPrincipal, Definitions, scoped_client_id
 from ..schemas import WebChatDetail, WebChatPage
+from .agents import FieldQuery, field_conditions
 
 router = APIRouter(tags=["web-chats"])
 
@@ -26,6 +27,7 @@ def list_web_chats(
             description="active: en curso (mensaje en 5 min); idle: abierta sin mensajes; closed: cerrada")] = None,
         date_from: datetime.date | None = None, date_to: datetime.date | None = None,
         tz: Annotated[str | None, Query(description="Zona IANA de las fechas; default BILLING_TIMEZONE")] = None,
+        field: FieldQuery = None,
         limit: int = Query(default=100, ge=1, le=500), offset: int = Query(default=0, ge=0)):
     """Las conversaciones del chat web, de la más nueva a la más vieja."""
     try:
@@ -33,7 +35,8 @@ def list_web_chats(
     except (ZoneInfoNotFoundError, ValueError):
         raise Invalid(f"Zona horaria inexistente: {tz}") from None
     flt = WebChatFilter(client_id=scoped_client_id(p, client_id), agent_id=agent_id, status=status,
-                        date_from=date_from, date_to=date_to, tz=zone)
+                        date_from=date_from, date_to=date_to, tz=zone,
+                        fields=field_conditions(db, p, agent_id, field))
     items, total = service.page(db, flt, definitions, limit, offset)
     return WebChatPage(items=items, total=total)
 

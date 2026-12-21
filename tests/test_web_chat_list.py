@@ -176,3 +176,20 @@ def test_mcp_list_and_detail_respect_the_client(chat, admin):
     # El chat de otro cliente no es alcanzable.
     out = mcp.call("get_web_chat", conversation_id=other_id)
     assert out.get("isError") and out["structuredContent"]["http_status"] in (403, 404)
+
+
+def test_filtra_por_los_datos_del_analisis(chat, admin):
+    api = chat
+    ana, beto = _open(api), _open(api)
+    with api.sessions() as s:
+        s.get(ConversationRow, ana).fields = {"contact_name": "Ana"}
+        s.get(ConversationRow, beto).fields = {"contact_name": None}
+        s.commit()
+    agent = api.agent["id"]
+    assert _ids(api, agent_id=agent, field="contact_name:contains:an") == [ana]
+    assert _ids(api, agent_id=agent, field="contact_name:empty") == [beto]
+    assert sorted(_ids(api, agent_id=agent, field="contact_name:present")) == [ana]
+    assert api.user.get(f"{V1}/web-chats", params={"field": "contact_name:present"}).status_code == 422
+    other, other_agent, other_user, _ = _new(api, admin, "otro")
+    assert other_user.get(f"{V1}/web-chats", params={"agent_id": agent, "field": "contact_name:present"}
+                          ).status_code == 404
