@@ -14,6 +14,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from ...models import Client, WebWidget
 from ...services import limits as limits_service
+from ...services import media_serve
 from ...services import web_chat_usage, web_chats
 from ...services import web_widgets as service
 from ...services.errors import Forbidden, NotFound
@@ -40,7 +41,7 @@ router = APIRouter(tags=["web-widgets"])
 _bearer = HTTPBearer(auto_error=False, description="Sesión del visitante del chat web")
 ChatSession = Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)]
 
-PUBLIC_ERRORS = {404: {"description": "widget_not_found o image_not_found"},
+PUBLIC_ERRORS = {404: {"description": "widget_not_found, image_not_found o media_not_found"},
                  401: {"description": "session_invalid"},
                  403: {"description": "captcha_failed u origin_not_allowed"},
                  409: {"description": "turn_in_progress: ya se está respondiendo el mensaje anterior"},
@@ -194,6 +195,17 @@ def public_widget_image(token: str, db: DB):
     path = service.public_image(db, token)
     return FileResponse(path, media_type=IMAGE_TYPES.get(path.suffix, "application/octet-stream"),
                         headers={"Cache-Control": "public, max-age=86400"})
+
+
+@router.get("/public/web-widgets/{token}/media/{media_id}", response_class=FileResponse,
+            responses={404: PUBLIC_ERRORS[404]})
+def public_widget_media(token: str, media_id: str, db: DB, e: str | None = None, s: str | None = None):
+    """Imagen o video que devolvio una herramienta en este chat, con URL firmada (`e` y `s`)."""
+    path, mime, max_age = media_serve.public_file(db, token, media_id, e, s)
+    return FileResponse(path, media_type=mime, headers={
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": f"private, max-age={max_age}",
+    })
 
 
 @router.post("/public/web-widgets/{token}/sessions", response_model=WebChatSessionOut, status_code=201,

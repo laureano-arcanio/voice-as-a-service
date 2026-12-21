@@ -34,7 +34,7 @@ from ..models import (
     WaMessage,
     WaThread,
 )
-from . import phones
+from . import media_serve, phones
 
 
 def iso(dt: datetime.datetime | None) -> str | None:
@@ -288,6 +288,7 @@ class Reports:
             "workflow_status": conv.status, "fields": fields,
             "outcome": self.outcome(conv),
             "messages": conv.messages,
+            "media": media_serve.panel_media(self.s, conv.id),
             "summary": progress.summary,
             "variables": variables.detail(state, workflow),
             "system_prompt": progress.system_prompt,

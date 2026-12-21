@@ -2,10 +2,20 @@
 // este modulo solo usa fetch y ReadableStream. El EventSource no hace POST, por eso el stream se lee
 // con read() y los eventos pueden venir partidos entre chunks.
 
+export interface ChatMedia {
+  type: 'image' | 'video';
+  /** URL firmada del medio; null si no está disponible (venció o falta el archivo). */
+  url: string | null;
+  caption?: string | null;
+  /** false si venció o no está disponible; las del evento `done` llegan disponibles. */
+  available?: boolean;
+}
+
 export interface ChatMessage {
   role: 'user' | 'assistant';
   text: string;
   at?: string | null;
+  media?: ChatMedia[];
 }
 
 export interface Transcript {
@@ -120,7 +130,23 @@ async function errorFrom(response: Response): Promise<ChatApiError> {
 
 export interface StreamHandlers {
   onDelta(text: string): void;
-  onDone(text: string, ended: boolean): void;
+  onDone(text: string, ended: boolean, media: ChatMedia[]): void;
+}
+
+/** Normaliza los medios que llegan por SSE o la transcripción; ignora entradas con forma inválida. */
+function parseMedia(raw: unknown): ChatMedia[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ChatMedia[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const record = entry as Record<string, unknown>;
+    if (record.type !== 'image' && record.type !== 'video') continue;
+    const url = typeof record.url === 'string' && record.url ? record.url : null;
+    const caption = typeof record.caption === 'string' ? record.caption : null;
+    const available = typeof record.available === 'boolean' ? record.available : url !== null;
+    out.push({ type: record.type, url, caption, available });
+  }
+  return out;
 }
 
 type FetchFn = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
@@ -184,7 +210,11 @@ export class ChatApi {
         } else if (event === 'done') {
           completed = true;
           ended = payload.ended === true;
-          handlers.onDone(typeof payload.message === 'string' ? payload.message : '', ended);
+          handlers.onDone(
+            typeof payload.message === 'string' ? payload.message : '',
+            ended,
+            parseMedia(payload.media),
+          );
         } else if (event === 'error') {
           const code = typeof payload.code === 'string' ? payload.code : 'unavailable';
           throw new ChatApiError(503, code, typeof payload.detail === 'string' ? payload.detail : '');
