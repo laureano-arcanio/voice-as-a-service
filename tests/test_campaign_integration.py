@@ -74,6 +74,10 @@ from .test_whatsapp_signup import acme, meta  # noqa: F401  (fixtures)
     "El abonado se encuentra apagado o fuera del área de cobertura",
     "Gracias por llamar. Deja tu mensaje.",
     "DEJE SU MENSAJE",
+    # Buzon de la operadora, como lo transcribio el STT en una campaña real.
+    "1, 6, 2, 6, 0, 4, 6, 8, 3 Está usando el teléfono en este momento. Si querés dejar un mensaje predeterminado, "
+    "presiona tres.",
+    "Si querés grabar un mensaje, presioná 2.",
 ])
 def test_voicemail_phrases(text):
     assert looks_like_voicemail(text)
@@ -82,6 +86,8 @@ def test_voicemail_phrases(text):
 @pytest.mark.parametrize("text", [
     "", "hola", "Hola, buenas tardes", "¿Quién habla?", "Sí, dígame", "No me interesa, gracias",
     "Estoy manejando, llamame más tarde", "Mi mensaje de ayer era otro tema", "No, no tengo tiempo ahora",
+    "Sí, me interesa, tengo un Mercedes E trescientos", "Tengo el teléfono en la mano, decime",
+    "Sí, me interesa, tengo un Mercedes E trescientos", "Tengo el teléfono en la mano, decime",
 ])
 def test_humans_are_not_voicemail(text):
     assert not looks_like_voicemail(text)

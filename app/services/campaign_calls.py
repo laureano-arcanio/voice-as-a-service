@@ -39,6 +39,8 @@ from .quota import STALE_MARGIN_SECONDS
 # Codigo SIP -> resultado (plan, seccion 5). Lo que no esta aca (otro codigo, 5xx) es `failed`.
 SIP_RESULTS = {486: "busy", 600: "busy", 408: "no_answer", 480: "no_answer", 487: "no_answer",
                404: "invalid", 484: "invalid", 604: "invalid", 403: "rejected", 603: "rejected"}
+# Lo que queda como error de la llamada y del intento cuando no es una falla: el error tecnico de LiveKit va al log.
+RESULT_MESSAGES = {"no_answer": "No atendió", "busy": "Ocupado"}
 # Terminan `failed` (no `done`) cuando no se reintentan: el numero no existe o fallo la telefonia.
 FAILED_RESULTS = ("invalid", "failed")
 
