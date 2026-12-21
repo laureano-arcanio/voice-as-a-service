@@ -225,17 +225,16 @@ class StoreSink:
         self.media_ids: list[str] = media_ids if media_ids is not None else []
 
     def admit(self, n: int) -> tuple[int, str | None]:
-        """Antes de descargar: plan, cuota y disco, y los lugares del tope de 5 del turno."""
+        """Antes de descargar: plan (0 no incluido), disco y los lugares del tope de 5 del turno. La cuota no se
+        decide aca: `admit` no conoce los sha256, y con la cuota llena un lote puede traer medios ya guardados
+        que no ocupan espacio nuevo; `save` los reusa y rechaza los nuevos que no entran."""
         n = max(0, int(n))
         if n == 0:
             return 0, None
         try:
             with self.sessions() as s:
-                mb = _limit_mb(s, self.client_id)
-                if mb == 0:
+                if _limit_mb(s, self.client_id) == 0:
                     return 0, tool_media.REASON_PLAN
-                if mb is not None and used_bytes(s, self.client_id) >= mb * MB:
-                    return 0, tool_media.REASON_NO_SPACE
         except Exception:
             logger.exception("media: no se pudo leer la cuota del cliente")
             return 0, tool_media.REASON_NO_SPACE

@@ -132,6 +132,43 @@ async def test_quota_dedupes_by_sha256_and_rewrites_file(sessions):
     assert path.stat().st_mtime > old
 
 
+async def test_full_quota_still_admits_and_reuses_saved_sha(sessions):
+    """Con la cuota llena, `admit` no bloquea el lote antes de descargar (no conoce los sha): `save` reusa
+    lo que ya esta guardado por sha256 y rechaza lo nuevo sin espacio."""
+    client_id, conv_id = setup_client(sessions, media_storage_mb=1)
+    saved = b"a" * media_store.MB      # llena la cuota exacta
+    first = StoreSink(sessions, client_id, conv_id, turn=1)
+    assert first.admit(1) == (1, None)
+    assert await first.save(SPEC, good_item(saved)) == M.STATE_SENT
+
+    second = StoreSink(sessions, client_id, conv_id, turn=2)
+    assert second.admit(2) == (2, None)
+    assert await second.save(SPEC, good_item(saved)) == M.STATE_SENT
+    assert await second.save(SPEC, good_item(b"b" * 1000)) == M.failed(M.REASON_NO_SPACE)
+
+    with sessions() as s:
+        assert media_store.used_bytes(s, client_id) == media_store.MB
+        rows = list(s.scalars(select(ConversationMedia).order_by(ConversationMedia.created_at)).all())
+    assert [r.status for r in rows] == ["ok", "ok", "rechazado"]
+    assert rows[-1].reason == M.REASON_NO_SPACE and rows[-1].sha256 is None
+    assert len(second.media_ids) == 1
+
+
+async def test_batch_respects_quota_bytes(sessions):
+    """Un lote admitido entero no pasa el tope de bytes: entran los que caben y el resto queda sin espacio."""
+    client_id, conv_id = setup_client(sessions, media_storage_mb=1)
+    sink = StoreSink(sessions, client_id, conv_id, turn=1)
+    assert sink.admit(3) == (3, None)
+    assert await sink.save(SPEC, good_item(b"a" * 600_000)) == M.STATE_SENT
+    assert await sink.save(SPEC, good_item(b"b" * 600_000)) == M.failed(M.REASON_NO_SPACE)
+    assert await sink.save(SPEC, good_item(b"c" * 500_000)) == M.failed(M.REASON_NO_SPACE)
+    with sessions() as s:
+        assert media_store.used_bytes(s, client_id) == 600_000
+        rows = list(s.scalars(select(ConversationMedia)).all())
+    assert sorted(r.status for r in rows) == ["ok", "rechazado", "rechazado"]
+    assert len(sink.media_ids) == 1
+
+
 async def test_quota_zero_is_not_included_and_null_is_unlimited(sessions):
     zero_id, zero_conv = setup_client(sessions, slug="zero", media_storage_mb=0)
     sink = StoreSink(sessions, zero_id, zero_conv, turn=1)
