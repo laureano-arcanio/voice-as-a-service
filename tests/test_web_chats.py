@@ -217,6 +217,28 @@ def test_turn_media_in_done_and_transcript(chat, monkeypatch):
         {"type": "image", "url": None, "caption": "La fachada", "available": False}]
 
 
+def test_turn_succeeds_without_media_if_building_media_fails(chat, monkeypatch):
+    jwt, conversation_id = _open_chat(chat)
+    stream_llm(chat, monkeypatch, AgentTurn(assistant_message="Te paso la foto."))
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("error de base al armar los medios")
+
+    monkeypatch.setattr(service.media_serve, "done_media", boom)
+
+    r = send(chat, jwt, "foto")
+    assert r.status_code == 200, r.text
+    events = parse_sse(r.text)
+    assert not any(name == "error" for name, _ in events)
+    assert [data for name, data in events if name == "done"] == [
+        {"message": "Te paso la foto.", "ended": False, "media": []}]
+    assert _chat_row(chat, conversation_id).turns == 1
+    with chat.sessions() as s:
+        messages = s.get(ConversationRow, conversation_id).messages
+    assert [(m["role"], m["text"]) for m in messages] == [
+        ("assistant", OPENING), ("user", "foto"), ("assistant", "Te paso la foto.")]
+
+
 def test_first_message_is_the_opening(chat, admin):  # noqa: F811  (fixture)
     """La pagina, la vista publica y la sesion traen el first_message renderizado, y es lo que se guarda."""
     definition = admin.get(f"{V1}/agents/{chat.agent['id']}").json()["definition"]

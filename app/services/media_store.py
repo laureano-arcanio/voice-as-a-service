@@ -8,10 +8,11 @@
   `expires_at = created_at + 30 dias`.
 - Cuota: suma de `bytes` por `sha256` distinto de las filas vivas no rechazadas del cliente, contra
   `media_storage_mb` efectivo (`services/limits.py`): NULL sin tope, 0 no incluido. Dos turnos pueden pasarse
-  como mucho un turno (no hay lock entre procesos). Disco: `api_content.has_room()`.
-- Barrido (`sweep`): borra filas vencidas, archivos sin fila viva con mtime de mas de 1 h (gracia para un
-  escritor que acaba de escribir el archivo y todavia no inserto su fila) y carpetas de clientes que quedan
-  vacias. Corre cada hora en el lifespan de la app.
+  como mucho un turno (no hay lock de cuota entre procesos). Disco: `api_content.has_room()`.
+- Barrido (`sweep`): borra filas vencidas, la cache `wa_media_uploads` de mas de 25 dias, archivos sin fila viva
+  con mtime de mas de 1 h (gracia para un escritor que acaba de escribir el archivo y todavia no inserto su fila) y
+  carpetas de clientes que quedan vacias. Guardado y barrido por cliente se serializan con advisory lock en
+  Postgres y el barrido re-comprueba fila viva justo antes de borrar. Corre cada hora en el lifespan de la app.
 
 Lo usan tambien el envio de WhatsApp (T5) y el servidor de medios (T6) con `get`, `path_of`, `live` y
 `set_status`; `set_status` no hace commit (lo hace quien llama).
@@ -30,7 +31,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from ..config import settings
 from ..db import get_sessionmaker, utcnow
-from ..models import Client, ConversationMedia
+from ..models import Client, ConversationMedia, WaMediaUpload
 from ..tools import media as tool_media
 from ..tools.runtime import ToolSpec
 from . import api_content
@@ -39,6 +40,7 @@ from . import limits as limits_service
 logger = logging.getLogger(__name__)
 
 EXPIRES_DAYS = 30
+UPLOAD_CACHE_DAYS = 25      # Meta guarda los medios 30 dias; la cache local de wa_media_uploads vence antes
 SWEEP_SECONDS = 3600
 ORPHAN_GRACE = datetime.timedelta(hours=1)
 MAX_MEDIA_PER_TURN = 5
@@ -51,6 +53,7 @@ STATUS_FAILED = "fallido"
 STATUSES = (STATUS_OK, STATUS_REJECTED, STATUS_SENT, STATUS_FAILED)
 
 EXT_BY_MIME = {"image/jpeg": "jpg", "image/png": "png", "video/mp4": "mp4"}
+MIME_BY_EXT = {ext: mime for mime, ext in EXT_BY_MIME.items()}
 
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _SHA_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -105,6 +108,24 @@ def _write_file(client_id: str, sha256: str, ext: str, data: bytes) -> Path:
         tmp.unlink(missing_ok=True)
         raise
     return final
+
+
+def _lock_client(s: Session, client_id: str) -> None:
+    """Advisory lock por cliente hasta el commit: serializa guardado y barrido de sus archivos en Postgres.
+    En SQLite (tests) no hay advisory locks: el barrido re-comprueba la fila viva justo antes de borrar."""
+    if s.get_bind().dialect.name == "postgresql":
+        s.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"media:{client_id}"))))
+
+
+def _file_has_live_row(s: Session, client_id: str, name: str, now: datetime.datetime) -> bool:
+    """True si el archivo `sha.ext` tiene una fila viva del cliente."""
+    stem, _, ext = name.rpartition(".")
+    mime = MIME_BY_EXT.get(ext)
+    if mime is None or not _SHA_RE.match(stem):
+        return False
+    return s.scalar(select(ConversationMedia.id).where(
+        ConversationMedia.client_id == client_id, ConversationMedia.sha256 == stem,
+        ConversationMedia.mime == mime, ConversationMedia.expires_at > now).limit(1)) is not None
 
 
 # ---------- filas y cuota ----------
@@ -254,32 +275,43 @@ class StoreSink:
             return self._reject(spec, item, item.reason, now)
         if item.data is None or not item.sha256 or item.mime not in EXT_BY_MIME:
             return self._reject(spec, item, tool_media.REASON_INVALID, now)
+        reason: str | None = None
+        row: ConversationMedia | None = None
+        row_failed = False
         try:
             with self.sessions() as s:
+                _lock_client(s, self.client_id)
                 reason = _quota_reason(s, self.client_id, item.sha256, len(item.data), now)
+                if reason is None and not api_content.has_room():
+                    reason = tool_media.REASON_NO_SPACE
+                if reason is None:
+                    try:
+                        _write_file(self.client_id, item.sha256, EXT_BY_MIME[item.mime], item.data)
+                    except Exception:
+                        logger.exception("media: no se pudo escribir el archivo de %s", spec.slug)
+                        reason = tool_media.REASON_NO_SPACE
+                    else:
+                        row = self._row(spec, item, now, sha256=item.sha256, mime=item.mime,
+                                        bytes=len(item.data), width=item.width, height=item.height,
+                                        duration_ms=item.duration_ms, status=STATUS_OK, reason=None)
+                        try:
+                            s.add(row)
+                            s.commit()
+                        except Exception:
+                            s.rollback()
+                            row = None
+                            row_failed = True
+                            # El archivo queda huerfano: el barrido lo levanta si no hay otra fila viva que lo use.
+                            logger.exception("media: no se pudo guardar la fila de %s", spec.slug)
+                if reason is not None:
+                    s.rollback()
         except Exception:
             logger.exception("media: no se pudo comprobar la cuota del cliente")
             reason = tool_media.REASON_NO_SPACE
-        if reason is None and not api_content.has_room():
-            reason = tool_media.REASON_NO_SPACE
+        if row_failed:
+            return tool_media.failed(tool_media.REASON_NO_SPACE)
         if reason is not None:
             return self._reject(spec, item, reason, now)
-        try:
-            _write_file(self.client_id, item.sha256, EXT_BY_MIME[item.mime], item.data)
-        except Exception:
-            logger.exception("media: no se pudo escribir el archivo de %s", spec.slug)
-            return self._reject(spec, item, tool_media.REASON_NO_SPACE, now)
-        row = self._row(spec, item, now, sha256=item.sha256, mime=item.mime, bytes=len(item.data),
-                        width=item.width, height=item.height, duration_ms=item.duration_ms,
-                        status=STATUS_OK, reason=None)
-        try:
-            with self.sessions() as s:
-                s.add(row)
-                s.commit()
-        except Exception:
-            # El archivo queda huerfano: el barrido lo levanta si no hay otra fila viva que lo use.
-            logger.exception("media: no se pudo guardar la fila de %s", spec.slug)
-            return tool_media.failed(tool_media.REASON_NO_SPACE)
         self.media_ids.append(row.id)
         return tool_media.STATE_SENT
 
@@ -287,23 +319,18 @@ class StoreSink:
 # ---------- barrido ----------
 
 def sweep(sessions: sessionmaker[Session] | None = None, now: datetime.datetime | None = None) -> tuple[int, int]:
-    """Borra filas vencidas y archivos sin fila viva con mtime de mas de 1 h; saca las carpetas que quedan
-    vacias. Devuelve (filas borradas, archivos borrados)."""
+    """Borra filas vencidas, la cache de `wa_media_uploads` de mas de 25 dias y archivos sin fila viva con
+    mtime de mas de 1 h; saca las carpetas que quedan vacias. Devuelve (filas borradas, archivos borrados)."""
     sessions = sessions or get_sessionmaker()
     now = _naive_utc(now)
     cutoff = now - ORPHAN_GRACE
     cutoff_epoch = cutoff.replace(tzinfo=datetime.UTC).timestamp()
+    upload_cutoff = now - datetime.timedelta(days=UPLOAD_CACHE_DAYS)
     with sessions() as s:
-        rows = s.execute(delete(ConversationMedia).where(ConversationMedia.expires_at <= now)).rowcount or 0
+        expired = s.execute(delete(ConversationMedia).where(ConversationMedia.expires_at <= now)).rowcount or 0
+        uploads = s.execute(delete(WaMediaUpload).where(WaMediaUpload.uploaded_at <= upload_cutoff)).rowcount or 0
         s.commit()
-        live_files: set[tuple[str, str]] = set()
-        for client_id, sha256, mime in s.execute(select(
-                ConversationMedia.client_id, ConversationMedia.sha256, ConversationMedia.mime).where(
-                ConversationMedia.expires_at > now, ConversationMedia.sha256.is_not(None))).all():
-            try:
-                live_files.add((_check_uuid(client_id), f"{_check_sha(sha256)}.{_ext(mime)}"))
-            except ValueError:
-                continue
+    rows = expired + uploads
     files = 0
     root = media_root()
     if root.is_dir():
@@ -312,17 +339,32 @@ def sweep(sessions: sessionmaker[Session] | None = None, now: datetime.datetime 
                 continue
             try:
                 key = _check_uuid(directory.name)
+                valid_key = True
             except ValueError:
                 key = directory.name
-            for entry in list(directory.iterdir()):
-                if not entry.is_file() or (key, entry.name) in live_files:
-                    continue
-                try:
-                    if entry.stat().st_mtime < cutoff_epoch:
+                valid_key = False
+            with sessions() as s:
+                if valid_key:
+                    _lock_client(s, key)
+                for entry in list(directory.iterdir()):
+                    if not entry.is_file():
+                        continue
+                    try:
+                        if entry.stat().st_mtime >= cutoff_epoch:
+                            continue
+                    except OSError:
+                        logger.warning("media: no se pudo leer el archivo huerfano %s", entry.name)
+                        continue
+                    # Con el advisory lock del cliente ninguna fila viva puede aparecer entre esta comprobacion
+                    # y el unlink; en SQLite (tests) evita borrar un archivo recien guardado despues del stat.
+                    if valid_key and _file_has_live_row(s, key, entry.name, now):
+                        continue
+                    try:
                         entry.unlink()
                         files += 1
-                except OSError:
-                    logger.warning("media: no se pudo borrar el archivo huerfano %s", entry.name)
+                    except OSError:
+                        logger.warning("media: no se pudo borrar el archivo huerfano %s", entry.name)
+                s.commit()
             try:
                 directory.rmdir()      # solo si quedo vacia
             except OSError:

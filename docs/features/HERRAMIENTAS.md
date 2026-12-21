@@ -439,8 +439,11 @@ worker puede morir con la llamada. Corre **una sola vez por conversación**.
 - **Respuesta:** `TurnTools.media` junta los ids aceptados y el motor los pone en `Message.media` (y en
   `AgentTurn.media`); la API los devuelve en `MessageOut.media`. No van al LLM ni a `{{call.messages}}`.
 - **Vencimiento:** un barrido en el lifespan de `app` cada 3600 s (`media_store.sweep`) borra las filas vencidas,
-  los archivos sin fila viva con mtime de más de 1 h (gracia para un escritor que todavía no insertó su fila) y
-  las carpetas de clientes que quedan vacías. `RECORDINGS_DIR/media/` está en el disco de datos, fuera del espejo
+  la caché `wa_media_uploads` de más de 25 días (Meta guarda 30), los archivos sin fila viva con mtime de más de 1 h
+  (gracia para un escritor que todavía no insertó su fila) y las carpetas de clientes que quedan vacías. Guardado y
+  barrido de un cliente se serializan con `pg_advisory_xact_lock` por cliente, y el barrido vuelve a comprobar que
+  no haya fila viva justo antes de borrar el archivo: un guardado nuevo del mismo `sha256` no queda borrado.
+  `RECORDINGS_DIR/media/` está en el disco de datos, fuera del espejo
   a R2 y del backup. `media_store` expone además `get(s, client_id, id)`, `path_of(row)`, `live(row)` y
   `set_status(s, client_id, id, status, reason=None)` para el envío de WhatsApp y el servidor de medios.
 

@@ -454,10 +454,14 @@ async def _stream(queue: asyncio.Queue) -> AsyncIterator[str]:
 
 def _done_media(conversation_id: str, client_id: str, ids: list[str] | None, widget_id: str, token: str,
                 exp: int) -> list[dict]:
-    sessions = get_sessionmaker()
-    with sessions() as s:
-        return media_serve.done_media(s, client_id, conversation_id, ids, widget_id=widget_id, token=token,
-                                      exp=exp)
+    try:
+        sessions = get_sessionmaker()
+        with sessions() as s:
+            return media_serve.done_media(s, client_id, conversation_id, ids, widget_id=widget_id, token=token,
+                                          exp=exp)
+    except Exception:
+        logger.exception("chat web %s: no se pudieron armar los medios del turno", conversation_id)
+        return []
 
 
 async def _turn(engine: ConversationEngine, conversation_id: str, text: str, queue: asyncio.Queue,
