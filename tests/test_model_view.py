@@ -11,8 +11,9 @@ from app.llm import platform_tools, protocol
 from app.llm.anthropic_client import OPENING
 from app.llm.prompt import TRUNCATED, VOICE_NOTE_TAG, handoff_result
 from app.services.handoff import SUMMARY_FORMAT
+from app.tools import media as tool_media
 from app.tools.conversation import not_found
-from app.tools.schema import RESULT_NOTE
+from app.tools.schema import MEDIA_NOTE, RESULT_NOTE
 from app.voice import dtmf
 
 from .test_api import (  # noqa: F401  (admin: fixture)
@@ -134,6 +135,10 @@ def test_each_protocol_entry_comes_from_its_constant():
     assert entries["dtmf"]["text"] == dtmf.text("<teclas>")
     assert entries["anthropic_opening"]["text"] == OPENING
     assert entries["tool_result_note"]["text"] == RESULT_NOTE
+    assert entries["media_note"]["text"] == MEDIA_NOTE
+    assert entries["media_sent"]["text"] == tool_media.STATE_SENT
+    assert entries["media_channel"]["text"] == tool_media.STATE_CHANNEL
+    assert entries["media_failed"]["text"] == tool_media.failed("<motivo>")
     assert entries["tool_not_found"]["text"] == not_found("<nombre>")
     assert entries["truncated"]["text"] == TRUNCATED
     assert entries["handoff_result"]["text"] == handoff_result("<área>")

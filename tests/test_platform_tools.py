@@ -56,6 +56,15 @@ def test_transfer_call_describes_each_area():
     assert "Ventas (Precios y visitas): siempre, atiende ahora" in transfer["description"]
 
 
+def test_offered_client_tool_with_media_keeps_the_media_note():
+    from app.tools import schema as S
+    tool = S.parse("http", {"description": "Trae fotos.", "http": {"url": "https://api.acme.com/fotos"},
+                            "media": {"items": "fotos", "url": "url"}})
+    offered = platform_tools.offered(state(), None, [S.openai_tool("fotos", tool)])
+    assert offered[-1]["function"]["description"].endswith(S.MEDIA_NOTE)
+    assert all(S.MEDIA_NOTE not in t["function"]["description"] for t in offered[:-1])
+
+
 # ---------- apply ----------
 
 def call(name: str, **args) -> dict:

@@ -1,14 +1,18 @@
 """Herramientas de codigo (docs/features/HERRAMIENTAS.md): formato, y contra el sandbox real (tools-runner) si
 TOOLS_RUNNER_TEST_URL apunta a uno (make tools-runner-test lo levanta aislado); si no, esos se saltean."""
+import json
 import os
 
 import pytest
 from pydantic import ValidationError
 
 from app.config import settings
+from app.tools import media as tool_media
 from app.tools import runtime
 from app.tools import schema as S
-from app.tools.runtime import ToolContext, ToolSpec
+from app.tools.runtime import ToolContext, ToolResult, ToolSpec
+
+from .tools_mock import mock_api_url, mock_server  # noqa: F401  (fixtures)
 
 RUNNER = os.getenv("TOOLS_RUNNER_TEST_URL", "")
 needs_runner = pytest.mark.skipif(not RUNNER, reason="sin TOOLS_RUNNER_TEST_URL (make tools-runner-test)")
@@ -80,3 +84,29 @@ async def test_private_address_is_blocked_by_the_egress_proxy(runner):
     s = spec(code_tool('return (await fetch("http://localtest.me/")).status;', allowed_hosts=["localtest.me"]))
     result = await runtime.run(s, {}, ToolContext())
     assert result.ok and result.data == 407           # Smokescreen: destino privado denegado
+
+
+@needs_runner
+async def test_media_returned_by_the_function_is_downloaded_without_auth(runner, mock_api_url):
+    host_port = mock_api_url.split("://", 1)[1]
+    s = spec(code_tool(f'return {{ fotos: [{{ url: "{mock_api_url}/media/foto", descripcion: "Foto" }}] }};',
+                       allowed_hosts=[host_port],
+                       media={"items": "fotos", "url": "url", "caption": "descripcion"}))
+    ctx = ToolContext(conversation_id="c", channel="whatsapp", media=tool_media.TrialSink())
+    result = await runtime.run(s, {}, ctx)
+    assert result.ok and json.loads(result.llm)["media"][0] == {
+        "id": "m1", "tipo": "imagen", "descripcion": "Foto", "estado": tool_media.STATE_SENT}
+
+
+async def test_code_media_finish_extracts_and_hides_the_url(mock_api_url):
+    """Sin sandbox: el resultado de codigo pasa igual por media y finish."""
+    host_port = mock_api_url.split("://", 1)[1]
+    tool = S.parse("code", code_tool("return {};", allowed_hosts=[host_port],
+                                     media={"items": "fotos", "url": "url", "caption": "descripcion"}))
+    spec_ = ToolSpec(slug="deuda", type="code", revision=1, tool=tool)
+    result = ToolResult(ok=True, data={"fotos": [{"url": mock_api_url + "/media/foto", "descripcion": "Foto"}]})
+    ctx = ToolContext(conversation_id="c", channel="whatsapp", media=tool_media.TrialSink())
+    await tool_media.apply(spec_, result, ctx)
+    result = runtime.finish(spec_, result, ctx, runtime.Redactor({}, {}))
+    assert json.loads(result.llm)["media"][0]["estado"] == tool_media.STATE_SENT
+    assert mock_api_url + "/media/foto" not in result.llm and result.data["fotos"][0] == {"descripcion": "Foto"}

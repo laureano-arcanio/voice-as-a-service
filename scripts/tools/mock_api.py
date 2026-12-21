@@ -16,13 +16,17 @@ Credenciales (las mismas en los tests y en el e2e):
 import argparse
 import asyncio
 import base64
+import fractions
 import hashlib
 import hmac
+import io
 import secrets
 import time
+import zlib
+from functools import lru_cache
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
 
 TOKEN = "mock-token-7f3a9c21d4"
 API_KEY = "mock-key-5b8e2f61aa"
@@ -203,6 +207,201 @@ async def cobrar(request: Request):
     """Para un post-call: registra una sola vez por Idempotency-Key, como tiene que hacer la API del cliente."""
     entry = await _record(request)
     return {"charged": True, "operator_message": f"Cobro registrado ({entry['headers'].get('idempotency-key')})."}
+
+
+# ---------- medios (imagenes y videos) que devuelven las herramientas ----------
+
+@lru_cache(maxsize=1)
+def _media_jpeg_exif() -> bytes:
+    from PIL import Image
+    img = Image.new("RGB", (80, 40), (200, 30, 30))
+    exif = Image.Exif()
+    exif[274] = 6              # orientacion: rotar 90 grados al mostrar
+    exif[270] = "EXIF secreto"
+    out = io.BytesIO()
+    img.save(out, "JPEG", exif=exif)
+    return out.getvalue()
+
+
+@lru_cache(maxsize=1)
+def _media_png_alpha() -> bytes:
+    from PIL import Image
+    img = Image.new("RGBA", (60, 30), (10, 120, 220, 128))
+    out = io.BytesIO()
+    img.save(out, "PNG")
+    return out.getvalue()
+
+
+@lru_cache(maxsize=1)
+def _media_pixel_bomb() -> bytes:
+    """PNG de 8000x8000 (64 M pixeles): la cabecera alcanza para cortar antes de decodificar."""
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return len(data).to_bytes(4, "big") + kind + data + (zlib.crc32(kind + data) & 0xffffffff).to_bytes(4, "big")
+    header = (8000).to_bytes(4, "big") + (8000).to_bytes(4, "big") + bytes([8, 2, 0, 0, 0])
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(b"\x00")) + chunk(b"IEND", b"")
+
+
+@lru_cache(maxsize=4)
+def _media_mp4(codec: str = "libx264", audio: bool = True, metadata: bool = True) -> bytes:
+    import av
+    import numpy as np
+    out = io.BytesIO()
+    with av.open(out, "w", format="mp4") as container:
+        if metadata:
+            container.metadata.update({"title": "Video de prueba", "comment": "GPS secreto -34.6,-58.4"})
+        video = container.add_stream(codec, rate=10)
+        video.width, video.height = 64, 48
+        video.pix_fmt = "yuv420p"
+        if codec == "libx265":
+            video.options = {"x265-params": "log-level=none"}
+        sound = None
+        if audio:
+            sound = container.add_stream("aac", rate=48000)
+            sound.layout = "mono"
+            sound.bit_rate = 64000
+        for i in range(10):
+            pixels = np.zeros((48, 64, 3), dtype=np.uint8)
+            pixels[:, :, 0] = (i * 20) % 255
+            frame = av.VideoFrame.from_ndarray(pixels, format="rgb24").reformat(format="yuv420p")
+            frame.pts = i
+            frame.time_base = fractions.Fraction(1, 10)
+            for packet in video.encode(frame):
+                container.mux(packet)
+            if sound is not None:
+                samples = np.zeros((1, 1024), dtype=np.float32)
+                audio_frame = av.AudioFrame.from_ndarray(samples, format="fltp", layout="mono")
+                audio_frame.sample_rate = 48000
+                audio_frame.pts = i * 1024
+                audio_frame.time_base = fractions.Fraction(1, 48000)
+                for packet in sound.encode(audio_frame):
+                    container.mux(packet)
+        for packet in video.encode():
+            container.mux(packet)
+        if sound is not None:
+            for packet in sound.encode():
+                container.mux(packet)
+    return out.getvalue()
+
+
+def _media_base(request: Request) -> str:
+    return str(request.base_url).rstrip("/")
+
+
+@app.get("/media/foto")
+async def media_foto(request: Request):
+    await _record(request)
+    return Response(_media_jpeg_exif(), media_type="image/jpeg")
+
+
+@app.get("/media/alfa")
+async def media_alfa(request: Request):
+    await _record(request)
+    return Response(_media_png_alpha(), media_type="image/png")
+
+
+@app.get("/media/bomba")
+async def media_bomba(request: Request):
+    await _record(request)
+    return Response(_media_pixel_bomb(), media_type="image/png")
+
+
+@app.get("/media/video")
+async def media_video(request: Request):
+    await _record(request)
+    return Response(_media_mp4("libx264", True, True), media_type="video/mp4")
+
+
+@app.get("/media/video_h265")
+async def media_video_h265(request: Request):
+    await _record(request)
+    return Response(_media_mp4("libx265", False, False), media_type="video/mp4")
+
+
+@app.get("/media/redirige")
+async def media_redirige(request: Request):
+    await _record(request)
+    return RedirectResponse("/media/foto", 302)
+
+
+@app.get("/media/error")
+async def media_error(request: Request):
+    await _record(request)
+    return JSONResponse({"detail": "texto de la API que no tiene que llegar al modelo"}, 500)
+
+
+@app.get("/media/lento")
+async def media_lento(request: Request, segundos: float = 1):
+    await _record(request)
+    await asyncio.sleep(segundos)
+    return Response(_media_jpeg_exif(), media_type="image/jpeg")
+
+
+@app.get("/media/grande")
+async def media_grande(request: Request):
+    await _record(request)
+    chunk = b"\x00" * (1024 * 1024)
+
+    async def chunks():
+        for _ in range(17):
+            yield chunk
+    return StreamingResponse(chunks(), media_type="application/octet-stream")
+
+
+@app.get("/media/items")
+async def media_items(request: Request, nombres: str | None = None, urls: str | None = None,
+                      tipo: str | None = None):
+    """Respuesta con fotos para una herramienta con media: `nombres` (foto,alfa,video,...) o `urls` absolutas."""
+    await _record(request)
+    base = _media_base(request)
+    if urls:
+        paths = [u.strip() for u in urls.split(",")]
+    else:
+        names = [n.strip() for n in (nombres or "foto,alfa").split(",") if n.strip()]
+        paths = [f"/media/{n}" for n in names]
+    fotos = []
+    for i, path in enumerate(paths):
+        url = path if path.startswith(("http://", "https://")) else base + path
+        item = {"id": f"item-{i + 1}", "archivo": {"url": url}, "descripcion": f"descripcion {i + 1}"}
+        if tipo == "video":
+            item["tipo"] = "video"
+        elif tipo == "imagen":
+            item["tipo"] = "imagen"
+        elif tipo == "mixto":
+            item["tipo"] = "video" if "video" in path else "imagen"
+        fotos.append(item)
+    return {"fotos": fotos}
+
+
+@app.get("/media/texto")
+async def media_texto(request: Request):
+    await _record(request)
+    return Response(b"esto no es una imagen ni un video", media_type="text/plain")
+
+
+@app.get("/media/casos/{casos}")
+async def media_casos(casos: str, request: Request, tipo: str | None = None):
+    """Respuesta con una foto por cada nombre: /media/casos/foto,video,error."""
+    await _record(request)
+    base = _media_base(request)
+    fotos = []
+    for i, name in enumerate(n.strip() for n in casos.split(",") if n.strip()):
+        item = {"id": f"caso-{i + 1}", "archivo": {"url": f"{base}/media/{name}"},
+                "descripcion": f"caso {name}"}
+        if tipo == "video":
+            item["tipo"] = "video"
+        elif tipo == "imagen":
+            item["tipo"] = "imagen"
+        elif tipo == "mixto":
+            item["tipo"] = "video" if name.startswith("video") else "imagen"
+        fotos.append(item)
+    return {"fotos": fotos}
+
+
+@app.get("/media/uno")
+async def media_uno(request: Request):
+    await _record(request)
+    base = _media_base(request)
+    return {"foto": {"archivo": {"url": base + "/media/foto"}, "descripcion": "Una sola foto"}}
 
 
 def main() -> None:

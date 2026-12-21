@@ -132,6 +132,53 @@ pública, en un pool de httpcore con backend propio (`SafeBackend`): un DNS que 
 burla el filtro. Sin proxies del entorno. `runtime.PRIVATE_HOSTS` deja pasar hosts internos solo en tests y e2e (no
 hay configuración para habilitarlo).
 
+**Imágenes y videos (`media`).** Un bloque opcional en la definición (`MediaConfig`, `app/tools/schema.py`) declara
+qué parte de los datos (`data`) son medios descargables:
+
+```json
+"media": {
+  "items": "fotos",
+  "url": "archivo.url",
+  "type": "tipo",
+  "caption": "descripcion",
+  "max": 5
+}
+```
+
+- `items` es la ruta en `data` a una lista u objeto (un objeto se toma como un solo medio). `url`, `type` y `caption`
+  son rutas relativas a cada item, con el mismo regex que `response.pick`; `items` y `url` son obligatorios.
+- `type` es opcional: el valor de esa ruta en el item puede ser `image` o `imagen`, o `video`. Si falta o viene vacío,
+  decide el contenido; si no coincide con el contenido, el medio se rechaza.
+- `max` es 1 a 5 (default 5): se extraen como mucho esos items; las URLs de todos los items (también los que quedan
+  afuera del tope) se borran de una copia de `data` antes de `assign`, `pick` y de lo que ve el modelo.
+- Al descargar: GET sin seguir redirecciones, todos en paralelo con un tope total de 10 s y lectura binaria cortada a
+  16 MB. Usa `SafeHttp` y `check_destination` (mismas reglas SSRF de arriba).
+- **Auth:** en `http`, la autenticación de la herramienta (headers o parámetro de query) se manda al medio solo si
+  `scheme://host:puerto` es exactamente el mismo de `http.url` (puerto por defecto incluido). Otro host, puerto o
+  esquema no lleva credencial. En `code` el medio no lleva autenticación y su host (con puerto si no es 443) tiene que
+  estar en `allowed_hosts`.
+- La URL del medio no se guarda ni se loguea: en la traza y en la respuesta solo va el host y un estado fijo.
+- **Validación** en un hilo (`asyncio.to_thread`, no bloquea el event loop):
+  - Imagen con Pillow (JPEG, PNG, WebP o GIF del primer cuadro): tope de 40 M píxeles antes de decodificar (`images.py`),
+    `exif_transpose`, lado máximo 1600, recodificada a JPEG (PNG si tiene alfa), hasta 5 MB.
+  - Video con PyAV: contenedor de la familia mp4, un solo stream H.264 y a lo sumo uno AAC, hasta 16 MB; se
+    reempaqueta con copia de streams sin metadatos y con `faststart`. Si el remux falla, se rechaza.
+- **Lo que ve el modelo:** si el resultado tiene medios, `llm` es
+  `{"ok": true, "status": ..., "media": [...], "data": ...}` (con `media` antes de `data`, así `max_chars` recorta el
+  final). Cada entrada es `{"id": "m1", "tipo": "imagen"|"video", "descripcion": "<caption hasta 200>", "estado": ...}`.
+  Los estados y motivos son constantes de `app/tools/media.py` (`STATE_*`, `REASON_*`) y se listan en el catálogo
+  `GET /variables/catalog -> protocol` (`app/llm/protocol.py`): `"se envía con tu respuesta"`,
+  `"este canal no muestra imágenes ni videos"` y `"no se pudo obtener: <motivo>"` con motivos fijos (no respondió a
+  tiempo, `HTTP <n>`, redirección, dirección no permitida, pasa el tamaño máximo, no es una imagen ni un video
+  válido, sin espacio, el plan no incluye imágenes ni videos, tope de 5 por respuesta). Nunca se reenvía el texto de la
+  respuesta ajena ni la URL.
+- La descripción de una herramienta con `media` suma `MEDIA_NOTE` después de `RESULT_NOTE` (`schema.openai_tool`).
+- **Sumidero por canal (`ToolContext.media`):** con `None` (voz y workflows) no se descarga nada y cada medio queda con
+  el estado de canal. Si hay sumidero con `shows` y `admit(n) -> (cuántos, motivo | None)` que admite menos que los
+  extraídos, los no admitidos quedan con ese motivo sin descargarse. `save(spec, item)` devuelve el estado final. La
+  prueba de herramienta usa `TrialSink` sea cual sea el canal del ejemplo: descarga y valida, pero no guarda ni cuenta
+  cuota. `ToolResult.media` (traza y prueba) lleva `{tipo, descripcion, host, bytes, estado}`, sin URL.
+
 ## Herramienta `code`
 
 ```json
@@ -152,7 +199,8 @@ hay configuración para habilitarlo).
   `GET /tools/code-template`.
 - Retorno: cualquier valor JSON → `{"ok": true, "data": ...}`. Una excepción o `return {ok: false, error}` →
   `{"ok": false, "error": ...}`. `console.*` va a la traza y a la prueba (hasta 200 líneas de 2000 caracteres), no al
-  modelo.
+  modelo. Un bloque `media` opcional funciona igual que en `http`, salvo que la descarga del medio no lleva
+  autenticación y el host tiene que estar en `allowed_hosts` (ver arriba).
 - `allowed_hosts`: dominios exactos, con puerto si no es 443; sin comodines ni IPs (hasta 20).
 - `timeout_ms` 500 a 30.000 (default 5000). Mismo `response`, `assign` y `messages` que `http`.
 
@@ -447,6 +495,22 @@ agente de IA que usa el MCP (lo dice su descripción). Catálogo en [`../MCP_HER
   metadata por DNS, 407 del proxy.
 - `eval-tools` corrido desde el host toma el muestreo del `.env`, no el del override de Gemma (`LLM_TEMPERATURE=1.0`,
   `LLM_TOP_P=0.95`, `LLM_TOP_K=64`, solo en los contenedores): con Gemma, pasarlas en el entorno.
+- **Resultado con `media`:** las entradas van antes de `data` (el recorte de `max_chars` corta por el final) y la
+  descripción de la herramienta suma `MEDIA_NOTE`; una herramienta sin `media` produce el mismo resultado que antes.
+- **Medios y SSRF:** la URL del medio es dato de la API del cliente o la arma su código: se valida en cada conexión
+  con `SafeBackend`, sin redirects, solo https 443/8443, y `code` exige host en `allowed_hosts`. La auth de `http`
+  solo va al mismo origen exacto (`scheme://host:puerto`); una URL firmada de otro host no recibe el secreto. La URL
+  nunca va al modelo, la traza ni los logs: solo el host. Los estados y motivos son fijos (no se filtra texto ajeno).
+- **Medios y CPU/memoria:** Pillow y PyAV corren en `asyncio.to_thread`; cada llamada puede descargar hasta 5 × 16 MB
+  en memoria y los videos se procesan uno por hilo. Una bomba de píxeles (más de 40 M) se corta por cabecera antes de
+  decodificar; un mp4 se reempaqueta sin metadatos (un `udta` con GPS no sobrevive) y sin transcodificar.
+- **Medios en voz y workflows:** sin sumidero (`ToolContext.media = None`) no se descarga nada y el modelo recibe
+  "este canal no muestra imágenes ni videos". La prueba de herramienta usa `TrialSink` y no guarda archivos ni cuenta
+  cuota.
+- **Pruebas de herramientas con `media`:** usan `scripts/tools/mock_api.py` (`/media/...` con JPEG con EXIF, PNG con
+  alfa, bomba de píxeles, mp4 H.264/AAC, H.265, 302, 500, lento, 17 MB y auth). `make test` corre
+  `tests/test_tool_media.py`, `test_tools_http.py`, `test_tools_code.py`, `test_motor_tools.py`,
+  `test_platform_tools.py` y `test_tools_api.py`.
 - Privacidad: los datos de la conversación que use una herramienta salen hacia los endpoints que configura el
   cliente; él es responsable del destino (condiciones `2026-10-28`, "sistemas conectados").
 - Backup: herramientas, secretos y credenciales están en la base (cifrados), ya cubiertos.
