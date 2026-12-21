@@ -2,10 +2,11 @@
 datos en segundo plano al terminar; la app valida y guarda."""
 import asyncio
 import json
+import logging
 
 import pytest
 
-from app.conversation.engine import ConversationEngine
+from app.conversation.engine import ConversationEngine, _merge_media
 from app.conversation.models import AgentTurn, Extraction, Message, TurnMedia
 from app.llm.prompt import classic_history
 
@@ -238,6 +239,21 @@ async def test_retract_keeps_the_media_of_the_undone_turn(store):
     state, turn = await engine.process_turn(cid, "la foto")
     assert state.messages[-1].media == ["m1", "m2"] and turn.media == ["m1", "m2"]
     assert state.progress.carry_media == []
+
+
+def test_merge_media_on_db_error_keeps_both_lists_without_dedupe(store, monkeypatch, caplog):
+    """Si falla la consulta que deduplica por sha256, el turno sigue con carried + fresh sin dedupe."""
+    from sqlalchemy.orm import Session
+
+    def fail(self, *args, **kwargs):
+        raise RuntimeError("base caida")
+
+    monkeypatch.setattr(Session, "execute", fail)
+    with caplog.at_level(logging.ERROR):
+        out = _merge_media(store.sessions, "client", ["m1", "m2"], ["m2", "m3"])
+
+    assert out == ["m1", "m2", "m2", "m3"]
+    assert "no se pudieron combinar los medios" in caplog.text
 
 
 async def test_retract_cancels_the_pending_extraction(store):

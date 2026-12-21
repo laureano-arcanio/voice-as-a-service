@@ -52,24 +52,29 @@ def _add_usage(state: ConversationState, result) -> None:
     state.llm_input_tokens += usage["input_tokens"]
     state.llm_output_tokens += usage["output_tokens"]
 def _merge_media(sessions, client_id: str | None, carried: list[str], fresh: list[str]) -> list[str]:
-    """Junta los medios del turno deshecho con los del nuevo sin repetir contenido: gana el de carry_media."""
+    """Junta los medios del turno deshecho con los del nuevo sin repetir contenido (gana el de carry_media).
+    Si falla la consulta, devuelve las dos listas sin dedupe: un error de la base no tira el turno."""
     if not carried or not fresh:
         return [*carried, *fresh]
-    from sqlalchemy import select
+    try:
+        from sqlalchemy import select
 
-    from ..models import ConversationMedia
-    with sessions() as s:
-        rows = s.execute(select(ConversationMedia.id, ConversationMedia.sha256).where(
-            ConversationMedia.client_id == client_id, ConversationMedia.id.in_([*carried, *fresh]))).all()
-    sha_by_id = {media_id: sha for media_id, sha in rows}
-    seen = {sha_by_id[i] for i in carried if sha_by_id.get(i)}
-    out = list(carried)
-    for media_id in fresh:
-        sha = sha_by_id.get(media_id)
-        if sha and sha in seen:
-            continue
-        out.append(media_id)
-    return out
+        from ..models import ConversationMedia
+        with sessions() as s:
+            rows = s.execute(select(ConversationMedia.id, ConversationMedia.sha256).where(
+                ConversationMedia.client_id == client_id, ConversationMedia.id.in_([*carried, *fresh]))).all()
+        sha_by_id = {media_id: sha for media_id, sha in rows}
+        seen = {sha_by_id[i] for i in carried if sha_by_id.get(i)}
+        out = list(carried)
+        for media_id in fresh:
+            sha = sha_by_id.get(media_id)
+            if sha and sha in seen:
+                continue
+            out.append(media_id)
+        return out
+    except Exception:
+        logger.exception("media: no se pudieron combinar los medios del turno")
+        return [*carried, *fresh]
 
 
 

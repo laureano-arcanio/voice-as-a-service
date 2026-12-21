@@ -203,6 +203,62 @@ async def test_turn_tools_reserves_carried_media_from_the_undone_turn(api, admin
     assert turn is not None and turn.reserve_media(5) == 3
 
 
+async def test_replayed_media_turn_reuses_carry_and_sends_all_five(api, admin, mock_api_url):
+    """Carry [A,B,C] y la herramienta devuelve [A,B,C,D,E]: los cinco quedan "se envía", salen una vez y no
+    se duplican filas; con carry de 5 y la misma lista tampoco queda ninguno con tope."""
+    from urllib.parse import urlencode
+
+    from sqlalchemy import select
+
+    from app.models import ConversationMedia
+    from app.tools.media import STATE_SENT
+
+    c = make_client(admin, max_tools=None)
+    three = ",".join(f"{mock_api_url}/media/color/{n}" for n in (1, 2, 3))
+    five = ",".join(f"{mock_api_url}/media/color/{n}" for n in (1, 2, 3, 4, 5))
+    for slug, urls in (("fotos3", three), ("fotos5", five)):
+        tool = {"slug": slug, "type": "http", "definition": {
+            "description": "Trae fotos.",
+            "http": {"method": "GET", "url": mock_api_url + "/media/items?" + urlencode({"urls": urls})},
+            "media": {"items": "fotos", "url": "archivo.url", "caption": "descripcion"}}}
+        assert admin.post(f"{V1}/clients/{c['id']}/tools", json=tool).status_code == 201
+    agent = admin.post(f"{V1}/agents", json={"client_id": c["id"], "name": "Fotos", "slug": "fotos_agent",
+                                             "definition": reference_data("demo_booking")}).json()
+    r = admin.put(f"{V1}/agents/{agent['id']}/definition",
+                  json={"definition": {**agent["definition"],
+                                       "tools": [{"tool": "fotos3"}, {"tool": "fotos5"}]}})
+    assert r.status_code == 200, r.text
+    script = Script(("", [("fotos3", {})]), ("Te paso tres.", []),
+                    ("", [("fotos5", {})]), ("Listo.", []))
+    engine = ConversationEngine(llm_with(script), ConversationStore(api.sessions), DbDefinitions(api.sessions))
+    initial, _ = engine.start_conversation(agent["id"], c["id"], channel="webchat", opening=False)
+    cid = initial.conversation_id
+    state, _ = await engine.process_turn(cid, "fotos", on_message=lambda t: None)
+    carry = list(state.messages[-1].media)
+    assert len(carry) == 3
+    assert engine.retract_last_turn(cid)
+    assert engine.store.get(cid).progress.carry_media == carry
+
+    state, _ = await engine.process_turn(cid, "fotos de nuevo", on_message=lambda t: None)
+    payload = json.loads(script.requests[-1]["messages"][-1]["content"])
+    assert [m["estado"] for m in payload["media"]] == [STATE_SENT] * 5
+    media = state.messages[-1].media
+    assert media[:3] == carry and len(media) == 5 and len(set(media)) == 5
+    with api.sessions() as s:
+        rows = list(s.scalars(select(ConversationMedia)).all())
+    assert len(rows) == 5 and {row.status for row in rows} == {"ok"}
+    assert len({row.sha256 for row in rows}) == 5
+
+    # Con los 5 ya en carry, el mismo resultado no queda con tope ni "no se pudo".
+    assert engine.retract_last_turn(cid)
+    assert len(engine.store.get(cid).progress.carry_media) == 5
+    script.replies.extend([("", [("fotos5", {})]), ("Listo.", [])])
+    state, _ = await engine.process_turn(cid, "otra vez", on_message=lambda t: None)
+    payload = json.loads(script.requests[-1]["messages"][-1]["content"])
+    assert [m["estado"] for m in payload["media"]] == [STATE_SENT] * 5
+    assert state.messages[-1].media == media
+
+
 async def test_media_tool_in_webchat_saves_media_and_message_has_ids(api, admin, mock_api_url):
     """En el chat web (y WhatsApp) el sumidero guarda el medio del cliente y la respuesta lleva sus ids."""
     from app.models import ConversationMedia

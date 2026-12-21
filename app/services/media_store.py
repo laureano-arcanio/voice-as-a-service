@@ -3,16 +3,19 @@
 
 - Archivo: `RECORDINGS_DIR/media/<client_id>/<sha256>.<ext>`, con `client_id` (UUID) y `sha256` (hex)
   validados antes de armar la ruta. Siempre por temporal + `os.replace` (renueva el mtime, y dos escritores
-  del mismo sha256 no se pisan a medias).
+  del mismo sha256 no se pisan a medias). Si la carpeta desaparece entre el mkdir y el open, se reintenta una vez.
 - Fila por medio y llamada en `conversation_media` (rechazados incluidos, sin archivo), con
   `expires_at = created_at + 30 dias`.
 - Cuota: suma de `bytes` por `sha256` distinto de las filas vivas no rechazadas del cliente, contra
-  `media_storage_mb` efectivo (`services/limits.py`): NULL sin tope, 0 no incluido. Dos turnos pueden pasarse
-  como mucho un turno (no hay lock de cuota entre procesos). Disco: `api_content.has_room()`.
-- Barrido (`sweep`): borra filas vencidas, la cache `wa_media_uploads` de mas de 25 dias, archivos sin fila viva
-  con mtime de mas de 1 h (gracia para un escritor que acaba de escribir el archivo y todavia no inserto su fila) y
-  carpetas de clientes que quedan vacias. Guardado y barrido por cliente se serializan con advisory lock en
-  Postgres y el barrido re-comprueba fila viva justo antes de borrar. Corre cada hora en el lifespan de la app.
+  `media_storage_mb` efectivo (`services/limits.py`): NULL sin tope, 0 no incluido. La cuota se serializa por
+  cliente con advisory lock en Postgres (`pg_advisory_xact_lock`). Con la cuota llena `admit` corta antes de
+  descargar si el turno no trae `carry_media`; con `carry_media` se admite para deduplicar por `sha256` en
+  `save`, que reutiliza el id llevado sin reservar cupo y rechaza lo nuevo. Disco: `api_content.has_room()`.
+- Barrido (`sweep`): borra filas vencidas y la cache `wa_media_uploads` de mas de 25 dias (los devuelve por
+  separado), archivos sin fila viva con mtime de mas de 1 h (gracia para un escritor que acaba de escribir el
+  archivo y todavia no inserto su fila) y carpetas de clientes que quedan vacias. Guardado y barrido por cliente
+  se serializan con el mismo advisory lock y la carpeta se saca dentro del lock, antes del commit. Corre cada
+  hora en el lifespan de la app.
 
 Lo usan tambien el envio de WhatsApp (T5) y el servidor de medios (T6) con `get`, `path_of`, `live` y
 `set_status`; `set_status` no hace commit (lo hace quien llama).
@@ -95,23 +98,29 @@ def path_of(row: ConversationMedia) -> Path:
 
 
 def _write_file(client_id: str, sha256: str, ext: str, data: bytes) -> Path:
-    """Escribe por temporal + `os.replace`: renueva el mtime y dos escritores del mismo sha no se pisan a medias."""
+    """Escribe por temporal + `os.replace`: renueva el mtime y dos escritores del mismo sha no se pisan a medias.
+    Si el barrido borra la carpeta entre el mkdir y el open, se reintenta una vez."""
     directory = client_dir(client_id)
-    directory.mkdir(parents=True, exist_ok=True)
     final = directory / f"{_check_sha(sha256)}.{ext}"
-    tmp = directory / f".tmp-{uuid.uuid4().hex}"
-    try:
-        with open(tmp, "wb") as f:
-            f.write(data)
-        os.replace(tmp, final)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
-    return final
+    for attempt in range(2):
+        tmp = directory / f".tmp-{uuid.uuid4().hex}"
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            with open(tmp, "wb") as f:
+                f.write(data)
+            os.replace(tmp, final)
+            return final
+        except FileNotFoundError:
+            tmp.unlink(missing_ok=True)
+            if attempt:
+                raise
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
 
 
 def _lock_client(s: Session, client_id: str) -> None:
-    """Advisory lock por cliente hasta el commit: serializa guardado y barrido de sus archivos en Postgres.
+    """Advisory lock por cliente hasta el commit: serializa guardado, cuota y barrido de sus archivos en Postgres.
     En SQLite (tests) no hay advisory locks: el barrido re-comprueba la fila viva justo antes de borrar."""
     if s.get_bind().dialect.name == "postgresql":
         s.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"media:{client_id}"))))
@@ -153,6 +162,23 @@ def _already_saved(s: Session, client_id: str, sha256: str, now: datetime.dateti
     return s.scalar(select(ConversationMedia.id).where(
         ConversationMedia.client_id == client_id, ConversationMedia.sha256 == sha256,
         ConversationMedia.status != STATUS_REJECTED, ConversationMedia.expires_at > now).limit(1)) is not None
+
+
+def carried_shas(s: Session, client_id: str, ids: list[str]) -> dict[str, str]:
+    """{sha256: id} de los medios llevados del turno deshecho (filas vivas del cliente, en el orden de `ids`)."""
+    if not ids:
+        return {}
+    rows = s.execute(select(ConversationMedia.id, ConversationMedia.sha256).where(
+        ConversationMedia.client_id == client_id, ConversationMedia.id.in_(ids),
+        ConversationMedia.sha256.is_not(None), ConversationMedia.status != STATUS_REJECTED,
+        ConversationMedia.expires_at > _naive_utc())).all()
+    sha_by_id = {media_id: sha for media_id, sha in rows}
+    out: dict[str, str] = {}
+    for media_id in ids:
+        sha = sha_by_id.get(media_id)
+        if sha:
+            out.setdefault(sha, media_id)
+    return out
 
 
 def _quota_reason(s: Session, client_id: str, sha256: str, size: int, now: datetime.datetime) -> str | None:
@@ -203,18 +229,22 @@ def _naive_utc(value: datetime.datetime | None = None) -> datetime.datetime:
 
 class StoreSink:
     """Sumidero de un turno de WhatsApp o del chat web: guarda los medios del cliente y sus filas en la base.
-    `reserve(n)` reserva lugares del tope de 5 del turno (lo lleva `TurnTools`, sin await entre chequeo y suma);
-    `media_ids` es la lista del turno donde se agregan los ids de los medios guardados (no los rechazados)."""
+    `carried` es {sha256: id} de los medios del turno deshecho: un medio con ese sha reutiliza el id llevado sin
+    reservar cupo y solo el contenido nuevo reserva. `reserve(n)` reserva lugares del tope de 5 del turno (lo
+    lleva `TurnTools`, sin await entre chequeo y suma); `media_ids` es la lista del turno donde se agregan los
+    ids de los medios guardados (no los rechazados)."""
 
     shows = True
 
     def __init__(self, sessions: sessionmaker[Session], client_id: str, conversation_id: str, turn: int,
-                 reserve: Callable[[int], int] | None = None, media_ids: list[str] | None = None):
+                 reserve: Callable[[int], int] | None = None, media_ids: list[str] | None = None,
+                 carried: dict[str, str] | None = None):
         self.sessions = sessions
         self.client_id = client_id
         self.conversation_id = conversation_id
         self.turn = turn
-        self._left = MAX_MEDIA_PER_TURN
+        self._carried = dict(carried or {})
+        self._left = max(0, MAX_MEDIA_PER_TURN - len(self._carried))
 
         def _reserve(n: int) -> int:
             take = max(0, min(n, self._left))
@@ -225,21 +255,27 @@ class StoreSink:
         self.media_ids: list[str] = media_ids if media_ids is not None else []
 
     def admit(self, n: int) -> tuple[int, str | None]:
-        """Antes de descargar: plan (0 no incluido), disco y los lugares del tope de 5 del turno. La cuota no se
-        decide aca: `admit` no conoce los sha256, y con la cuota llena un lote puede traer medios ya guardados
-        que no ocupan espacio nuevo; `save` los reusa y rechaza los nuevos que no entran."""
+        """Antes de descargar: plan (0 no incluido), cuota y disco, y los lugares del tope de 5 del turno.
+        Con la cuota llena se corta salvo que el turno traiga `carry_media`: ahí se admite para que `save`
+        deduplique por sha256 (lo llevado reutiliza su id y lo nuevo que no entra queda "sin espacio"). Con
+        `carry_media` los lugares se reservan en `save`, solo para el contenido nuevo."""
         n = max(0, int(n))
         if n == 0:
             return 0, None
         try:
             with self.sessions() as s:
-                if _limit_mb(s, self.client_id) == 0:
+                mb = _limit_mb(s, self.client_id)
+                if mb == 0:
                     return 0, tool_media.REASON_PLAN
+                if mb is not None and not self._carried and used_bytes(s, self.client_id) >= mb * MB:
+                    return 0, tool_media.REASON_NO_SPACE
         except Exception:
             logger.exception("media: no se pudo leer la cuota del cliente")
             return 0, tool_media.REASON_NO_SPACE
         if not api_content.has_room():
             return 0, tool_media.REASON_NO_SPACE
+        if self._carried:
+            return n, None
         take = self._reserve(n)
         return take, tool_media.REASON_LIMIT if take < n else None
 
@@ -274,6 +310,12 @@ class StoreSink:
             return self._reject(spec, item, item.reason, now)
         if item.data is None or not item.sha256 or item.mime not in EXT_BY_MIME:
             return self._reject(spec, item, tool_media.REASON_INVALID, now)
+        if item.sha256 in self._carried:
+            # El turno rehecho devolvio un medio que ya estaba llevado: se reutiliza su id sin reservar cupo.
+            self.media_ids.append(self._carried[item.sha256])
+            return tool_media.STATE_SENT
+        if self._carried and self._reserve(1) == 0:
+            return self._reject(spec, item, tool_media.REASON_LIMIT, now)
         reason: str | None = None
         row: ConversationMedia | None = None
         row_failed = False
@@ -317,9 +359,11 @@ class StoreSink:
 
 # ---------- barrido ----------
 
-def sweep(sessions: sessionmaker[Session] | None = None, now: datetime.datetime | None = None) -> tuple[int, int]:
-    """Borra filas vencidas, la cache de `wa_media_uploads` de mas de 25 dias y archivos sin fila viva con
-    mtime de mas de 1 h; saca las carpetas que quedan vacias. Devuelve (filas borradas, archivos borrados)."""
+def sweep(sessions: sessionmaker[Session] | None = None, now: datetime.datetime | None = None) \
+        -> tuple[int, int, int]:
+    """Borra filas vencidas de medios, la cache de `wa_media_uploads` de mas de 25 dias y archivos sin fila viva
+    con mtime de mas de 1 h; saca las carpetas que quedan vacias con el lock del cliente y antes del commit.
+    Devuelve (medios vencidos, filas de wa_media_uploads, archivos borrados)."""
     sessions = sessions or get_sessionmaker()
     now = _naive_utc(now)
     cutoff = now - ORPHAN_GRACE
@@ -329,7 +373,6 @@ def sweep(sessions: sessionmaker[Session] | None = None, now: datetime.datetime 
         expired = s.execute(delete(ConversationMedia).where(ConversationMedia.expires_at <= now)).rowcount or 0
         uploads = s.execute(delete(WaMediaUpload).where(WaMediaUpload.uploaded_at <= upload_cutoff)).rowcount or 0
         s.commit()
-    rows = expired + uploads
     files = 0
     root = media_root()
     if root.is_dir():
@@ -363,12 +406,12 @@ def sweep(sessions: sessionmaker[Session] | None = None, now: datetime.datetime 
                         files += 1
                     except OSError:
                         logger.warning("media: no se pudo borrar el archivo huerfano %s", entry.name)
+                try:
+                    directory.rmdir()      # solo si quedo vacia; dentro del lock, antes del commit
+                except OSError:
+                    pass
                 s.commit()
-            try:
-                directory.rmdir()      # solo si quedo vacia
-            except OSError:
-                pass
-    return rows, files
+    return expired, uploads, files
 
 
 async def media_sweep_loop(interval: float = SWEEP_SECONDS) -> None:
@@ -376,8 +419,9 @@ async def media_sweep_loop(interval: float = SWEEP_SECONDS) -> None:
     while True:
         await asyncio.sleep(interval)
         try:
-            rows, files = await asyncio.to_thread(sweep)
-            if rows or files:
-                logger.info("media: barrido borro %d filas vencidas y %d archivos", rows, files)
+            expired, uploads, files = await asyncio.to_thread(sweep)
+            if expired or uploads or files:
+                logger.info("media: barrido borro %d medios vencidos, %d filas de wa_media_uploads y %d archivos",
+                            expired, uploads, files)
         except Exception:
             logger.exception("media: fallo el barrido de vencimientos")

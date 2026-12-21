@@ -4,6 +4,7 @@ del mismo sha y barrido con gracia de mtime."""
 import asyncio
 import datetime
 import hashlib
+import logging
 import os
 import uuid
 from pathlib import Path
@@ -11,6 +12,8 @@ from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.orm import Session as OrmSession
+from sqlalchemy.orm import sessionmaker
 
 from app.db import utcnow
 from app.models import (
@@ -132,9 +135,8 @@ async def test_quota_dedupes_by_sha256_and_rewrites_file(sessions):
     assert path.stat().st_mtime > old
 
 
-async def test_full_quota_still_admits_and_reuses_saved_sha(sessions):
-    """Con la cuota llena, `admit` no bloquea el lote antes de descargar (no conoce los sha): `save` reusa
-    lo que ya esta guardado por sha256 y rechaza lo nuevo sin espacio."""
+async def test_full_quota_without_carry_cuts_before_download(sessions):
+    """Con la cuota llena y sin carry_media, `admit` corta antes de descargar."""
     client_id, conv_id = setup_client(sessions, media_storage_mb=1)
     saved = b"a" * media_store.MB      # llena la cuota exacta
     first = StoreSink(sessions, client_id, conv_id, turn=1)
@@ -142,16 +144,29 @@ async def test_full_quota_still_admits_and_reuses_saved_sha(sessions):
     assert await first.save(SPEC, good_item(saved)) == M.STATE_SENT
 
     second = StoreSink(sessions, client_id, conv_id, turn=2)
+    assert second.admit(2) == (0, M.REASON_NO_SPACE)
+
+
+async def test_full_quota_with_carry_admits_and_reuses_only_carried(sessions):
+    """Con la cuota llena y carry_media, `admit` deja descargar para deduplicar por sha256; `save` reutiliza
+    el medio llevado sin reservar ni sumar fila y rechaza lo nuevo sin espacio."""
+    client_id, conv_id = setup_client(sessions, media_storage_mb=1)
+    saved = b"a" * media_store.MB
+    first = StoreSink(sessions, client_id, conv_id, turn=1)
+    assert await first.save(SPEC, good_item(saved)) == M.STATE_SENT
+    carried = carried_for(sessions, client_id, first.media_ids)
+
+    second = StoreSink(sessions, client_id, conv_id, turn=2, carried=carried)
     assert second.admit(2) == (2, None)
     assert await second.save(SPEC, good_item(saved)) == M.STATE_SENT
     assert await second.save(SPEC, good_item(b"b" * 1000)) == M.failed(M.REASON_NO_SPACE)
+    assert second.media_ids == first.media_ids
 
     with sessions() as s:
         assert media_store.used_bytes(s, client_id) == media_store.MB
         rows = list(s.scalars(select(ConversationMedia).order_by(ConversationMedia.created_at)).all())
-    assert [r.status for r in rows] == ["ok", "ok", "rechazado"]
+    assert [r.status for r in rows] == ["ok", "rechazado"]
     assert rows[-1].reason == M.REASON_NO_SPACE and rows[-1].sha256 is None
-    assert len(second.media_ids) == 1
 
 
 async def test_batch_respects_quota_bytes(sessions):
@@ -167,6 +182,55 @@ async def test_batch_respects_quota_bytes(sessions):
         rows = list(s.scalars(select(ConversationMedia)).all())
     assert sorted(r.status for r in rows) == ["ok", "rechazado", "rechazado"]
     assert len(sink.media_ids) == 1
+
+
+def carried_for(sessions, client_id: str, ids: list[str]) -> dict[str, str]:
+    with sessions() as s:
+        rows = s.execute(select(ConversationMedia.id, ConversationMedia.sha256).where(
+            ConversationMedia.client_id == client_id, ConversationMedia.id.in_(ids))).all()
+    return {sha: media_id for media_id, sha in rows}
+
+
+async def test_carry_media_reuses_carried_ids_and_only_reserves_new(sessions):
+    """El turno rehecho con carry [A,B,C] que devuelve [A,B,C,D,E]: A,B,C reutilizan su id sin reservar; D y E
+    reservan los dos cupos libres. El modelo recibe "se envía" en los cinco y no se duplican filas."""
+    client_id, conv_id = setup_client(sessions)
+    first = StoreSink(sessions, client_id, conv_id, turn=1)
+    data = {k: k.encode() * 100 for k in "ABC"}
+    assert [await first.save(SPEC, good_item(data[k])) for k in "ABC"] == [M.STATE_SENT] * 3
+    carried = carried_for(sessions, client_id, first.media_ids)
+
+    second = StoreSink(sessions, client_id, conv_id, turn=2, carried=carried)
+    all_data = {**data, "D": b"D" * 100, "E": b"E" * 100}
+    assert second.admit(5) == (5, None)
+    states = [await second.save(SPEC, good_item(all_data[k])) for k in "ABCDE"]
+
+    assert states == [M.STATE_SENT] * 5
+    assert second.media_ids[:3] == first.media_ids
+    assert len(second.media_ids) == 5 and len(set(second.media_ids)) == 5
+    with sessions() as s:
+        rows = list(s.scalars(select(ConversationMedia)).all())
+    assert len(rows) == 5 and {r.status for r in rows} == {"ok"}
+    assert {r.sha256 for r in rows} == {hashlib.sha256(d).hexdigest() for d in all_data.values()}
+
+
+async def test_carry_of_five_with_same_list_sends_all_without_limit(sessions):
+    """Con 5 medios llevados y la herramienta devolviendo los mismos 5, ninguno queda con tope de 5."""
+    client_id, conv_id = setup_client(sessions)
+    first = StoreSink(sessions, client_id, conv_id, turn=1)
+    data = {k: k.encode() * 100 for k in "ABCDE"}
+    assert [await first.save(SPEC, good_item(data[k])) for k in "ABCDE"] == [M.STATE_SENT] * 5
+    carried = carried_for(sessions, client_id, first.media_ids)
+
+    second = StoreSink(sessions, client_id, conv_id, turn=2, carried=carried)
+    assert second.admit(5) == (5, None)
+    states = [await second.save(SPEC, good_item(data[k])) for k in "ABCDE"]
+
+    assert states == [M.STATE_SENT] * 5
+    assert second.media_ids == first.media_ids
+    with sessions() as s:
+        rows = list(s.scalars(select(ConversationMedia)).all())
+    assert len(rows) == 5 and {r.status for r in rows} == {"ok"}
 
 
 async def test_quota_zero_is_not_included_and_null_is_unlimited(sessions):
@@ -267,9 +331,9 @@ def test_sweep_removes_expired_orphans_and_empty_folders(sessions):
     gone_path = media_store._write_file(gone_id, hashlib.sha256(b"sin-filas").hexdigest(), "jpg", b"sin-filas")
     os.utime(gone_path, (old_epoch(2), old_epoch(2)))
 
-    rows, files = media_store.sweep(sessions, now=now)
+    expired, uploads, files = media_store.sweep(sessions, now=now)
 
-    assert (rows, files) == (2, 3)
+    assert (expired, uploads, files) == (2, 0, 3)
     assert live_path.exists() and expired_fresh.exists() and orphan_fresh.exists()
     assert not expired_old.exists() and not orphan_old.exists()
     assert not (root / gone_id).exists()            # carpeta sin filas, vacia: se saca
@@ -311,9 +375,9 @@ def test_sweep_does_not_delete_a_file_saved_during_the_race(sessions, monkeypatc
     monkeypatch.setattr(Path, "is_file", is_file)
     monkeypatch.setattr(Path, "stat", stat)
 
-    rows, files = media_store.sweep(sessions, now=now)
+    expired, uploads, files = media_store.sweep(sessions, now=now)
 
-    assert rows == 0 and files == 0
+    assert (expired, uploads, files) == (0, 0, 0)
     assert target.exists() and target.read_bytes() == data
     with sessions() as s:
         live = media_store.get(s, client_id, sink.media_ids[0])
@@ -334,12 +398,80 @@ def test_sweep_purges_old_wa_media_uploads(sessions):
         ])
         s.commit()
 
-    rows, files = media_store.sweep(sessions, now=now)
+    expirados, uploads, files = media_store.sweep(sessions, now=now)
 
-    assert (rows, files) == (2, 0)
+    assert (expirados, uploads, files) == (0, 2, 0)
     with sessions() as s:
         left = list(s.scalars(select(WaMediaUpload)).all())
     assert [r.media_id for r in left] == ["nueva"]
+
+
+async def test_sweep_loop_logs_expired_media_and_uploads_separately(monkeypatch, caplog):
+    calls = {"n": 0}
+
+    async def stop(_interval):
+        calls["n"] += 1
+        if calls["n"] > 1:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(media_store.asyncio, "sleep", stop)
+    monkeypatch.setattr(media_store, "sweep", lambda: (1, 2, 3))
+    with caplog.at_level(logging.INFO):
+        with pytest.raises(asyncio.CancelledError):
+            await media_store.media_sweep_loop()
+    assert "1 medios vencidos" in caplog.text
+    assert "2 filas de wa_media_uploads" in caplog.text
+    assert "3 archivos" in caplog.text
+
+
+def test_write_file_retries_once_when_the_directory_disappears(sessions, monkeypatch):
+    """Si el barrido borra la carpeta entre el mkdir y el open, _write_file la recrea y escribe."""
+    client_id, _ = setup_client(sessions)
+    original_mkdir = Path.mkdir
+    removed = {"done": False}
+
+    def mkdir(self, *args, **kwargs):
+        original_mkdir(self, *args, **kwargs)
+        if not removed["done"] and self.parent == media_store.media_root():
+            removed["done"] = True
+            self.rmdir()
+
+    monkeypatch.setattr(Path, "mkdir", mkdir)
+    sha = hashlib.sha256(b"foto").hexdigest()
+    path = media_store._write_file(client_id, sha, "jpg", b"foto")
+    assert path.read_bytes() == b"foto" and path.parent.is_dir()
+
+
+def test_sweep_removes_empty_directory_inside_lock_before_commit(sessions, monkeypatch):
+    """La carpeta vacia se saca con el advisory lock tomado y antes del commit."""
+    client_id, _ = setup_client(sessions)
+    directory = media_store.client_dir(client_id)
+    directory.mkdir(parents=True)
+    events: list[str] = []
+    original_lock = media_store._lock_client
+    original_rmdir = Path.rmdir
+
+    def lock(s, key):
+        events.append("lock")
+        original_lock(s, key)
+
+    def rmdir(self, *args, **kwargs):
+        events.append("rmdir")
+        return original_rmdir(self, *args, **kwargs)
+
+    class TrackedSession(OrmSession):
+        def commit(self):
+            events.append("commit")
+            return super().commit()
+
+    spy = sessionmaker(bind=sessions.kw["bind"], expire_on_commit=False, class_=TrackedSession)
+    monkeypatch.setattr(media_store, "_lock_client", lock)
+    monkeypatch.setattr(Path, "rmdir", rmdir)
+
+    media_store.sweep(spy, now=utcnow())
+
+    assert events == ["commit", "lock", "rmdir", "commit"]
+    assert not directory.exists()
 
 
 def test_path_validation_and_live():
