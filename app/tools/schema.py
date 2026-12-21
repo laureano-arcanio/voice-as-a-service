@@ -570,10 +570,19 @@ MEDIA_NOTE = ('Si el resultado trae "media", son imágenes o videos que se enví
               '"id", "tipo", "descripcion" y "estado". No inventes ni escribas URLs.')
 
 
-def openai_tool(slug: str, tool: HttpTool | CodeTool) -> dict:
-    """Formato de function calling de OpenAI (chat completions), el que hablan todos los proveedores."""
+MEDIA_CHANNELS = ("whatsapp", "webchat")
+
+
+def channel_shows_media(channel: str | None) -> bool:
+    """Los canales que muestran las imagenes y videos que devuelven las herramientas."""
+    return channel in MEDIA_CHANNELS
+
+
+def openai_tool(slug: str, tool: HttpTool | CodeTool, *, shows_media: bool = True) -> dict:
+    """Formato de function calling de OpenAI (chat completions), el que hablan todos los proveedores.
+    shows_media: si el canal muestra imagenes y videos; en voz la descripcion va sin MEDIA_NOTE."""
     description = " ".join(p for p in (tool.description.strip(), RESULT_NOTE,
-                                       MEDIA_NOTE if tool.media else "") if p)
+                                       MEDIA_NOTE if tool.media and shows_media else "") if p)
     return {"type": "function", "function": {"name": slug, "description": description,
                                              "parameters": llm_parameters(tool)}}
 

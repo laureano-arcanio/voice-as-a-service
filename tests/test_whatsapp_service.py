@@ -849,6 +849,8 @@ class MediaRowsLLM(FakeLLM):
         self.turns_media: list[list[str]] = []
 
     def _turn_media(self, state, tools, specs) -> list[str]:
+        if tools is not None:
+            specs = specs[:tools.reserve_media(len(specs))]
         ids: list[str] = []
         for spec in specs:
             if isinstance(spec, str):
@@ -878,7 +880,8 @@ def enable_media_tools(w: Wa) -> Wa:
     from app.tools.runtime import ToolContext
 
     w.engine.tools.turn = lambda workflow, state, actor: TurnTools(
-        specs=[], ctx=ToolContext(), settings=ToolSettings())
+        specs=[], ctx=ToolContext(channel=state.channel), settings=ToolSettings(),
+        _media_reserved=len(state.progress.carry_media))
     return w
 
 
@@ -1045,3 +1048,43 @@ async def test_retract_keeps_and_sends_the_media_from_the_retracted_turn(session
             assert media_store.get(s, w.client_id, media_id).status == "enviado"
     inb = messages(sessions, direction="in")
     assert len(inb) == 2 and {m.status for m in inb} == {"answered"}
+
+
+async def test_text_arriving_while_the_llm_answers_does_not_duplicate_media(sessions):
+    """El turno rehecho no repite los medios del primero (mismo sha256) ni pasa de 5 entre los dos intentos."""
+    started, gate = asyncio.Event(), asyncio.Event()
+
+    class SlowMediaLLM(MediaRowsLLM):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.paused = False
+
+        async def converse(self, workflow, state, user_message, on_message=None, tools=None):
+            if not self.paused:
+                self.paused = True
+                started.set()
+                await gate.wait()
+            return await super().converse(workflow, state, user_message, on_message, tools=tools)
+
+    def photo(n):
+        return b"\xff\xd8Foto" + n.to_bytes(2, "big")
+
+    llm = SlowMediaLLM(reply("vieja"), reply("combinada"), sessions=sessions, media=[
+        [{"data": photo(1), "caption": "A"}, {"data": photo(2), "caption": "B"},
+         {"data": photo(3), "caption": "C"}],
+        [{"data": photo(1), "caption": "A"}, {"data": photo(2), "caption": "B"},
+         {"data": photo(4), "caption": "D"}, {"data": photo(5), "caption": "E"},
+         {"data": photo(6), "caption": "F"}],
+    ])
+    w = enable_media_tools(make_wa(sessions, llm=llm))
+    w.service.handle_payload(text_payload("hola", "wamid.a"))
+    await asyncio.wait_for(started.wait(), 1)
+    w.service.handle_payload(text_payload("quiero un turno", "wamid.b"))
+    gate.set()
+    await w.service.drain()
+
+    assert [c[0] for c in w.llm.calls] == ["hola", "hola\nquiero un turno"]
+    captions = [i[3] for i in w.graph.images]
+    assert captions == ["A", "B", "C"] and len(captions) <= 5 and len(set(captions)) == len(captions)
+    (conv,) = conversations(sessions)
+    assert conv.messages[-1]["media"] == llm.turns_media[0]

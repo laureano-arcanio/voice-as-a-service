@@ -173,7 +173,9 @@ qué parte de los datos (`data`) son medios descargables:
   tiempo, `HTTP <n>`, redirección, dirección no permitida, pasa el tamaño máximo, no es una imagen ni un video
   válido, sin espacio, el plan no incluye imágenes ni videos, tope de 5 por respuesta). Nunca se reenvía el texto de la
   respuesta ajena ni la URL.
-- La descripción de una herramienta con `media` suma `MEDIA_NOTE` después de `RESULT_NOTE` (`schema.openai_tool`).
+- La descripción de una herramienta con `media` suma `MEDIA_NOTE` después de `RESULT_NOTE` solo en los canales que
+  muestran medios (WhatsApp y chat web); en voz va sin la nota (`schema.openai_tool`, `shows_media`; lo sabe
+  `TurnTools` por el canal).
 - **Sumidero por canal (`ToolContext.media`):** con `None` (voz y workflows) no se descarga nada y cada medio queda con
   el estado de canal. Si hay sumidero con `shows` y `admit(n) -> (cuántos, motivo | None)` que admite menos que los
   extraídos, los no admitidos quedan con ese motivo sin descargarse. `save(spec, item)` devuelve el estado final. La
@@ -415,7 +417,10 @@ worker puede morir con la llamada. Corre **una sola vez por conversación**.
    (`retract_last_turn`, interrupción), sus herramientas pasan a `progress.carry_tools` y el turno siguiente las
    pone en su respuesta: una que ya tuvo efecto (reservar, cobrar) no se pierde ni se repite.
    Los medios que guardó el turno pasan igual a `progress.carry_media`; los ids de los medios de cada respuesta
-   van en `Message.media` (ver "Guardado, cuota y vencimiento de medios").
+   van en `Message.media` (ver "Guardado, cuota y vencimiento de medios"). El turno rehecho arranca con los cupos
+   ocupados por los medios de `carry_media` y, al combinar `carry_media` con `TurnTools.media`, descarta los ids
+   nuevos cuyo `sha256` ya está en `carry_media` (gana el primero): cada medio sale una vez y el turno no pasa de 5
+   entre los dos intentos.
 8. Con un LLM BYOK y respaldo propio: si el proveedor falla después de ejecutar una herramienta, no hay respaldo (la
    repetiría; `app/llm/resolver.py`).
 9. Si la persona interrumpe mientras corre una herramienta, la herramienta sigue: el pedido ya salió.
@@ -437,7 +442,9 @@ worker puede morir con la llamada. Corre **una sola vez por conversación**.
   guardar se mira el tamaño real. Dos turnos pueden pasarse como mucho un turno de la cuota. Sin lugar o sin
   disco queda con "sin espacio"; plan sin medios, con "el plan no incluye imágenes ni videos".
 - **Respuesta:** `TurnTools.media` junta los ids aceptados y el motor los pone en `Message.media` (y en
-  `AgentTurn.media`); la API los devuelve en `MessageOut.media`. No van al LLM ni a `{{call.messages}}`.
+  `AgentTurn.media`); la API los devuelve en `MessageOut.media`. No van al LLM ni a `{{call.messages}}`. En el
+  turno rehecho, `TurnTools._media_reserved` arranca en `len(progress.carry_media)`. Si el segundo intento falla en
+  la derivación por WhatsApp, se vacía `carry_media` al enviar los medios del turno deshecho para no repetirlos.
 - **Vencimiento:** un barrido en el lifespan de `app` cada 3600 s (`media_store.sweep`) borra las filas vencidas,
   la caché `wa_media_uploads` de más de 25 días (Meta guarda 30), los archivos sin fila viva con mtime de más de 1 h
   (gracia para un escritor que todavía no insertó su fila) y las carpetas de clientes que quedan vacías. Guardado y
@@ -526,7 +533,8 @@ agente de IA que usa el MCP (lo dice su descripción). Catálogo en [`../MCP_HER
 - `eval-tools` corrido desde el host toma el muestreo del `.env`, no el del override de Gemma (`LLM_TEMPERATURE=1.0`,
   `LLM_TOP_P=0.95`, `LLM_TOP_K=64`, solo en los contenedores): con Gemma, pasarlas en el entorno.
 - **Resultado con `media`:** las entradas van antes de `data` (el recorte de `max_chars` corta por el final) y la
-  descripción de la herramienta suma `MEDIA_NOTE`; una herramienta sin `media` produce el mismo resultado que antes.
+  descripción de la herramienta suma `MEDIA_NOTE` en los canales que muestran medios; una herramienta sin `media`
+  produce el mismo resultado que antes.
 - **Medios y SSRF:** la URL del medio es dato de la API del cliente o la arma su código: se valida en cada conexión
   con `SafeBackend`, sin redirects, solo https 443/8443, y `code` exige host en `allowed_hosts`. La auth de `http`
   solo va al mismo origen exacto (`scheme://host:puerto`); una URL firmada de otro host no recibe el secreto. La URL
@@ -534,9 +542,9 @@ agente de IA que usa el MCP (lo dice su descripción). Catálogo en [`../MCP_HER
 - **Medios y CPU/memoria:** Pillow y PyAV corren en `asyncio.to_thread`; cada llamada puede descargar hasta 5 × 16 MB
   en memoria y los videos se procesan uno por hilo. Una bomba de píxeles (más de 40 M) se corta por cabecera antes de
   decodificar; un mp4 se reempaqueta sin metadatos (un `udta` con GPS no sobrevive) y sin transcodificar.
-- **Medios en voz y workflows:** sin sumidero (`ToolContext.media = None`) no se descarga nada y el modelo recibe
-  "este canal no muestra imágenes ni videos". La prueba de herramienta usa `TrialSink` y no guarda archivos ni cuenta
-  cuota.
+- **Medios en voz y workflows:** sin sumidero (`ToolContext.media = None`) no se descarga nada, el modelo recibe
+  "este canal no muestra imágenes ni videos" y la descripción de la herramienta va sin `MEDIA_NOTE`. La prueba de
+  herramienta usa `TrialSink` y no guarda archivos ni cuenta cuota.
 - **Pruebas de herramientas con `media`:** usan `scripts/tools/mock_api.py` (`/media/...` con JPEG con EXIF, PNG con
   alfa, bomba de píxeles, mp4 H.264/AAC, H.265, 302, 500, lento, 17 MB y auth). `make test` corre
   `tests/test_tool_media.py`, `test_tools_http.py`, `test_tools_code.py`, `test_motor_tools.py`,

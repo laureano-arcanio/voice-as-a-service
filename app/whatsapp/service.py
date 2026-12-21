@@ -840,6 +840,10 @@ class WhatsAppService:
             if retracted.assistant_message:
                 self.handoffs._append(conversation_id, "assistant", retracted.assistant_message)
             state = self.engine.store.get(conversation_id)
+            # Los medios se envian con la derivacion ahora: no quedan para el turno siguiente.
+            if state is not None:
+                state.progress.carry_media = []
+                self.engine.store.save(state)
 
         # Sin await hasta reservar: lo que se le promete a la persona ya esta escrito, y si esto se corta el barrido lo
         # retoma. Solo el ultimo turno deriva, y no se despachan dos rotaciones.
@@ -859,13 +863,13 @@ class WhatsAppService:
                 sent = await self._send(channel, info, wa_id, conversation_id, reply)
         elif reply:
             sent = await self._send(channel, info, wa_id, conversation_id, reply)
-        if media_ids:
-            await self._send_medias(channel, info, wa_id, conversation_id, media_ids)
         with self.sessions() as s:
             store.set_inbound(s, wamids, status="answered" if sent else "error")
             s.commit()
         if booking is not None and booking.lease is not None:
             self.handoffs.start(conversation_id, booking.lease)
+        if media_ids:
+            await self._send_medias(channel, info, wa_id, conversation_id, media_ids)
 
     def _fill_areas(self, s: Session, state: ConversationState) -> None:
         """Las areas a las que puede derivar esta conversacion: las del agente con plantilla."""

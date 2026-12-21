@@ -1828,6 +1828,39 @@ async def test_reservation_is_written_before_the_reply(h):
     assert thread_of(h).handoff_status == "waiting"
 
 
+async def test_handoff_rotation_starts_before_slow_media(sessions):
+    """El aviso al equipo (y el entrante como answered) sale apenas se manda el texto, sin esperar los medios."""
+    class SlowMediaGraph(Graph):
+        def __init__(self):
+            super().__init__()
+            self.image_entered = asyncio.Event()
+            self.image_gate = asyncio.Event()
+
+        async def send_image(self, pnid, to, media_id, caption=None):
+            self.image_entered.set()
+            await self.image_gate.wait()
+            return await super().send_image(pnid, to, media_id, caption)
+
+    graph = SlowMediaGraph()
+    llm = MediaRowsLLM(reply("Te paso con Guardia", handoff="Guardia"), sessions=sessions,
+                       media=[[{"data": JPEG, "caption": "Foto"}]])
+    w = enable_media_tools(make_wa(sessions, graph=graph, llm=llm))
+    w.area_id = make_area(w, "Guardia", ["ana"])
+    configure(w, [w.area_id])
+    w.tools = Tools(w)
+    try:
+        w.service.handle_payload(text_payload("me desmayo", "wamid.1"))
+        await asyncio.wait_for(graph.image_entered.wait(), 1)
+        await until(lambda: graph.templates() == [TO["ana"]], timeout=1.0)
+        assert graph.texts(SEND_TO) == ["Te paso con Guardia"]
+        assert inbound_status(w, "wamid.1") == "answered"
+        assert thread_of(w).handoff_status == "waiting"
+    finally:
+        graph.image_gate.set()
+        await w.service.drain()
+    assert graph.images == [(PNID, SEND_TO, "media.up1", "Foto")]
+
+
 async def test_reply_task_cancelled_template_goes_out_after_lease(h):
     await frozen_reply(h)
     await cancel_tasks(h)
@@ -1945,13 +1978,17 @@ async def test_second_turn_fails_after_retraction_with_handoff_sends_the_media(s
         def __init__(self, *turns, **kw):
             super().__init__(*turns, **kw)
             self.first = asyncio.Event()
+            self.failed = False
 
         async def converse(self, workflow, state, user_message, on_message=None, tools=None):
             if not self.first.is_set():
                 self.first.set()
                 await asyncio.sleep(0.15)
                 return await super().converse(workflow, state, user_message, on_message, tools)
-            raise RuntimeError("LLM caido")
+            if not self.failed:
+                self.failed = True
+                raise RuntimeError("LLM caido")
+            return await super().converse(workflow, state, user_message, on_message, tools)
 
     llm = FailsSecondMedia(reply("Te paso con Guardia", handoff="Guardia"), sessions=sessions,
                            media=[[{"data": JPEG, "caption": "Foto"}]])
@@ -1965,6 +2002,12 @@ async def test_second_turn_fails_after_retraction_with_handoff_sends_the_media(s
     assert inbound_status(w, "wamid.1") == inbound_status(w, "wamid.2") == "answered"
     with sessions() as s:
         assert media_store.get(s, w.client_id, llm.saved[0]).status == "enviado"
+
+    # El turno siguiente no repite los medios que ya se enviaron al derivar.
+    w.llm.turns[:] = [reply("Listo.")]
+    await send(w, text_payload("gracias", "wamid.3"))
+    assert w.graph.images == [(PNID, SEND_TO, "media.up1", "Foto")]
+    assert w.engine.store.get(thread_of(w).conversation_id).messages[-1].media is None
 
 
 async def test_second_turn_fails_without_handoff_is_error_as_always(sessions):

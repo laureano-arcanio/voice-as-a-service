@@ -421,7 +421,7 @@ Uno solo (`app/conversation/engine.py`, `ConversationEngine`), igual para voz, W
 - **Medios de las herramientas:** los ids de `conversation_media` que devolvió un turno van en `Message.media`
   (también en `AgentTurn.media` y `MessageOut.media`); no entran al LLM ni a `{{call.messages}}`. Si
   `retract_last_turn` deshace el turno, pasan a `progress.carry_media` y el turno siguiente los suma a los suyos
-  (`app/services/media_store.py`, [`features/HERRAMIENTAS.md`](features/HERRAMIENTAS.md)). Se sirven por URL
+  sin repetir los del mismo `sha256` (`app/services/media_store.py`, [`features/HERRAMIENTAS.md`](features/HERRAMIENTAS.md)). Se sirven por URL
   firmada en el chat web (`GET /public/web-widgets/{token}/media/{media_id}?e=&s=`) y por
   `GET /calls/{id}/media/{media_id}` con sesión en el panel; la lista `media` va en el detalle de llamadas y de chat
   web (`app/services/media_serve.py`, [`features/CHAT_WEB.md`](features/CHAT_WEB.md), "Medios").

@@ -527,8 +527,8 @@ const RESULT_NOTE = 'Devuelve {"ok": true, "data": ...} o {"ok": false, "error":
 const MEDIA_NOTE =
   'Si el resultado trae "media", son imágenes o videos que se envían con tu respuesta: cada uno tiene "id", "tipo", "descripcion" y "estado". No inventes ni escribas URLs.';
 
-export function llmTool(slug: string, type: ToolType, d: Json): Json {
-  const description = [str(d.description).trim(), RESULT_NOTE, d.media ? MEDIA_NOTE : '']
+export function llmTool(slug: string, type: ToolType, d: Json, showsMedia = true): Json {
+  const description = [str(d.description).trim(), RESULT_NOTE, d.media && showsMedia ? MEDIA_NOTE : '']
     .filter(Boolean)
     .join(' ');
   return {

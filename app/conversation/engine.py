@@ -51,6 +51,27 @@ def _add_usage(state: ConversationState, result) -> None:
     usage = _usage(result)
     state.llm_input_tokens += usage["input_tokens"]
     state.llm_output_tokens += usage["output_tokens"]
+def _merge_media(sessions, client_id: str | None, carried: list[str], fresh: list[str]) -> list[str]:
+    """Junta los medios del turno deshecho con los del nuevo sin repetir contenido: gana el de carry_media."""
+    if not carried or not fresh:
+        return [*carried, *fresh]
+    from sqlalchemy import select
+
+    from ..models import ConversationMedia
+    with sessions() as s:
+        rows = s.execute(select(ConversationMedia.id, ConversationMedia.sha256).where(
+            ConversationMedia.client_id == client_id, ConversationMedia.id.in_([*carried, *fresh]))).all()
+    sha_by_id = {media_id: sha for media_id, sha in rows}
+    seen = {sha_by_id[i] for i in carried if sha_by_id.get(i)}
+    out = list(carried)
+    for media_id in fresh:
+        sha = sha_by_id.get(media_id)
+        if sha and sha in seen:
+            continue
+        out.append(media_id)
+    return out
+
+
 
 
 def _last_agent_reply(state: ConversationState) -> str:
@@ -245,7 +266,8 @@ class ConversationEngine:
         # deshace, vuelven con las suyas (retract_last_turn). Los medios, igual.
         tool_calls = state.progress.carry_tools + (result.tools or [])
         state.progress.carry_tools = []
-        media_ids = state.progress.carry_media + (turn_tools.media if turn_tools else [])
+        media_ids = _merge_media(self.store.sessions, state.client_id, state.progress.carry_media,
+                                 turn_tools.media if turn_tools else [])
         state.progress.carry_media = []
         result.media = media_ids or None
         undo = state.model_dump(include={"status", "fields", "progress"}, exclude={"progress": {"undo"}})
