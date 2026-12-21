@@ -1,3 +1,4 @@
+<script src="/static/pagination.js"></script>
 <div class="title-row">
   <h1>Archivos</h1>
   <a href="/personas">Volver a las fichas</a>
@@ -16,7 +17,7 @@
   <label>Descripción (opcional) <input name="descripcion" maxlength="500" autocomplete="off"></label>
   <label>Archivo
     <input type="file" name="archivo" accept="image/jpeg,image/png,image/webp,video/mp4" required>
-    <span class="hint">Imagen JPG, PNG o WebP hasta 5 MB; video MP4 H.264 hasta 16 MB.</span></label>
+    <span class="hint">Imagen JPG, PNG o WebP hasta 5 MB; video MP4 (isom, mp41, mp42, avc1); el códec H.264/AAC se comprueba al enviar (hasta 16 MB).</span></label>
   <p id="upload-error" class="error" role="alert" hidden></p>
   <p id="upload-ok" class="ok-text" role="status" hidden></p>
   <div class="actions"><button type="submit">Subir archivo</button></div>

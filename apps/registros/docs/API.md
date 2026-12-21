@@ -122,7 +122,7 @@ Con clave `read` (la `charge` también lee). Lista los archivos del tenant, más
 ]}
 ```
 
-- `tipo` es `imagen` (JPG, PNG o WebP) o `video` (MP4 H.264: `ftyp` con marca `isom`, `mp41`, `mp42` o `avc1`).
+- `tipo` es `imagen` (JPG, PNG o WebP) o `video` (MP4 (isom, mp41, mp42, avc1); el códec H.264/AAC se comprueba al enviar). Las marcas valen en la principal o en las compatibles del `ftyp`.
 - `url` es absoluta con `REGISTROS_PUBLIC_URL`, el mismo host de la herramienta, para que el pedido del archivo lleve
   la misma clave `read`. Una herramienta con `media` la descarga con esa clave.
 - Sin coincidencias: `{"fotos": []}`.
@@ -230,4 +230,5 @@ Los secretos del cliente son `REGISTROS_READ_KEY` y `REGISTROS_CHARGE_KEY`.
 }
 ```
 El panel sube los archivos (etiqueta `fotos`, ficha opcional y descripción): las imágenes se aceptan hasta 5 MB y los
-videos MP4 H.264 hasta 16 MB, con un tope total por tenant de `REGISTROS_MEDIA_MAX_MB` (200 por defecto).
+videos MP4 (isom, mp41, mp42, avc1); el códec H.264/AAC se comprueba al enviar, hasta 16 MB. Tope total por tenant de
+`REGISTROS_MEDIA_MAX_MB` (200 por defecto).

@@ -136,7 +136,7 @@ async def upload_media(
     data = await _read_limited(request, media_lib.MAX_FILE_BYTES)
     mime = media_lib.detect_mime(data)
     if mime is None:
-        raise HTTPException(422, "El archivo no es una imagen ni un video MP4 H.264 válidos")
+        raise HTTPException(422, "El archivo no es una imagen ni un video MP4 (isom, mp41, mp42, avc1) válido")
     if len(data) > media_lib.max_bytes_for(mime):
         if media_lib.kind_of(mime) == "imagen":
             raise HTTPException(413, "La imagen no puede pasar de 5 MB")
