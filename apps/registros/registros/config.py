@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     session_secret: str = ""
     session_hours: int = 12
     public_url: str = "http://127.0.0.1:8040"
+    # Tope total de archivos por tenant, en MB (200 por defecto).
+    media_max_mb: int = 200
 
 
 @cache

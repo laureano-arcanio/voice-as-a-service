@@ -12,7 +12,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from registros.db import utcnow
-from registros.models import ApiKey, Charge, ConversationChoice, Person, RecordLink
+from registros.models import ApiKey, Charge, ConversationChoice, MediaFile, Person, RecordLink
 
 PHONE = "+5493515551234"
 CANONICAL = "543515551234"
@@ -663,3 +663,19 @@ def test_clave_revocada_401(client, read_key, session):
     session.commit()
     r = client.post("/v1/identify", headers=bearer(read_key), json={"conversation_id": conv(), "from": PHONE})
     assert r.status_code == 401
+
+
+def test_media_sin_clave_valida_401(client):
+    assert client.get("/v1/media").status_code == 401
+    assert client.get("/v1/media/00000000-0000-0000-0000-000000000000/content").status_code == 401
+
+
+def test_clave_charge_tambien_lee_media(client, charge_key, tenant, session):
+    row = MediaFile(id=str(uuid.uuid4()), tenant_id=tenant.id, etiqueta="fotos", descripcion="foto",
+                    mime="image/jpeg", bytes=3, data=b"\xff\xd8\xff", created_at=utcnow())
+    session.add(row)
+    session.commit()
+    r = client.get("/v1/media", headers=bearer(charge_key))
+    assert r.status_code == 200
+    assert r.json()["fotos"] == [{"id": row.id, "url": f"http://registros.test/v1/media/{row.id}/content",
+                                  "tipo": "imagen", "descripcion": "foto"}]
