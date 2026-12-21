@@ -59,9 +59,13 @@ def classify_sip(status: int | None, *, timeout: bool = False) -> str:
 
 def classify_error(e: BaseException) -> tuple[str, int | None]:
     """(resultado, codigo SIP) de lo que levanto `create_sip_participant`. Sin codigo SIP, un
-    vencimiento (el `ringing_timeout` o el plazo del pedido) es `no_answer`; el resto, `failed`."""
+    vencimiento (el `ringing_timeout` o el plazo del pedido) es `no_answer`; el resto, `failed`. LiveKit avisa el
+    `ringing_timeout` vencido con `canceled` y HTTP 408 ("sip request timed out"), sin codigo SIP: Anura dio
+    180 y nadie atendio (medido en Asterisk, dic-2026)."""
     status = sip_status(e)
-    timeout = status is None and (isinstance(e, asyncio.TimeoutError) or getattr(e, "code", None) == "deadline_exceeded")
+    code = getattr(e, "code", None)
+    timeout = status is None and (isinstance(e, asyncio.TimeoutError) or code == "deadline_exceeded"
+                                  or (code == "canceled" and getattr(e, "status", None) == 408))
     return classify_sip(status, timeout=timeout), status
 
 

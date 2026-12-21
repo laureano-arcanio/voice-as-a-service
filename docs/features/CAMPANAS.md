@@ -151,7 +151,8 @@ plan, variables, seguimiento) en `app/services/campaigns.py`.
    - `CALL_CAMPAIGN_FAILURE_STREAK` (10) intentos `failed` seguidos pausan la campaña (trunk o Anura caídos).
 4. El worker pasa `ringing_timeout` (`CALL_RINGING_TIMEOUT_SECONDS`, 30 s) y clasifica el error de
    `create_sip_participant` por `sip_status_code` (`SIP_RESULTS`): 486/600 `busy`; 408/480/487 o timeout
-   `no_answer`; 404/484/604 `invalid`; 403/603 `rejected`; otro `failed`.
+   `no_answer` (el timbre vencido llega de LiveKit como `canceled`, HTTP 408, "sip request timed out", sin código
+   SIP); 404/484/604 `invalid`; 403/603 `rejected`; otro `failed`.
 5. **Cierre** (`close_contact`, `close_attempt`): `answered` → `done`; resultado en `retry_on` con intentos que
    sobran → `retry` a los `retry_minutes` (default 3 intentos, 60 min, `no_answer`, `busy`, `voicemail`, `failed`);
    si no, `done` (incluye `rejected`) o `failed` (`invalid`, `failed`). Sin nada pendiente, la campaña pasa a `done`.
