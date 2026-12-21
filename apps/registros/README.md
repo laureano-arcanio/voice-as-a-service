@@ -85,8 +85,8 @@ python -m registros.cli create-key --tenant empresa --scope charge --name post-c
 
 ## Archivos (medios)
 
-El panel (`/media`, JSON `/panel/api/media`) guarda imágenes JPG, PNG o WebP (hasta 5 MB) y videos MP4 (hasta 16
-MB) por tenant. Se suben con el cuerpo crudo (sin multipart), con etiqueta obligatoria, ficha opcional y descripción
+El panel (`/media`, JSON `/panel/api/media`) guarda imágenes JPG, PNG o WebP (hasta 5 MB) y videos MP4 H.264 (hasta 16
+MB; marcas `ftyp` `isom`, `mp41`, `mp42` o `avc1`) por tenant. Se suben con el cuerpo crudo (sin multipart), con etiqueta obligatoria, ficha opcional y descripción
 editable; el tipo sale de los bytes mágicos, nunca de la extensión ni del `Content-Type`. Se listan filtrando por
 etiqueta o ficha (id o teléfono), se sirven en `/panel/api/media/{id}/content` con `nosniff` y `CSP sandbox`, y se
 borran. Todo queda filtrado por el tenant de la sesión y el tope total es `MEDIA_MAX_MB` (200 por defecto); los

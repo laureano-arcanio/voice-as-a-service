@@ -543,17 +543,21 @@ class MediaPage {
   }
 
   async loadPersons() {
-    const result = await api("GET", "/panel/api/persons?per_page=100");
-    if (result.status !== 200) return;
-    for (const item of result.data.items) {
-      const forUpload = document.createElement("option");
-      forUpload.value = item.id;
-      forUpload.textContent = item.name;
-      this.uploadPersona.append(forUpload);
-      const forFilter = document.createElement("option");
-      forFilter.value = item.id;
-      forFilter.textContent = item.name;
-      this.filterPersona.append(forFilter);
+    for (let page = 1; ; page += 1) {
+      const result = await api("GET", `/panel/api/persons?per_page=100&page=${page}`);
+      if (result.status !== 200) return;
+      const { items, total, per_page: perPage } = result.data;
+      for (const item of items) {
+        const forUpload = document.createElement("option");
+        forUpload.value = item.id;
+        forUpload.textContent = item.name;
+        this.uploadPersona.append(forUpload);
+        const forFilter = document.createElement("option");
+        forFilter.value = item.id;
+        forFilter.textContent = item.name;
+        this.filterPersona.append(forFilter);
+      }
+      if (items.length === 0 || page * perPage >= total) return;
     }
   }
 

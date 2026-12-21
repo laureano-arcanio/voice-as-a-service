@@ -135,6 +135,24 @@ def test_tipo_por_bytes_magicos_sin_confiar_en_el_content_type(panel, uno, data,
     assert (r.json()["mime"], r.json()["tipo"]) == (mime, tipo)
 
 
+@pytest.mark.parametrize("brand", [b"isom", b"mp41", b"mp42", b"avc1"])
+def test_mp4_marcas_aceptadas(panel, uno, brand):
+    data = b"\x00\x00\x00\x18ftyp" + brand + b"\x00" * 8
+    r = upload(panel(uno), data)
+    assert r.status_code == 201, r.text
+    assert (r.json()["mime"], r.json()["tipo"]) == ("video/mp4", "video")
+
+
+@pytest.mark.parametrize("brand", [b"heic", b"hvc1", b"hev1", b"qt  ", b"3gp4", b"3gp5", b"mp71"])
+def test_mp4_marcas_de_otros_formatos_se_rechazan(panel, uno, session, brand):
+    data = b"\x00\x00\x00\x18ftyp" + brand + b"\x00" * 8
+    r = upload(panel(uno), data)
+    assert r.status_code == 422
+    assert "MP4 H.264" in r.json()["detail"]
+    assert session.scalar(select(func.count()).select_from(MediaFile)) == 0
+    assert _audits(session) == []
+
+
 @pytest.mark.parametrize("data", [
     b"",
     b"<html><script>alert(1)</script></html>",

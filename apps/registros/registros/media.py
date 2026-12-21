@@ -1,6 +1,7 @@
 """Archivos de Registros: tipo por bytes mágicos, topes y respuesta de contenido.
 
-Solo se aceptan imágenes (JPEG, PNG, WebP) y video MP4 (`ftyp`). El tipo se decide por el
+Solo se aceptan imágenes (JPEG, PNG, WebP) y video MP4 H.264 (`ftyp` con marca
+`isom`, `mp41`, `mp42` o `avc1`, las de la plataforma). El tipo se decide por el
 contenido, nunca por la extensión ni por el Content-Type del pedido.
 """
 import re
@@ -23,6 +24,7 @@ MIME_IMAGE_JPEG = "image/jpeg"
 MIME_IMAGE_PNG = "image/png"
 MIME_IMAGE_WEBP = "image/webp"
 MIME_VIDEO_MP4 = "video/mp4"
+MP4_BRANDS = {b"isom", b"mp41", b"mp42", b"avc1"}
 TYPES = {
     MIME_IMAGE_JPEG: "imagen",
     MIME_IMAGE_PNG: "imagen",
@@ -32,14 +34,14 @@ TYPES = {
 
 
 def detect_mime(data: bytes) -> str | None:
-    """El MIME por los bytes mágicos: JPEG, PNG, WebP o MP4 (`ftyp` en el offset 4)."""
+    """El MIME por los bytes mágicos: JPEG, PNG, WebP o MP4 H.264 (`ftyp` en el offset 4 con marca MP4)."""
     if data.startswith(b"\xff\xd8\xff"):
         return MIME_IMAGE_JPEG
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
         return MIME_IMAGE_PNG
     if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return MIME_IMAGE_WEBP
-    if len(data) >= 12 and data[4:8] == b"ftyp":
+    if len(data) >= 12 and data[4:8] == b"ftyp" and data[8:12] in MP4_BRANDS:
         return MIME_VIDEO_MP4
     return None
 
