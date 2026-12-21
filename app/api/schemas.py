@@ -1832,6 +1832,8 @@ class MessageOut(BaseModel):
     llm: list[LlmCall] | None = None
     # Herramientas del cliente que usó el turno: [{id, name, arguments, result}], con los textos recortados.
     tools: list[dict[str, Any]] | None = None
+    # Ids de las imágenes y videos que devolvió una herramienta en ese turno (conversation_media).
+    media: list[str] | None = None
     # WhatsApp: del usuario, transcripcion de una nota de voz; del agente, enviada como nota de voz.
     voice_note: bool = False
     # Llamada con agent.record_audio: numero de su WAV (/calls/{id}/recordings/{n}), uno por mensaje.

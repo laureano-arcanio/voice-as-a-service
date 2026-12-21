@@ -141,7 +141,7 @@ if [[ -n "$(env_get BACKUP_R2_BUCKET)" ]]; then
     # Audios (grabaciones, Estudio, contenido de la API) y checkpoint: espejo incremental, sin cifrar.
     rec_dir="$(env_get RECORDINGS_DIR)"; rec_dir="${rec_dir:-$PWD/storage/recordings}"
     if [[ -d "$rec_dir" ]]; then
-        r2 "$rec_dir" s3 sync --quiet --exclude 'line-spool/*' . "$base/audios/"
+        r2 "$rec_dir" s3 sync --quiet --exclude 'line-spool/*' --exclude 'media/*' . "$base/audios/"
         audios_remote="$base/audios"
     else
         echo "AVISO: no existe $rec_dir: no se copiaron audios" >&2

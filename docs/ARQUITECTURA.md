@@ -418,6 +418,10 @@ Uno solo (`app/conversation/engine.py`, `ConversationEngine`), igual para voz, W
   Anthropic, bloques `tool_use`/`tool_result`). Como los ids y el recorte son los guardados, el historial es el
   mismo en cada turno (prefix cache). Si `retract_last_turn` deshace el turno, sus herramientas pasan a
   `progress.carry_tools` y van en la respuesta del siguiente.
+- **Medios de las herramientas:** los ids de `conversation_media` que devolvió un turno van en `Message.media`
+  (también en `AgentTurn.media` y `MessageOut.media`); no entran al LLM ni a `{{call.messages}}`. Si
+  `retract_last_turn` deshace el turno, pasan a `progress.carry_media` y el turno siguiente los suma a los suyos
+  (`app/services/media_store.py`, [`features/HERRAMIENTAS.md`](features/HERRAMIENTAS.md)).
 - **Qué LLM:** `app/llm/resolver.py` elige por turno entre el modelo de la plataforma (default y respaldo) y una
   conexión del cliente según `Workflow.llm`. Los modelos de la plataforma salen del catálogo (`app/llm/catalog.py`,
   `ModelCatalog`: `default()`, `get(slug)` y `stamp`, que invalida los clientes cacheados); `EnvCatalog` tiene uno,

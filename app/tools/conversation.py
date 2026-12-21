@@ -174,9 +174,17 @@ class ConversationTools:
         specs = self.specs(workflow, state)
         if not specs:
             return None
-        return TurnTools(specs=specs, ctx=self.context(workflow, state, actor),
-                         settings=workflow.tool_settings or ToolSettings(), voice=state.channel == "voice",
-                         sessions=self.sessions, client_id=state.client_id, agent_id=state.agent_id)
+        tools = TurnTools(specs=specs, ctx=self.context(workflow, state, actor),
+                          settings=workflow.tool_settings or ToolSettings(), voice=state.channel == "voice",
+                          sessions=self.sessions, client_id=state.client_id, agent_id=state.agent_id)
+        # Sumidero solo en los canales que muestran imagenes y videos (voz y workflows: None, no descargan).
+        if state.channel in ("whatsapp", "webchat") and state.client_id:
+            from ..services.media_store import StoreSink
+            tools.ctx.media = StoreSink(
+                sessions=self.sessions, client_id=state.client_id, conversation_id=state.conversation_id,
+                turn=1 + sum(m.role == "user" for m in state.messages),
+                reserve=tools.reserve_media, media_ids=tools.media)
+        return tools
 
     def workflow_spec(self, state: ConversationState, slug: str, key: str) -> ToolSpec | None:
         """La herramienta de un workflow, siempre del cliente de la conversacion. None si no se puede ejecutar:
@@ -245,6 +253,10 @@ class TurnTools:
     calls: int = 0              # herramientas ejecutadas en el turno (el respaldo de BYOK no repite el turno)
     # Lo que guardo cada una con assign, en orden: (slug, valores, ocultas), para las variables de la conversacion.
     assigned: list[tuple[str, dict, set[str]]] = field(default_factory=list)
+    # Ids de los medios guardados en el turno, en orden (fila de conversation_media); el motor los pone en la
+    # respuesta. El tope de 5 es del turno entre todas las llamadas, reservado sin await entre chequeo y suma.
+    media: list[str] = field(default_factory=list)
+    _media_reserved: int = 0
     # Para registrar cada ejecucion en tool_runs (reportes del admin, docs/features/REPORTES.md).
     sessions: object = None
     client_id: str | None = None
@@ -260,6 +272,13 @@ class TurnTools:
     @property
     def max_rounds(self) -> int:
         return self.settings.max_calls_per_turn
+
+    def reserve_media(self, n: int) -> int:
+        """Reserva lugares del tope de 5 medios por turno, entre todas las llamadas (las corren en paralelo)."""
+        from ..services.media_store import MAX_MEDIA_PER_TURN
+        take = max(0, min(int(n), MAX_MEDIA_PER_TURN - self._media_reserved))
+        self._media_reserved += take
+        return take
 
     async def _one(self, call_id: str, name: str, raw_args: str, on_message: Callable[[str], None] | None) -> str:
         spec = self.by_name.get(name)

@@ -214,6 +214,32 @@ async def test_retract_keeps_the_tools_of_the_undone_turn(store):
     assert [c["id"] for c in calls] == ["call_1", "call_2"]
 
 
+async def test_retract_keeps_the_media_of_the_undone_turn(store):
+    """Un turno deshecho que ya guardo medios no los pierde: el turno combinado los pone en su respuesta
+    (progress.carry_media), para que el canal los entregue con el texto combinado."""
+    from app.conversation.models import ToolSettings
+    from app.tools.conversation import TurnTools
+    from app.tools.runtime import ToolContext
+
+    llm = FakeLLM(AgentTurn(assistant_message="Te paso la foto."), AgentTurn(assistant_message="Listo."))
+    engine = ConversationEngine(llm, store)
+    media = iter([["m1"], ["m2"]])
+
+    def fake_turn(workflow, state, actor):
+        return TurnTools(specs=[], ctx=ToolContext(), settings=ToolSettings(), media=next(media))
+
+    engine.tools.turn = fake_turn
+    cid = start_with(engine)
+    state, turn = await engine.process_turn(cid, "la foto")
+    assert state.messages[-1].media == ["m1"] and turn.media == ["m1"]
+    assert engine.retract_last_turn(cid)
+    after = store.get(cid)
+    assert after.progress.carry_media == ["m1"] and len(after.messages) == 1
+    state, turn = await engine.process_turn(cid, "la foto")
+    assert state.messages[-1].media == ["m1", "m2"] and turn.media == ["m1", "m2"]
+    assert state.progress.carry_media == []
+
+
 async def test_retract_cancels_the_pending_extraction(store):
     gate = asyncio.Event()
 
