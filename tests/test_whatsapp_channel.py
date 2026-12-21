@@ -1,6 +1,10 @@
 """Canal de WhatsApp (app/whatsapp/channel.py): destino, wamid, audio y clasificacion de errores por canal."""
+import datetime
+
 import pytest
 
+from app.db import utcnow
+from app.models import WaMediaUpload
 from app.whatsapp.channel import (
     CLOUD,
     QR,
@@ -18,7 +22,12 @@ class FakeGraph:
         self.sent: list[tuple] = []
         self.reads: list[tuple] = []
         self.uploaded: list[tuple] = []
+        self.upload_meta: list[tuple] = []
         self.audios: list[tuple] = []
+        self.images: list[tuple] = []
+        self.videos: list[tuple] = []
+        self.image_calls: list[tuple] = []
+        self.fail_image_for: dict[str, GraphError] = {}
         self.media_calls: list[str] = []
         self.downloads: list[tuple] = []
         self.media = {"url": "https://lookaside.fbsbx.com/media/1", "mime_type": "audio/ogg; codecs=opus",
@@ -37,10 +46,23 @@ class FakeGraph:
 
     async def upload_media(self, pnid, data, mime_type="audio/ogg", filename="respuesta.ogg"):
         self.uploaded.append((pnid, data))
-        return "media.up1"
+        self.upload_meta.append((pnid, mime_type, filename))
+        return f"media.up{len(self.uploaded)}"
 
     async def send_audio(self, pnid, to, media_id, voice=True):
         self.audios.append((pnid, to, media_id, voice))
+        return self.response
+
+    async def send_image(self, pnid, to, media_id, caption=None):
+        self.image_calls.append((pnid, to, media_id, caption))
+        failure = self.fail_image_for.pop(media_id, None)
+        if failure is not None:
+            raise failure
+        self.images.append((pnid, to, media_id, caption))
+        return self.response
+
+    async def send_video(self, pnid, to, media_id, caption=None):
+        self.videos.append((pnid, to, media_id, caption))
         return self.response
 
     async def mark_read(self, pnid, wamid):
@@ -63,6 +85,7 @@ class FakeQr:
         self.session_id = session_id
         self.texts: list[tuple] = []
         self.audios: list[tuple] = []
+        self.medias: list[tuple] = []
         self.reads: list[str] = []
         self.downloads: list[tuple] = []
         self.data = b"OggS-entrante"
@@ -75,6 +98,10 @@ class FakeQr:
     async def send_audio(self, to, data, voice=True):
         self.audios.append((to, data, voice))
         return "W2"
+
+    async def send_media(self, to, data, kind, mime, caption=""):
+        self.medias.append((to, data, kind, mime, caption))
+        return "W3"
 
     async def mark_read(self, raw_id):
         self.reads.append(raw_id)
@@ -131,6 +158,9 @@ async def test_qr_channel_destination_wamid_and_messages():
     assert client.texts == [("5493510000000", "hola")]     # sin quitar el 9
     assert await ch.send_voice_note("5493510000000", b"OggS-out") == f"{sid}:W2"
     assert client.audios == [("5493510000000", b"OggS-out", True)]
+    assert await ch.send_media("5493510000000", "image", b"\xff\xd8jpeg", "image/jpeg", "Foto", "a" * 64) == (
+        f"{sid}:W3")
+    assert client.medias == [("5493510000000", b"\xff\xd8jpeg", "image", "image/jpeg", "Foto")]
     await ch.mark_read(f"{sid}:W1")
     await ch.mark_read("W2")
     assert client.reads == ["W1", "W2"]
@@ -227,3 +257,99 @@ async def test_for_account_builds_channel_with_factories():
     await cloud.aclose()
     await qr_channel.aclose()
     assert (graph.closed, qclient.closed) == (1, 1)
+
+
+async def test_cloud_send_media_uses_and_renews_cache(sessions):
+    graph = FakeGraph()
+    ch = CloudChannel(graph, "PNID", account_id="acc-1", sessions=sessions)
+    sha = "a" * 64
+    data, mime, caption = b"\xff\xd8jpeg", "image/jpeg", "La fachada"
+
+    assert await ch.send_media("5493510000000", "image", data, mime, caption, sha) == "wamid.c1"
+    assert graph.uploaded == [("PNID", data)]
+    assert graph.upload_meta == [("PNID", "image/jpeg", "image.jpg")]
+    assert graph.images == [("PNID", "543510000000", "media.up1", caption)]
+    with sessions() as s:
+        assert s.get(WaMediaUpload, ("acc-1", sha)).media_id == "media.up1"
+
+    # Segunda vez con el mismo sha: no sube, usa el media_id cacheado.
+    await ch.send_media("5493510000000", "image", data, mime, caption, sha)
+    assert len(graph.uploaded) == 1
+    assert graph.image_calls[-1][2] == "media.up1"
+
+    # Cache vencida (25 dias): sube y renueva la fila.
+    with sessions() as s:
+        row = s.get(WaMediaUpload, ("acc-1", sha))
+        row.uploaded_at = utcnow() - datetime.timedelta(days=26)
+        s.commit()
+    await ch.send_media("5493510000000", "image", data, mime, caption, sha)
+    assert len(graph.uploaded) == 2
+    assert graph.image_calls[-1][2] == "media.up2"
+    with sessions() as s:
+        assert s.get(WaMediaUpload, ("acc-1", sha)).media_id == "media.up2"
+
+    # Otra cuenta no usa la cache de la primera.
+    other = CloudChannel(graph, "PNID", account_id="acc-2", sessions=sessions)
+    await other.send_media("5493510000000", "image", data, mime, caption, sha)
+    assert len(graph.uploaded) == 3
+
+
+async def test_cloud_send_media_cached_id_rejected_uploads_once_more(sessions):
+    graph = FakeGraph()
+    ch = CloudChannel(graph, "PNID", account_id="acc-1", sessions=sessions)
+    sha = "b" * 64
+    data = b"\xff\xd8jpeg"
+
+    await ch.send_media("5493510000000", "image", data, "image/jpeg", "Foto", sha)
+    assert len(graph.uploaded) == 1
+
+    # El envio con el id cacheado falla por el medio: borra la cache, sube una vez mas y reintenta.
+    graph.fail_image_for["media.up1"] = GraphError("media expired", code=131052, status=400)
+    assert await ch.send_media("5493510000000", "image", data, "image/jpeg", "Foto", sha) == "wamid.c1"
+    assert [c[2] for c in graph.image_calls] == ["media.up1", "media.up1", "media.up2"]
+    assert len(graph.uploaded) == 2
+    with sessions() as s:
+        assert s.get(WaMediaUpload, ("acc-1", sha)).media_id == "media.up2"
+
+
+async def test_cloud_send_media_auth_error_is_not_retried(sessions):
+    graph = FakeGraph()
+    ch = CloudChannel(graph, "PNID", account_id="acc-1", sessions=sessions)
+    sha = "c" * 64
+    await ch.send_media("5493510000000", "image", b"\xff\xd8jpeg", "image/jpeg", "", sha)
+
+    graph.fail_image_for["media.up1"] = GraphError("bad token", code=190, status=400)
+    with pytest.raises(GraphError) as err:
+        await ch.send_media("5493510000000", "image", b"\xff\xd8jpeg", "image/jpeg", "", sha)
+    assert err.value.code == 190
+    assert len(graph.uploaded) == 1
+    with sessions() as s:
+        assert s.get(WaMediaUpload, ("acc-1", sha)).media_id == "media.up1"
+
+
+async def test_cloud_send_media_cached_id_rejected_twice_raises_after_one_retry(sessions):
+    graph = FakeGraph()
+    ch = CloudChannel(graph, "PNID", account_id="acc-1", sessions=sessions)
+    sha = "e" * 64
+    data = b"\xff\xd8jpeg"
+    await ch.send_media("5493510000000", "image", data, "image/jpeg", "", sha)
+
+    graph.fail_image_for["media.up1"] = GraphError("media expired", code=131052, status=400)
+    graph.fail_image_for["media.up2"] = GraphError("media expired", code=131052, status=400)
+    with pytest.raises(GraphError):
+        await ch.send_media("5493510000000", "image", data, "image/jpeg", "", sha)
+    assert len(graph.uploaded) == 2
+    assert [c[2] for c in graph.image_calls] == ["media.up1", "media.up1", "media.up2"]
+
+
+async def test_cloud_send_media_video_and_invalid_kind(sessions):
+    graph = FakeGraph()
+    ch = CloudChannel(graph, "PNID")
+    await ch.send_media("5493510000000", "video", b"\x00\x00mp4", "video/mp4", "Video", "d" * 64)
+    assert graph.upload_meta == [("PNID", "video/mp4", "video.mp4")]
+    assert graph.videos == [("PNID", "543510000000", "media.up1", "Video")]
+    with pytest.raises(GraphError) as err:
+        await ch.send_media("5493510000000", "document", b"x", "application/pdf", "", "d" * 64)
+    assert err.value.status == 400
+    with pytest.raises(GraphError):
+        await ch.send_media("5493510000000", "image", b"", "image/jpeg", "", "d" * 64)

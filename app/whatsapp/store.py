@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..db import utcnow
-from ..models import Agent, Client, WaAccount, WaAccountStatusLog, WaMessage, WaThread
+from ..models import Agent, Client, WaAccount, WaAccountStatusLog, WaMediaUpload, WaMessage, WaThread
 from ..models._common import new_id
 from ..services import limits, wa_routing
 from ..services.errors import Conflict, Invalid, NotFound
@@ -23,6 +23,8 @@ OUT_RANK = {"sent": 1, "delivered": 2, "read": 3}
 ACCOUNT_FIELDS = ("agent_id", "display_phone_number", "name", "access_token", "active", "waba_id",
                   "attendance", "show_owner_messages")
 ACCOUNT_STATUSES = ("connected", "pending", "disconnected")
+# Cache del media_id de Meta para medios subidos: Meta lo guarda un tiempo acotado y se renueva subiendo de nuevo.
+MEDIA_UPLOAD_DAYS = 25
 
 
 # --- Cuentas ---
@@ -360,6 +362,33 @@ def record_not_sent(s: Session, *, client_id: str, account_id: str | None, wa_id
     s.add(msg)
     s.flush()
     return msg
+
+
+def record_media_upload(s: Session, account_id: str, sha256: str, media_id: str) -> None:
+    """Guarda o renueva el media_id de Meta del medio subido para la cuenta (cache de 25 dias; sin commit)."""
+    row = s.get(WaMediaUpload, (account_id, sha256))
+    if row is None:
+        s.add(WaMediaUpload(account_id=account_id, sha256=sha256, media_id=media_id, uploaded_at=utcnow()))
+    else:
+        row.media_id = media_id
+        row.uploaded_at = utcnow()
+
+
+def cached_media_id(s: Session, account_id: str, sha256: str,
+                    now: datetime.datetime | None = None) -> str | None:
+    """media_id de la subida previa si tiene menos de 25 dias; None si no hay o vencio."""
+    now = now or utcnow()
+    row = s.get(WaMediaUpload, (account_id, sha256))
+    if row is None or row.uploaded_at <= now - datetime.timedelta(days=MEDIA_UPLOAD_DAYS):
+        return None
+    return row.media_id
+
+
+def drop_media_upload(s: Session, account_id: str, sha256: str) -> None:
+    """Borra la fila de la cache (p. ej. si Meta ya no tiene ese media_id; sin commit)."""
+    row = s.get(WaMediaUpload, (account_id, sha256))
+    if row is not None:
+        s.delete(row)
 
 
 def apply_status(s: Session, *, wamid: str, status: str, error: dict | None,
