@@ -162,16 +162,17 @@ class Sidecar:
                 return httpx.Response(429, json={"error": "send_limit"})
             to = request.url.params.get("to")
             mtype = request.url.params.get("type")
-            if "caption" in request.url.params:
-                return httpx.Response(400, json={"error": "invalid_request"})
-            caption = ""
+            query_caption = request.url.params.get("caption")
+            header_caption = None
             raw_caption = request.headers.get("x-wa-caption")
             if raw_caption is not None:
                 try:
                     padded = raw_caption + "=" * (-len(raw_caption) % 4)
-                    caption = base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8")
+                    header_caption = base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8")
                 except (ValueError, UnicodeDecodeError):
                     return httpx.Response(400, json={"error": "invalid_request"})
+            # Como el sidecar: el header gana sobre la query vieja.
+            caption = header_caption if header_caption is not None else (query_caption or "")
             mime = (request.headers.get("content-type") or "").split(";")[0].strip()
             allowed = {"image": {"image/jpeg", "image/png"}, "video": {"video/mp4"}}
             units = len(caption.encode("utf-16-le")) // 2
@@ -181,6 +182,7 @@ class Sidecar:
             if sid in self.idless_sessions:
                 return httpx.Response(200, json={"ok": True})
             self.media_posts.append({"sid": sid, "to": to, "type": mtype, "caption": caption,
+                                     "header_caption": header_caption, "query_caption": query_caption,
                                      "mime": mime, "data": request.content,
                                      "params": dict(request.url.params),
                                      "timeout": request.extensions.get("timeout")})
@@ -778,29 +780,39 @@ async def test_qr_client_media_caption_header_y_utf16(monkeypatch):
     try:
         await client.create()
         sidecar.sessions[sid]["status"] = "connected"
-        # 512 emojis = 1024 unidades UTF-16: llega justo, en el header y sin la query.
+        # 512 emojis = 1024 unidades UTF-16: llega justo en el header y en la query de transicion.
         top = "😀" * 512
         assert await channel.send_media("5493511234567", "image", b"\xff\xd8jpeg", "image/jpeg", top,
                                         "a" * 64) == f"{sid}:MSG1"
         post = sidecar.media_posts[-1]
-        assert post["caption"] == top and post["params"] == {"to": "5493511234567", "type": "image"}
-        # 600 emojis (1200 unidades): se corta a 512 emojis (1024 unidades).
+        assert post["caption"] == top
+        assert post["header_caption"] == top and post["query_caption"] == top
+        assert post["params"] == {"to": "5493511234567", "type": "image", "caption": top}
+        # 600 emojis (1200 unidades): se corta a 512 emojis (1024 unidades) en los dos lugares.
         assert await client.send_media("5493511234567", b"\xff\xd8jpeg", "image", "image/jpeg",
                                        "😀" * 600) == "MSG2"
-        assert sidecar.media_posts[-1]["caption"] == "😀" * 512
+        post = sidecar.media_posts[-1]
+        assert post["caption"] == post["header_caption"] == post["query_caption"] == "😀" * 512
         # 1023 'a' + emoji (1025 unidades): se corta antes del emoji, sin partir el par surogado.
         assert await client.send_media("5493511234567", b"\xff\xd8jpeg", "image", "image/jpeg",
                                        "a" * 1023 + "😀") == "MSG3"
-        assert sidecar.media_posts[-1]["caption"] == "a" * 1023
+        post = sidecar.media_posts[-1]
+        assert post["caption"] == post["header_caption"] == post["query_caption"] == "a" * 1023
         # 511 'a' + emoji + 511 'a' = 1024 unidades exactas: entra completa.
         exact = "a" * 511 + "😀" + "a" * 511
         assert await client.send_media("5493511234567", b"\xff\xd8jpeg", "image", "image/jpeg",
                                        exact) == "MSG4"
-        assert sidecar.media_posts[-1]["caption"] == exact
+        post = sidecar.media_posts[-1]
+        assert post["caption"] == post["header_caption"] == post["query_caption"] == exact
         # 1024 'a' entra justo y 1025 se corta a 1024.
         assert await client.send_media("5493511234567", b"\xff\xd8jpeg", "image", "image/jpeg",
                                        "a" * 1025) == "MSG5"
-        assert sidecar.media_posts[-1]["caption"] == "a" * 1024
+        post = sidecar.media_posts[-1]
+        assert post["caption"] == post["header_caption"] == post["query_caption"] == "a" * 1024
+        # Ningun caption enviado supera 1024 unidades UTF-16 en header ni en query.
+        for post in sidecar.media_posts:
+            for value in (post["header_caption"], post["query_caption"]):
+                assert value is None or len(value.encode("utf-16-le")) // 2 <= 1024
     finally:
         await client.aclose()
 
@@ -845,11 +857,16 @@ async def test_qr_client_media_audio_and_channel(monkeypatch):
         post = sidecar.media_posts[0]
         assert (post["sid"], post["to"], post["type"], post["caption"], post["mime"], post["data"]) == (
             sid, "5493511234567", "image", "La fachada", "image/jpeg", b"\xff\xd8jpeg")
+        assert post["header_caption"] == post["query_caption"] == "La fachada"
         # Timeout propio de 60 s para el envio de medios.
         assert post["timeout"]["read"] == 60.0 and post["timeout"]["connect"] == 5.0
         assert await channel.send_media("5493511234567", "video", b"\x00mp4", "video/mp4", "", "a" * 64) == (
             f"{sid}:MSG5")
-        assert sidecar.media_posts[1]["type"] == "video" and sidecar.media_posts[1]["caption"] == ""
+        post = sidecar.media_posts[1]
+        assert post["type"] == "video" and post["caption"] == ""
+        # Sin pie no se manda caption ni en el header ni en la query.
+        assert post["header_caption"] is None and post["query_caption"] is None
+        assert post["params"] == {"to": "5493511234567", "type": "video"}
         with pytest.raises(GraphError):
             await client.send_media("5493511234567", b"", "image", "image/jpeg")
         with pytest.raises(GraphError) as err:

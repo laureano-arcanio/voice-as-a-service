@@ -548,6 +548,39 @@ test('POST /media recibe el caption en X-Wa-Caption (base64url, UTF-16 y emojis)
   assert.equal(sockets[0].driver.calls.at(-1)[5], 'viejo');
 });
 
+test('POST /media con header y query: acepta ambos y prioriza el header', async (t) => {
+  const { request, sockets, waitFor } = await startServer(t);
+  const image = Buffer.from('jpeg');
+  const headers = { 'content-type': 'image/jpeg' };
+  assert.equal((await request('POST', `/sessions/${SID}`, { body: {} })).status, 202);
+  await waitFor(() => sockets.length === 1);
+  sockets[0].handlers.onOpen({ phone: '5493510001111' });
+
+  // Header y query distintos: gana el header.
+  const both = await request(
+    'POST',
+    `/sessions/${SID}/media?to=5493511234567&type=image&caption=${encodeURIComponent('viejo 😀')}`,
+    { raw: image, headers: { ...headers, 'x-wa-caption': captionHeader('nuevo 😀') } },
+  );
+  assert.equal(both.status, 200);
+  assert.equal(sockets[0].driver.calls.at(-1)[5], 'nuevo 😀');
+
+  // Header inválido con query válida: 400, no cae a la query.
+  const badHeader = await request('POST', `/sessions/${SID}/media?to=5493511234567&type=image&caption=viejo`, {
+    raw: image, headers: { ...headers, 'x-wa-caption': 'no-es-base64!' },
+  });
+  assert.equal(badHeader.status, 400);
+  assert.deepEqual(badHeader.json, { error: 'invalid_request' });
+
+  // Header en el límite (1024 unidades UTF-16) con query vieja: gana el header y entra justo.
+  const top = '😀'.repeat(512);
+  const atLimit = await request('POST', `/sessions/${SID}/media?to=5493511234567&type=image&caption=viejo`, {
+    raw: image, headers: { ...headers, 'x-wa-caption': captionHeader(top) },
+  });
+  assert.equal(atLimit.status, 200);
+  assert.equal(sockets[0].driver.calls.at(-1)[5], top);
+});
+
 test('POST /media manda imagen y video, valida tipo, caption y tiene tope propio', async (t) => {
   const { request, sockets, emitted, waitFor } = await startServer(t, {
     serverOptions: { maxAudioBytes: 4, maxMediaBytes: 16 },

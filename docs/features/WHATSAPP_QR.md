@@ -114,7 +114,8 @@ sidecar; `tiers.max_wa_qr_accounts` (`Integer`, nullable, `server_default 0`: ni
   desde `channel`.
 - `QrClient` (`app/whatsapp/qr.py`) es el cliente HTTP del sidecar: `send_text`, `send_audio(bytes)` (`POST /audio`
   con el OGG/Opus directo), `send_media(bytes, kind, mime, caption)` (`POST /media` con el cuerpo crudo, el pie en
-  `X-Wa-Caption` base64url UTF-8 recortado a 1024 unidades UTF-16 y timeout de 60 s),
+  `X-Wa-Caption` base64url UTF-8 y también en la query `caption` durante una versión de transición, recortado a
+  1024 unidades UTF-16 y timeout de 60 s),
   `download(media_id, max_bytes)` (`GET /media/{id}`, corta en `max_bytes`, `MediaTooLarge`), `mark_read` y
   la sesión. No simula respuestas de Meta: el wamid lo arma `QrChannel`.
 - `recipient()` (quita el 9 de Argentina) se aplica en `CloudChannel`; `QrChannel` manda el `wa_id` tal cual:
@@ -189,7 +190,7 @@ en el VPS escucha en `http://wa-qr:8090`, red `link`), con `Authorization: Beare
 | `POST /sessions/{sid}/messages {to, text}` | `{id}`; 409 `not_connected`, 429 `send_limit` |
 | `GET /sessions/{sid}/media/{id}` | Bytes del audio entrante (Content-Type del mensaje, `downloadMediaMessage`), cortados en `WA_AUDIO_MAX_BYTES`; 404 `media_not_found` si venció o no está, 409 `not_connected`, 413 `media_too_large` |
 | `POST /sessions/{sid}/audio?to=<wa_id>&voice=1\|0` | Cuerpo crudo OGG/Opus (tope `WA_AUDIO_MAX_BYTES`, no los 64 KB del JSON); `{id}`; 409 `not_connected`, 413 `audio_too_large`, 429 `send_limit`, 400 sin `to` o cuerpo vacío |
-| `POST /sessions/{sid}/media?to=<wa_id>&type=image\|video` | Cuerpo crudo con `Content-Type` `image/jpeg`, `image/png` o `video/mp4` (tope `WA_QR_MEDIA_MAX_BYTES`); pie en `X-Wa-Caption` (base64url UTF-8, hasta 1024 unidades UTF-16; la query `caption` se acepta solo por compatibilidad); `{id}`; 409 `not_connected`, 413 `media_too_large`, 429 `send_limit`, 400 parámetros, tipo o caption inválidos o cuerpo vacío |
+| `POST /sessions/{sid}/media?to=<wa_id>&type=image\|video` | Cuerpo crudo con `Content-Type` `image/jpeg`, `image/png` o `video/mp4` (tope `WA_QR_MEDIA_MAX_BYTES`); pie en `X-Wa-Caption` (base64url UTF-8, hasta 1024 unidades UTF-16) o en la query `caption`; si vienen los dos, gana el header (`QrClient` manda ambos durante una versión de transición); `{id}`; 409 `not_connected`, 413 `media_too_large`, 429 `send_limit`, 400 parámetros, tipo o caption inválidos o cuerpo vacío |
 | `POST /sessions/{sid}/read {id}` | 204 enseguida; la lectura sale tras un azar y un envío al chat la adelanta |
 | `DELETE /sessions/{sid}` | Logout en WhatsApp y borra las filas de la sesión (también las borra `logged_out`). 204 |
 
@@ -226,12 +227,14 @@ también pide el `DELETE`.
   valida `type` (`image` o `video`), que `Content-Type` sea `image/jpeg`, `image/png` o `video/mp4` acorde, y caption
   de hasta 1024 unidades UTF-16 (el largo de string JS que cuenta Baileys, no code points): `QrClient` recorta a ese
   tope sin partir pares surogados y lo manda en `X-Wa-Caption` como base64url UTF-8 (máximo ~4 KB de header, dentro
-  del buffer de 8 KB de nginx); la query solo lleva `to` y `type`. Toma cupo del tope por sesión, manda presencia
+  del buffer de 8 KB de nginx) y, durante una versión de transición, también en la query `caption` (un sidecar viejo
+  solo lee la query); si llegan las dos, el sidecar usa el header. Toma cupo del tope por sesión, manda presencia
   `composing` con demora fija de 400 ms (`MEDIA_SEND_DELAY_MS`, si el escribiendo está activo) y el driver llama
   `sock.sendMessage` con `{image|video: bytes, caption, mimetype}`.
 - **Imágenes y videos salientes de la respuesta:** los medios de las herramientas (`conversation_media`) van
   después del texto o la nota de voz, uno por mensaje; `QrChannel.send_media` llama a `QrClient.send_media`
-  (`POST /sessions/{sid}/media?to=&type=image|video` con `X-Wa-Caption`, cuerpo crudo y timeout de 60 s). Cada medio
+  (`POST /sessions/{sid}/media?to=&type=image|video` con `X-Wa-Caption` y la query `caption` de transición, cuerpo
+  crudo y timeout de 60 s). Cada medio
   consume cupo del tope por sesión (100/h, 600/día). Un 429, 409, 413 o 502 del sidecar queda como fila
   `image`/`video` `failed` en `wa_messages` y `conversation_media` `fallido`, sin cortar los medios siguientes ni
   cambiar `answered` (ver [WHATSAPP.md](WHATSAPP.md#imágenes-y-videos-de-respuesta)).
@@ -472,8 +475,8 @@ del sidecar por el túnel cuando esa clave está. En server2: `make wa-qr-vps-de
   datos), reconexión con socket inyectado (error transitorio, corte largo con un solo `connection_lost`, terminales,
   `start_failed`, `create()` durante reintento) y servidor (`/health`, QR, envío, LID resuelto y sin teléfono,
   `logged_out`, media entrante con tope/vencimiento, `POST /audio` con tope propio y `POST /media` con tipo,
-  content-type, caption (header base64url, emojis al límite de 1024 unidades UTF-16, base64/UTF-8 inválidos y query
-  legacy) y tope propios).
+  content-type, caption (header base64url, emojis al límite de 1024 unidades UTF-16, base64/UTF-8 inválidos, query
+  legacy y header + query juntos con prioridad del header) y tope propios).
 - UI: `make web-afectados ARCHIVOS="web/src/features/whatsapp/WhatsAppPage.tsx web/src/features/whatsapp/QrModal.tsx web/src/features/whatsapp/api.ts web/src/features/whatsapp/labels.ts"` y `make web-check`.
   `WhatsAppPage.test.tsx` cubre el botón oculto sin `config.qr`, el alta con QR, la pestaña Con código, el polling
   hasta conectado, la insignia No oficial, el menú sin plantillas/registro y Generar otro con QR vencido.
@@ -595,6 +598,11 @@ No toca `agent` ni corta llamadas. `WA_QR_ENABLED` sigue en `false` hasta que el
    TCP a db desde el VPS; sale distinto de 0 si algo falla). Estado y baja: `make wa-qr-vps-status`,
    `make wa-qr-vps-down`.
 6. Con D1 resuelto y un plan o cliente con `max_wa_qr_accounts > 0`: `WA_QR_ENABLED=true` y `make up-app`.
+
+Con la transición a `X-Wa-Caption` (Python manda header y query; el sidecar acepta ambos y prioriza el header), el
+VPS va antes que server2: primero `make wa-qr-vps-deploy` y después `make up-app`. Al revés, cuando la app deje de
+mandar la query, un server2 nuevo contra un sidecar viejo pierde el pie de foto; con la doble escritura actual no se
+pierde en ningún orden, pero se mantiene VPS primero.
 
 Recrear `wa-qr-gw` o el sidecar del VPS corta las sesiones unos segundos, no llamadas. **Vuelta atrás:** primero
 desactivar las cuentas QR (logout, `DELETE` de la sesión), `make wa-qr-vps-down`, `docker compose rm -sf wa-qr-gw` en
