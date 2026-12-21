@@ -207,17 +207,20 @@ class QrClient:
 
     async def send_media(self, to: str, data: bytes, kind: str, mime: str, caption: str = "") -> str:
         """Manda una imagen o un video (`POST /media` con el cuerpo crudo) y devuelve el id del sidecar.
-        El pie va en `X-Wa-Caption` (base64url UTF-8) recortado a 1024 unidades UTF-16: en la query deja
-        de ocupar el buffer de la línea de pedido de nginx. La subida y la demora de presencia del lado
-        de Baileys pueden tardar: timeout propio de 60 s."""
+        El pie va en `X-Wa-Caption` (base64url UTF-8) y tambien en la query `caption` durante una version
+        (transicion de despliegue: el sidecar viejo solo lee la query y el nuevo prioriza el header);
+        recortado a 1024 unidades UTF-16. La subida y la demora de presencia del lado de Baileys pueden
+        tardar: timeout propio de 60 s."""
         if not isinstance(data, (bytes, bytearray)) or not data:
             raise GraphError("medio vacio")
         headers = {"content-type": mime}
+        params = {"to": to, "type": kind}
         text = clip_caption(caption or "")
         if text:
             headers[CAPTION_HEADER] = base64.urlsafe_b64encode(text.encode("utf-8")).decode("ascii")
+            params["caption"] = text
         extra, status = await self._request_status(
-            "POST", f"{self._path}/media", params={"to": to, "type": kind},
+            "POST", f"{self._path}/media", params=params,
             content=bytes(data), headers=headers, timeout=MEDIA_TIMEOUT)
         raw = extra.get("id")
         if not isinstance(raw, str) or not raw:
