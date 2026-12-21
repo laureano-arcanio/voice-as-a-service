@@ -993,3 +993,25 @@ def test_admin_en_paginas_de_fichas_va_al_admin(admin_browser):
     for path in ("/personas", "/personas/nueva"):
         r = _no_redirect(admin_browser, path)
         assert r.status_code == 303 and r.headers["location"] == "/admin"
+
+
+def test_pagina_de_archivos(browser, uno):
+    client = browser(uno)
+    r = client.get("/media")
+    assert r.status_code == 200
+    assert 'id="upload"' in r.text and 'name="archivo"' in r.text
+    assert 'src="/static/panel.js"' in r.text and "admin.js" not in r.text
+    assert not re.search(r"<script(?![^>]*\bsrc=)", r.text) and " style=" not in r.text
+    assert "unsafe-inline" not in r.headers["content-security-policy"]
+    assert 'href="/media"' in client.get("/personas").text
+
+
+def test_archivos_sin_sesion_va_al_login_y_vuelve(client):
+    r = _no_redirect(client, "/media")
+    assert r.status_code == 303 and "/login?next=%2Fmedia" in r.headers["location"]
+    assert _next_of(client.get(r.headers["location"]).text) == "/media"
+
+
+def test_archivos_admin_va_al_admin(admin_browser):
+    r = _no_redirect(admin_browser, "/media")
+    assert (r.status_code, r.headers["location"]) == (303, "/admin")

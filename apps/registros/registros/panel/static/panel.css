@@ -78,6 +78,14 @@ h3 { font-size: 14px; margin: 0 0 8px; }
 .cell-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .cell-actions button { padding: 4px 10px; font-size: 13px; }
 .path { word-break: break-all; }
+/* --- Archivos --- */
+.media-list { display: grid; gap: 16px; }
+.media-item { margin-bottom: 0; display: grid; gap: 10px; }
+.media-preview img, .media-preview video { max-width: 100%; max-height: 320px; border-radius: 6px; display: block; }
+.media-meta { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.media-desc { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.media-desc input { flex: 1; min-width: 200px; }
+
 @media (max-width: 600px) {
   main { padding: 16px 12px 48px; }
   th, td { padding: 8px; }
