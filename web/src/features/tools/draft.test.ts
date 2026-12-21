@@ -106,6 +106,17 @@ describe('toToolDraft / fromToolDraft', () => {
     const out = fromToolDraft({ ...d, http: { ...d.http, method: 'GET' } });
     expect((out.http as Record<string, unknown>).body).toBeUndefined();
   });
+
+  it('conserva el bloque media en http y en código, con y sin media', () => {
+    const media = { items: 'fotos', url: 'archivo.url', type: 'tipo', caption: 'descripcion' };
+    const withHttp = { ...HTTP, media };
+    expect(fromToolDraft(toToolDraft('http', withHttp))).toEqual(withHttp);
+    const withCode = { ...CODE, media: { ...media, max: 3 } };
+    expect(fromToolDraft(toToolDraft('code', withCode))).toEqual(withCode);
+    const defaultMax = { ...HTTP, media: { ...media, max: 5 } };
+    expect(fromToolDraft(toToolDraft('http', defaultMax))).toEqual(withHttp);
+    expect('media' in fromToolDraft(toToolDraft('http', HTTP))).toBe(false);
+  });
 });
 
 describe('parámetros', () => {
@@ -194,6 +205,8 @@ describe('errores del servidor', () => {
     expect(errorTab('definition.http.auth')).toBe('auth');
     expect(errorTab('definition.http', 'http.path: las {variables} de la URL')).toBe('ruta');
     expect(errorTab('definition.messages.start')).toBe('voz');
+    expect(errorTab('definition.media.items')).toBe('respuesta');
+    expect(toolPathLabel('definition.media.items')).toBe('Imágenes y videos › Lista');
   });
 });
 
@@ -209,6 +222,19 @@ describe('llmTool', () => {
     const sinFrase = llmTool('consultar', 'http', { description: 'Consulta.', http: { url: 'https://x' } });
     expect((sinFrase.function as { description: string }).description).toBe(
       'Consulta. Devuelve {"ok": true, "data": ...} o {"ok": false, "error": ...}.',
+    );
+  });
+
+  it('suma MEDIA_NOTE cuando la definición trae media, igual que el servidor', () => {
+    const t = llmTool('fotos', 'http', {
+      description: 'Trae fotos.',
+      http: { url: 'https://x' },
+      media: { items: 'fotos', url: 'archivo.url' },
+    });
+    expect((t.function as { description: string }).description).toBe(
+      'Trae fotos. Devuelve {"ok": true, "data": ...} o {"ok": false, "error": ...}. ' +
+        'Si el resultado trae "media", son imágenes o videos que se envían con tu respuesta: cada uno tiene ' +
+        '"id", "tipo", "descripcion" y "estado". No inventes ni escribas URLs.',
     );
   });
 });

@@ -393,6 +393,7 @@ function ChatCard({ c, live }: { c: CallDetail; live: boolean }) {
         showLlm={showLlm}
         llmTitle={llmTitle}
         conversationId={c.id}
+        media={c.media}
         {...personLabels(c)}
         onCreateCase={c.agent_id && !ownAgent ? (userIndex) => setCaseTurn(userIndex) : undefined}
       />

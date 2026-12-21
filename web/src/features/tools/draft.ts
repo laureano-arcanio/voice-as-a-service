@@ -87,6 +87,16 @@ export interface CodeDraft {
   timeoutMs: number;
 }
 
+/** Bloque `media`: rutas en los datos que declaran imagenes y videos del resultado. */
+export interface MediaDraft {
+  items: string;
+  url: string;
+  /** Ruta relativa a cada item con el tipo (image/imagen o video); vacio: lo decide el contenido. */
+  type: string;
+  caption: string;
+  max: number;
+}
+
 export interface ToolDraft {
   type: ToolType;
   description: string;
@@ -96,6 +106,7 @@ export interface ToolDraft {
   pick: string[];
   maxChars: number;
   assign: AssignRow[];
+  media: MediaDraft | null;
   http: HttpDraft;
   code: CodeDraft;
 }
@@ -104,6 +115,7 @@ export const HTTP_DEFAULTS = { timeoutMs: 8000, retries: 0 };
 export const CODE_TIMEOUT_MS = 5000;
 export const MAX_CHARS = 4000;
 export const DELAYED_MS = 3000;
+export const MEDIA_MAX = 5;
 
 let seq = 0;
 export const newKey = () => `t${++seq}`;
@@ -288,6 +300,7 @@ export function emptyDraft(type: ToolType): ToolDraft {
     pick: [],
     maxChars: MAX_CHARS,
     assign: [],
+    media: null,
     http: {
       method: 'GET',
       url: '',
@@ -301,6 +314,30 @@ export function emptyDraft(type: ToolType): ToolDraft {
       sign: false,
     },
     code: { parameters: [], code: '', secrets: [], allowedHosts: [], timeoutMs: CODE_TIMEOUT_MS },
+  };
+}
+
+/** El bloque `media` de la definicion como borrador; null si no tiene. */
+function toMediaDraft(raw: unknown): MediaDraft | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const m = raw as Json;
+  return {
+    items: str(m.items),
+    url: str(m.url),
+    type: str(m.type),
+    caption: str(m.caption),
+    max: num(m.max, MEDIA_MAX),
+  };
+}
+
+/** El borrador de `media` como bloque de la definicion (compacto: sin opcionales vacios ni el default). */
+function fromMediaDraft(m: MediaDraft): Json {
+  return {
+    items: m.items.trim(),
+    url: m.url.trim(),
+    ...(m.type.trim() ? { type: m.type.trim() } : {}),
+    ...(m.caption.trim() ? { caption: m.caption.trim() } : {}),
+    ...(m.max !== MEDIA_MAX ? { max: m.max } : {}),
   };
 }
 
@@ -323,6 +360,7 @@ export function toToolDraft(type: ToolType, d: Json): ToolDraft {
       const a = obj(r);
       return { key: newKey(), var: str(a.var), path: str(a.path), hide: a.hide === true };
     }),
+    media: toMediaDraft(d.media),
     http:
       type === 'http'
         ? {
@@ -401,6 +439,7 @@ export function fromToolDraft(t: ToolDraft): Json {
             .map((a) => ({ var: a.var.trim(), path: a.path.trim(), ...(a.hide ? { hide: true } : {}) })),
         }
       : {}),
+    ...(t.media ? { media: fromMediaDraft(t.media) } : {}),
   };
   if (t.type === 'code') {
     const c = t.code;
@@ -483,11 +522,15 @@ export function llmParameters(type: ToolType, d: Json): Json {
 }
 
 /** Formato de function calling de OpenAI: lo que recibe el modelo. */
-/** Nota que el servidor agrega a la descripcion (app/tools/schema.py, openai_tool). */
+/** Notas que el servidor agrega a la descripcion (app/tools/schema.py, openai_tool). */
 const RESULT_NOTE = 'Devuelve {"ok": true, "data": ...} o {"ok": false, "error": ...}.';
+const MEDIA_NOTE =
+  'Si el resultado trae "media", son imágenes o videos que se envían con tu respuesta: cada uno tiene "id", "tipo", "descripcion" y "estado". No inventes ni escribas URLs.';
 
 export function llmTool(slug: string, type: ToolType, d: Json): Json {
-  const description = [str(d.description).trim(), RESULT_NOTE].filter(Boolean).join(' ');
+  const description = [str(d.description).trim(), RESULT_NOTE, d.media ? MEDIA_NOTE : '']
+    .filter(Boolean)
+    .join(' ');
   return {
     type: 'function',
     function: {
@@ -557,6 +600,10 @@ const WORDS: Record<string, string> = {
   max_chars: 'largo máximo',
   assign: 'Guardar en variables',
   var: 'variable',
+  media: 'Imágenes y videos',
+  items: 'Lista',
+  caption: 'Descripción',
+  max: 'Máximo',
   http: '',
   method: 'Método',
   url: 'URL',
@@ -606,7 +653,7 @@ export function errorTab(path: string, message = ''): string | null {
   // Los errores de los validadores de http vienen en "definition.http" con la ruta en el mensaje.
   const where = p === 'http' ? (message.match(/^http\.(\w+)/)?.[1] ?? '') : (p.split('.')[1] ?? '');
   if (p.startsWith('messages')) return 'voz';
-  if (p.startsWith('response') || p.startsWith('assign')) return 'respuesta';
+  if (p.startsWith('response') || p.startsWith('assign') || p.startsWith('media')) return 'respuesta';
   if (where === 'path') return 'ruta';
   if (where === 'query') return 'query';
   if (where === 'headers') return 'headers';

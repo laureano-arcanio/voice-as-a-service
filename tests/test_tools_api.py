@@ -249,9 +249,23 @@ def test_media_tool_description_and_test_use_the_trial_sink(api, admin, mock_api
     assert "se envía con tu respuesta" in out["llm"]
     assert mock_api_url + "/media/foto" not in out["llm"]
     assert mock_api_url + "/media/foto" not in json.dumps(out["data"])
+    assert len(out["media"]) == 1
+    media = out["media"][0]
+    assert (media["tipo"], media["descripcion"], media["host"], media["estado"]) == (
+        "imagen", "caso foto", "127.0.0.1", "se envía con tu respuesta")
+    assert media["bytes"] > 0
+    assert mock_api_url + "/media/foto" not in json.dumps(out["media"])
     draft = admin.post(f"{V1}/clients/{c['id']}/tools/test",
                        json={"type": "http", "definition": definition, "args": {}}).json()
     assert draft["ok"] and json.loads(draft["llm"])["media"][0]["tipo"] == "imagen"
+    assert draft["media"] == out["media"]
+    failed_def = {**definition, "http": {**definition["http"],
+                                         "url": mock_api_url + "/media/casos/error"}}
+    failed = admin.post(f"{V1}/clients/{c['id']}/tools/test",
+                        json={"type": "http", "definition": failed_def, "args": {}}).json()
+    assert failed["ok"], failed
+    assert failed["media"] == [{"tipo": "imagen", "descripcion": "caso error", "host": "127.0.0.1",
+                                "bytes": None, "estado": "no se pudo obtener: HTTP 500"}]
 
 
 def test_code_test_without_runner_says_so(api, admin, monkeypatch):

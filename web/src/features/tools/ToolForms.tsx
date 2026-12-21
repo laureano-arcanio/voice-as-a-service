@@ -6,6 +6,7 @@ import {
   Button,
   Card,
   Checkbox,
+  Divider,
   Group,
   NumberInput,
   SegmentedControl,
@@ -39,6 +40,8 @@ import {
   type HttpMethod,
   type Json,
   METHODS,
+  MEDIA_MAX,
+  type MediaDraft,
   newKey,
   SECRET_RE,
   SIGNING_SECRET,
@@ -202,6 +205,89 @@ function ResponseFields({ draft, update }: { draft: ToolDraft; update: Update })
         </Stack>
       </div>
     </Stack>
+  );
+}
+
+/** Bloque `media`: imagenes y videos que devuelve el resultado y se envian con la respuesta. */
+function MediaFields({ draft, update }: { draft: ToolDraft; update: Update }) {
+  const media = draft.media;
+  const setMedia = (patch: Partial<MediaDraft>) =>
+    update((d) => (d.media ? { ...d, media: { ...d.media, ...patch } } : d));
+  return (
+    <div>
+      <Text size="sm" fw={600}>
+        Imágenes y videos
+      </Text>
+      <Text size="xs" c="dimmed" mb="xs">
+        Rutas del resultado con las imágenes o videos que se envían con la respuesta (WhatsApp y chat web). La
+        prueba los descarga y valida sin guardarlos.
+      </Text>
+      <Stack gap="sm">
+        <Switch
+          label="El resultado trae imágenes o videos"
+          checked={media !== null}
+          onChange={(e) => {
+            const checked = e.currentTarget.checked;
+            update((d) => ({
+              ...d,
+              media: checked ? { items: '', url: '', type: '', caption: '', max: MEDIA_MAX } : null,
+            }));
+          }}
+        />
+        {media && (
+          <>
+            <SimpleGrid cols={{ base: 1, sm: 2 }}>
+              <TextInput
+                label="Lista"
+                description="Ruta en el resultado con la lista (fotos) o un objeto."
+                placeholder="fotos"
+                classNames={{ input: 'mono' }}
+                maxLength={200}
+                value={media.items}
+                onChange={(e) => setMedia({ items: e.currentTarget.value })}
+              />
+              <TextInput
+                label="URL de cada uno"
+                description="Ruta relativa a cada item (archivo.url)."
+                placeholder="archivo.url"
+                classNames={{ input: 'mono' }}
+                maxLength={200}
+                value={media.url}
+                onChange={(e) => setMedia({ url: e.currentTarget.value })}
+              />
+              <TextInput
+                label="Tipo (opcional)"
+                description="Ruta relativa al tipo de cada item: image/imagen o video. Vacío: lo decide el contenido."
+                placeholder="tipo"
+                classNames={{ input: 'mono' }}
+                maxLength={200}
+                value={media.type}
+                onChange={(e) => setMedia({ type: e.currentTarget.value })}
+              />
+              <TextInput
+                label="Descripción (opcional)"
+                description="Ruta relativa al texto que acompaña cada imagen o video."
+                placeholder="descripcion"
+                classNames={{ input: 'mono' }}
+                maxLength={200}
+                value={media.caption}
+                onChange={(e) => setMedia({ caption: e.currentTarget.value })}
+              />
+            </SimpleGrid>
+            <NumberInput
+              label="Cantidad máxima"
+              description="Hasta cuántas imágenes o videos se toman por respuesta (1 a 5)."
+              min={1}
+              max={MEDIA_MAX}
+              allowDecimal={false}
+              value={media.max}
+              onChange={(v) => typeof v === 'number' && setMedia({ max: v })}
+              maw={200}
+            />
+          </>
+        )}
+      </Stack>
+    </div>
   );
 }
 
@@ -740,7 +826,10 @@ export function HttpForm({
             <SectionIntro>
               Qué parte del resultado lee el agente y qué valores se guardan para usar en otras herramientas.
             </SectionIntro>
-            <ResponseFields draft={draft} update={update} />
+            <Stack gap="md">
+              <ResponseFields draft={draft} update={update} />
+              <MediaFields draft={draft} update={update} />
+            </Stack>
           </Tabs.Panel>
           <Tabs.Panel value="voz">
             <SectionIntro>
@@ -861,6 +950,8 @@ export function CodeForm({
           Qué parte del resultado lee el agente y qué valores se guardan para usar en otras herramientas.
         </SectionIntro>
         <ResponseFields draft={draft} update={update} />
+        <Divider my="md" />
+        <MediaFields draft={draft} update={update} />
       </Card>
       <Card>
         <Title order={4} mb="sm">

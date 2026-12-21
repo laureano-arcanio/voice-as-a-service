@@ -522,7 +522,9 @@ alcanza. En la navegación, arriba de todo.
 - La fila abre el detalle: agente y versión, sitio y página, inicio, último mensaje, turnos, duración, datos y cierre
   (sin mensajes, tope del plan, tope de mensajes o el widget se pausó/borró). La conversación se ve con el mismo
   `ChatView` del detalle de llamadas, con el switch de trazas ("Detalle técnico" para el cliente, "Salida del LLM" para
-  el admin), y un panel con los datos tomados y el post-call. Mientras el chat está en curso se refresca cada 5 s.
+  el admin), y un panel con los datos tomados y el post-call. Los medios que devolvió una herramienta se ven bajo el
+  mensaje del agente (imagen o video con su descripción; si venció o falta el archivo, **Imagen no disponible** o
+  **Video no disponible**). Mientras el chat está en curso se refresca cada 5 s.
 - La columna de acciones de la fila: volver a correr el análisis (Admin del cliente, con el chat fuera de **En curso**)
   y, para el admin de la plataforma, borrar el chat con confirmación (deshabilitado mientras está **En curso**). El
   detalle tiene el mismo re-análisis completo; no tiene borrar.
@@ -658,7 +660,9 @@ si ya terminó, "La llamada terminó" con el link al detalle. Sin entrar en 2 mi
   (conversaciones viejas) lo avisa; sin prompt guardado no aparece.
 - **Conversación:** el chat. Con **Salida del LLM** se despliega lo que devolvió el LLM en cada turno
   (conversación y extracción, con su tiempo y razonamiento); si el agente tiene **Grabar audio**
-  prendido, cada mensaje trae el reproductor de su WAV. En una llamada derivada, el tramo con la persona del
+  prendido, cada mensaje trae el reproductor de su WAV. Bajo la respuesta del agente van las imágenes y videos que
+  devolvió una herramienta (con su descripción); si no están disponibles dice **Imagen no disponible** o **Video no
+  disponible** (con el estado si se rechazó o falló el envío). En una llamada derivada, el tramo con la persona del
   equipo empieza con el separador "Llamada con <persona>", y lo que dijo ella va del lado del agente, en una
   burbuja blanca con borde y su nombre ("Ana Pérez (equipo)").
 - **Crear caso de eval:** cada respuesta del agente que tiene un mensaje del usuario justo antes ofrece
@@ -868,6 +872,11 @@ herramientas (`max_tools`); las de código, si incluye `code_tools`.
   credentials, con su valor); "Configurada en esta herramienta" es la opción avanzada. **Lo que ve el
   agente** muestra la función tal como le llega al modelo, y **Secretos que pide** marca **Cargado** o
   **Falta** (con **Cargar valor**).
+- **Imágenes y videos** (en **Respuesta**, también en las herramientas de código): el interruptor **El resultado
+  trae imágenes o videos** agrega el bloque `media` ([`HERRAMIENTAS.md`](features/HERRAMIENTAS.md)): **Lista**
+  (ruta en el resultado, ej. `fotos`), **URL de cada uno**, **Tipo** y **Descripción** opcionales (rutas relativas
+  a cada item) y **Cantidad máxima** (1 a 5). Esos medios se descargan y validan al turno en WhatsApp y chat web;
+  la descripción que ve el modelo suma la nota de medios. Guardar desde el formulario conserva el bloque tal cual.
 - **Nueva herramienta > Escribir código:** una función en JavaScript (`export default async function
   ({ args, secrets, call, vars })`) que arranca con un ejemplo. Al lado: **Parámetros**, **Secretos que
   usa** (llegan en `secrets`), **Hosts permitidos** (la función solo puede llamar a esos dominios) y el
@@ -875,7 +884,9 @@ herramientas (`max_tools`); las de código, si incluye `code_tools`.
 - **Probar** (los dos tipos): los argumentos como los mandaría el agente; usa los secretos del cliente,
   los valores propios de un agente si se elige uno, o valores solo para la prueba (no se guardan), los valores
   de las variables que nombra la definición (`{{x}}`, cada una con su campo) y el resultado: el pedido enviado (con los secretos
-  tachados), la respuesta, lo que recibe el agente y los logs del código. Llama de verdad a la API.
+  tachados), la respuesta, **Imágenes y videos** si el resultado los trae (tipo, descripción, host, tamaño y estado o
+  motivo si falló; sin URL, porque se descargan y validan sin guardar), lo que recibe el agente y los logs del código.
+  Llama de verdad a la API.
 - Para que un agente la use: en el agente, **Herramientas** (la pestaña del agente), elegirla; si le falta
   un secreto, la herramienta dice **Falta X** y se carga ahí (**Cargar valor**: para todos los agentes o
   solo este). Sin sus secretos el agente no se guarda. Cambiar una herramienta rige en todos los agentes

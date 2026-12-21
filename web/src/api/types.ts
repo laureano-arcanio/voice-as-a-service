@@ -123,6 +123,7 @@ export type ContactOptout = S['ContactOptoutOut'];
 export type OptoutChannel = ContactOptout['channel'];
 export type BlockedNumber = S['BlockedNumberOut'];
 export type ChatMessage = S['MessageOut'];
+export type ConversationMedia = S['ConversationMediaOut'];
 export type LlmCall = S['LlmCall'];
 export type ConversationState = S['ConversationStateOut'];
 export type ConversationStart = S['ConversationStartOut'];
