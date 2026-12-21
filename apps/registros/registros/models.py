@@ -9,6 +9,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Integer,
+    LargeBinary,
     Numeric,
     String,
     Text,
@@ -177,6 +178,28 @@ class RecordLink(Base):
     conversation_id: Mapped[str] = mapped_column(String(64))
     person_ids: Mapped[list] = mapped_column(JSONB, default=list)
     expires_at: Mapped[datetime.datetime] = mapped_column(DateTime)
+
+
+class MediaFile(Base):
+    __tablename__ = "media_files"
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "person_id"], ["persons.tenant_id", "persons.id"],
+                             name="fk_media_files_person"),
+        Index("ix_media_files_tenant_created", "tenant_id", "created_at"),
+        Index("ix_media_files_tenant_etiqueta", "tenant_id", "etiqueta"),
+        Index("ix_media_files_tenant_person", "tenant_id", "person_id"),
+    )
+
+    id: Mapped[str] = _id()
+    tenant_id: Mapped[str] = _tenant_fk()
+    etiqueta: Mapped[str] = mapped_column(String(80))
+    person_id: Mapped[str | None] = mapped_column(String(36))
+    descripcion: Mapped[str] = mapped_column(String(500), default="")
+    mime: Mapped[str] = mapped_column(String(32))
+    bytes: Mapped[int] = mapped_column(Integer)
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime.datetime] = _now()
+    created_by: Mapped[str | None] = mapped_column(String(36), ForeignKey("users.id", ondelete="SET NULL"))
 
 
 class AuditLog(Base):

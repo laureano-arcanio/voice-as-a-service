@@ -6,16 +6,28 @@ import datetime
 import re
 import secrets
 
-from fastapi import APIRouter
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from .. import media as media_lib
 from ..auth import Charger, DbSession, Reader
 from ..config import settings
 from ..db import new_id, tenant_get, utcnow
-from ..models import RELATION_CONTACTO, Charge, ConversationChoice, Person, PersonPhone, RecordLink, Tenant
+from ..models import (
+    RELATION_CONTACTO,
+    Charge,
+    ConversationChoice,
+    MediaFile,
+    Person,
+    PersonPhone,
+    RecordLink,
+    Tenant,
+)
 from ..phones import canonical_phone
 
 router = APIRouter(prefix="/v1")
@@ -60,6 +72,17 @@ class ChargeOut(BaseModel):
     charged: bool
     operator_message: str
     test: bool | None = None
+
+
+class MediaOut(BaseModel):
+    id: str
+    url: str
+    tipo: str
+    descripcion: str
+
+
+class MediaListOut(BaseModel):
+    fotos: list[MediaOut]
 
 
 def _conversation(raw: str) -> str | None:
@@ -266,3 +289,50 @@ def charge(body: IdentifyIn, caller: Charger, s: DbSession) -> ChargeOut:
     ).on_conflict_do_nothing(index_elements=["tenant_id", "conversation_id"]))
     s.commit()
     return ChargeOut(charged=True, operator_message=s.scalar(done))
+
+
+# --- Archivos para las herramientas (clave read) ---
+
+
+MEDIA_LIST_LIMIT = 20
+
+
+@router.get("/media", response_model=MediaListOut)
+def list_media(
+    caller: Reader,
+    s: DbSession,
+    etiqueta: Annotated[str, Query(max_length=media_lib.ETIQUETA_MAX)] = "",
+    persona: Annotated[str, Query(max_length=200)] = "",
+) -> MediaListOut:
+    tenant_id = caller.tenant_id
+    conditions = [MediaFile.tenant_id == tenant_id]
+    if (condition := media_lib.etiqueta_condition(etiqueta)) is not None:
+        conditions.append(condition)
+    if (condition := media_lib.persona_condition(s, tenant_id, persona)) is not None:
+        conditions.append(condition)
+    rows = s.execute(
+        select(MediaFile.id, MediaFile.mime, MediaFile.descripcion)
+        .where(*conditions)
+        .order_by(MediaFile.created_at.desc(), MediaFile.id.desc())
+        .limit(MEDIA_LIST_LIMIT)
+    ).all()
+    base = settings.public_url.rstrip("/")
+    return MediaListOut(fotos=[
+        MediaOut(id=row.id, url=f"{base}/v1/media/{row.id}/content",
+                 tipo=media_lib.kind_of(row.mime), descripcion=row.descripcion)
+        for row in rows
+    ])
+
+
+@router.get("/media/{media_id}/content")
+def media_content(media_id: str, caller: Reader, s: DbSession) -> Response:
+    row = None
+    if media_lib.ID_RE.fullmatch(media_id):
+        row = s.execute(
+            select(MediaFile.data, MediaFile.mime).where(
+                MediaFile.id == media_id, MediaFile.tenant_id == caller.tenant_id
+            )
+        ).first()
+    if row is None:
+        raise HTTPException(404, "No existe ese archivo")
+    return media_lib.content_response(row.data, row.mime)

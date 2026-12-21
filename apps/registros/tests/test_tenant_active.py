@@ -9,9 +9,9 @@ from conftest import ADMIN_EMAIL, ADMIN_PASSWORD
 from sqlalchemy import func, select
 
 from registros import admin_ops
-from registros.db import get_sessionmaker
+from registros.db import get_sessionmaker, utcnow
 from registros.auth import api_key_hash
-from registros.models import ApiKey, Charge, Tenant, User, UserSession
+from registros.models import ApiKey, Charge, MediaFile, Tenant, User, UserSession
 
 API = "/admin/api"
 PHONE = "+5493515551234"
@@ -195,3 +195,29 @@ def test_cobro_no_espera_a_editar_el_espacio(uno, make_key, client, session):
         assert not thread.is_alive()  # terminó con la fila tomada
         s.rollback()
     assert result["r"].status_code == 200 and result["r"].json()["charged"] is True
+
+
+def test_archivos_tambien_dan_403_con_el_espacio_desactivado(admin, uno, make_key, client, new_client, login, session):
+    key = make_key(uno, "read")
+    row = MediaFile(id=str(uuid.uuid4()), tenant_id=uno.id, etiqueta="fotos", descripcion="foto",
+                    mime="image/jpeg", bytes=3, data=b"\xff\xd8\xff", created_at=utcnow())
+    session.add(row)
+    session.commit()
+    browser = new_client()
+    assert login(browser, uno).status_code == 200
+    assert browser.get("/panel/api/media").status_code == 200
+    assert client.get("/v1/media", headers=bearer(key)).status_code == 200
+
+    set_active(admin, uno, False)
+
+    assert browser.get("/panel/api/media").status_code == 401
+    for path in ("/v1/media", f"/v1/media/{row.id}/content"):
+        r = client.get(path, headers=bearer(key))
+        assert r.status_code == 403 and r.json() == {"detail": "Espacio desactivado"}, path
+
+    set_active(admin, uno, True)
+
+    assert login(browser, uno).status_code == 200
+    assert browser.get("/panel/api/media").status_code == 200
+    assert client.get("/v1/media", headers=bearer(key)).json()["fotos"][0]["id"] == row.id
+    assert client.get(f"/v1/media/{row.id}/content", headers=bearer(key)).status_code == 200
