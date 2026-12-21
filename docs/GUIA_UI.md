@@ -100,6 +100,7 @@ ilimitado y 0, que el plan no lo incluye. La lista de tiers muestra solo nombre,
 | WhatsApp por QR (no oficial) | Números por QR | Cuentas de WhatsApp vinculadas por QR (`max_wa_qr_accounts`). 0 (el valor de un tier nuevo): el plan no lo incluye y no se ofrece conectar por QR; vacío: sin tope. |
 | Herramientas de los agentes | Herramientas | Cuántas (0: no incluye). |
 | | Herramientas de código | Además de llamar a una API, una función en JavaScript. |
+| | Espacio para imágenes y videos (MB) | Lo que pueden ocupar las imágenes y videos que devuelven las herramientas (`media_storage_mb`). 200 en un tier nuevo; vacío: sin tope; 0: no incluye. |
 | Venta por el dashboard | Precio por mes ($) | Vacío: no se vende por el dashboard; 0: gratis (el del registro). |
 | | Orden | Orden en la pantalla Plan (menor primero). |
 | | Público | Se ofrece en el registro y en la pantalla Plan. |

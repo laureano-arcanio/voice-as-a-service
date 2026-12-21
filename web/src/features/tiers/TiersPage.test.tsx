@@ -28,6 +28,7 @@ const TIER = {
   max_campaign_concurrency: null,
   max_contacts: 1000,
   max_wa_qr_accounts: 0,
+  media_storage_mb: 200,
   campaign_followup: true,
   created_at: '2026-10-01T00:00:00Z',
   clients_count: 0,
@@ -179,5 +180,26 @@ describe('TiersPage', () => {
       web_chat_max_concurrent: 3,
       web_chat_turns_month: 3000,
     });
+  });
+
+  it('espacio para imágenes y videos: 200 MB en un tier nuevo, 0 o vacío se guardan', async () => {
+    const created = mockApi();
+    renderWithProviders(<TiersPage />, { me: ADMIN });
+    await userEvent.click(await screen.findByRole('button', { name: /Nuevo tier/ }));
+    await userEvent.type(screen.getByLabelText(/Nombre/), 'Pro');
+    const input = screen.getByLabelText('Espacio para imágenes y videos (MB)');
+    expect(input).toHaveValue('200');
+    await userEvent.clear(input);
+    await userEvent.type(input, '0');
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+    await waitFor(() => expect(created).toHaveLength(1));
+    expect(created[0]).toMatchObject({ media_storage_mb: 0 });
+
+    await userEvent.click(await screen.findByRole('button', { name: /Nuevo tier/ }));
+    await userEvent.type(screen.getByLabelText(/Nombre/), 'Sin tope');
+    await userEvent.clear(screen.getByLabelText('Espacio para imágenes y videos (MB)'));
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+    await waitFor(() => expect(created).toHaveLength(2));
+    expect(created[1]).toMatchObject({ media_storage_mb: null });
   });
 });

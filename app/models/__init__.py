@@ -18,6 +18,7 @@ from .handoff import Event, HandoffArea, HandoffAreaMember, HandoffLeg, PhoneNum
 from .inference import InferenceModel, InferenceServer, InferenceServerClient
 from .legal import ConsumerRequest, LegalAcceptance
 from .llm import LlmConnection
+from .media import ConversationMedia, WaMediaUpload
 from .oauth import McpToolUsage, OAuthClient, OAuthCode, OAuthGrant, OAuthToken
 from .tenancy import (
     ApiKey,
@@ -74,6 +75,7 @@ __all__ = [
     "Contact",
     "ContactOptout",
     "ContactRequest",
+    "ConversationMedia",
     "ConversationRow",
     "Event",
     "HandoffArea",
@@ -101,6 +103,7 @@ __all__ = [
     "UserPresence",
     "WaAccount",
     "WaAccountStatusLog",
+    "WaMediaUpload",
     "WaMessage",
     "WaQrAuth",
     "WaRoute",

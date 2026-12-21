@@ -200,6 +200,9 @@ class TierIn(BaseModel):
                                                             "detras de su endpoint, con la voz de la plataforma")
     max_tools: int | None = Field(default=0, ge=0, description="Herramientas del cliente (APIs y codigo). "
                                                                "null: sin tope; 0: no incluido")
+    media_storage_mb: int | None = Field(default=200, ge=0, description="Espacio para imagenes y videos que "
+                                                                        "devuelven las herramientas (MB). "
+                                                                        "null: sin tope; 0: no incluido")
     code_tools: bool = Field(default=False, description="Las herramientas pueden ser codigo (JavaScript)")
     # Chat web embebible (docs/features/CHAT_WEB.md). None: sin tope; 0: no incluido.
     max_web_widgets: int | None = Field(default=0, ge=0, description="Widgets del chat web (uno por agente)")
@@ -250,6 +253,7 @@ class TierUpdate(BaseModel):
     whatsapp: bool | None = None
     external_agent: bool | None = None
     max_tools: int | None = Field(default=None, ge=0)
+    media_storage_mb: int | None = Field(default=None, ge=0)
     code_tools: bool | None = None
     max_web_widgets: int | None = Field(default=None, ge=0)
     web_chat_conversations_month: int | None = Field(default=None, ge=0)
@@ -294,6 +298,7 @@ class TierOut(ORM):
     whatsapp: bool
     external_agent: bool
     max_tools: int | None
+    media_storage_mb: int | None
     code_tools: bool
     max_web_widgets: int | None
     web_chat_conversations_month: int | None
@@ -372,7 +377,7 @@ LimitField = Literal[
     "call_minutes", "inbound_minutes", "outbound_minutes", "max_phone_numbers",
     "api_llm_input_tokens", "api_llm_output_tokens", "api_tts_minutes", "api_stt_minutes", "api_rate_limit",
     "max_campaigns_per_month", "max_campaign_contacts", "max_campaign_concurrency", "max_contacts",
-    "max_call_links", "max_team_members", "max_tools",
+    "max_call_links", "max_team_members", "max_tools", "media_storage_mb",
     "max_web_widgets", "web_chat_conversations_month", "web_chat_max_concurrent", "web_chat_turns_month",
     "max_wa_qr_accounts",
 ]

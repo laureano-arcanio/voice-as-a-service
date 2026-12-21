@@ -52,6 +52,7 @@ class Tier(IdMixin, TimestampMixin, Base):
         CheckConstraint("max_team_members IS NULL OR max_team_members >= 0", name="ck_tiers_team_members"),
         CheckConstraint("max_wa_qr_accounts IS NULL OR max_wa_qr_accounts >= 0", name="ck_tiers_wa_qr_accounts"),
         CheckConstraint("max_tools IS NULL OR max_tools >= 0", name="ck_tiers_tools"),
+        CheckConstraint("media_storage_mb IS NULL OR media_storage_mb >= 0", name="ck_tiers_media_storage"),
         CheckConstraint("max_web_widgets IS NULL OR max_web_widgets >= 0", name="ck_tiers_web_widgets"),
         CheckConstraint("web_chat_conversations_month IS NULL OR web_chat_conversations_month >= 0",
                         name="ck_tiers_web_chat_conversations"),
@@ -110,6 +111,9 @@ class Tier(IdMixin, TimestampMixin, Base):
     # Herramientas del cliente (docs/features/HERRAMIENTAS.md): cuantas puede tener (NULL = sin limite, 0 = no
     # incluido) y si pueden ser codigo (JavaScript en el sandbox).
     max_tools: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Espacio para imagenes y videos que devuelven las herramientas (docs/features/HERRAMIENTAS.md), en MB:
+    # NULL = sin tope, 0 = no incluido. Default 200, igual que la migracion 0078.
+    media_storage_mb: Mapped[int | None] = mapped_column(Integer, nullable=True, server_default="200")
     code_tools: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # Chat web embebible (docs/features/CHAT_WEB.md): cuantos widgets puede tener (NULL = sin tope,
     # 0 = no incluido), conversaciones y turnos por mes y chats a la vez.

@@ -8881,7 +8881,7 @@ export interface components {
              * Field
              * @enum {string}
              */
-            field: "max_concurrent_calls" | "max_calls_per_hour" | "max_calls_per_day" | "max_calls_per_month" | "call_minutes" | "inbound_minutes" | "outbound_minutes" | "max_phone_numbers" | "api_llm_input_tokens" | "api_llm_output_tokens" | "api_tts_minutes" | "api_stt_minutes" | "api_rate_limit" | "max_campaigns_per_month" | "max_campaign_contacts" | "max_campaign_concurrency" | "max_contacts" | "max_call_links" | "max_team_members" | "max_tools" | "max_web_widgets" | "web_chat_conversations_month" | "web_chat_max_concurrent" | "web_chat_turns_month" | "max_wa_qr_accounts";
+            field: "max_concurrent_calls" | "max_calls_per_hour" | "max_calls_per_day" | "max_calls_per_month" | "call_minutes" | "inbound_minutes" | "outbound_minutes" | "max_phone_numbers" | "api_llm_input_tokens" | "api_llm_output_tokens" | "api_tts_minutes" | "api_stt_minutes" | "api_rate_limit" | "max_campaigns_per_month" | "max_campaign_contacts" | "max_campaign_concurrency" | "max_contacts" | "max_call_links" | "max_team_members" | "max_tools" | "media_storage_mb" | "max_web_widgets" | "web_chat_conversations_month" | "web_chat_max_concurrent" | "web_chat_turns_month" | "max_wa_qr_accounts";
             /**
              * Mode
              * @enum {string}
@@ -8911,7 +8911,7 @@ export interface components {
              * Field
              * @enum {string}
              */
-            field: "max_concurrent_calls" | "max_calls_per_hour" | "max_calls_per_day" | "max_calls_per_month" | "call_minutes" | "inbound_minutes" | "outbound_minutes" | "max_phone_numbers" | "api_llm_input_tokens" | "api_llm_output_tokens" | "api_tts_minutes" | "api_stt_minutes" | "api_rate_limit" | "max_campaigns_per_month" | "max_campaign_contacts" | "max_campaign_concurrency" | "max_contacts" | "max_call_links" | "max_team_members" | "max_tools" | "max_web_widgets" | "web_chat_conversations_month" | "web_chat_max_concurrent" | "web_chat_turns_month" | "max_wa_qr_accounts";
+            field: "max_concurrent_calls" | "max_calls_per_hour" | "max_calls_per_day" | "max_calls_per_month" | "call_minutes" | "inbound_minutes" | "outbound_minutes" | "max_phone_numbers" | "api_llm_input_tokens" | "api_llm_output_tokens" | "api_tts_minutes" | "api_stt_minutes" | "api_rate_limit" | "max_campaigns_per_month" | "max_campaign_contacts" | "max_campaign_concurrency" | "max_contacts" | "max_call_links" | "max_team_members" | "max_tools" | "media_storage_mb" | "max_web_widgets" | "web_chat_conversations_month" | "web_chat_max_concurrent" | "web_chat_turns_month" | "max_wa_qr_accounts";
             /**
              * Mode
              * @enum {string}
@@ -8944,7 +8944,7 @@ export interface components {
              * Field
              * @enum {string}
              */
-            field: "max_concurrent_calls" | "max_calls_per_hour" | "max_calls_per_day" | "max_calls_per_month" | "call_minutes" | "inbound_minutes" | "outbound_minutes" | "max_phone_numbers" | "api_llm_input_tokens" | "api_llm_output_tokens" | "api_tts_minutes" | "api_stt_minutes" | "api_rate_limit" | "max_campaigns_per_month" | "max_campaign_contacts" | "max_campaign_concurrency" | "max_contacts" | "max_call_links" | "max_team_members" | "max_tools" | "max_web_widgets" | "web_chat_conversations_month" | "web_chat_max_concurrent" | "web_chat_turns_month" | "max_wa_qr_accounts";
+            field: "max_concurrent_calls" | "max_calls_per_hour" | "max_calls_per_day" | "max_calls_per_month" | "call_minutes" | "inbound_minutes" | "outbound_minutes" | "max_phone_numbers" | "api_llm_input_tokens" | "api_llm_output_tokens" | "api_tts_minutes" | "api_stt_minutes" | "api_rate_limit" | "max_campaigns_per_month" | "max_campaign_contacts" | "max_campaign_concurrency" | "max_contacts" | "max_call_links" | "max_team_members" | "max_tools" | "media_storage_mb" | "max_web_widgets" | "web_chat_conversations_month" | "web_chat_max_concurrent" | "web_chat_turns_month" | "max_wa_qr_accounts";
             /**
              * Tier
              * @description Valor del tier (null = ilimitado)
@@ -12692,6 +12692,12 @@ export interface components {
              */
             max_tools?: number | null;
             /**
+             * Media Storage Mb
+             * @description Espacio para imagenes y videos que devuelven las herramientas (MB). null: sin tope; 0: no incluido
+             * @default 200
+             */
+            media_storage_mb?: number | null;
+            /**
              * Code Tools
              * @description Las herramientas pueden ser codigo (JavaScript)
              * @default false
@@ -12820,6 +12826,8 @@ export interface components {
             external_agent: boolean;
             /** Max Tools */
             max_tools: number | null;
+            /** Media Storage Mb */
+            media_storage_mb: number | null;
             /** Code Tools */
             code_tools: boolean;
             /** Max Web Widgets */
@@ -12913,6 +12921,8 @@ export interface components {
             external_agent?: boolean | null;
             /** Max Tools */
             max_tools?: number | null;
+            /** Media Storage Mb */
+            media_storage_mb?: number | null;
             /** Code Tools */
             code_tools?: boolean | null;
             /** Max Web Widgets */

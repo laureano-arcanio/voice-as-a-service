@@ -31,7 +31,8 @@ def test_0032_upgrade_downgrade_upgrade(tmp_path):
             and "'web_chat_max_concurrent'" not in repr(d) and "'web_chat_turns_month'" not in repr(d)
             and "ck_tiers_web_" not in repr(d)
             and "'max_wa_qr_accounts'" not in repr(d) and "ck_tiers_wa_qr" not in repr(d)
-            and "'definition_legacy'" not in repr(d)] == []   # 0034, 0036, 0037, 0039, 0057, 0062, 0071 y 0076
+            and "'media_storage_mb'" not in repr(d) and "ck_tiers_media_storage" not in repr(d)
+            and "'definition_legacy'" not in repr(d)] == []   # 0034, 0036, 0037, 0039, 0057, 0062, 0071, 0076 y 0078
     assert rows == {"Free": (0, 0), "Mostrador": (0, 0), "Sucursal": (10, 0), "Central": (None, 1), "Interno": (None, 1)}
     _run(engine, command.downgrade, "0031")
     inspector = sa.inspect(engine)

@@ -286,3 +286,30 @@ def test_call_modes_unaffected(api, admin):
         from app.services import quota
         assert quota.remaining_seconds(s, client, CallMode.prueba) is None
         assert quota.remaining_seconds(s, client, CallMode.entrante) == 120
+
+
+# ---------- espacio para imágenes y videos (0078) ----------
+
+def test_media_storage_is_adjustable():
+    r = resolve({"media_storage_mb": 200}, adj("media_storage_mb", "add", 50))
+    assert r.media_storage_mb == 250 and r.adjusted == {"media_storage_mb"}
+    r = resolve({"media_storage_mb": 200}, adj("media_storage_mb", "set", None))
+    assert r.media_storage_mb is None and r.adjusted == {"media_storage_mb"}
+    assert resolve({"media_storage_mb": 0}, adj("media_storage_mb", "add", 10)).media_storage_mb == 10
+
+
+def test_media_storage_tier_field_and_adjustment_via_api(api, admin):
+    assert make_tier(admin, name="por-defecto")["media_storage_mb"] == 200
+    tier = make_tier(admin, name="media", media_storage_mb=150)
+    assert tier["media_storage_mb"] == 150
+    for value in (0, None, 150):
+        r = admin.patch(f"{V1}/tiers/{tier['id']}", json={"media_storage_mb": value})
+        assert r.status_code == 200 and r.json()["media_storage_mb"] == value
+    assert next(t for t in admin.get(f"{V1}/tiers").json() if t["id"] == tier["id"])["media_storage_mb"] == 150
+
+    c = make_client(admin, "media_cliente", tier=tier)
+    r = admin.post(f"{V1}/clients/{c['id']}/limit-adjustments",
+                   json={"field": "media_storage_mb", "mode": "add", "value": 50})
+    assert r.status_code == 201, r.text
+    rows = {row["field"]: row for row in admin.get(f"{V1}/clients/{c['id']}/limits").json()["limits"]}
+    assert rows["media_storage_mb"] == {"field": "media_storage_mb", "tier": 150, "effective": 200}

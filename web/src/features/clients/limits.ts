@@ -13,6 +13,11 @@ export const LIMIT_META: Record<LimitField, { label: string; unit: string; group
   max_call_links: { label: 'Links para llamar', unit: '', group: 'Minutos y números' },
   max_team_members: { label: 'Personas del equipo', unit: '', group: 'Minutos y números' },
   max_tools: { label: 'Herramientas de los agentes', unit: '', group: 'Minutos y números' },
+  media_storage_mb: {
+    label: 'Espacio para imágenes y videos',
+    unit: ' MB',
+    group: 'Minutos y números',
+  },
   max_web_widgets: { label: 'Widgets del chat web', unit: '', group: 'Chat web' },
   web_chat_conversations_month: { label: 'Conversaciones del chat web por mes', unit: '', group: 'Chat web' },
   web_chat_max_concurrent: { label: 'Chats web a la vez', unit: '', group: 'Chat web' },
