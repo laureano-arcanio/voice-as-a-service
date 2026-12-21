@@ -5,6 +5,8 @@ import {
   fromToolDraft,
   llmParameters,
   llmTool,
+  MEDIA_NOTE,
+  mediaNote,
   requiredSecrets,
   rowsToSchema,
   schemaToRows,
@@ -225,17 +227,17 @@ describe('llmTool', () => {
     );
   });
 
-  it('suma MEDIA_NOTE cuando la definición trae media y el canal muestra medios, igual que el servidor', () => {
+  it('la descripción no fija la nota de medios: va aparte, como en describe, para WhatsApp y chat web', () => {
     const d = { description: 'Trae fotos.', http: { url: 'https://x' }, media: { items: 'fotos', url: 'archivo.url' } };
     const t = llmTool('fotos', 'http', d);
     expect((t.function as { description: string }).description).toBe(
-      'Trae fotos. Devuelve {"ok": true, "data": ...} o {"ok": false, "error": ...}. ' +
-        'Si el resultado trae "media", son imágenes o videos que se envían con tu respuesta: cada uno tiene ' +
-        '"id", "tipo", "descripcion" y "estado". No inventes ni escribas URLs.',
-    );
-    const voz = llmTool('fotos', 'http', d, false);
-    expect((voz.function as { description: string }).description).toBe(
       'Trae fotos. Devuelve {"ok": true, "data": ...} o {"ok": false, "error": ...}.',
     );
+    expect((t.function as { description: string }).description).not.toContain(MEDIA_NOTE);
+    expect(mediaNote(d)).toBe(
+      'Si el resultado trae "media", son imágenes o videos que se envían con tu respuesta: cada uno tiene ' +
+        '"id", "tipo", "descripcion" y "estado". No inventes ni escribas URLs.',
+    );
+    expect(mediaNote({ description: 'Consulta.', http: { url: 'https://x' } })).toBeNull();
   });
 });

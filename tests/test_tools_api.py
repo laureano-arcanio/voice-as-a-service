@@ -88,6 +88,7 @@ def test_create_update_and_describe(api, admin):
     tool = r.json()
     assert tool["revision"] == 1 and tool["secrets"] == ["MOCK_TOKEN"]
     assert tool["llm_tool"]["function"]["parameters"]["required"] == ["sucursal", "fecha"]
+    assert tool["media_note"] is None
     assert admin.post(f"{V1}/clients/{c['id']}/tools", json=turnos_tool()).json()["code"] == "tool_slug_taken"
     same = admin.put(f"{V1}/clients/{c['id']}/tools/consultar_turnos",
                      json={"type": "http", "definition": tool["definition"]}).json()
@@ -241,7 +242,9 @@ def test_media_tool_description_and_test_use_the_trial_sink(api, admin, mock_api
                   "media": {"items": "fotos", "url": "archivo.url", "type": "tipo", "caption": "descripcion"}}
     r = admin.post(f"{V1}/clients/{c['id']}/tools", json={"slug": "fotos", "type": "http", "definition": definition})
     assert r.status_code == 201, r.text
-    assert r.json()["llm_tool"]["function"]["description"].endswith(f"{S.RESULT_NOTE} {S.MEDIA_NOTE}")
+    desc = r.json()["llm_tool"]["function"]["description"]
+    assert desc.endswith(S.RESULT_NOTE) and S.MEDIA_NOTE not in desc
+    assert r.json()["media_note"] == S.MEDIA_NOTE
     # La prueba descarga y valida aunque el canal del ejemplo sea voz (TrialSink).
     out = admin.post(f"{V1}/clients/{c['id']}/tools/fotos/test",
                      json={"args": {}, "call": {"channel": "voice"}}).json()

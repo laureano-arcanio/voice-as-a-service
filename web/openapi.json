@@ -39754,7 +39754,19 @@
        }
       ],
       "title": "Llm Tool",
-      "description": "Lo que ve el modelo (formato de function calling de OpenAI)"
+      "description": "Lo que ve el modelo (formato de function calling de OpenAI) sin la nota de medios"
+     },
+     "media_note": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Media Note",
+      "description": "Nota que se suma al final de la descripcion solo en los canales que muestran imagenes y videos (WhatsApp y chat web); null si la herramienta no trae media"
      },
      "used_by": {
       "items": {
