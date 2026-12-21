@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ChatApi, ChatApiError, SseParser } from './api';
+import { ChatApi, ChatApiError, type ChatMedia, SseParser } from './api';
 
 const encoder = new TextEncoder();
 
@@ -54,6 +54,27 @@ describe('ChatApi.send', () => {
     expect(final).toBe('Hola');
   });
 
+  it('pasa al done los medios disponibles normalizados', async () => {
+    const api = new ChatApi('/api', 'tok', async () =>
+      streamResponse([
+        'event: done\ndata: {"message":"Mirá","ended":false,"media":[{"type":"image",' +
+          '"url":"/api/v1/public/web-widgets/tok/media/m1?e=1&s=x","caption":"La fachada"},' +
+          '{"type":"otro","url":"/x"},{"type":"video","url":null,"caption":null,"available":false}]}\n\n',
+      ]),
+    );
+    let media: ChatMedia[] = [];
+    await api.send('jwt', 'hola', {
+      onDelta: () => {},
+      onDone: (_text, _ended, done) => {
+        media = done;
+      },
+    });
+    expect(media).toEqual([
+      { type: 'image', url: '/api/v1/public/web-widgets/tok/media/m1?e=1&s=x', caption: 'La fachada', available: true },
+      { type: 'video', url: null, caption: null, available: false },
+    ]);
+  });
+
   it('lanza el error del stream', async () => {
     const api = new ChatApi('/api', 'tok', async () =>
       streamResponse(['event: error\ndata: {"code":"unavailable","detail":"No disponible"}\n\n']),
@@ -97,5 +118,28 @@ describe('ChatApi.send', () => {
     const transcript = await api.transcript('jwt');
     expect(transcript.messages).toEqual([{ role: 'user', text: 'hola', at: null }]);
     expect(request).toHaveBeenCalledWith('/api/tok/messages', { headers: { Authorization: 'Bearer jwt' } });
+  });
+
+  it('trae los medios de cada mensaje en la transcripcion', async () => {
+    const request = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          messages: [{
+            role: 'assistant',
+            text: 'Mirá',
+            at: null,
+            media: [{ type: 'image', url: '/u', caption: 'Foto', available: true }],
+          }],
+          closed: false,
+          busy: false,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    const api = new ChatApi('/api', 'tok', request);
+    const transcript = await api.transcript('jwt');
+    expect(transcript.messages[0].media).toEqual([
+      { type: 'image', url: '/u', caption: 'Foto', available: true },
+    ]);
   });
 });

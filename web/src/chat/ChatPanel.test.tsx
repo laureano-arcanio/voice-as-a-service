@@ -51,6 +51,55 @@ describe('panel del chat', () => {
     expect(screen.getByText('Sí, de 9 a 13.')).toBeInTheDocument();
   });
 
+  it('muestra imágenes y videos debajo del mensaje y avisa si no están disponibles', () => {
+    const { container } = render(
+      <Harness
+        messages={[
+          {
+            id: 'assistant-1',
+            role: 'assistant',
+            content: [
+              { type: 'text', text: 'Mirá estas fotos' },
+              {
+                type: 'data-media',
+                data: [
+                  {
+                    type: 'image',
+                    url: '/api/v1/public/web-widgets/tok/media/m1?e=1&s=x',
+                    caption: 'La fachada',
+                    available: true,
+                  },
+                  {
+                    type: 'video',
+                    url: '/api/v1/public/web-widgets/tok/media/m2?e=1&s=x',
+                    caption: 'Demo',
+                    available: true,
+                  },
+                  { type: 'image', url: null, caption: 'Vencida', available: false },
+                  { type: 'video', url: null, caption: null, available: false },
+                ],
+              },
+            ],
+            status: { type: 'complete', reason: 'stop' },
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByText('Mirá estas fotos')).toBeInTheDocument();
+    const img = container.querySelector('.chat-media img');
+    expect(img).toHaveAttribute('src', '/api/v1/public/web-widgets/tok/media/m1?e=1&s=x');
+    expect(img).toHaveAttribute('loading', 'lazy');
+    expect(img).toHaveAttribute('alt', 'La fachada');
+    const video = container.querySelector('.chat-media video');
+    expect(video).toHaveAttribute('src', '/api/v1/public/web-widgets/tok/media/m2?e=1&s=x');
+    expect(video).toHaveAttribute('preload', 'metadata');
+    expect(video?.hasAttribute('controls')).toBe(true);
+    expect(screen.getByText('La fachada')).toBeInTheDocument();
+    expect(screen.getByText('Demo')).toBeInTheDocument();
+    expect(screen.getByText('Imagen no disponible')).toBeInTheDocument();
+    expect(screen.getByText('Video no disponible')).toBeInTheDocument();
+  });
+
   it('no tiene contador ni "con Atentina" y no muestra pie sin privacidad', () => {
     const { container } = render(<Harness />);
     expect(container.querySelector('.chat-counter')).toBeNull();

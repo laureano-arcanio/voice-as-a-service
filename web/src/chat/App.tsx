@@ -11,7 +11,7 @@ import {
   type AssistantRuntime,
   type ThreadMessageLike,
 } from '@assistant-ui/react';
-import { ChatApi, ChatApiError, type ChatMessage } from './api';
+import { ChatApi, ChatApiError, type ChatMedia, type ChatMessage } from './api';
 import { ChatPanel } from './ChatPanel';
 import { Preview } from './Preview';
 import { CHAT_SOURCE, CHAT_VERSION, type ChatData } from './protocol';
@@ -34,8 +34,20 @@ function textOf(message: AppendMessage): string {
   return message.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
 }
 
-function complete(id: string, role: 'user' | 'assistant', text: string): ThreadMessageLike {
-  const message: ThreadMessageLike = { id, role, content: [{ type: 'text', text }] };
+function complete(
+  id: string,
+  role: 'user' | 'assistant',
+  text: string,
+  media?: ChatMedia[],
+): ThreadMessageLike {
+  const content: ThreadMessageLike['content'] =
+    role === 'assistant' && media && media.length
+      ? [
+          { type: 'text', text },
+          { type: 'data-media', data: media },
+        ]
+      : [{ type: 'text', text }];
+  const message: ThreadMessageLike = { id, role, content };
   // El estado del turno es solo de los mensajes del asistente.
   return role === 'assistant' ? { ...message, status: { type: 'complete', reason: 'stop' } } : message;
 }
@@ -45,7 +57,12 @@ function runningMessage(id: string, text: string): ThreadMessageLike {
 }
 
 function toThread(message: ChatMessage, index: number): ThreadMessageLike {
-  return complete(`restored-${index}`, message.role === 'user' ? 'user' : 'assistant', message.text);
+  return complete(
+    `restored-${index}`,
+    message.role === 'user' ? 'user' : 'assistant',
+    message.text,
+    message.media,
+  );
 }
 
 /** Origen del sitio del cliente (o del panel): el `site` de la sesion y el destino de `close`. */
@@ -177,15 +194,17 @@ function Chat({ data, page }: ChatProps) {
               );
             });
           },
-          onDone: (final, ended) => {
+          onDone: (final, ended, media) => {
             if (ended) setClosed(true);
             const id = (assistantId ??= nextId('assistant'));
             const finalText = final || accumulated;
             setMessages((previous) => {
               if (!previous.some((item) => item.id === id)) {
-                return [...previous, complete(id, 'assistant', finalText)];
+                return [...previous, complete(id, 'assistant', finalText, media)];
               }
-              return previous.map((item) => (item.id === id ? complete(id, 'assistant', finalText) : item));
+              return previous.map((item) =>
+                item.id === id ? complete(id, 'assistant', finalText, media) : item,
+              );
             });
           },
         });

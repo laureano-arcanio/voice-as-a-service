@@ -1228,6 +1228,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/calls/{conversation_id}/media/{media_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Call Media
+         * @description La imagen o el video que devolvio una herramienta en esa conversacion (tambien del chat web).
+         *     404 si es de otro cliente u otra conversacion, si vencio o si falta el archivo.
+         */
+        get: operations["get_call_media_api_v1_calls__conversation_id__media__media_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/messages": {
         parameters: {
             query?: never;
@@ -4915,6 +4936,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/public/web-widgets/{token}/media/{media_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Public Widget Media
+         * @description Imagen o video que devolvio una herramienta en este chat, con URL firmada (`e` y `s`).
+         */
+        get: operations["public_widget_media_api_v1_public_web_widgets__token__media__media_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/public/web-widgets/{token}/sessions": {
         parameters: {
             query?: never;
@@ -5872,6 +5913,11 @@ export interface components {
             outcome: string | null;
             /** Messages */
             messages: components["schemas"]["MessageOut"][];
+            /**
+             * Media
+             * @description Imagenes y videos que devolvieron las herramientas en la conversacion (con su estado y disponibilidad)
+             */
+            media?: components["schemas"]["ConversationMediaOut"][];
             /** Summary */
             summary?: string | null;
             /**
@@ -7448,6 +7494,39 @@ export interface components {
              * @default false
              */
             workflows?: boolean;
+        };
+        /**
+         * ConversationMediaOut
+         * @description Una imagen o video que devolvio una herramienta en la conversacion (conversation_media).
+         */
+        ConversationMediaOut: {
+            /** Id */
+            id: string;
+            /**
+             * Type
+             * @description image o video; null si rechazado
+             */
+            type?: ("image" | "video") | null;
+            /** Mime */
+            mime?: string | null;
+            /** Caption */
+            caption?: string | null;
+            /** Width */
+            width?: number | null;
+            /** Height */
+            height?: number | null;
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /**
+             * Status
+             * @description ok, rechazado, enviado o fallido
+             */
+            status: string;
+            /**
+             * Available
+             * @description true si se puede ver ahora (viva y con archivo)
+             */
+            available: boolean;
         };
         /** ConversationStartOut */
         ConversationStartOut: {
@@ -14392,6 +14471,11 @@ export interface components {
              * @description Con las trazas del LLM; es la vista privada
              */
             messages: components["schemas"]["MessageOut"][];
+            /**
+             * Media
+             * @description Imagenes y videos que devolvieron las herramientas en la conversacion
+             */
+            media?: components["schemas"]["ConversationMediaOut"][];
             /** Fields */
             fields: components["schemas"]["FieldValue"][];
             /** Outcome */
@@ -14466,6 +14550,31 @@ export interface components {
              */
             analysis_status?: ("armed" | "pending" | "running" | "done" | "failed") | null;
         };
+        /**
+         * WebChatMediaOut
+         * @description Un medio de un mensaje en la transcripcion publica del chat web.
+         */
+        WebChatMediaOut: {
+            /**
+             * Type
+             * @description image o video
+             * @enum {string}
+             */
+            type: "image" | "video";
+            /**
+             * Url
+             * @description URL firmada; null si no esta disponible
+             */
+            url?: string | null;
+            /** Caption */
+            caption?: string | null;
+            /**
+             * Available
+             * @description false si vencio o falta el archivo
+             * @default true
+             */
+            available?: boolean;
+        };
         /** WebChatMessageIn */
         WebChatMessageIn: {
             /**
@@ -14482,6 +14591,11 @@ export interface components {
             text: string;
             /** At */
             at: string | null;
+            /**
+             * Media
+             * @description Imagenes y videos que devolvio una herramienta en ese mensaje del agente
+             */
+            media?: components["schemas"]["WebChatMediaOut"][];
         };
         /** WebChatPage */
         WebChatPage: {
@@ -17343,6 +17457,38 @@ export interface operations {
             path: {
                 conversation_id: string;
                 n: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_call_media_api_v1_calls__conversation_id__media__media_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conversation_id: string;
+                media_id: string;
             };
             cookie?: never;
         };
@@ -24996,7 +25142,7 @@ export interface operations {
                     "application/json": components["schemas"]["PublicWebWidgetOut"];
                 };
             };
-            /** @description widget_not_found o image_not_found */
+            /** @description widget_not_found, image_not_found o media_not_found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -25032,7 +25178,47 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description widget_not_found o image_not_found */
+            /** @description widget_not_found, image_not_found o media_not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    public_widget_media_api_v1_public_web_widgets__token__media__media_id__get: {
+        parameters: {
+            query?: {
+                e?: string | null;
+                s?: string | null;
+            };
+            header?: never;
+            path: {
+                token: string;
+                media_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description widget_not_found, image_not_found o media_not_found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -25081,7 +25267,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description widget_not_found o image_not_found */
+            /** @description widget_not_found, image_not_found o media_not_found */
             404: {
                 headers: {
                     [name: string]: unknown;

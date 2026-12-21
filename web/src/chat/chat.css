@@ -184,6 +184,39 @@ textarea {
   border-bottom-left-radius: 6px;
 }
 
+.chat-media {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.chat-media-item {
+  margin: 0;
+}
+
+.chat-media-item img,
+.chat-media-item video {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 10px;
+  background: var(--chat-bg-2);
+}
+
+.chat-media-caption {
+  margin: 4px 0 0;
+  font-size: 0.82rem;
+  color: var(--chat-muted);
+  white-space: normal;
+}
+
+.chat-media-unavailable {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--chat-muted);
+}
+
 .chat-typing {
   display: flex;
   align-items: center;

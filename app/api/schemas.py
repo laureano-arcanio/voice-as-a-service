@@ -1860,6 +1860,19 @@ class WhatsAppInfo(BaseModel):
     last_error: dict | None
 
 
+class ConversationMediaOut(BaseModel):
+    """Una imagen o video que devolvio una herramienta en la conversacion (conversation_media)."""
+    id: str
+    type: Literal["image", "video"] | None = Field(default=None, description="image o video; null si rechazado")
+    mime: str | None = None
+    caption: str | None = None
+    width: int | None = None
+    height: int | None = None
+    duration_ms: int | None = None
+    status: str = Field(description="ok, rechazado, enviado o fallido")
+    available: bool = Field(description="true si se puede ver ahora (viva y con archivo)")
+
+
 class CallDetail(BaseModel):
     id: str
     client_id: str | None
@@ -1873,6 +1886,8 @@ class CallDetail(BaseModel):
     # Etiqueta del resultado de plataforma ("Fuera de tema", "Incompleta"); un id viejo de agente, tal cual.
     outcome: str | None
     messages: list[MessageOut]
+    media: list[ConversationMediaOut] = Field(default_factory=list, description=(
+        "Imagenes y videos que devolvieron las herramientas en la conversacion (con su estado y disponibilidad)"))
     # Del análisis (app/conversation/engine.py): el resumen y las variables de la conversación, en el orden de la
     # definición; las ocultas, enmascaradas.
     summary: str | None = None
@@ -2206,10 +2221,20 @@ class WebChatMessageIn(BaseModel):
     text: str = Field(max_length=10000, description="Hasta 1000 caracteres (lo valida el servicio)")
 
 
+class WebChatMediaOut(BaseModel):
+    """Un medio de un mensaje en la transcripcion publica del chat web."""
+    type: Literal["image", "video"] = Field(description="image o video")
+    url: str | None = Field(default=None, description="URL firmada; null si no esta disponible")
+    caption: str | None = None
+    available: bool = Field(default=True, description="false si vencio o falta el archivo")
+
+
 class WebChatMessageOut(BaseModel):
     role: str
     text: str
     at: str | None
+    media: list[WebChatMediaOut] = Field(default_factory=list, description=(
+        "Imagenes y videos que devolvio una herramienta en ese mensaje del agente"))
 
 
 class WebChatTranscriptOut(BaseModel):
@@ -2251,6 +2276,8 @@ class WebChatDetail(WebChatItem):
     page_url: str
     close_reason: str | None = Field(description="idle, limit o widget_off")
     messages: list[MessageOut] = Field(description="Con las trazas del LLM; es la vista privada")
+    media: list[ConversationMediaOut] = Field(default_factory=list, description=(
+        "Imagenes y videos que devolvieron las herramientas en la conversacion"))
     fields: list[FieldValue]
     outcome: str | None = None
     summary: str | None = None

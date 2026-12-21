@@ -2,17 +2,19 @@
 tier y el global, SSE con un worker, cierre y transcripcion. LLM falso; sin Turnstile ni base reales."""
 import asyncio
 import datetime
+import hashlib
 import json
 import re
+import uuid
 
 import pytest
 from sqlalchemy import update
 
 from app.conversation.models import AgentTurn
 from app.db import utcnow
-from app.models import Client, ConversationRow, WebChat, WebWidget
+from app.models import Client, ConversationMedia, ConversationRow, WebChat, WebWidget
 from app.services import demo as demo_service
-from app.services import security, web_chats
+from app.services import media_store, security, web_chats
 from app.services import web_chats as service
 from app.config import settings
 
@@ -149,17 +151,70 @@ def test_session_and_turn_end_to_end(chat, monkeypatch):
     assert r.headers["content-type"].startswith("text/event-stream")
     events = parse_sse(r.text)
     assert events == [("delta", {"text": "Hola"}), ("delta", {"text": " mundo"}),
-                      ("done", {"message": "Hola, ¿en qué te ayudo?", "ended": False})]
+                      ("done", {"message": "Hola, ¿en qué te ayudo?", "ended": False, "media": []})]
 
     r = chat.client.get(messages_url(chat), headers={"Authorization": f"Bearer {jwt}"})
     assert r.status_code == 200
     body = r.json()
     assert [(m["role"], m["text"]) for m in body["messages"]] == [
         ("assistant", OPENING), ("user", "Quiero turnos"), ("assistant", "Hola, ¿en qué te ayudo?")]
-    # Solo role, text y at: sin llm, tools ni fields.
-    assert all(set(m) == {"role", "text", "at"} for m in body["messages"])
+    # Solo role, text, at y media: sin llm, tools ni fields.
+    assert all(set(m) == {"role", "text", "at", "media"} and m["media"] == [] for m in body["messages"])
     assert body["closed"] is False and body["busy"] is False
     assert _chat_row(chat, claims["sub"]).turns == 1
+
+
+def _media(chat, conversation_id, data=b"\xff\xd8\xff\xe0foto", *, caption="La fachada",
+           mime="image/jpeg", expires_at=None, status="ok"):
+    sha = hashlib.sha256(data).hexdigest()
+    now = utcnow()
+    row = ConversationMedia(
+        id=str(uuid.uuid4()), client_id=chat.acme["id"], conversation_id=conversation_id, turn=1,
+        tool_slug="fotos", tool_revision=1, sha256=sha, mime=mime, bytes=len(data), width=10, height=20,
+        duration_ms=None, caption=caption, status=status, reason=None, source_host="cdn.example.com",
+        created_at=now, expires_at=expires_at or now + datetime.timedelta(days=1))
+    if status != "rechazado":
+        media_store._write_file(chat.acme["id"], sha, media_store.EXT_BY_MIME[mime], data)
+    with chat.sessions() as s:
+        s.add(row)
+        s.commit()
+    return row.id
+
+
+def test_turn_media_in_done_and_transcript(chat, monkeypatch):
+    """El turno con medios suma `media` firmado al `done` y a la transcripcion; vencido queda no disponible."""
+    jwt, conversation_id = _open_chat(chat)
+    media_id = _media(chat, conversation_id, caption="La fachada")
+    with chat.sessions() as s:
+        conv = s.get(ConversationRow, conversation_id)
+        conv.progress = {**(conv.progress or {}), "carry_media": [media_id]}
+        s.commit()
+    stream_llm(chat, monkeypatch, AgentTurn(assistant_message="Te paso la foto."))
+    r = send(chat, jwt, "foto")
+    assert r.status_code == 200, r.text
+    done = next(data for name, data in parse_sse(r.text) if name == "done")
+    assert done["message"] == "Te paso la foto."
+    entry = done["media"][0]
+    claims = security.decode_widget_session(jwt)
+    prefix = f"/api/v1/public/web-widgets/{chat.token}/media/{media_id}?e={claims['exp']}&s="
+    assert entry["type"] == "image" and entry["caption"] == "La fachada"
+    assert entry["url"].startswith(prefix)
+    image = chat.client.get(entry["url"])
+    assert image.status_code == 200 and image.content.startswith(b"\xff\xd8\xff")
+
+    r = chat.client.get(messages_url(chat), headers={"Authorization": f"Bearer {jwt}"})
+    assert r.status_code == 200
+    assistant = r.json()["messages"][-1]
+    assert assistant["media"] == [
+        {"type": "image", "url": entry["url"], "caption": "La fachada", "available": True}]
+    assert r.json()["messages"][0]["media"] == []
+
+    with chat.sessions() as s:
+        s.get(ConversationMedia, media_id).expires_at = utcnow() - datetime.timedelta(seconds=1)
+        s.commit()
+    r = chat.client.get(messages_url(chat), headers={"Authorization": f"Bearer {jwt}"})
+    assert r.json()["messages"][-1]["media"] == [
+        {"type": "image", "url": None, "caption": "La fachada", "available": False}]
 
 
 def test_first_message_is_the_opening(chat, admin):  # noqa: F811  (fixture)

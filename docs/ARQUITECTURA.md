@@ -421,7 +421,10 @@ Uno solo (`app/conversation/engine.py`, `ConversationEngine`), igual para voz, W
 - **Medios de las herramientas:** los ids de `conversation_media` que devolvió un turno van en `Message.media`
   (también en `AgentTurn.media` y `MessageOut.media`); no entran al LLM ni a `{{call.messages}}`. Si
   `retract_last_turn` deshace el turno, pasan a `progress.carry_media` y el turno siguiente los suma a los suyos
-  (`app/services/media_store.py`, [`features/HERRAMIENTAS.md`](features/HERRAMIENTAS.md)).
+  (`app/services/media_store.py`, [`features/HERRAMIENTAS.md`](features/HERRAMIENTAS.md)). Se sirven por URL
+  firmada en el chat web (`GET /public/web-widgets/{token}/media/{media_id}?e=&s=`) y por
+  `GET /calls/{id}/media/{media_id}` con sesión en el panel; la lista `media` va en el detalle de llamadas y de chat
+  web (`app/services/media_serve.py`, [`features/CHAT_WEB.md`](features/CHAT_WEB.md), "Medios").
 - **Qué LLM:** `app/llm/resolver.py` elige por turno entre el modelo de la plataforma (default y respaldo) y una
   conexión del cliente según `Workflow.llm`. Los modelos de la plataforma salen del catálogo (`app/llm/catalog.py`,
   `ModelCatalog`: `default()`, `get(slug)` y `stamp`, que invalida los clientes cacheados); `EnvCatalog` tiene uno,
@@ -477,7 +480,8 @@ Uno solo (`app/conversation/engine.py`, `ConversationEngine`), igual para voz, W
   `asyncio.to_thread`. Sin mensajes en 30 min, el barrido de `app` cierra el chat (`UPDATE ... WHERE last_user_at <
   corte`) y hace `engine.finish`; los turnos del mes lo cierran en el pedido. Pausar, regenerar o borrar el widget
   cierra sus chats abiertos con `widget_off` (antes del cambio, en la misma transacción; `end_chats` agenda el fin en
-  `BackgroundTasks`). La transcripción pública devuelve solo `role`, `text` y `at`.
+  `BackgroundTasks`). La transcripción pública devuelve solo `role`, `text`, `at` y `media` (los medios firmados o
+  no disponibles de cada mensaje).
 - **Agentes de referencia** (`app/agents/reference/*.json`, para seed, evals y tests; no se ofrecen en la UI):
   `atentina_comercial` (la home, la línea y el WhatsApp de Atentina), `demo_booking` (agenda una demo; atiende el número
   de Anura y lo usa el test de capacidad),
@@ -851,7 +855,7 @@ configura el admin en la ficha del cliente, pestaña "Marca blanca" (`app/servic
 | `agents.py` | `/agents` (CRUD, `schema`, `validate`, `prompt`, `definition`, `versions`), `/agent-templates` | "Definición de un agente" |
 | `agent_tests.py` | `/agents/{id}/test-cases*` (preview, crear, lista, detalle, editar, borrar) y `/agents/{id}/test-runs*` (crear — con `models` corre la publicada con otros modelos sin guardar, `published_fallback` —, progreso con `limit`/`include_results`, resultados, cancelar) | [`features/CASOS_DE_PRUEBA.md`](features/CASOS_DE_PRUEBA.md) |
 | `conversations.py` | `/conversations` (texto, turnos) | "Motor conversacional" |
-| `calls.py` | `/calls` (crear, lista, detalle, `join`, `hangup`, `recordings/{n}`, `recording` (completa), `analyze` (re-correr el análisis, admin del cliente, con la versión de la conversación o la última), borrar y `bulk-delete` solo admin) | "Flujos" |
+| `calls.py` | `/calls` (crear, lista, detalle, `join`, `hangup`, `recordings/{n}`, `recording` (completa), `media/{media_id}` (imagen o video que devolvió una herramienta), `analyze` (re-correr el análisis, admin del cliente, con la versión de la conversación o la última), borrar y `bulk-delete` solo admin) | "Flujos", [`CHAT_WEB.md`](features/CHAT_WEB.md) |
 | `messages.py` | `GET /messages` (filtros `account_id`, `direction`, `type`, `status`, fechas; `{items, total}`) y `GET /messages/{id}` | [`WHATSAPP.md`](features/WHATSAPP.md), "Mensajes" |
 | `voices.py`, `llm_params.py` | `/voices`, `/tts/preview`, `/llm/params` | |
 | `variables.py` | `GET /variables/catalog` (reglas de nombres, topes, variables del sistema con `applies_to`, textos sugeridos y protocolo) | "Definición de un agente" |
@@ -860,8 +864,8 @@ configura el admin en la ficha del cliente, pestaña "Marca blanca" (`app/servic
 | `handoff.py` | `/team`, `/handoff-areas` (y `defaults`, con los mensajes de antes de aceptar y sus variables), `/hold-music`, `/events` | ídem |
 | `direct_calls.py` | `/direct-calls` (`join`, `answer`, `decline`), `/me/presence`, `/me/ringing`, `/team/presence`, `/clients/{id}/direct-call-settings` | ídem |
 | `call_links.py` | `/agents/{id}/call-link*`, `/public/call-links/{token}*` | [`LINK_LLAMADA.md`](features/LINK_LLAMADA.md) |
-| `web_widgets.py` | `/agents/{id}/web-widget*` (y `/public/web-widgets/{token}*`: sesión, mensajes SSE y transcripción) | [`CHAT_WEB.md`](features/CHAT_WEB.md) |
-| `web_chats.py` | `GET /web-chats` (filtros `client_id`, `agent_id`, `status`, fechas; `{items, total}`) y `GET /web-chats/{id}` | [`CHAT_WEB.md`](features/CHAT_WEB.md), "Panel: Chat web" |
+| `web_widgets.py` | `/agents/{id}/web-widget*` (y `/public/web-widgets/{token}*`: sesión, mensajes SSE, transcripción y `media/{media_id}` firmado) | [`CHAT_WEB.md`](features/CHAT_WEB.md) |
+| `web_chats.py` | `GET /web-chats` (filtros `client_id`, `agent_id`, `status`, fechas; `{items, total}`) y `GET /web-chats/{id}` (detalle con `media`) | [`CHAT_WEB.md`](features/CHAT_WEB.md), "Panel: Chat web" |
 | `contacts.py`, `campaigns.py`, `wa_campaigns.py` | `/contacts` (y `optouts`, `import`, `archive`), `/campaigns` (y `plan`, `contacts`, `stats`, `report.csv`, `start|resume|pause|cancel`); `/whatsapp/campaigns` y `/whatsapp/optouts` son alias de lo mismo | [`CAMPANAS.md`](features/CAMPANAS.md) |
 | `whatsapp.py` | `/whatsapp`: `config`, `accounts` (alta, `own-app`, `routes`, `register`, `refresh`, `deactivate`, `archive`, `templates`, `messages`: envío de una plantilla por API), `signup`, `threads/{id}/close` (también corta el reenvío al operador) | [`WHATSAPP.md`](features/WHATSAPP.md) |
 | `tools.py` | `/tools/schema`, `/tools/code-template`, `/clients/{id}/tools*` (prueba, versiones), `/clients/{id}/secrets`, `/clients/{id}/credentials`, `/agents/{id}/secrets` | [`HERRAMIENTAS.md`](features/HERRAMIENTAS.md) |

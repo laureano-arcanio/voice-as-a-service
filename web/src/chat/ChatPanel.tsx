@@ -10,6 +10,7 @@ import {
 } from '@assistant-ui/react';
 import { contrast, isHex, textOn } from '@/branding/color';
 import { initials } from '@/lib/initials';
+import type { ChatMedia } from './api';
 import type { ChatData } from './protocol';
 import { ChatText } from './text';
 
@@ -28,6 +29,53 @@ export interface ChatPanelProps {
   onRestart?: () => void;
 }
 
+function safeMediaUrl(value?: string | null): string | null {
+  if (!value) return null;
+  if (value.startsWith('/') && !value.startsWith('//')) return value;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function ChatMediaList({ items }: { items: ChatMedia[] }) {
+  if (!items.length) return null;
+  return (
+    <div className="chat-media">
+      {items.map((item, index) => {
+        const url = item.available === false ? null : safeMediaUrl(item.url);
+        const label = item.type === 'video' ? 'Video' : 'Imagen';
+        const caption = item.caption?.trim() ? (
+          <figcaption className="chat-media-caption">{item.caption}</figcaption>
+        ) : null;
+        if (!url) {
+          return (
+            <p key={index} className="chat-media-unavailable" role="status">
+              {label} no disponible
+            </p>
+          );
+        }
+        return (
+          <figure key={index} className="chat-media-item">
+            {item.type === 'video' ? (
+              <video controls preload="metadata" src={url} />
+            ) : (
+              <img src={url} alt={item.caption?.trim() || 'Imagen'} loading="lazy" />
+            )}
+            {caption}
+          </figure>
+        );
+      })}
+    </div>
+  );
+}
+
+function ChatMediaPart({ data }: { data?: ChatMedia[] }) {
+  return <ChatMediaList items={Array.isArray(data) ? data : []} />;
+}
+
 function UserMessage() {
   return (
     <MessagePrimitive.Root className="chat-msg chat-msg-user">
@@ -39,7 +87,9 @@ function UserMessage() {
 function AssistantMessage() {
   return (
     <MessagePrimitive.Root className="chat-msg chat-msg-assistant">
-      <MessagePrimitive.Parts components={{ Text: ChatText }} />
+      <MessagePrimitive.Parts
+        components={{ Text: ChatText, data: { by_name: { media: ChatMediaPart } } }}
+      />
     </MessagePrimitive.Root>
   );
 }
