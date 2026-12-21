@@ -108,17 +108,20 @@ sidecar; `tiers.max_wa_qr_accounts` (`Integer`, nullable, `server_default 0`: ni
 
 - `AccountInfo.source` elige el canal (`WhatsAppService._channel`, `app/whatsapp/channel.py`): `QrChannel` para `qr`
   y `CloudChannel` (`GraphClient`) para el resto. El `Channel` tiene capacidades (`templates`, `quick_reply`,
-  `window_24h`: Cloud las tiene, QR ninguna), envía texto, nota de voz y plantilla, marca leído, baja un audio
-  (`fetch_audio`) y clasifica una falla de la cuenta (`account_reason`: `token_rejected` en Cloud; en QR `send_limit`,
-  `not_connected` o `channel_unavailable`). `service.recipient` queda re-exportado desde `channel`.
+  `window_24h`: Cloud las tiene, QR ninguna), envía texto, nota de voz, imagen o video (`send_media`) y plantilla,
+  marca leído, baja un audio (`fetch_audio`) y clasifica una falla de la cuenta (`account_reason`: `token_rejected`
+  en Cloud; en QR `send_limit`, `not_connected` o `channel_unavailable`). `service.recipient` queda re-exportado
+  desde `channel`.
 - `QrClient` (`app/whatsapp/qr.py`) es el cliente HTTP del sidecar: `send_text`, `send_audio(bytes)` (`POST /audio`
-  con el OGG/Opus directo), `download(media_id, max_bytes)` (`GET /media/{id}`, corta en `max_bytes`,
-  `MediaTooLarge`), `mark_read` y la sesión. No simula respuestas de Meta: el wamid lo arma `QrChannel`.
+  con el OGG/Opus directo), `send_media(bytes, kind, mime, caption)` (`POST /media` con el cuerpo crudo y timeout
+  de 60 s), `download(media_id, max_bytes)` (`GET /media/{id}`, corta en `max_bytes`, `MediaTooLarge`), `mark_read` y
+  la sesión. No simula respuestas de Meta: el wamid lo arma `QrChannel`.
 - `recipient()` (quita el 9 de Argentina) se aplica en `CloudChannel`; `QrChannel` manda el `wa_id` tal cual:
   WhatsApp Web usa el jid original.
 - `wamid` de una cuenta QR: `<phone_number_id>:<id de WhatsApp>`, armado por el backend al entrar (mensaje, eco,
-  status) y al salir (`QrChannel.send_text`, `QrChannel.send_voice_note`). Los id de Baileys no son únicos entre
-  cuentas y `wa_messages.wamid` es único. `QrChannel.mark_read` quita el prefijo antes de pedir `read` al sidecar.
+  status) y al salir (`QrChannel.send_text`, `QrChannel.send_voice_note`, `QrChannel.send_media`). Los id de Baileys
+  no son únicos entre cuentas y `wa_messages.wamid` es único. `QrChannel.mark_read` quita el prefijo antes de pedir
+  `read` al sidecar.
 
 ## Ciclo de vida, coexistencia y bloqueos
 
@@ -223,6 +226,12 @@ también pide el `DELETE`.
   de hasta 1024 caracteres. Toma cupo del tope por sesión, manda presencia `composing` con demora fija de 400 ms
   (`MEDIA_SEND_DELAY_MS`, si el escribiendo está activo) y el driver llama `sock.sendMessage` con
   `{image|video: bytes, caption, mimetype}`.
+- **Imágenes y videos salientes de la respuesta:** los medios de las herramientas (`conversation_media`) van
+  después del texto o la nota de voz, uno por mensaje; `QrChannel.send_media` llama a `QrClient.send_media`
+  (`POST /sessions/{sid}/media?to=&type=image|video&caption=`, cuerpo crudo y timeout de 60 s). Cada medio consume
+  cupo del tope por sesión (100/h, 600/día). Un 429, 409, 413 o 502 del sidecar queda como fila `image`/`video`
+  `failed` en `wa_messages` y `conversation_media` `fallido`, sin cortar los medios siguientes ni cambiar
+  `answered` (ver [WHATSAPP.md](WHATSAPP.md#imágenes-y-videos-de-respuesta)).
 
 ## Store cifrado, cola de eventos y caídas
 
@@ -337,7 +346,9 @@ límites del cliente (grupo WhatsApp).
    Un audio entra como `message_type: audio` (sin texto), el sidecar guarda el mensaje 10 min/100 por sesión, el
    payload lleva `audio.id`, `service.py` lo baja por `channel.fetch_audio` (`GET /sessions/{sid}/media/{id}`), lo
    transcribe y, en mirror, la respuesta sale por TTS -> `QrChannel.send_voice_note` (`POST /sessions/{sid}/audio`).
-   Si no se puede bajar o transcribir, respuesta fija en texto. Las imágenes siguen con respuesta fija.
+   Si no se puede bajar o transcribir, respuesta fija en texto. Las imágenes siguen con respuesta fija. Si la
+   respuesta trae medios de una herramienta, van después del texto o el audio con `QrChannel.send_media`
+   (`POST /sessions/{sid}/media`), uno por mensaje.
 3. El eco del dueño (`echo`) entra al hilo como assistant "Dueño" si hay un hilo abierto; los `status` avanzan
    `sent → delivered → read`.
 4. `GET /accounts/{id}/qr` reconcilia el estado si se perdió un evento de `connection`; si la cuenta está inactiva

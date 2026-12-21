@@ -35,6 +35,7 @@ from app.models import (
 )
 from app.services import agents as agent_service
 from app.services import legal as legal_service
+from app.services import media_store
 from app.whatsapp import own_app, qr, signup, store, team_notify
 from app.whatsapp.channel import QrChannel
 from app.whatsapp.graph import GraphError, MediaTooLarge
@@ -43,6 +44,7 @@ from app.whatsapp.service import WhatsAppService, get_service
 
 from .helpers import FakeLLM
 from .test_whatsapp_audio import FakeAudio
+from .test_whatsapp_service import MediaRowsLLM
 from .test_api import V1, admin, client_user, make_agent, make_client  # noqa: F401  (fixture admin)
 from .test_oauth import connect, register
 from .test_whatsapp_signup import WABA, body as signup_body, meta  # noqa: F401  (meta: fixture)
@@ -70,6 +72,8 @@ class Sidecar:
         self.timeout_sessions: set[str] = set()
         self.idless_sessions: set[str] = set()
         self.audio_posts: list[dict] = []
+        self.media_posts: list[dict] = []
+        self.media_429_remaining = 0
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if self.down:
@@ -142,6 +146,32 @@ class Sidecar:
                 return httpx.Response(400, json={"error": "invalid_request"})
             self.audio_posts.append({"sid": sid, "to": to, "voice": request.url.params.get("voice"),
                                      "data": request.content, "mime": request.headers.get("content-type")})
+            self.message_seq += 1
+            return httpx.Response(200, json={"id": f"MSG{self.message_seq}"})
+        if request.method == "POST" and sub == "media":
+            state = self.sessions.get(sid)
+            if state is None or state["status"] != "connected":
+                return httpx.Response(409, json={"error": "not_connected"})
+            if sid in self.timeout_sessions:
+                raise httpx.ReadTimeout("timeout", request=request)
+            if sid in self.send_limit_sessions:
+                return httpx.Response(429, json={"error": "send_limit"})
+            if self.media_429_remaining > 0:
+                self.media_429_remaining -= 1
+                return httpx.Response(429, json={"error": "send_limit"})
+            to = request.url.params.get("to")
+            mtype = request.url.params.get("type")
+            caption = request.url.params.get("caption") or ""
+            mime = (request.headers.get("content-type") or "").split(";")[0].strip()
+            allowed = {"image": {"image/jpeg", "image/png"}, "video": {"video/mp4"}}
+            if not to or mtype not in allowed or mime not in allowed[mtype] or len(caption) > 1024 \
+                    or not request.content:
+                return httpx.Response(400, json={"error": "invalid_request"})
+            if sid in self.idless_sessions:
+                return httpx.Response(200, json={"ok": True})
+            self.media_posts.append({"sid": sid, "to": to, "type": mtype, "caption": caption,
+                                     "mime": mime, "data": request.content,
+                                     "timeout": request.extensions.get("timeout")})
             self.message_seq += 1
             return httpx.Response(200, json={"id": f"MSG{self.message_seq}"})
         if request.method == "POST" and sub == "read":
@@ -762,6 +792,21 @@ async def test_qr_client_media_audio_and_channel(monkeypatch):
         channel = QrChannel(client)
         assert await channel.send_text("5493511234567", "hola") == f"{sid}:MSG2"
         assert await channel.send_voice_note("5493511234567", b"OggS-otra") == f"{sid}:MSG3"
+        assert await client.send_media("5493511234567", b"\xff\xd8jpeg", "image", "image/jpeg",
+                                       "La fachada") == "MSG4"
+        post = sidecar.media_posts[0]
+        assert (post["sid"], post["to"], post["type"], post["caption"], post["mime"], post["data"]) == (
+            sid, "5493511234567", "image", "La fachada", "image/jpeg", b"\xff\xd8jpeg")
+        # Timeout propio de 60 s para el envio de medios.
+        assert post["timeout"]["read"] == 60.0 and post["timeout"]["connect"] == 5.0
+        assert await channel.send_media("5493511234567", "video", b"\x00mp4", "video/mp4", "", "a" * 64) == (
+            f"{sid}:MSG5")
+        assert sidecar.media_posts[1]["type"] == "video" and sidecar.media_posts[1]["caption"] == ""
+        with pytest.raises(GraphError):
+            await client.send_media("5493511234567", b"", "image", "image/jpeg")
+        with pytest.raises(GraphError) as err:
+            await client.send_media("5493511234567", b"x", "audio", "audio/ogg")
+        assert err.value.status == 400
         # Un 2xx sin id lleva el status real (no es una falla de red ambigua).
         sidecar.idless_sessions.add(sid)
         for send in (lambda: client.send_text("5493511234567", "hola"),
@@ -925,6 +970,64 @@ async def test_qr_send_limit_429_queda_failed_sin_reintento(api, admin, sidecar)
             row = outbound[0]
             assert row.status == "failed" and row.wamid is None and row.wa_id == WA_ID
             assert row.error == {"code": None, "subcode": None, "message": "send_limit"}
+    finally:
+        await svc.aclose()
+
+
+async def test_qr_response_with_media_429_marks_failed_without_cutting_the_rest(api, admin, sidecar):
+    c, agent = setup_client(api, admin)
+    acc = create_qr(admin, c, agent)
+    sid = acc["phone_number_id"]
+    sidecar.sessions[sid].update(status="connected", qr_png=None, phone="+54 9 351 555 1234")
+    admin.get(f"{V1}/whatsapp/accounts/{acc['id']}/qr")
+    llm = MediaRowsLLM(
+        AgentTurn(assistant_message="Te mando las dos."),
+        sessions=api.sessions,
+        media=[[{"data": b"\xff\xd8jpeg1", "caption": "Primera"},
+                {"data": b"\xff\xd8jpeg2", "mime": "image/png", "caption": "Segunda"}]])
+    api.engine.llms.local = llm
+    api.engine.llm = llm
+    from app.conversation.models import ToolSettings
+    from app.tools.conversation import TurnTools
+    from app.tools.runtime import ToolContext
+    api.engine.tools.turn = lambda workflow, state, actor: TurnTools(
+        specs=[], ctx=ToolContext(), settings=ToolSettings())
+    sidecar.media_429_remaining = 1
+
+    def graph_factory(token):
+        raise AssertionError("una cuenta QR no debe llamar a Graph")
+
+    svc = WhatsAppService(api.engine, api.sessions, graph_factory=graph_factory, debounce_seconds=0.01)
+    api.app.dependency_overrides[get_service] = lambda: svc
+    try:
+        event = {"session_id": sid, "type": "message", "message_type": "text", "id": "W1", "from": WA_ID,
+                 "name": "Juan", "timestamp": 1700000000, "text": "mandame fotos"}
+        svc.handle_payload(qr.translate_event(event))
+        await svc.drain()
+
+        # Texto y despues los dos medios: el primero da 429 (fallido), el segundo sale igual.
+        assert len(sidecar.calls_to("POST", f"/sessions/{sid}/messages")) == 1
+        assert len(sidecar.calls_to("POST", f"/sessions/{sid}/media")) == 2
+        assert len(sidecar.media_posts) == 1
+        post = sidecar.media_posts[0]
+        assert (post["to"], post["type"], post["caption"], post["mime"], post["data"]) == (
+            WA_ID, "image", "Segunda", "image/png", b"\xff\xd8jpeg2")
+        first_id, second_id = llm.saved
+        with api.sessions() as s:
+            inbound = s.scalar(select(WaMessage).where(WaMessage.wamid == f"{sid}:W1"))
+            assert inbound is not None and inbound.status == "answered"
+            out = list(s.scalars(select(WaMessage).where(
+                WaMessage.account_id == acc["id"], WaMessage.direction == "out").order_by(WaMessage.created_at)))
+            assert len(out) == 3
+            text = next(m for m in out if m.type == "text")
+            assert text.status == "sent" and text.wamid == f"{sid}:MSG1"
+            rows = {m.detail["media_id"]: m for m in out if m.type == "image"}
+            assert set(rows) == {first_id, second_id}
+            assert rows[first_id].status == "failed" and rows[first_id].wamid is None
+            assert rows[first_id].error == {"code": None, "subcode": None, "message": "send_limit"}
+            assert rows[second_id].status == "sent"
+            assert media_store.get(s, c["id"], first_id).status == "fallido"
+            assert media_store.get(s, c["id"], second_id).status == "enviado"
     finally:
         await svc.aclose()
 

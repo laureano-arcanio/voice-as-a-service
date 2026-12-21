@@ -196,3 +196,19 @@ async def test_send_audio_como_nota_de_voz():
         "audio": {"id": "media.123", "voice": True}}
     await c.send_audio(PID, "543510000000", "media.123", voice=False)
     assert json.loads(seen[1].content)["audio"] == {"id": "media.123"}
+
+
+async def test_send_image_y_video_con_y_sin_caption():
+    c, seen = make(ok)
+    await c.send_image(PID, "543510000000", "media.1", "La fachada")
+    assert json.loads(seen[0].content) == {
+        "messaging_product": "whatsapp", "to": "543510000000", "type": "image",
+        "image": {"id": "media.1", "caption": "La fachada"}}
+    await c.send_image(PID, "543510000000", "media.1")
+    assert json.loads(seen[1].content)["image"] == {"id": "media.1"}
+    await c.send_video(PID, "543510000000", "media.2", "Un video")
+    assert json.loads(seen[2].content) == {
+        "messaging_product": "whatsapp", "to": "543510000000", "type": "video",
+        "video": {"id": "media.2", "caption": "Un video"}}
+    await c.send_video(PID, "543510000000", "media.2", "")
+    assert json.loads(seen[3].content)["video"] == {"id": "media.2"}

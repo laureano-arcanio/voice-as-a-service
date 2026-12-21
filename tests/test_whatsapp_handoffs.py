@@ -36,7 +36,7 @@ from app.models import (
 )
 from app.services import agents as agent_service
 from app.services import handoff as handoff_service
-from app.services import quota
+from app.services import media_store, quota
 from app.tools.runtime import ToolResult
 from app.whatsapp import campaigns, handoffs, store, team_notify
 from app.whatsapp.graph import GraphError
@@ -47,11 +47,14 @@ from .test_api import V1, admin, make_client  # noqa: F401  (fixture)
 from .test_whatsapp_audio import FakeAudio
 from .test_whatsapp_service import (
     FIXTURES,
+    JPEG,
     PNID,
     SEND_TO,
     WA_ID,
     FakeGraph,
+    MediaRowsLLM,
     conversations,
+    enable_media_tools,
     make_wa,
     reply,
     send,
@@ -1935,6 +1938,33 @@ async def test_second_turn_fails_after_retraction_with_handoff_uses_it(sessions)
     assert inbound_status(w, "wamid.1") == inbound_status(w, "wamid.2") == "answered"
     messages = w.engine.store.get(thread_of(w).conversation_id).messages
     assert [(m.role, m.text) for m in messages] == [("user", "me desmayo\nayuda"), ("assistant", "Te paso con Guardia")]
+
+
+async def test_second_turn_fails_after_retraction_with_handoff_sends_the_media(sessions):
+    class FailsSecondMedia(MediaRowsLLM):
+        def __init__(self, *turns, **kw):
+            super().__init__(*turns, **kw)
+            self.first = asyncio.Event()
+
+        async def converse(self, workflow, state, user_message, on_message=None, tools=None):
+            if not self.first.is_set():
+                self.first.set()
+                await asyncio.sleep(0.15)
+                return await super().converse(workflow, state, user_message, on_message, tools)
+            raise RuntimeError("LLM caido")
+
+    llm = FailsSecondMedia(reply("Te paso con Guardia", handoff="Guardia"), sessions=sessions,
+                           media=[[{"data": JPEG, "caption": "Foto"}]])
+    w = enable_media_tools(single(sessions, llm=llm))
+    w.service.handle_payload(text_payload("me desmayo", "wamid.1"))
+    await llm.first.wait()
+    await send(w, text_payload("ayuda", "wamid.2"))
+
+    assert w.graph.texts(SEND_TO) == ["Te paso con Guardia"]
+    assert w.graph.images == [(PNID, SEND_TO, "media.up1", "Foto")]
+    assert inbound_status(w, "wamid.1") == inbound_status(w, "wamid.2") == "answered"
+    with sessions() as s:
+        assert media_store.get(s, w.client_id, llm.saved[0]).status == "enviado"
 
 
 async def test_second_turn_fails_without_handoff_is_error_as_always(sessions):

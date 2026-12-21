@@ -32,6 +32,8 @@ logger = logging.getLogger(__name__)
 SOURCE = "qr"
 DEFAULT_BASE_URL = "http://wa-qr-gw:8090"
 TIMEOUT = httpx.Timeout(15.0, connect=5.0)
+# Envio de imagenes y videos: el gateway y el sidecar tardan mas (hasta 60 s de lectura).
+MEDIA_TIMEOUT = httpx.Timeout(60.0, connect=5.0)
 SID_RE = re.compile(r"^qr[0-9a-f]{30}$")
 SID_PREFIX = "qr"
 DB_STATUS = {"starting": "pending", "qr": "pending", "connected": "connected", "disconnected": "disconnected"}
@@ -105,18 +107,21 @@ class QrClient:
         return f"/sessions/{self.session_id}"
 
     async def _request(self, method: str, path: str, *, json: dict | None = None, content: bytes | None = None,
-                       params: dict | None = None, headers: dict | None = None) -> dict:
+                       params: dict | None = None, headers: dict | None = None,
+                       timeout: httpx.Timeout | None = None) -> dict:
         return (await self._request_status(method, path, json=json, content=content, params=params,
-                                            headers=headers))[0]
+                                            headers=headers, timeout=timeout))[0]
 
     async def _request_status(self, method: str, path: str, *, json: dict | None = None,
                               content: bytes | None = None, params: dict | None = None,
-                              headers: dict | None = None) -> tuple[dict, int]:
+                              headers: dict | None = None,
+                              timeout: httpx.Timeout | None = None) -> tuple[dict, int]:
         """El cuerpo JSON y el status HTTP de la respuesta del sidecar."""
         request_headers = {**self._auth(), **(headers or {})}
+        extra = {"timeout": timeout} if timeout is not None else {}
         try:
             resp = await self._client().request(method, f"{self.base_url}{path}", json=json, content=content,
-                                                params=params, headers=request_headers)
+                                                params=params, headers=request_headers, **extra)
         except httpx.HTTPError as e:
             raise GraphError(f"fallo de red en {path}: {type(e).__name__}", status=0) from None
         if resp.status_code == 204:
@@ -176,6 +181,20 @@ class QrClient:
         extra, status = await self._request_status(
             "POST", f"{self._path}/audio", params={"to": to, "voice": "1" if voice else "0"},
             content=bytes(data), headers={"content-type": AUDIO_UPLOAD_MIME})
+        raw = extra.get("id")
+        if not isinstance(raw, str) or not raw:
+            raise GraphError("envio por QR sin id", status=status)
+        return raw
+
+    async def send_media(self, to: str, data: bytes, kind: str, mime: str, caption: str = "") -> str:
+        """Manda una imagen o un video (`POST /media` con el cuerpo crudo) y devuelve el id del sidecar.
+        La subida y la demora de presencia del lado de Baileys pueden tardar: timeout propio de 60 s."""
+        if not isinstance(data, (bytes, bytearray)) or not data:
+            raise GraphError("medio vacio")
+        extra, status = await self._request_status(
+            "POST", f"{self._path}/media",
+            params={"to": to, "type": kind, "caption": caption or ""},
+            content=bytes(data), headers={"content-type": mime}, timeout=MEDIA_TIMEOUT)
         raw = extra.get("id")
         if not isinstance(raw, str) or not raw:
             raise GraphError("envio por QR sin id", status=status)

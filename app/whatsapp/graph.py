@@ -260,6 +260,26 @@ class GraphClient:
             "messaging_product": "whatsapp", "to": to, "type": "audio", "audio": audio,
         })
 
+    async def send_image(self, phone_number_id: str, to: str, media_id: str,
+                         caption: str | None = None) -> dict:
+        """Imagen ya subida (`upload_media`), con caption opcional (hasta 1024)."""
+        image: dict = {"id": media_id}
+        if caption:
+            image["caption"] = caption
+        return await self._post(phone_number_id, "messages", {
+            "messaging_product": "whatsapp", "to": to, "type": "image", "image": image,
+        })
+
+    async def send_video(self, phone_number_id: str, to: str, media_id: str,
+                         caption: str | None = None) -> dict:
+        """Video ya subido (`upload_media`), con caption opcional (hasta 1024)."""
+        video: dict = {"id": media_id}
+        if caption:
+            video["caption"] = caption
+        return await self._post(phone_number_id, "messages", {
+            "messaging_product": "whatsapp", "to": to, "type": "video", "video": video,
+        })
+
     # --- Embedded Signup y administracion de la WABA del cliente (fase 2). Ver
     # docs/features/WHATSAPP.md: lo confirmado y lo no confirmado de cada respuesta. ---
 
