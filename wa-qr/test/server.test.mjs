@@ -16,6 +16,7 @@ await ensureSchema();
 const TOKEN = 'tok-test';
 const SID = newSid();
 const OTHER_SID = newSid();
+const captionHeader = (text) => Buffer.from(text, 'utf8').toString('base64url');
 
 async function startServer(t, { fakeSocket, managerOptions = {}, serverOptions = {} } = {}) {
   const store = createStore({
@@ -499,6 +500,52 @@ test('POST /audio manda nota de voz con tope propio y valida la sesión', async 
   assert.equal(silent.status, 200);
   assert.equal(sockets[0].driver.calls.at(-1)[3], false);
   assert.equal((await request('POST', `/sessions/${SID}/audio?to=5493511234567`, { raw: body, token: null })).status, 401);
+});
+
+test('POST /media recibe el caption en X-Wa-Caption (base64url, UTF-16 y emojis)', async (t) => {
+  const { request, sockets, waitFor } = await startServer(t, {
+    serverOptions: { maxMediaBytes: 16 },
+  });
+  const image = Buffer.from('jpeg');
+  const imageHeaders = { 'content-type': 'image/jpeg' };
+  assert.equal((await request('POST', `/sessions/${SID}`, { body: {} })).status, 202);
+  await waitFor(() => sockets.length === 1);
+  sockets[0].handlers.onOpen({ phone: '5493510001111' });
+
+  const send = (header) => request('POST', `/sessions/${SID}/media?to=5493511234567&type=image`, {
+    raw: image,
+    headers: { ...imageHeaders, ...(header === undefined ? {} : { 'x-wa-caption': header }) },
+  });
+
+  // 512 emojis = 1024 unidades UTF-16: entra justo.
+  const top = '😀'.repeat(512);
+  const ok = await send(captionHeader(top));
+  assert.equal(ok.status, 200);
+  assert.deepEqual(ok.json, { id: 'OUTM1' });
+  assert.deepEqual(sockets[0].driver.calls.at(-1), [
+    'sendMedia', '5493511234567@s.whatsapp.net', image.toString('utf8'), 'image', 'image/jpeg', top,
+  ]);
+
+  // 1023 'a' + emoji (1025 unidades), 513 emojis (1026) y 1025 'a' se rechazan.
+  for (const over of ['a'.repeat(1023) + '😀', '😀'.repeat(513), 'a'.repeat(1025)]) {
+    const res = await send(captionHeader(over));
+    assert.equal(res.status, 400);
+    assert.deepEqual(res.json, { error: 'invalid_request' });
+  }
+
+  // Base64url inválido, largo modular imposible o bytes que no son UTF-8: 400.
+  for (const bad of ['no-es-base64!', 'a', 'YQ=', 'YQ===', Buffer.from([0xff, 0xfe]).toString('base64url')]) {
+    const res = await send(bad);
+    assert.equal(res.status, 400);
+    assert.deepEqual(res.json, { error: 'invalid_request' });
+  }
+
+  // Sin header, el caption vacío del header ausente; la query vieja sigue funcionando como compatibilidad.
+  const legacy = await request('POST', `/sessions/${SID}/media?to=5493511234567&type=image&caption=viejo`, {
+    raw: image, headers: imageHeaders,
+  });
+  assert.equal(legacy.status, 200);
+  assert.equal(sockets[0].driver.calls.at(-1)[5], 'viejo');
 });
 
 test('POST /media manda imagen y video, valida tipo, caption y tiene tope propio', async (t) => {

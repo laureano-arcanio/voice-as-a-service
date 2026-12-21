@@ -2,6 +2,7 @@
 El sidecar se simula con httpx.MockTransport; Graph y LLM falsos. Sin red ni contenedores."""
 import asyncio
 import datetime
+import base64
 import json
 import logging
 import re
@@ -161,16 +162,27 @@ class Sidecar:
                 return httpx.Response(429, json={"error": "send_limit"})
             to = request.url.params.get("to")
             mtype = request.url.params.get("type")
-            caption = request.url.params.get("caption") or ""
+            if "caption" in request.url.params:
+                return httpx.Response(400, json={"error": "invalid_request"})
+            caption = ""
+            raw_caption = request.headers.get("x-wa-caption")
+            if raw_caption is not None:
+                try:
+                    padded = raw_caption + "=" * (-len(raw_caption) % 4)
+                    caption = base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8")
+                except (ValueError, UnicodeDecodeError):
+                    return httpx.Response(400, json={"error": "invalid_request"})
             mime = (request.headers.get("content-type") or "").split(";")[0].strip()
             allowed = {"image": {"image/jpeg", "image/png"}, "video": {"video/mp4"}}
-            if not to or mtype not in allowed or mime not in allowed[mtype] or len(caption) > 1024 \
+            units = len(caption.encode("utf-16-le")) // 2
+            if not to or mtype not in allowed or mime not in allowed[mtype] or units > 1024 \
                     or not request.content:
                 return httpx.Response(400, json={"error": "invalid_request"})
             if sid in self.idless_sessions:
                 return httpx.Response(200, json={"ok": True})
             self.media_posts.append({"sid": sid, "to": to, "type": mtype, "caption": caption,
                                      "mime": mime, "data": request.content,
+                                     "params": dict(request.url.params),
                                      "timeout": request.extensions.get("timeout")})
             self.message_seq += 1
             return httpx.Response(200, json={"id": f"MSG{self.message_seq}"})
@@ -756,6 +768,42 @@ def test_event_view_solo_acepta_el_contrato_documentado():
 
 
 # ---------- QrClient y flujo de mensajes ----------
+
+async def test_qr_client_media_caption_header_y_utf16(monkeypatch):
+    sidecar = Sidecar()
+    make_real(monkeypatch, sidecar)
+    sid = "qr" + "d" * 30
+    client = qr.make_client(sid)
+    channel = QrChannel(client)
+    try:
+        await client.create()
+        sidecar.sessions[sid]["status"] = "connected"
+        # 512 emojis = 1024 unidades UTF-16: llega justo, en el header y sin la query.
+        top = "😀" * 512
+        assert await channel.send_media("5493511234567", "image", b"\xff\xd8jpeg", "image/jpeg", top,
+                                        "a" * 64) == f"{sid}:MSG1"
+        post = sidecar.media_posts[-1]
+        assert post["caption"] == top and post["params"] == {"to": "5493511234567", "type": "image"}
+        # 600 emojis (1200 unidades): se corta a 512 emojis (1024 unidades).
+        assert await client.send_media("5493511234567", b"\xff\xd8jpeg", "image", "image/jpeg",
+                                       "😀" * 600) == "MSG2"
+        assert sidecar.media_posts[-1]["caption"] == "😀" * 512
+        # 1023 'a' + emoji (1025 unidades): se corta antes del emoji, sin partir el par surogado.
+        assert await client.send_media("5493511234567", b"\xff\xd8jpeg", "image", "image/jpeg",
+                                       "a" * 1023 + "😀") == "MSG3"
+        assert sidecar.media_posts[-1]["caption"] == "a" * 1023
+        # 511 'a' + emoji + 511 'a' = 1024 unidades exactas: entra completa.
+        exact = "a" * 511 + "😀" + "a" * 511
+        assert await client.send_media("5493511234567", b"\xff\xd8jpeg", "image", "image/jpeg",
+                                       exact) == "MSG4"
+        assert sidecar.media_posts[-1]["caption"] == exact
+        # 1024 'a' entra justo y 1025 se corta a 1024.
+        assert await client.send_media("5493511234567", b"\xff\xd8jpeg", "image", "image/jpeg",
+                                       "a" * 1025) == "MSG5"
+        assert sidecar.media_posts[-1]["caption"] == "a" * 1024
+    finally:
+        await client.aclose()
+
 
 async def test_qr_client_media_audio_and_channel(monkeypatch):
     sidecar = Sidecar()

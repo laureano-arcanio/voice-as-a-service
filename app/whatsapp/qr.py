@@ -8,6 +8,7 @@ ids de Baileys no son únicos entre cuentas. El token, el QR, el código y los t
 """
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import re
@@ -41,11 +42,29 @@ OUT_STATUSES = {"sent", "delivered", "read"}
 EVENT_KINDS = {"connection", "message", "echo", "status"}
 AUDIO_MIME = "audio/ogg; codecs=opus"
 AUDIO_UPLOAD_MIME = "audio/ogg"
+CAPTION_MAX_UNITS = 1024
+CAPTION_HEADER = "x-wa-caption"
 
 
 class QrUnavailable(ServiceError):
     status_code = 502
     default_code = "wa_qr_unavailable"
+
+
+def clip_caption(caption: str) -> str:
+    """Recorta el pie de foto a 1024 unidades UTF-16 (lo que cuenta JS en el sidecar y el tope de
+    WhatsApp), sin partir un par surogado."""
+    if not caption:
+        return ""
+    units = 0
+    out: list[str] = []
+    for ch in caption:
+        width = 2 if ord(ch) > 0xFFFF else 1
+        if units + width > CAPTION_MAX_UNITS:
+            break
+        out.append(ch)
+        units += width
+    return "".join(out)
 
 
 def enabled() -> bool:
@@ -188,13 +207,18 @@ class QrClient:
 
     async def send_media(self, to: str, data: bytes, kind: str, mime: str, caption: str = "") -> str:
         """Manda una imagen o un video (`POST /media` con el cuerpo crudo) y devuelve el id del sidecar.
-        La subida y la demora de presencia del lado de Baileys pueden tardar: timeout propio de 60 s."""
+        El pie va en `X-Wa-Caption` (base64url UTF-8) recortado a 1024 unidades UTF-16: en la query deja
+        de ocupar el buffer de la línea de pedido de nginx. La subida y la demora de presencia del lado
+        de Baileys pueden tardar: timeout propio de 60 s."""
         if not isinstance(data, (bytes, bytearray)) or not data:
             raise GraphError("medio vacio")
+        headers = {"content-type": mime}
+        text = clip_caption(caption or "")
+        if text:
+            headers[CAPTION_HEADER] = base64.urlsafe_b64encode(text.encode("utf-8")).decode("ascii")
         extra, status = await self._request_status(
-            "POST", f"{self._path}/media",
-            params={"to": to, "type": kind, "caption": caption or ""},
-            content=bytes(data), headers={"content-type": mime}, timeout=MEDIA_TIMEOUT)
+            "POST", f"{self._path}/media", params={"to": to, "type": kind},
+            content=bytes(data), headers=headers, timeout=MEDIA_TIMEOUT)
         raw = extra.get("id")
         if not isinstance(raw, str) or not raw:
             raise GraphError("envio por QR sin id", status=status)
