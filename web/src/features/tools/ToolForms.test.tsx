@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ExtraVariable } from '@/components/variables';
 import { CATALOG } from '@/components/variables/fixtures';
 import { jsonResponse, renderWithProviders } from '@/test/render';
-import { emptyDraft, newKey, type ToolDraft } from './draft';
+import { emptyDraft, type MediaDraft, newKey, type ToolDraft } from './draft';
 import { HttpForm } from './ToolForms';
 import { ToolSecretsContext } from './ToolSecretsContext';
 
@@ -23,16 +23,19 @@ function Harness({
   extra = [],
   url = 'https://api.ejemplo.com',
   header = '',
+  media = null,
 }: {
   tab?: string;
   extra?: ExtraVariable[];
   url?: string;
   header?: string;
+  media?: MediaDraft | null;
 }) {
   const [draft, setDraft] = useState<ToolDraft>(() => {
     const d = emptyDraft('http');
     return {
       ...d,
+      media,
       http: { ...d.http, url, headers: [{ key: newKey(), name: 'X-Deuda', value: header }] },
     };
   });
@@ -79,5 +82,41 @@ describe('HttpForm: variables', () => {
     await userEvent.clear(input);
     await userEvent.type(input, 'https://api.ejemplo.com/clientes/{{{{');
     await waitFor(() => expect(optionNames()).toContain('call.phone'));
+  });
+});
+
+describe('HttpForm: imágenes y videos', () => {
+  it('activa el bloque media y edita sus campos', async () => {
+    renderWithProviders(<Harness tab="respuesta" />);
+    expect(screen.queryByLabelText('Lista')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('switch', { name: 'El resultado trae imágenes o videos' }));
+    await userEvent.type(screen.getByLabelText('Lista'), 'fotos');
+    await userEvent.type(screen.getByLabelText('URL de cada uno'), 'archivo.url');
+    await userEvent.type(screen.getByLabelText('Tipo (opcional)'), 'tipo');
+    await userEvent.type(screen.getByLabelText('Descripción (opcional)'), 'descripcion');
+    expect(screen.getByLabelText('Lista')).toHaveValue('fotos');
+    expect(screen.getByLabelText('URL de cada uno')).toHaveValue('archivo.url');
+    expect(screen.getByLabelText('Tipo (opcional)')).toHaveValue('tipo');
+    expect(screen.getByLabelText('Descripción (opcional)')).toHaveValue('descripcion');
+    expect(screen.getByLabelText('Cantidad máxima')).toHaveValue('5');
+  });
+
+  it('muestra el bloque media que ya trae la definición', () => {
+    renderWithProviders(
+      <Harness
+        tab="respuesta"
+        media={{
+          items: 'fotos',
+          url: 'archivo.url',
+          type: 'tipo',
+          caption: 'descripcion',
+          max: 3,
+        }}
+      />,
+    );
+    expect(screen.getByRole('switch', { name: 'El resultado trae imágenes o videos' })).toBeChecked();
+    expect(screen.getByLabelText('Lista')).toHaveValue('fotos');
+    expect(screen.getByLabelText('URL de cada uno')).toHaveValue('archivo.url');
+    expect(screen.getByLabelText('Cantidad máxima')).toHaveValue('3');
   });
 });

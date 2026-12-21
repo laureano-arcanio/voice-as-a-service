@@ -1,6 +1,6 @@
 import { screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import type { ChatMessage } from '@/api/types';
+import type { ChatMessage, ConversationMedia } from '@/api/types';
 import { renderWithProviders } from '@/test/render';
 import { ChatView } from './ChatView';
 
@@ -97,5 +97,86 @@ describe('ChatView: Markdown (chat web)', () => {
     expect(container.querySelectorAll('strong')).toHaveLength(1);
     expect(container.querySelector('li')?.textContent).toBe('uno');
     expect(container.textContent).toContain('**yo**');
+  });
+});
+
+describe('ChatView: medios de las herramientas', () => {
+  const base: ConversationMedia = {
+    id: 'm1',
+    type: 'image',
+    mime: 'image/jpeg',
+    caption: 'La fachada',
+    width: 10,
+    height: 20,
+    duration_ms: null,
+    status: 'ok',
+    available: true,
+  };
+  const video: ConversationMedia = {
+    ...base,
+    id: 'm2',
+    type: 'video',
+    mime: 'video/mp4',
+    caption: null,
+    duration_ms: 1000,
+    status: 'enviado',
+  };
+  const expired: ConversationMedia = { ...base, id: 'm3', available: false };
+  const rejected: ConversationMedia = {
+    ...base,
+    id: 'm4',
+    type: null,
+    mime: null,
+    caption: null,
+    status: 'rechazado',
+    available: false,
+  };
+  const failed: ConversationMedia = { ...base, id: 'm5', status: 'fallido', available: false };
+
+  it('muestra miniaturas de imagen y video, con caption, y no disponible si venció', () => {
+    const messages = [{ role: 'assistant', text: 'Mirá.', media: ['m1', 'm2', 'm3'] }] as ChatMessage[];
+    const { container } = renderWithProviders(
+      <ChatView messages={messages} conversationId="c-1" media={[base, video, expired]} />,
+    );
+    const img = container.querySelector('img');
+    expect(img).toHaveAttribute('src', '/api/v1/calls/c-1/media/m1');
+    expect(img).toHaveAttribute('alt', 'La fachada');
+    expect(img).toHaveAttribute('loading', 'lazy');
+    const mediaVideo = container.querySelector('video');
+    expect(mediaVideo).toHaveAttribute('src', '/api/v1/calls/c-1/media/m2');
+    expect(mediaVideo).toHaveAttribute('preload', 'metadata');
+    expect(mediaVideo).toHaveAttribute('controls');
+    expect(screen.getByText('La fachada')).toBeInTheDocument();
+    expect(screen.getByText('Imagen no disponible')).toBeInTheDocument();
+  });
+
+  it('muestra el estado si se rechazó o falló el envío', () => {
+    const messages = [{ role: 'assistant', text: 'Mirá.', media: ['m4', 'm5'] }] as ChatMessage[];
+    renderWithProviders(<ChatView messages={messages} conversationId="c-1" media={[rejected, failed]} />);
+    expect(screen.getByText('Medio no disponible (rechazado)')).toBeInTheDocument();
+    expect(screen.getByText('Imagen no disponible (falló el envío)')).toBeInTheDocument();
+  });
+
+  it('muestra la imagen aunque haya fallado el envío, con su aviso', () => {
+    const messages = [{ role: 'assistant', text: 'Mirá.', media: ['m6'] }] as ChatMessage[];
+    const failedAvailable: ConversationMedia = {
+      ...base,
+      id: 'm6',
+      status: 'fallido',
+      caption: 'La fachada',
+    };
+    renderWithProviders(
+      <ChatView messages={messages} conversationId="c-1" media={[failedAvailable]} />,
+    );
+    expect(screen.getByRole('img')).toHaveAttribute('src', '/api/v1/calls/c-1/media/m6');
+    expect(screen.getByText('Falló el envío')).toBeInTheDocument();
+  });
+
+  it('ignora los ids sin medio en la conversación', () => {
+    const messages = [{ role: 'assistant', text: 'Mirá.', media: ['otro'] }] as ChatMessage[];
+    const { container } = renderWithProviders(
+      <ChatView messages={messages} conversationId="c-1" media={[base]} />,
+    );
+    expect(container.querySelector('.bubble-media')).toBeNull();
   });
 });

@@ -48,6 +48,11 @@ export function recordingUrl(conversationId: string, n: number): string {
   return `/api/v1/calls/${conversationId}/recordings/${n}`;
 }
 
+/** URL de la imagen o el video que devolvio una herramienta: la cookie de sesion viaja sola, mismo origen. */
+export function mediaUrl(conversationId: string, mediaId: string): string {
+  return `/api/v1/calls/${conversationId}/media/${mediaId}`;
+}
+
 /** Grabacion completa de la llamada (opcion del numero): Ogg/Opus estereo. */
 export function fullRecordingUrl(conversationId: string): string {
   return `/api/v1/calls/${conversationId}/recording`;

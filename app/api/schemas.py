@@ -1374,6 +1374,15 @@ class ToolDraftTestIn(ToolTestIn):
     definition: dict[str, Any]
 
 
+class ToolTestMediaOut(BaseModel):
+    """Un medio que devolvio la herramienta en la prueba (ToolResult.media): sin URL, solo host y estado."""
+    tipo: str = Field(description="imagen o video")
+    descripcion: str = ""
+    host: str = ""
+    bytes: int | None = Field(default=None, description="Tamano del archivo normalizado; null si no se obtuvo")
+    estado: str = Field(description="se envía con tu respuesta, no se pudo obtener: <motivo> o estado del canal")
+
+
 class ToolTestOut(BaseModel):
     ok: bool
     status: int | None = Field(description="HTTP de la API (herramientas http)")
@@ -1384,6 +1393,14 @@ class ToolTestOut(BaseModel):
     request: dict[str, Any] | None = Field(description="El pedido enviado, con los secretos tachados")
     logs: list[str] = Field(description="console.log del codigo")
     assigned: dict[str, Any]
+    media: list[ToolTestMediaOut] = Field(default_factory=list, description=(
+        "Imagenes y videos que extrajo la prueba (descargados y validados sin guardar)"))
+
+    @classmethod
+    def from_result(cls, result) -> "ToolTestOut":
+        return cls(ok=result.ok, status=result.status, ms=result.ms, data=result.data, error=result.error,
+                   llm=result.llm, request=result.request, logs=result.logs, assigned=result.assigned,
+                   media=result.media)
 
 
 class ToolTemplateOut(BaseModel):

@@ -39903,6 +39903,49 @@
     "type": "object",
     "title": "ToolTestIn"
    },
+   "ToolTestMediaOut": {
+    "properties": {
+     "tipo": {
+      "type": "string",
+      "title": "Tipo",
+      "description": "imagen o video"
+     },
+     "descripcion": {
+      "type": "string",
+      "title": "Descripcion",
+      "default": ""
+     },
+     "host": {
+      "type": "string",
+      "title": "Host",
+      "default": ""
+     },
+     "bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bytes",
+      "description": "Tamano del archivo normalizado; null si no se obtuvo"
+     },
+     "estado": {
+      "type": "string",
+      "title": "Estado",
+      "description": "se envía con tu respuesta, no se pudo obtener: <motivo> o estado del canal"
+     }
+    },
+    "type": "object",
+    "required": [
+     "tipo",
+     "estado"
+    ],
+    "title": "ToolTestMediaOut",
+    "description": "Un medio que devolvio la herramienta en la prueba (ToolResult.media): sin URL, solo host y estado."
+   },
    "ToolTestOut": {
     "properties": {
      "ok": {
@@ -39970,6 +40013,14 @@
       "additionalProperties": true,
       "type": "object",
       "title": "Assigned"
+     },
+     "media": {
+      "items": {
+       "$ref": "#/components/schemas/ToolTestMediaOut"
+      },
+      "type": "array",
+      "title": "Media",
+      "description": "Imagenes y videos que extrajo la prueba (descargados y validados sin guardar)"
      }
     },
     "type": "object",

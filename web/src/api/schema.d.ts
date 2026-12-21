@@ -13200,6 +13200,37 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /**
+         * ToolTestMediaOut
+         * @description Un medio que devolvio la herramienta en la prueba (ToolResult.media): sin URL, solo host y estado.
+         */
+        ToolTestMediaOut: {
+            /**
+             * Tipo
+             * @description imagen o video
+             */
+            tipo: string;
+            /**
+             * Descripcion
+             * @default
+             */
+            descripcion?: string;
+            /**
+             * Host
+             * @default
+             */
+            host?: string;
+            /**
+             * Bytes
+             * @description Tamano del archivo normalizado; null si no se obtuvo
+             */
+            bytes?: number | null;
+            /**
+             * Estado
+             * @description se envía con tu respuesta, no se pudo obtener: <motivo> o estado del canal
+             */
+            estado: string;
+        };
         /** ToolTestOut */
         ToolTestOut: {
             /** Ok */
@@ -13239,6 +13270,11 @@ export interface components {
             assigned: {
                 [key: string]: unknown;
             };
+            /**
+             * Media
+             * @description Imagenes y videos que extrajo la prueba (descargados y validados sin guardar)
+             */
+            media?: components["schemas"]["ToolTestMediaOut"][];
         };
         /** ToolUpdate */
         ToolUpdate: {
