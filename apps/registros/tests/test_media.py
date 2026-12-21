@@ -14,6 +14,13 @@ from registros.models import AuditLog, MediaFile
 JPEG = b"\xff\xd8\xff" + b"\x00" * 17
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 12
 WEBP = b"RIFF\x10\x00\x00\x00WEBP" + b"\x00" * 8
+
+
+def mp4_ftyp(major: bytes, *compatible: bytes) -> bytes:
+    body = major + b"\x00\x00\x00\x00" + b"".join(compatible)
+    return (len(body) + 8).to_bytes(4, "big") + b"ftyp" + body
+
+
 MP4 = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 8
 
 PANEL = "/panel/api/media"
@@ -137,7 +144,15 @@ def test_tipo_por_bytes_magicos_sin_confiar_en_el_content_type(panel, uno, data,
 
 @pytest.mark.parametrize("brand", [b"isom", b"mp41", b"mp42", b"avc1"])
 def test_mp4_marcas_aceptadas(panel, uno, brand):
-    data = b"\x00\x00\x00\x18ftyp" + brand + b"\x00" * 8
+    data = mp4_ftyp(brand)
+    r = upload(panel(uno), data)
+    assert r.status_code == 201, r.text
+    assert (r.json()["mime"], r.json()["tipo"]) == ("video/mp4", "video")
+
+
+@pytest.mark.parametrize("brand", [b"isom", b"mp41", b"mp42", b"avc1"])
+def test_mp4_marcas_compatibles_aceptadas(panel, uno, brand):
+    data = mp4_ftyp(b"mmp4", b"hvc1", brand)
     r = upload(panel(uno), data)
     assert r.status_code == 201, r.text
     assert (r.json()["mime"], r.json()["tipo"]) == ("video/mp4", "video")
@@ -145,12 +160,36 @@ def test_mp4_marcas_aceptadas(panel, uno, brand):
 
 @pytest.mark.parametrize("brand", [b"heic", b"hvc1", b"hev1", b"qt  ", b"3gp4", b"3gp5", b"mp71"])
 def test_mp4_marcas_de_otros_formatos_se_rechazan(panel, uno, session, brand):
-    data = b"\x00\x00\x00\x18ftyp" + brand + b"\x00" * 8
+    data = mp4_ftyp(brand)
     r = upload(panel(uno), data)
     assert r.status_code == 422
-    assert "MP4 H.264" in r.json()["detail"]
+    assert "MP4 (isom, mp41, mp42, avc1)" in r.json()["detail"]
     assert session.scalar(select(func.count()).select_from(MediaFile)) == 0
     assert _audits(session) == []
+
+
+@pytest.mark.parametrize("brand", [b"heic", b"hvc1", b"hev1", b"qt  ", b"3gp4", b"3gp5", b"mp71"])
+def test_mp4_marcas_compatibles_de_otros_formatos_se_rechazan(panel, uno, session, brand):
+    data = mp4_ftyp(b"mmp4", brand)
+    r = upload(panel(uno), data)
+    assert r.status_code == 422
+    assert session.scalar(select(func.count()).select_from(MediaFile)) == 0
+    assert _audits(session) == []
+
+
+def test_mp4_no_lee_marcas_fuera_del_box_ftyp(panel, uno, session):
+    # Box de 16 bytes: solo caben cabecera, marca principal y versión; `avc1` queda afuera.
+    data = b"\x00\x00\x00\x10ftypmmp4" + b"\x00" * 4 + b"avc1"
+    r = upload(panel(uno), data)
+    assert r.status_code == 422
+    assert session.scalar(select(func.count()).select_from(MediaFile)) == 0
+
+
+def test_mp4_la_version_no_cuenta_como_marca(panel, uno, session):
+    data = b"\x00\x00\x00\x18ftypmmp4mp42" + b"\x00" * 4
+    r = upload(panel(uno), data)
+    assert r.status_code == 422
+    assert session.scalar(select(func.count()).select_from(MediaFile)) == 0
 
 
 @pytest.mark.parametrize("data", [

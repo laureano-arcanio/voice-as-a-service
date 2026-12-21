@@ -228,7 +228,7 @@ def test_paginas_con_csp_sin_inline_y_sin_cache(browser, uno):
     assert " style=" not in r.text
 
 
-@pytest.mark.parametrize("name", ["panel.js", "panel.css", "admin.js"])
+@pytest.mark.parametrize("name", ["panel.js", "pagination.js", "panel.css", "admin.js"])
 def test_estaticos(client, name):
     r = client.get(f"/static/{name}")
     assert r.status_code == 200
@@ -237,7 +237,7 @@ def test_estaticos(client, name):
 
 def test_el_js_no_arma_html_con_datos():
     # Una ficha se pinta con textContent: un nombre con marcado no se ejecuta nunca.
-    for name in ("panel.js", "admin.js"):
+    for name in ("panel.js", "pagination.js", "admin.js"):
         assert "innerHTML" not in (STATIC / name).read_text(encoding="utf-8")
 
 
@@ -1000,7 +1000,8 @@ def test_pagina_de_archivos(browser, uno):
     r = client.get("/media")
     assert r.status_code == 200
     assert 'id="upload"' in r.text and 'name="archivo"' in r.text
-    assert "video MP4 H.264" in r.text
+    assert "video MP4 (isom, mp41, mp42, avc1); el códec H.264/AAC se comprueba al enviar" in r.text
+    assert 'src="/static/pagination.js"' in r.text
     assert 'src="/static/panel.js"' in r.text and "admin.js" not in r.text
     assert not re.search(r"<script(?![^>]*\bsrc=)", r.text) and " style=" not in r.text
     assert "unsafe-inline" not in r.headers["content-security-policy"]

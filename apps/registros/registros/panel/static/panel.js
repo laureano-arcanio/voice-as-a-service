@@ -543,11 +543,9 @@ class MediaPage {
   }
 
   async loadPersons() {
-    for (let page = 1; ; page += 1) {
-      const result = await api("GET", `/panel/api/persons?per_page=100&page=${page}`);
-      if (result.status !== 200) return;
-      const { items, total, per_page: perPage } = result.data;
-      for (const item of items) {
+    await loadAllPersons(
+      (page) => api("GET", `/panel/api/persons?per_page=${PERSONS_PER_PAGE}&page=${page}`),
+      (item) => {
         const forUpload = document.createElement("option");
         forUpload.value = item.id;
         forUpload.textContent = item.name;
@@ -556,9 +554,8 @@ class MediaPage {
         forFilter.value = item.id;
         forFilter.textContent = item.name;
         this.filterPersona.append(forFilter);
-      }
-      if (items.length === 0 || page * perPage >= total) return;
-    }
+      },
+    );
   }
 
   query() {

@@ -1,4 +1,4 @@
-"""Ejecuta las pruebas de panel.js con Node (la imagen de tests trae node en la etapa test)."""
+"""Ejecuta las pruebas de JS del panel con Node (la imagen de tests trae node en la etapa test)."""
 import shutil
 import subprocess
 from pathlib import Path
