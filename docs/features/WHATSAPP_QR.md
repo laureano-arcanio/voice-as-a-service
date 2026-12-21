@@ -11,8 +11,10 @@ WhatsApp puede bloquear el número sin apelación; usar solo números de prueba 
 
 - Las credenciales de la sesión valen lo que la cuenta de WhatsApp entera. Quedan cifradas con AES-256-GCM en
   `wa_qr_auth` (Postgres, rol `wa_qr`); sin `WA_QR_STORE_KEY` no se descifran y hay que volver a vincular.
-- Notas de voz entrantes y salientes sí (OGG/Opus, con `WA_AUDIO_MAX_BYTES`); imágenes entrantes siguen con respuesta
-  fija. Sin plantillas de Meta ni historial; las campañas, los seguimientos por WhatsApp y el envío por API usan texto.
+- Notas de voz entrantes y salientes sí (OGG/Opus, con `WA_AUDIO_MAX_BYTES`), e imágenes y videos salientes por
+  `POST /sessions/{sid}/media` (JPEG/PNG o mp4, con `WA_QR_MEDIA_MAX_BYTES`, default 16 MB); imágenes entrantes siguen
+  con respuesta fija. Sin plantillas de Meta ni historial; las campañas, los seguimientos por WhatsApp y el envío por
+  API usan texto.
   Un grupo, estado o canal se descarta en el sidecar.
 - Los contactos que llegan por LID se resuelven a teléfono (`getPNForLID`) antes de armar el evento: el `wa_id`
   siempre es el teléfono, coincide con `wa_routes`, y si no hay teléfono el mensaje, eco o estado se descarta con un
@@ -72,9 +74,9 @@ con el módulo `stream` y `su-exec`). La misma imagen sirve a las dos puntas; el
 | Rol | Escucha | Acepta de | Reenvía a | Reglas |
 |---|---|---|---|---|
 | server2 | `10.77.0.1:8091` (wg0) | `10.77.0.2` | `http://app:8011` | Solo `POST /internal/wa-qr/events`, cuerpo hasta 1 MB; resto 404 |
-| server2 | `0.0.0.0:8090` (compose) | red de compose; `deny 10.77.0.0/24` | `http://10.77.0.2:8090` | Cuerpo hasta `WA_AUDIO_MAX_BYTES` + 1 MB, sin buffering de pedido ni respuesta, lectura 30 s |
+| server2 | `0.0.0.0:8090` (compose) | red de compose; `deny 10.77.0.0/24` | `http://10.77.0.2:8090` | Cuerpo hasta `max(WA_AUDIO_MAX_BYTES, WA_QR_MEDIA_MAX_BYTES)` + 1 MB, sin buffering de pedido ni respuesta, lectura y envío 60 s |
 | server2 | `10.77.0.1:5432` (wg0, stream TCP) | solo `10.77.0.2` | `db:5432` | Connect 5 s, `proxy_timeout` 1 h |
-| vps | `10.77.0.2:8090` (wg0) | solo `10.77.0.1` | `http://wa-qr:8090` | Mismos topes que `:8090` de server2 |
+| vps | `10.77.0.2:8090` (wg0) | solo `10.77.0.1` | `http://wa-qr:8090` | Mismos topes y tiempos que `:8090` de server2 |
 | vps | `0.0.0.0:8091` (red link) | red link | `http://10.77.0.1:8091` | Solo `POST /internal/wa-qr/events`, 1 MB; resto 404 |
 | vps | `0.0.0.0:5432` (red link, stream TCP) | red link | `10.77.0.1:5432` | Connect 5 s, `proxy_timeout` 1 h |
 | ambos | `127.0.0.1:8099/health` (loopback) | local | (local) | 200 si `wg0` está armada y nginx corre, haya handshake o no; si no 503 con el motivo (`reason`) |
@@ -183,6 +185,7 @@ en el VPS escucha en `http://wa-qr:8090`, red `link`), con `Authorization: Beare
 | `POST /sessions/{sid}/messages {to, text}` | `{id}`; 409 `not_connected`, 429 `send_limit` |
 | `GET /sessions/{sid}/media/{id}` | Bytes del audio entrante (Content-Type del mensaje, `downloadMediaMessage`), cortados en `WA_AUDIO_MAX_BYTES`; 404 `media_not_found` si venció o no está, 409 `not_connected`, 413 `media_too_large` |
 | `POST /sessions/{sid}/audio?to=<wa_id>&voice=1\|0` | Cuerpo crudo OGG/Opus (tope `WA_AUDIO_MAX_BYTES`, no los 64 KB del JSON); `{id}`; 409 `not_connected`, 413 `audio_too_large`, 429 `send_limit`, 400 sin `to` o cuerpo vacío |
+| `POST /sessions/{sid}/media?to=<wa_id>&type=image\|video&caption=<hasta 1024>` | Cuerpo crudo con `Content-Type` `image/jpeg`, `image/png` o `video/mp4` (tope `WA_QR_MEDIA_MAX_BYTES`); `{id}`; 409 `not_connected`, 413 `media_too_large`, 429 `send_limit`, 400 parámetros, tipo o caption inválidos o cuerpo vacío |
 | `POST /sessions/{sid}/read {id}` | 204 enseguida; la lectura sale tras un azar y un envío al chat la adelanta |
 | `DELETE /sessions/{sid}` | Logout en WhatsApp y borra las filas de la sesión (también las borra `logged_out`). 204 |
 
@@ -215,6 +218,11 @@ también pide el `DELETE`.
 - `POST /audio` usa `readBinary` con tope propio (`WA_AUDIO_MAX_BYTES`): no comparte los 64 KB de `readJson`. Manda nota
   de voz (`ptt: true` con `voice=1`, default) o audio común (`voice=0`). `QrChannel.send_voice_note` manda los bytes del
   OGG directo a `POST /audio`, sin subida previa.
+- `POST /media` usa `readBinary` con tope propio (`WA_QR_MEDIA_MAX_BYTES`, default 16 MB) y código `media_too_large`:
+  valida `type` (`image` o `video`), que `Content-Type` sea `image/jpeg`, `image/png` o `video/mp4` acorde, y caption
+  de hasta 1024 caracteres. Toma cupo del tope por sesión, manda presencia `composing` con demora fija de 400 ms
+  (`MEDIA_SEND_DELAY_MS`, si el escribiendo está activo) y el driver llama `sock.sendMessage` con
+  `{image|video: bytes, caption, mimetype}`.
 
 ## Store cifrado, cola de eventos y caídas
 
@@ -347,10 +355,11 @@ límites del cliente (grupo WhatsApp).
 
 - **Dispositivo.** `WA_QR_BROWSER` (default `Chrome`) se usa en `Browsers.macOS(...)`. No se manda `available`
   (`markOnlineOnConnect: false`); falta verificar con celular si el "escribiendo" se ve igual.
-- **Escribiendo/grabando.** En `sendText` y `sendAudio`, el sidecar manda `composing`/`recording` al chat, espera
-  `clamp(largo × WA_QR_TYPING_MS_PER_CHAR, WA_QR_TYPING_MIN_MS, WA_QR_TYPING_MAX_MS)` (techo duro 5000 ms; en audio
-  la duración estimada es `bytes/3` ms × 0,5 y el mismo clamp), envía y manda `paused` cuando terminan los envíos en
-  curso de ese chat. `WA_QR_TYPING_MAX_MS=0` apaga la presencia y la espera. Si la presencia falla, el envío sigue;
+- **Escribiendo/grabando.** En `sendText` manda `composing` y espera
+  `clamp(largo × WA_QR_TYPING_MS_PER_CHAR, WA_QR_TYPING_MIN_MS, WA_QR_TYPING_MAX_MS)` (techo duro 5000 ms); en audio
+  manda `recording` y espera con la duración estimada `bytes/3` ms × 0,5 (mismo clamp); en `sendMedia` manda
+  `composing` con 400 ms fijos. Después envía y manda `paused` cuando terminan los envíos en curso de ese chat.
+  `WA_QR_TYPING_MAX_MS=0` apaga la presencia y la espera. Si la presencia falla, el envío sigue;
   si la sesión se desconecta durante la espera, responde 409 `not_connected`.
 - **Lectura.** `POST /read` responde 204 enseguida y la lectura sale tras un azar entre
   `WA_QR_READ_DELAY_MIN_MS` y `WA_QR_READ_DELAY_MAX_MS`; un envío a ese chat la adelanta, también cuando el chat
@@ -363,8 +372,8 @@ límites del cliente (grupo WhatsApp).
   fija de Baileys; si no, queda la fija. `WA_QR_FETCH_WA_VERSION=false` lo apaga. No se usa
   `fetchLatestBaileysVersion`, que pide a GitHub.
 - **Tope por sesión.** Ventanas móviles de 1 h y 24 h, en memoria: `WA_QR_SENDS_PER_HOUR` (default 100, sin medir) y
-  `WA_QR_SENDS_PER_DAY` (default 600, sin medir); 0 = sin tope. Excedido, `/messages` y `/audio` responden 429
-  `send_limit`: el envío por API da 429 `send_limit` sin fila, las campañas devuelven el contacto a `pending` y
+  `WA_QR_SENDS_PER_DAY` (default 600, sin medir); 0 = sin tope. Excedido, `/messages`, `/audio` y `/media` responden
+  429 `send_limit`: el envío por API da 429 `send_limit` sin fila, las campañas devuelven el contacto a `pending` y
   esperan, los avisos quedan `failed` y cortan la lista, y la respuesta del agente queda `failed` sin reintento. Un
   envío que falla (409 o 502) devuelve el cupo.
 
@@ -374,12 +383,14 @@ En server2 (`.env`): `WA_QR_ENABLED` (false), `WA_QR_URL` (`http://wa-qr-gw:8090
 endpoint interno da 404), `WA_QR_DB_PASSWORD`, `WA_QR_MAX_SESSIONS` (default 4, sin medir), `WA_QR_LINKS_PER_HOUR`
 (default 10, sin medir), el par WireGuard propio `WA_QR_WG_PRIVATE_KEY`, la pública del VPS
 `WA_QR_VPS_WG_PUBLIC_KEY`, el endpoint `WA_QR_VPS_ENDPOINT` (`IP:puerto` del VPS) y, para los targets del VPS,
-`WA_QR_VPS_SSH` y `WA_QR_VPS_SSH_KEY`. En el `.env` del VPS (`deploy/wa-qr-vps/.env.example`): `WA_QR_TOKEN` y
+`WA_QR_VPS_SSH` y `WA_QR_VPS_SSH_KEY`, y opcional `WA_QR_MEDIA_MAX_BYTES` (default 16 MB, para el gateway). En el `.env` del VPS (`deploy/wa-qr-vps/.env.example`): `WA_QR_TOKEN` y
 `WA_QR_DB_PASSWORD` (los mismos de server2), `WA_QR_DB_NAME`, `WA_QR_STORE_KEY` (32 bytes en base64, lista con coma
-para rotar), `WA_QR_VPS_WG_PRIVATE_KEY`, `WA_QR_WG_PUBLIC_KEY`, `WA_QR_WG_PORT` (default 51820) y
-`WA_AUDIO_MAX_BYTES`. El sidecar recibe además `WA_QR_DB_DSN` (`postgresql://wa_qr:<clave>@gw:5432/<base>`, armado
+para rotar), `WA_QR_VPS_WG_PRIVATE_KEY`, `WA_QR_WG_PUBLIC_KEY`, `WA_QR_WG_PORT` (default 51820),
+`WA_AUDIO_MAX_BYTES` y `WA_QR_MEDIA_MAX_BYTES` (default 16 MB). El sidecar recibe además `WA_QR_DB_DSN` (`postgresql://wa_qr:<clave>@gw:5432/<base>`, armado
 por `deploy/wa-qr-vps/docker-compose.yml`) y `APP_URL` (`http://gw:8091`), y lee `WA_AUDIO_MAX_BYTES` (default 4 MB,
-el mismo de la app y del gw) para el tope de bajada y de cuerpo de `POST /audio`. Variables opcionales del sidecar:
+el mismo de la app y del gw) para el tope de bajada y de cuerpo de `POST /audio`, y `WA_QR_MEDIA_MAX_BYTES` (default
+16 MB) para el cuerpo de `POST /media`. El gw toma el cuerpo de `:8090` como `max(WA_AUDIO_MAX_BYTES,
+WA_QR_MEDIA_MAX_BYTES)` + 1 MB. Variables opcionales del sidecar:
 `WA_QR_BROWSER` (`Chrome`), `WA_QR_TYPING_MS_PER_CHAR` (`20`), `WA_QR_TYPING_MIN_MS` (`400`), `WA_QR_TYPING_MAX_MS`
 (`2000`, techo 5000, 0 apaga), `WA_QR_READ_DELAY_MIN_MS` (`300`), `WA_QR_READ_DELAY_MAX_MS` (`1500`),
 `WA_QR_RESUME_SPREAD_MS` (`15000`), `WA_QR_FETCH_WA_VERSION` (`true`; `false` apaga el pedido de versión),
@@ -446,7 +457,8 @@ del sidecar por el túnel cuando esa clave está. En server2: `make wa-qr-vps-de
   servidor HTTP local (orden, tope 1000, 404/400 sin reintento, 500/429/servidor caído con reintento, descarte sin
   datos), reconexión con socket inyectado (error transitorio, corte largo con un solo `connection_lost`, terminales,
   `start_failed`, `create()` durante reintento) y servidor (`/health`, QR, envío, LID resuelto y sin teléfono,
-  `logged_out`, media entrante con tope/vencimiento y `POST /audio` con tope propio).
+  `logged_out`, media entrante con tope/vencimiento, `POST /audio` con tope propio y `POST /media` con tipo,
+  content-type, caption y tope propios).
 - UI: `make web-afectados ARCHIVOS="web/src/features/whatsapp/WhatsAppPage.tsx web/src/features/whatsapp/QrModal.tsx web/src/features/whatsapp/api.ts web/src/features/whatsapp/labels.ts"` y `make web-check`.
   `WhatsAppPage.test.tsx` cubre el botón oculto sin `config.qr`, el alta con QR, la pestaña Con código, el polling
   hasta conectado, la insignia No oficial, el menú sin plantillas/registro y Generar otro con QR vencido.

@@ -138,6 +138,14 @@ export async function openSocket({
       });
       return { id: sent?.key?.id ?? null, key: sent?.key ?? null };
     },
+    async sendMedia(jid, data, { type, mimetype, caption = '' } = {}) {
+      const sent = await sock.sendMessage(jid, {
+        [type === 'video' ? 'video' : 'image']: data,
+        caption,
+        mimetype,
+      });
+      return { id: sent?.key?.id ?? null, key: sent?.key ?? null };
+    },
     async presence(jid, type) {
       await sock.sendPresenceUpdate(type, jid);
     },

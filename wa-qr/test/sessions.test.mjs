@@ -3,7 +3,7 @@ import http from 'node:http';
 import test from 'node:test';
 import { createEventSender } from '../src/events.mjs';
 import { shutdownSidecar } from '../src/server.mjs';
-import { createSessionManager, SessionError } from '../src/sessions.mjs';
+import { createSessionManager, MEDIA_SEND_DELAY_MS, SessionError } from '../src/sessions.mjs';
 import { createStore, StoreUnreadableError } from '../src/store.mjs';
 import {
   dbQuery,
@@ -657,6 +657,12 @@ function connectedDriver(events = []) {
       events.push(['sendAudio', jid, data.length, opts?.voice]);
       return { id, key: { id, remoteJid: jid, fromMe: true } };
     },
+    sendMedia: async (jid, data, opts) => {
+      seq += 1;
+      const id = `MED${seq}`;
+      events.push(['sendMedia', jid, data.length, opts?.type, opts?.mimetype, opts?.caption]);
+      return { id, key: { id, remoteJid: jid, fromMe: true } };
+    },
     markRead: async (keys) => { events.push(['markRead', keys]); },
     logout: async () => { events.push(['logout']); },
     close: async () => { events.push(['close']); },
@@ -718,6 +724,69 @@ test('escribiendo apagado con maxMs=0: sin presencia ni espera', async (t) => {
   await h.manager.sendText(h.sid, '5493511234567', 'hola');
   assert.deepEqual(sleeps, []);
   assert.deepEqual(events.map((item) => item[0]), ['sendText']);
+});
+
+test('imagen y video: presencia composing, demora fija y envío', async (t) => {
+  const events = [];
+  const sleeps = [];
+  const h = await openConnected(t, {
+    events,
+    typingMsPerChar: 20,
+    typingMinMs: 400,
+    typingMaxMs: 2000,
+    sleep: async (ms) => { sleeps.push(ms); events.push(['sleep', ms]); },
+  });
+  const jid = '5493511234567@s.whatsapp.net';
+  const data = Buffer.from('img-123');
+  const sent = await h.manager.sendMedia(h.sid, '5493511234567', data, {
+    type: 'image', mimetype: 'image/jpeg', caption: 'hola',
+  });
+  assert.equal(sent.id, 'MED1');
+  assert.deepEqual(sleeps, [MEDIA_SEND_DELAY_MS]);
+  assert.deepEqual(events.map((item) => item[0]), ['presence', 'sleep', 'sendMedia', 'presence']);
+  assert.deepEqual(events[0], ['presence', jid, 'composing']);
+  assert.deepEqual(events[2], ['sendMedia', jid, data.length, 'image', 'image/jpeg', 'hola']);
+  assert.deepEqual(events[3], ['presence', jid, 'paused']);
+});
+
+test('sendMedia gasta cupo del tope, lo libera si falla 502 y valida entrada', async (t) => {
+  const clock = 5_000_000;
+  const events = [];
+  let fail = true;
+  const h = await openConnected(t, {
+    events,
+    nowMs: () => clock,
+    sendsPerHour: 1,
+    sendsPerDay: 1,
+    typingMaxMs: 0,
+    openSocket: async () => {
+      const driver = connectedDriver(events);
+      driver.sendMedia = async (jid, data, opts) => {
+        events.push(['sendMedia', jid, data.length, opts?.type]);
+        if (fail) {
+          fail = false;
+          throw new Error('fallo de envio');
+        }
+        return { id: 'MED-OK', key: { id: 'MED-OK', remoteJid: jid, fromMe: true } };
+      };
+      return driver;
+    },
+  });
+  const to = '5493511234567';
+  const opts = { type: 'video', mimetype: 'video/mp4', caption: 'clip' };
+  const skipped = await h.manager.sendMedia(h.sid, to, Buffer.from('x'), { type: 'audio', mimetype: 'audio/ogg' })
+    .catch((error) => error);
+  assert.ok(skipped instanceof SessionError && skipped.status === 400 && skipped.code === 'invalid_request');
+  const longCaption = await h.manager.sendMedia(h.sid, to, Buffer.from('x'), { ...opts, caption: 'a'.repeat(1025) })
+    .catch((error) => error);
+  assert.ok(longCaption instanceof SessionError && longCaption.status === 400 && longCaption.code === 'invalid_request');
+
+  const failed = await h.manager.sendMedia(h.sid, to, Buffer.from('v'), opts).catch((error) => error);
+  assert.ok(failed instanceof SessionError && failed.status === 502 && failed.code === 'send_failed');
+  // El fallo devolvió el cupo: el siguiente envía y después el tope da 429.
+  assert.equal((await h.manager.sendMedia(h.sid, to, Buffer.from('v'), opts)).id, 'MED-OK');
+  const limited = await h.manager.sendMedia(h.sid, to, Buffer.from('v'), opts).catch((error) => error);
+  assert.ok(limited instanceof SessionError && limited.status === 429 && limited.code === 'send_limit');
 });
 
 test('varios envíos al mismo chat: paused recién cuando terminan todos', async (t) => {

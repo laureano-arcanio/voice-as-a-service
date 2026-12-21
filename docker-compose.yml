@@ -242,6 +242,7 @@ services:
       WA_QR_GW_PEER_PUBLIC_KEY: ${WA_QR_VPS_WG_PUBLIC_KEY:-}
       WA_QR_GW_PEER_ENDPOINT: ${WA_QR_VPS_ENDPOINT:-}
       WA_AUDIO_MAX_BYTES: ${WA_AUDIO_MAX_BYTES:-4194304}
+      WA_QR_MEDIA_MAX_BYTES: ${WA_QR_MEDIA_MAX_BYTES:-16777216}
     read_only: true
     tmpfs:
       - /run:size=16m
