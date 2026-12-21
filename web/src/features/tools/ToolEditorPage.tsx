@@ -53,6 +53,7 @@ import {
   fromToolDraft,
   type Json,
   llmTool,
+  mediaNote,
   requiredSecrets,
   schemaToRows,
   TOOL_SLUG_RE,
@@ -107,6 +108,7 @@ function ToolEditor({
     }
   }, [mode, draft, jsonText]);
   const definition = parsed ?? fromToolDraft(draft);
+  const note = mediaNote(definition);
   const dirty = !saved || (parsed !== null && canonical(type, parsed) !== base);
   const clientSecrets = useClientSecrets(clientId);
   const credentials = useCredentials(clientId);
@@ -355,6 +357,16 @@ function ToolEditor({
                 <pre className="code" style={{ margin: 0, maxHeight: 360, overflow: 'auto' }}>
                   {JSON.stringify(llmTool(slug || saved?.slug || '', type, definition), null, 2)}
                 </pre>
+                {note && (
+                  <Alert variant="light" color="gray" mt="xs" title="Solo WhatsApp y chat web">
+                    <Text size="xs" className="mono">
+                      {note}
+                    </Text>
+                    <Text size="xs" c="dimmed" mt={4}>
+                      Se agrega al final de la descripción solo en esos canales; en voz va sin ella.
+                    </Text>
+                  </Alert>
+                )}
                 <Text size="sm" fw={600} mt="sm">
                   Secretos que pide
                 </Text>

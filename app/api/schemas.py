@@ -1339,7 +1339,11 @@ class ToolOut(BaseModel):
     revision: int
     secrets: list[str] = Field(description="Secretos que usa (con su credencial): del cliente o de cada agente que "
                                            "la use")
-    llm_tool: dict[str, Any] | None = Field(description="Lo que ve el modelo (formato de function calling de OpenAI)")
+    llm_tool: dict[str, Any] | None = Field(description="Lo que ve el modelo (formato de function calling de OpenAI) "
+                                                       "sin la nota de medios")
+    media_note: str | None = Field(default=None, description="Nota que se suma al final de la descripcion solo en los "
+                                                             "canales que muestran imagenes y videos (WhatsApp y chat "
+                                                             "web); null si la herramienta no trae media")
     used_by: list[ToolAgentRef]
     last_test_at: UTCDateTime | None
     last_test_ok: bool | None

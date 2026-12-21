@@ -521,16 +521,15 @@ export function llmParameters(type: ToolType, d: Json): Json {
   return { type: 'object', properties: props, ...(required.length ? { required } : {}) };
 }
 
-/** Formato de function calling de OpenAI: lo que recibe el modelo. */
 /** Notas que el servidor agrega a la descripcion (app/tools/schema.py, openai_tool). */
 const RESULT_NOTE = 'Devuelve {"ok": true, "data": ...} o {"ok": false, "error": ...}.';
-const MEDIA_NOTE =
+/** Solo se suma a la descripción en los canales que muestran imágenes y videos (WhatsApp y chat web). */
+export const MEDIA_NOTE =
   'Si el resultado trae "media", son imágenes o videos que se envían con tu respuesta: cada uno tiene "id", "tipo", "descripcion" y "estado". No inventes ni escribas URLs.';
 
-export function llmTool(slug: string, type: ToolType, d: Json, showsMedia = true): Json {
-  const description = [str(d.description).trim(), RESULT_NOTE, d.media && showsMedia ? MEDIA_NOTE : '']
-    .filter(Boolean)
-    .join(' ');
+/** Formato de function calling de OpenAI sin la nota de medios (lo que describe el servidor en `llm_tool`). */
+export function llmTool(slug: string, type: ToolType, d: Json): Json {
+  const description = [str(d.description).trim(), RESULT_NOTE].filter(Boolean).join(' ');
   return {
     type: 'function',
     function: {
@@ -539,6 +538,11 @@ export function llmTool(slug: string, type: ToolType, d: Json, showsMedia = true
       parameters: llmParameters(type, d),
     },
   };
+}
+
+/** La nota de medios que el servidor suma a la descripción en WhatsApp y chat web; null si no trae media. */
+export function mediaNote(d: Json): string | null {
+  return d.media ? MEDIA_NOTE : null;
 }
 
 // ---------- secretos que pide (espejo de required_secrets) ----------

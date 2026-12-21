@@ -13131,11 +13131,16 @@ export interface components {
             secrets: string[];
             /**
              * Llm Tool
-             * @description Lo que ve el modelo (formato de function calling de OpenAI)
+             * @description Lo que ve el modelo (formato de function calling de OpenAI) sin la nota de medios
              */
             llm_tool: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Media Note
+             * @description Nota que se suma al final de la descripcion solo en los canales que muestran imagenes y videos (WhatsApp y chat web); null si la herramienta no trae media
+             */
+            media_note?: string | null;
             /** Used By */
             used_by: components["schemas"]["ToolAgentRef"][];
             /** Last Test At */

@@ -870,14 +870,15 @@ herramientas (`max_tools`); las de código, si incluye `code_tools`.
   completa. **Autenticación:** elegir una **Credencial** del
   cliente o crearla ahí (**Nueva credencial**: Bearer, API key en header o query, Basic u OAuth2 client
   credentials, con su valor); "Configurada en esta herramienta" es la opción avanzada. **Lo que ve el
-  agente** muestra la función tal como le llega al modelo, y **Secretos que pide** marca **Cargado** o
-  **Falta** (con **Cargar valor**).
+  agente** muestra la función tal como le llega al modelo; si la herramienta trae imágenes y videos, la nota de
+  medios se muestra aparte, rotulada **Solo WhatsApp y chat web** (en voz la descripción va sin ella). **Secretos
+  que pide** marca **Cargado** o **Falta** (con **Cargar valor**).
 - **Imágenes y videos** (en **Respuesta**, también en las herramientas de código): el interruptor **El resultado
   trae imágenes o videos** agrega el bloque `media` ([`HERRAMIENTAS.md`](features/HERRAMIENTAS.md)): **Lista**
   (ruta en el resultado, ej. `fotos`), **URL de cada uno**, **Tipo** y **Descripción** opcionales (rutas relativas
   a cada item) y **Cantidad máxima** (1 a 5). Esos medios se descargan y validan al turno en WhatsApp y chat web;
-  la descripción que ve el modelo suma la nota de medios solo en esos canales (en voz va sin la nota). Guardar desde
-  el formulario conserva el bloque tal cual.
+  la descripción que ve el modelo suma la nota de medios solo en esos canales (en voz va sin la nota; el editor la
+  muestra aparte con el rótulo **Solo WhatsApp y chat web**). Guardar desde el formulario conserva el bloque tal cual.
 - **Nueva herramienta > Escribir código:** una función en JavaScript (`export default async function
   ({ args, secrets, call, vars })`) que arranca con un ejemplo. Al lado: **Parámetros**, **Secretos que
   usa** (llegan en `secrets`), **Hosts permitidos** (la función solo puede llamar a esos dominios) y el
