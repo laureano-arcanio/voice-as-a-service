@@ -876,7 +876,8 @@ herramientas (`max_tools`); las de código, si incluye `code_tools`.
   trae imágenes o videos** agrega el bloque `media` ([`HERRAMIENTAS.md`](features/HERRAMIENTAS.md)): **Lista**
   (ruta en el resultado, ej. `fotos`), **URL de cada uno**, **Tipo** y **Descripción** opcionales (rutas relativas
   a cada item) y **Cantidad máxima** (1 a 5). Esos medios se descargan y validan al turno en WhatsApp y chat web;
-  la descripción que ve el modelo suma la nota de medios. Guardar desde el formulario conserva el bloque tal cual.
+  la descripción que ve el modelo suma la nota de medios solo en esos canales (en voz va sin la nota). Guardar desde
+  el formulario conserva el bloque tal cual.
 - **Nueva herramienta > Escribir código:** una función en JavaScript (`export default async function
   ({ args, secrets, call, vars })`) que arranca con un ejemplo. Al lado: **Parámetros**, **Secretos que
   usa** (llegan en `secrets`), **Hosts permitidos** (la función solo puede llamar a esos dominios) y el

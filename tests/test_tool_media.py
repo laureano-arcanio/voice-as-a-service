@@ -94,6 +94,9 @@ def test_media_contract_validation_and_description():
     # La descripcion suma MEDIA_NOTE despues de RESULT_NOTE solo si hay media.
     with_media = S.openai_tool("fotos", tool)["function"]["description"]
     assert with_media.endswith(f"{S.RESULT_NOTE} {S.MEDIA_NOTE}")
+    # En un canal que no muestra medios (voz) la descripcion queda sin MEDIA_NOTE.
+    without_note = S.openai_tool("fotos", tool, shows_media=False)["function"]["description"]
+    assert without_note.endswith(S.RESULT_NOTE) and S.MEDIA_NOTE not in without_note
     without = S.openai_tool("fotos", S.parse("http", {"description": "Prueba.",
                                                      "http": {"url": "https://api.acme.com/x"}}))
     assert without["function"]["description"].endswith(S.RESULT_NOTE) and S.MEDIA_NOTE not in \

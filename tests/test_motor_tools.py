@@ -14,6 +14,7 @@ from app.conversation.engine import ConversationEngine
 from app.conversation.store import ConversationStore
 from app.llm.client import LLMClient
 from app.llm.spec import env_spec
+from app.tools import schema as S
 from scripts.tools import mock_api
 
 from .test_api import V1, admin, make_client  # noqa: F401  (admin: fixture)
@@ -159,6 +160,8 @@ async def test_media_tool_in_voice_does_not_download(api, admin, mock_api_url):
     engine = ConversationEngine(llm_with(script), ConversationStore(api.sessions), DbDefinitions(api.sessions))
     initial, _ = engine.start_conversation(agent["id"], c["id"])      # canal voz por defecto
     state, _ = await engine.process_turn(initial.conversation_id, "fotos", on_message=lambda t: None)
+    fotos = {t["function"]["name"]: t["function"]["description"] for t in script.requests[0]["tools"]}["fotos"]
+    assert fotos == f"Trae fotos. {S.RESULT_NOTE}" and S.MEDIA_NOTE not in fotos
     payload = json.loads(script.requests[1]["messages"][-1]["content"])
     assert payload["media"][0]["estado"] == "este canal no muestra imágenes ni videos"
     assert mock_api_url + "/media/foto" not in script.requests[1]["messages"][-1]["content"]
@@ -166,6 +169,38 @@ async def test_media_tool_in_voice_does_not_download(api, admin, mock_api_url):
     trace = [t for t in state.messages[-1].llm if t["kind"] == "herramienta"][0]
     assert trace["tool"]["media"][0]["host"] == "127.0.0.1"
     assert mock_api_url + "/media/foto" not in json.dumps(state.messages[-1].llm)
+
+
+async def test_media_note_in_whatsapp_and_not_in_voice(api, admin, mock_api_url):
+    """La nota de medios va solo en los canales que muestran medios (WhatsApp y chat web), no en voz."""
+    c = make_client(admin, max_tools=None)
+    tool = {"slug": "fotos", "type": "http", "definition": {
+        "description": "Trae fotos.", "http": {"method": "GET", "url": mock_api_url + "/media/casos/foto"},
+        "media": {"items": "fotos", "url": "archivo.url", "caption": "descripcion"}}}
+    assert admin.post(f"{V1}/clients/{c['id']}/tools", json=tool).status_code == 201
+    agent = admin.post(f"{V1}/agents", json={"client_id": c["id"], "name": "Fotos", "slug": "fotos_agent",
+                                             "definition": reference_data("demo_booking")}).json()
+    r = admin.put(f"{V1}/agents/{agent['id']}/definition",
+                  json={"definition": {**agent["definition"], "tools": [{"tool": "fotos"}]}})
+    assert r.status_code == 200, r.text
+    for channel, note in (("voice", False), ("whatsapp", True)):
+        script = Script(("Listo.", []))
+        engine = ConversationEngine(llm_with(script), ConversationStore(api.sessions), DbDefinitions(api.sessions))
+        initial, _ = engine.start_conversation(agent["id"], c["id"], channel=channel, opening=False)
+        await engine.process_turn(initial.conversation_id, "hola", on_message=lambda t: None)
+        desc = {t["function"]["name"]: t["function"]["description"] for t in script.requests[0]["tools"]}["fotos"]
+        assert (S.MEDIA_NOTE in desc) is note
+        assert desc == f"Trae fotos. {S.RESULT_NOTE}" + (f" {S.MEDIA_NOTE}" if note else "")
+
+
+async def test_turn_tools_reserves_carried_media_from_the_undone_turn(api, admin, mock_api_url):
+    """El turno rehecho arranca con los cupos de los medios que trae el turno deshecho (tope de 5 entre ambos)."""
+    script = Script(("Listo.", []))
+    engine, cid = setup(api, admin, mock_api_url, script)
+    state = engine.store.get(cid)
+    state.progress.carry_media = ["m1", "m2"]
+    turn = engine.tools.turn(engine.workflow(state), state, None)
+    assert turn is not None and turn.reserve_media(5) == 3
 
 
 async def test_media_tool_in_webchat_saves_media_and_message_has_ids(api, admin, mock_api_url):
@@ -188,6 +223,8 @@ async def test_media_tool_in_webchat_saves_media_and_message_has_ids(api, admin,
     engine = ConversationEngine(llm_with(script), ConversationStore(api.sessions), DbDefinitions(api.sessions))
     initial, _ = engine.start_conversation(agent["id"], c["id"], channel="webchat", opening=False)
     state, turn = await engine.process_turn(initial.conversation_id, "fotos", on_message=lambda t: None)
+    fotos = {t["function"]["name"]: t["function"]["description"] for t in script.requests[0]["tools"]}["fotos"]
+    assert fotos.endswith(f"{S.RESULT_NOTE} {S.MEDIA_NOTE}")
     payload = json.loads(script.requests[1]["messages"][-1]["content"])
     assert payload["media"][0]["estado"] == "se envía con tu respuesta"
     ids = state.messages[-1].media

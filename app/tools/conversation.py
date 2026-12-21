@@ -176,9 +176,10 @@ class ConversationTools:
             return None
         tools = TurnTools(specs=specs, ctx=self.context(workflow, state, actor),
                           settings=workflow.tool_settings or ToolSettings(), voice=state.channel == "voice",
-                          sessions=self.sessions, client_id=state.client_id, agent_id=state.agent_id)
+                          sessions=self.sessions, client_id=state.client_id, agent_id=state.agent_id,
+                          _media_reserved=len(state.progress.carry_media))
         # Sumidero solo en los canales que muestran imagenes y videos (voz y workflows: None, no descargan).
-        if state.channel in ("whatsapp", "webchat") and state.client_id:
+        if S.channel_shows_media(state.channel) and state.client_id:
             from ..services.media_store import StoreSink
             tools.ctx.media = StoreSink(
                 sessions=self.sessions, client_id=state.client_id, conversation_id=state.conversation_id,
@@ -266,8 +267,12 @@ class TurnTools:
     def by_name(self) -> dict[str, ToolSpec]:
         return {s.slug: s for s in self.specs}
 
+    @property
+    def shows_media(self) -> bool:
+        return S.channel_shows_media(self.ctx.channel)
+
     def openai_tools(self) -> list[dict]:
-        return [S.openai_tool(s.slug, s.tool) for s in self.specs]
+        return [S.openai_tool(s.slug, s.tool, shows_media=self.shows_media) for s in self.specs]
 
     @property
     def max_rounds(self) -> int:

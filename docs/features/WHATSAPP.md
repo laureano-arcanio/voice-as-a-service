@@ -200,7 +200,9 @@ Todo corre en `app` (no en `agent`): el webhook es HTTP y no hay room.
    inactiva o desconectada, el cliente está inactivo o su plan no incluye WhatsApp. En modo `owner` no se sigue con
    el flujo: ver [Modo de atención](#modo-de-atención-attendance).
 2. Junta lo que llega en `WA_DEBOUNCE_SECONDS` (2 s) en un turno, ordenado por el timestamp de Meta; un turno a la
-   vez por contacto. Si llega texto mientras responde el LLM, deshace el turno y responde todo junto.
+   vez por contacto. Si llega texto mientras responde el LLM, deshace el turno y responde todo junto; los medios del
+   turno deshecho se conservan sin repetirse (mismo `sha256`) y el tope de 5 es entre los dos intentos
+   ([HERRAMIENTAS.md](HERRAMIENTAS.md)).
 3. Conversación activa del contacto, o una nueva **sin apertura** (el primer mensaje del cliente es el turno 1). Si
    el contacto responde a una campaña, la apertura es el cuerpo de la plantilla (o el texto renderizado en QR) y
    atiende el agente de la campaña.
@@ -209,8 +211,9 @@ Todo corre en `app` (no en `agent`): el webhook es HTTP y no hay room.
    WhatsApp. El resumen para la persona del equipo usa `handoff.summary_prompt`, como en voz.
 5. Envío (`send_text`, recortado a `WA_MAX_REPLY_CHARS`, 4096) y `mark_read`. Los `statuses` no retroceden
    (`sent < delivered < read`); `failed` gana y guarda el error de Meta. Un envío fallido no se reintenta.
-   Si el turno guardó medios (imágenes o videos de las herramientas), van después del texto o la nota de voz,
-   uno por mensaje y en orden ([Imágenes y videos de respuesta](#imágenes-y-videos-de-respuesta)).
+   Justo después del texto, el entrante pasa a `answered` y, si el turno deriva, `handoffs.start` arranca la
+   rotación; después salen los medios si el turno los guardó (imágenes o videos de las herramientas), uno por
+   mensaje y en orden ([Imágenes y videos de respuesta](#imágenes-y-videos-de-respuesta)).
 
 **Topes:** `WA_MAX_TURN_CHARS` (2000) por turno, lo que pase se descarta; `WA_MAX_TURNS` (40) por conversación,
 después sigue en otra. Los turnos por `/conversations/{id}/turns` a una conversación de WhatsApp dan 409.
@@ -243,13 +246,17 @@ OGG ~240 bytes por carácter (600 caracteres ≈ 140 KB, bajo los 512 KB en que 
 Los medios que guarda una herramienta en el turno ([HERRAMIENTAS.md](HERRAMIENTAS.md)) quedan en `Message.media`
 (ids de `conversation_media`) y el canal los manda con la respuesta:
 
-- **Entrega:** después del texto o de la nota de voz, `service._send_medias` lee cada fila y archivo del cliente de
+- **Entrega:** después del texto o de la nota de voz (y de `set_inbound` y `handoffs.start` si deriva, para que la
+  rotación no espere las subidas), `service._send_medias` lee cada fila y archivo del cliente de
   la cuenta (`media_store.get`, `live`, `path_of`; una fila de otro cliente no existe) y manda un mensaje por medio
   en orden. Cada envío pasa por `_deliver` con tipo `image`/`video` y `detail={"media_id": ...}`, deja su fila en
   `wa_messages` y pone la fila de `conversation_media` en `enviado` o `fallido`. Una falla no corta los demás ni
   cambia el estado `answered` del entrante; un `token_rejected` desconecta la cuenta como en cualquier envío. Una
   respuesta vacía con medios igual manda los medios. Si la fila venció, está rechazada o falta el archivo, se omite
   (o queda `fallido`) sin cortar el resto.
+- **Turno rehecho que falla con derivación:** si el segundo intento levanta y vale la derivación del turno deshecho,
+  sus medios se envían una vez y, antes de mandarlos, se relee el estado, se vacía `progress.carry_media` y se guarda:
+  el turno siguiente no los repite.
 - **Cloud (Meta):** `CloudChannel.send_media` sube una sola vez cada archivo por cuenta (`wa_media_uploads`,
   `(account_id, sha256)` valido 25 días) con su mime y nombre, y manda `send_image`/`send_video` con `id` y
   `caption`. Si Meta rechaza un envío con un `media_id` cacheado (un error de respuesta que no es de token ni de red),

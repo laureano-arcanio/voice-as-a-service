@@ -93,6 +93,24 @@ def test_preview_with_the_agent_has_its_tools_and_areas(api, admin):  # noqa: F8
     assert webchat["system"].startswith(CHANNEL_INSTRUCTIONS["webchat"] + "\n\n")
 
 
+def test_preview_media_note_follows_the_channel(api, admin):  # noqa: F811
+    """La nota de medios de una herramienta solo va en los canales que muestran imagenes y videos."""
+    c = make_client(admin, max_tools=None)
+    tool = {"slug": "fotos", "type": "http", "definition": {
+        "description": "Trae fotos.", "http": {"url": "https://api.acme.com/fotos"},
+        "media": {"items": "fotos", "url": "url"}}}
+    assert admin.post(f"{V1}/clients/{c['id']}/tools", json=tool).status_code == 201
+    agent = admin.post(f"{V1}/agents", json={"client_id": c["id"], "name": "Fotos", "slug": "fotos",
+                                             "definition": reference_data("demo_booking")}).json()
+    definition = {**agent["definition"], "tools": [{"tool": "fotos"}]}
+    r = admin.put(f"{V1}/agents/{agent['id']}/definition", json={"definition": definition})
+    assert r.status_code == 200, r.text
+    voice = preview(admin, r.json()["definition"], agent_id=agent["id"])
+    whatsapp = preview(admin, r.json()["definition"], agent_id=agent["id"], channel="whatsapp")
+    assert voice["tools"][-1]["description"] == f"Trae fotos. {RESULT_NOTE}"
+    assert whatsapp["tools"][-1]["description"] == f"Trae fotos. {RESULT_NOTE} {MEDIA_NOTE}"
+
+
 def test_preview_without_the_agent_has_only_platform_tools(api, admin):  # noqa: F811
     _, agent = setup_agent(admin)
     out = preview(admin, agent["definition"])
