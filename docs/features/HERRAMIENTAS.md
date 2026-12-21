@@ -417,10 +417,11 @@ worker puede morir con la llamada. Corre **una sola vez por conversación**.
    (`retract_last_turn`, interrupción), sus herramientas pasan a `progress.carry_tools` y el turno siguiente las
    pone en su respuesta: una que ya tuvo efecto (reservar, cobrar) no se pierde ni se repite.
    Los medios que guardó el turno pasan igual a `progress.carry_media`; los ids de los medios de cada respuesta
-   van en `Message.media` (ver "Guardado, cuota y vencimiento de medios"). El turno rehecho arranca con los cupos
-   ocupados por los medios de `carry_media` y, al combinar `carry_media` con `TurnTools.media`, descarta los ids
-   nuevos cuyo `sha256` ya está en `carry_media` (gana el primero): cada medio sale una vez y el turno no pasa de 5
-   entre los dos intentos.
+   van en `Message.media` (ver "Guardado, cuota y vencimiento de medios"). El turno rehecho recibe en `StoreSink`
+   los `sha256` de `carry_media`: un medio con ese `sha256` reutiliza el id llevado sin reservar cupo y solo el
+   contenido nuevo reserva. `TurnTools._media_reserved` arranca en `len(progress.carry_media)` y, al combinar
+   `carry_media` con `TurnTools.media`, se descartan los ids nuevos cuyo `sha256` ya está en `carry_media` (gana el
+   primero): cada medio sale una vez y el turno no pasa de 5 entre los dos intentos.
 8. Con un LLM BYOK y respaldo propio: si el proveedor falla después de ejecutar una herramienta, no hay respaldo (la
    repetiría; `app/llm/resolver.py`).
 9. Si la persona interrumpe mientras corre una herramienta, la herramienta sigue: el pedido ya salió.
@@ -438,19 +439,22 @@ worker puede morir con la llamada. Corre **una sola vez por conversación**.
   dejan fila, sin archivo, con el motivo fijo en `reason`.
 - **Cuota y disco:** suma de `bytes` por `sha256` distinto de las filas vivas no rechazadas del cliente contra
   `media_storage_mb` efectivo (ajustes por cliente incluidos; `NULL` sin tope, `0` no incluido). El mismo
-  contenido pedido dos veces no suma. Antes de descargar se mira el plan y `api_content.has_room()` (el tope de 5
-  del turno también se reserva ahí); la cuota se decide al guardar, por `sha256`, así un lote con la cuota llena
-  puede reusar medios ya guardados y lo nuevo que no entra queda con "sin espacio". Dos turnos pueden pasarse como
-  mucho un turno de la cuota; el plan sin medios queda con "el plan no incluye imágenes ni videos".
+  contenido pedido dos veces no suma. La cuota se serializa por cliente con `pg_advisory_xact_lock` (el mismo lock
+  del barrido). Antes de descargar se mira el plan, `api_content.has_room()`, los lugares del tope de 5 del turno
+  y, con la cuota llena y sin `carry_media`, se corta con "sin espacio". Con `carry_media` se admite para poder
+  deduplicar por `sha256`: `save` reutiliza el id llevado sin reservar cupo y lo nuevo que no entra queda con
+  "sin espacio". El plan sin medios queda con "el plan no incluye imágenes ni videos".
 - **Respuesta:** `TurnTools.media` junta los ids aceptados y el motor los pone en `Message.media` (y en
   `AgentTurn.media`); la API los devuelve en `MessageOut.media`. No van al LLM ni a `{{call.messages}}`. En el
   turno rehecho, `TurnTools._media_reserved` arranca en `len(progress.carry_media)`. Si el segundo intento falla en
   la derivación por WhatsApp, se vacía `carry_media` al enviar los medios del turno deshecho para no repetirlos.
-- **Vencimiento:** un barrido en el lifespan de `app` cada 3600 s (`media_store.sweep`) borra las filas vencidas,
-  la caché `wa_media_uploads` de más de 25 días (Meta guarda 30), los archivos sin fila viva con mtime de más de 1 h
-  (gracia para un escritor que todavía no insertó su fila) y las carpetas de clientes que quedan vacías. Guardado y
-  barrido de un cliente se serializan con `pg_advisory_xact_lock` por cliente, y el barrido vuelve a comprobar que
-  no haya fila viva justo antes de borrar el archivo: un guardado nuevo del mismo `sha256` no queda borrado.
+- **Vencimiento:** un barrido en el lifespan de `app` cada 3600 s (`media_store.sweep`) borra las filas vencidas
+  de medios y la caché `wa_media_uploads` de más de 25 días (Meta guarda 30), y los devuelve y loguea por
+  separado; también los archivos sin fila viva con mtime de más de 1 h (gracia para un escritor que todavía no
+  insertó su fila) y las carpetas de clientes que quedan vacías. Guardado y barrido de un cliente se serializan con
+  `pg_advisory_xact_lock` por cliente; la carpeta vacía se saca dentro del lock, antes del commit, y `_write_file`
+  reintenta el `mkdir` una vez si desapareció. El barrido vuelve a comprobar que no haya fila viva justo antes de
+  borrar el archivo: un guardado nuevo del mismo `sha256` no queda borrado.
   `RECORDINGS_DIR/media/` está en el disco de datos, fuera del espejo
   a R2 y del backup. `media_store` expone además `get(s, client_id, id)`, `path_of(row)`, `live(row)` y
   `set_status(s, client_id, id, status, reason=None)` para el envío de WhatsApp y el servidor de medios.

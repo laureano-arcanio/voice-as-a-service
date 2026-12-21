@@ -378,6 +378,18 @@ async def media_texto(request: Request):
     return Response(b"esto no es una imagen ni un video", media_type="text/plain")
 
 
+@app.get("/media/color/{n}")
+async def media_color(n: int, request: Request):
+    """Imagen distinta por numero: varias fotos con distinto sha256 en un turno."""
+    from PIL import Image
+
+    await _record(request)
+    img = Image.new("RGB", (24, 24), ((n * 37) % 256, (n * 71) % 256, (n * 113) % 256))
+    out = io.BytesIO()
+    img.save(out, "JPEG")
+    return Response(out.getvalue(), media_type="image/jpeg")
+
+
 @app.get("/media/casos/{casos}")
 async def media_casos(casos: str, request: Request, tipo: str | None = None):
     """Respuesta con una foto por cada nombre: /media/casos/foto,video,error."""
