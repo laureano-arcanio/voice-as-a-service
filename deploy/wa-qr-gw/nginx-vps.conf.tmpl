@@ -30,13 +30,13 @@ http {
         listen __ADDR_VPS__:8090;
         allow __ADDR_SERVER2__;
         deny all;
-        client_max_body_size __AUDIO_BODY_MAX__;
-        client_body_timeout 30s;
+        client_max_body_size __BODY_MAX__;
+        client_body_timeout 60s;
         proxy_request_buffering off;
         proxy_buffering off;
-        proxy_read_timeout 30s;
-        proxy_send_timeout 30s;
-        send_timeout 30s;
+        proxy_read_timeout 60s;
+        proxy_send_timeout 60s;
+        send_timeout 60s;
         location / {
             set $wa_qr_upstream wa-qr:8090;
             proxy_pass http://$wa_qr_upstream;

@@ -193,6 +193,35 @@ if (mode === 'app') {
     });
     req.on('error', (e) => { console.error('audio:', e.message); process.exit(1); });
     req.end(payload);
+} else if (mode === 'http-media') {
+    const [host, port, totalRaw, expectRaw] = process.argv.slice(3);
+    const total = Number(totalRaw);
+    const expect = Number(expectRaw || 200);
+    const payload = Buffer.alloc(total, 0x63);
+    const wantSha = sha(payload);
+    const req = http.request({
+        host, port: Number(port), path: '/echo', method: 'POST',
+        headers: { 'Content-Length': String(total), 'Content-Type': 'video/mp4' },
+    }, (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => {
+            const body = Buffer.concat(chunks);
+            if (expect === 413) {
+                console.log(JSON.stringify({ status: res.statusCode, ok: res.statusCode === 413 }));
+                process.exit(res.statusCode === 413 ? 0 : 1);
+                return;
+            }
+            const ok = res.statusCode === 200 &&
+                res.headers['x-received-len'] === String(total) &&
+                res.headers['x-received-sha'] === wantSha &&
+                body.length === 4 * 1024 * 1024;
+            console.log(JSON.stringify({ status: res.statusCode, receivedLen: res.headers['x-received-len'], ok }));
+            process.exit(ok ? 0 : 1);
+        });
+    });
+    req.on('error', (e) => { console.error('media:', e.message); process.exit(1); });
+    req.end(payload);
 } else if (mode === 'tcp-idle') {
     const [host, port, idleMs] = process.argv.slice(3);
     const sock = net.createConnection({ host, port: Number(port) });
@@ -244,6 +273,7 @@ gw_run() {
         -e WA_QR_GW_PRIVATE_KEY="$priv" \
         -e WA_QR_GW_PEER_PUBLIC_KEY="$peer" \
         -e WA_AUDIO_MAX_BYTES=4194304 \
+        -e WA_QR_MEDIA_MAX_BYTES=8388608 \
         $extra "$GW_IMAGE" >/dev/null
 }
 
@@ -324,6 +354,15 @@ audio_out="$(docker exec "$APP" node /test.js http-audio 10.231.1.2 8090 2>&1)" 
     || failed "audio :8090 fallo: $audio_out"
 echo "$audio_out" | grep -q '"ok":true' || failed "audio :8090 respuesta inesperada: $audio_out"
 ok ":8090 cuerpo de 4 MB y respuesta de 4 MB en stream"
+
+# --- 2 bis: :8090 acepta hasta max(audio, medio) + 1 MB (4 MB audio, 8 MB media -> 9 MB) --------
+media_out="$(docker exec "$APP" node /test.js http-media 10.231.1.2 8090 6291456 200 2>&1)" \
+    || failed "media 6 MB por :8090 fallo: $media_out"
+echo "$media_out" | grep -q '"ok":true' || failed "media 6 MB respuesta inesperada: $media_out"
+media_big="$(docker exec "$APP" node /test.js http-media 10.231.1.2 8090 9437185 413 2>&1)" \
+    || failed "media 9 MB+1 por :8090 no dio 413: $media_big"
+echo "$media_big" | grep -q '"status":413' || failed "media 9 MB+1 respuesta inesperada: $media_big"
+ok ":8090 pasa 6 MB (tope de media) y corta 9 MB+1 con 413"
 
 # --- 3: TCP :5432 del vps al TCP de prueba; idle de 70 s y después escribe -----------------------
 docker exec "$WAQR" node /test.js tcp-idle 10.231.2.2 5432 70000 \

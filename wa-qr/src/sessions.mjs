@@ -41,6 +41,8 @@ const RECONNECT_LOST_ATTEMPTS = 5;
 export const LID_RESOLVE_TIMEOUT_MS = 5000;
 // Tope total del apagado, por debajo de los 10 s de `docker stop`.
 export const SHUTDOWN_TIMEOUT_MS = 8000;
+// Demora fija para enviar una imagen o video (presencia `composing` cuando el escribiendo está activo).
+export const MEDIA_SEND_DELAY_MS = 400;
 // Fracción del tope de apagado reservada para entregar los eventos encolados.
 const SHUTDOWN_EVENT_RESERVE_RATIO = 0.6;
 export const MAX_MEDIA = 100;
@@ -835,6 +837,36 @@ export function createSessionManager({
         releaseSendSlot(session.sends, slotAt);
         if (error instanceof SessionError) throw error;
         logWarn(`no se pudo enviar un audio en ${sid}`);
+        throw new SessionError(502, 'send_failed');
+      }
+    },
+
+    async sendMedia(sid, to, data, { type, mimetype, caption = '' } = {}) {
+      const session = requireSession(sid);
+      if (session.status !== 'connected' || !session.driver) {
+        throw new SessionError(409, 'not_connected');
+      }
+      if (type !== 'image' && type !== 'video') throw new SessionError(400, 'invalid_request');
+      if (typeof mimetype !== 'string' || !mimetype.trim()) throw new SessionError(400, 'invalid_request');
+      if (typeof caption !== 'string' || caption.length > 1024) throw new SessionError(400, 'invalid_request');
+      if (!data || !data.length) throw new SessionError(400, 'invalid_request');
+      const jid = jidForSend(session, to);
+      if (!jid) throw new SessionError(400, 'invalid_request');
+      const slotAt = nowMs();
+      if (!takeSendSlot(session.sends, slotAt, sendLimits)) throw new SessionError(429, 'send_limit');
+      const driver = session.driver;
+      triggerPendingReads(session, jid);
+      try {
+        const result = await performSend(session, driver, jid, {
+          presenceType: 'composing',
+          delayMs: MEDIA_SEND_DELAY_MS,
+          run: () => driver.sendMedia(jid, data, { type, mimetype, caption }),
+        });
+        return rememberSent(session, result);
+      } catch (error) {
+        releaseSendSlot(session.sends, slotAt);
+        if (error instanceof SessionError) throw error;
+        logWarn(`no se pudo enviar un medio en ${sid}`);
         throw new SessionError(502, 'send_failed');
       }
     },
