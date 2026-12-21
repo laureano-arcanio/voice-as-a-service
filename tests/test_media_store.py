@@ -6,13 +6,21 @@ import datetime
 import hashlib
 import os
 import uuid
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
 
 from app.db import utcnow
-from app.models import Client, ClientLimitAdjustment, ConversationMedia, ConversationRow, Tier
+from app.models import (
+    Client,
+    ClientLimitAdjustment,
+    ConversationMedia,
+    ConversationRow,
+    Tier,
+    WaMediaUpload,
+)
 from app.services import media_store
 from app.tools import media as M
 from app.services.media_store import StoreSink
@@ -232,6 +240,69 @@ def test_sweep_removes_expired_orphans_and_empty_folders(sessions):
     with sessions() as s:
         left = list(s.scalars(select(ConversationMedia)).all())
     assert [r.sha256 for r in left] == [hashlib.sha256(b"viva").hexdigest()]
+
+
+def test_sweep_does_not_delete_a_file_saved_during_the_race(sessions, monkeypatch):
+    client_id, conv_id = setup_client(sessions)
+    now = utcnow()
+    data = b"nuevo" * 100
+    sha = hashlib.sha256(data).hexdigest()
+    target = media_store._write_file(client_id, sha, "jpg", b"viejo-huerfano")
+    old_epoch = (now - datetime.timedelta(hours=2)).replace(tzinfo=datetime.UTC).timestamp()
+    os.utime(target, (old_epoch, old_epoch))
+
+    sink = StoreSink(sessions, client_id, conv_id, turn=1)
+    original_is_file, original_stat = Path.is_file, Path.stat
+    armed = fired = False
+
+    def is_file(self, *args, **kwargs):
+        nonlocal armed
+        result = original_is_file(self, *args, **kwargs)
+        if self == target and result:
+            armed = True
+        return result
+
+    def stat(self, *args, **kwargs):
+        nonlocal fired
+        result = original_stat(self, *args, **kwargs)
+        if armed and not fired and self == target:
+            # Simula el guardado que entra justo despues del stat y antes del unlink.
+            fired = True
+            assert sink._save(SPEC, good_item(data)) == M.STATE_SENT
+        return result
+
+    monkeypatch.setattr(Path, "is_file", is_file)
+    monkeypatch.setattr(Path, "stat", stat)
+
+    rows, files = media_store.sweep(sessions, now=now)
+
+    assert rows == 0 and files == 0
+    assert target.exists() and target.read_bytes() == data
+    with sessions() as s:
+        live = media_store.get(s, client_id, sink.media_ids[0])
+        assert media_store.live(live) and live.sha256 == sha
+
+
+def test_sweep_purges_old_wa_media_uploads(sessions):
+    _, _ = setup_client(sessions)
+    now = utcnow()
+    with sessions() as s:
+        s.add_all([
+            WaMediaUpload(account_id="acc-1", sha256="a" * 64, media_id="vieja",
+                          uploaded_at=now - datetime.timedelta(days=26)),
+            WaMediaUpload(account_id="acc-1", sha256="b" * 64, media_id="limite",
+                          uploaded_at=now - datetime.timedelta(days=25)),
+            WaMediaUpload(account_id="acc-1", sha256="c" * 64, media_id="nueva",
+                          uploaded_at=now - datetime.timedelta(days=24)),
+        ])
+        s.commit()
+
+    rows, files = media_store.sweep(sessions, now=now)
+
+    assert (rows, files) == (2, 0)
+    with sessions() as s:
+        left = list(s.scalars(select(WaMediaUpload)).all())
+    assert [r.media_id for r in left] == ["nueva"]
 
 
 def test_path_validation_and_live():

@@ -154,7 +154,7 @@ termina, se guarda y el `GET` lo muestra al volver. Al terminar bien, `UPDATE tu
 se cuenta.
 
 Eventos SSE: `event: delta` `{"text": ...}`, `event: done` `{"message": ..., "ended": false, "media": [{"type": "image"|"video", "url": ..., "caption": ...}]}` (el texto final
-reemplaza los deltas; `media` trae solo los disponibles, con URL firmada), `event: error` `{"code": "unavailable", "detail": ...}` y `: ping` cada 15 s. Headers:
+reemplaza los deltas; `media` trae solo los disponibles, con URL firmada; si armar los medios falla por un error de base, se loguea y el `done` sale con `media: []`), `event: error` `{"code": "unavailable", "detail": ...}` y `: ping` cada 15 s. Headers:
 `Cache-Control: no-cache` y `X-Accel-Buffering: no`. `EventSource` no hace POST: el iframe lo lee con `fetch` +
 `ReadableStream` (T6).
 
