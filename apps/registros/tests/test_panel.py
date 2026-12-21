@@ -1000,6 +1000,7 @@ def test_pagina_de_archivos(browser, uno):
     r = client.get("/media")
     assert r.status_code == 200
     assert 'id="upload"' in r.text and 'name="archivo"' in r.text
+    assert "video MP4 H.264" in r.text
     assert 'src="/static/panel.js"' in r.text and "admin.js" not in r.text
     assert not re.search(r"<script(?![^>]*\bsrc=)", r.text) and " style=" not in r.text
     assert "unsafe-inline" not in r.headers["content-security-policy"]

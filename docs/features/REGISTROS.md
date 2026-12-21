@@ -33,7 +33,7 @@ Migraciones propias en `apps/registros/migrations/` (`0001_inicial`, `0002_admin
 | `persons`, `person_phones` | Ficha (datos del formulario, `al_dia`, versión, baja lógica) y sus teléfonos, sacados del formulario por el manifiesto |
 | `conversation_choices` | La ficha que la persona confirmó en una conversación, para el link y el cobro |
 | `charges` | Un cobro por `(tenant, conversation_id)`; hoy `simulated` |
-| `media_files` | Archivos del tenant (imagen JPG/PNG/WebP o video MP4): etiqueta, ficha opcional, descripción, mime, bytes, datos y autor; tope total por tenant `REGISTROS_MEDIA_MAX_MB` (200 MB por defecto) y auditoría de alta, cambio de descripción y baja |
+| `media_files` | Archivos del tenant (imagen JPG/PNG/WebP o video MP4 H.264): etiqueta, ficha opcional, descripción, mime, bytes, datos y autor; tope total por tenant `REGISTROS_MEDIA_MAX_MB` (200 MB por defecto) y auditoría de alta, cambio de descripción y baja |
 | `record_links` | Link `/c/<token>` de una conversación, con vencimiento |
 | `audit_log` | Login, vistas y cambios de fichas, aperturas de link. Nada de lo que hace el admin |
 
@@ -53,8 +53,9 @@ inválida o revocada). El pre-call falla sin reintento y el agente atiende sin l
 conversación no se cobra. Desactivar espera a los cobros en curso: después del 204 no se registra ninguno. El admin sigue
 viendo y editando el espacio y sus fichas. Reactivar revive las claves no revocadas y el login; las sesiones no vuelven.
 
-**Archivos:** el panel (`/media`, JSON `/panel/api/media`) sube imágenes JPG/PNG/WebP (hasta 5 MB) y videos MP4 (hasta
-16 MB) con el cuerpo crudo por `fetch`, sin multipart; la app corta la lectura a 16 MB. El tipo se decide por bytes
+**Archivos:** el panel (`/media`, JSON `/panel/api/media`) sube imágenes JPG/PNG/WebP (hasta 5 MB) y videos MP4 H.264
+(hasta 16 MB; `ftyp` con marca `isom`, `mp41`, `mp42` o `avc1`) con el cuerpo crudo por `fetch`, sin multipart; la app
+corta la lectura a 16 MB. El tipo se decide por bytes
 mágicos, todo se filtra por tenant y el tope total por espacio es `REGISTROS_MEDIA_MAX_MB` (200 por defecto). La API
 `/v1/media` los lista y sirve con clave `read` (`GET /v1/media?etiqueta=&persona=`,
 `GET /v1/media/{id}/content`), con `url` absoluta desde `REGISTROS_PUBLIC_URL` para que la herramienta mande la misma
