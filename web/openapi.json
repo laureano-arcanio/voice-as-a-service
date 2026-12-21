@@ -27895,6 +27895,7 @@
        "max_call_links",
        "max_team_members",
        "max_tools",
+       "media_storage_mb",
        "max_web_widgets",
        "web_chat_conversations_month",
        "web_chat_max_concurrent",
@@ -27993,6 +27994,7 @@
        "max_call_links",
        "max_team_members",
        "max_tools",
+       "media_storage_mb",
        "max_web_widgets",
        "web_chat_conversations_month",
        "web_chat_max_concurrent",
@@ -28113,6 +28115,7 @@
        "max_call_links",
        "max_team_members",
        "max_tools",
+       "media_storage_mb",
        "max_web_widgets",
        "web_chat_conversations_month",
        "web_chat_max_concurrent",
@@ -38267,6 +38270,20 @@
       "description": "Herramientas del cliente (APIs y codigo). null: sin tope; 0: no incluido",
       "default": 0
      },
+     "media_storage_mb": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Media Storage Mb",
+      "description": "Espacio para imagenes y videos que devuelven las herramientas (MB). null: sin tope; 0: no incluido",
+      "default": 200
+     },
      "code_tools": {
       "type": "boolean",
       "title": "Code Tools",
@@ -38654,6 +38671,17 @@
       ],
       "title": "Max Tools"
      },
+     "media_storage_mb": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Media Storage Mb"
+     },
      "code_tools": {
       "type": "boolean",
       "title": "Code Tools"
@@ -38779,6 +38807,7 @@
      "whatsapp",
      "external_agent",
      "max_tools",
+     "media_storage_mb",
      "code_tools",
      "max_web_widgets",
      "web_chat_conversations_month",
@@ -39134,6 +39163,18 @@
        }
       ],
       "title": "Max Tools"
+     },
+     "media_storage_mb": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Media Storage Mb"
      },
      "code_tools": {
       "anyOf": [
