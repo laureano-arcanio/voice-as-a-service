@@ -19,7 +19,7 @@ import socket
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, urlencode, urlparse, urlunparse
 
 import httpcore
@@ -27,6 +27,9 @@ import httpx
 
 from ..config import settings
 from . import schema as S
+
+if TYPE_CHECKING:
+    from .media import MediaSink
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +58,7 @@ class ToolContext:
     vars: dict[str, Any] = field(default_factory=dict)
     hidden: set[str] = field(default_factory=set)    # las ocultas: se tachan como un secreto en lo que ve el modelo
     secrets: dict[str, str] = field(default_factory=dict)
+    media: "MediaSink | None" = None      # sumidero de imagenes y videos del turno; None: el canal no los muestra
     timezone: str = "America/Argentina/Buenos_Aires"
 
     def hidden_values(self) -> dict[str, str]:
@@ -94,6 +98,8 @@ class ToolResult:
     hidden: set[str] = field(default_factory=set)    # los de `assigned` con hide: no llegan al modelo
     transport: bool = False               # no hubo respuesta (timeout o conexion): el pedido se puede repetir
     code: str | None = None               # tipo de falla, sin texto de la respuesta (diagnostico de un workflow)
+    # Medios extraidos: {tipo, descripcion, host, bytes, estado}; nunca la URL.
+    media: list[dict] = field(default_factory=list)
 
     def trace(self) -> dict:
         out = {"ok": self.ok, "status": self.status, "ms": self.ms}
@@ -101,6 +107,8 @@ class ToolResult:
             out["request"] = self.request
         if self.logs:
             out["logs"] = self.logs
+        if self.media:
+            out["media"] = self.media
         return out
 
 
@@ -269,7 +277,14 @@ def finish(spec: ToolSpec, result: ToolResult, ctx: ToolContext, redactor: Redac
                 if a.hide:
                     _drop_path(data, a.path)
         data = pick(data, tool.response.pick)
-        out = {"ok": True, "status": result.status, "data": data} if result.status else {"ok": True, "data": data}
+        result.media = redactor(result.media)
+        out: dict[str, Any] = {"ok": True}
+        if result.status:
+            out["status"] = result.status
+        if result.media:
+            out["media"] = [{"id": f"m{i + 1}", "tipo": m["tipo"], "descripcion": m["descripcion"],
+                             "estado": m["estado"]} for i, m in enumerate(result.media)]
+        out["data"] = data
     else:
         out = {"ok": False, **({"status": result.status} if result.status else {}), "error": result.error}
     result.data = redactor(result.data)
@@ -355,6 +370,21 @@ class SafeHttp:
     async def __aexit__(self, *exc) -> None:
         await self.pool.aclose()
 
+    async def get_binary(self, url: str, headers: dict[str, str], limit: int) -> tuple[int, bytes, bool]:
+        """GET sin decodificar el cuerpo: (HTTP, bytes, si se corto por pasar `limit`)."""
+        t = self.timeout_s
+        try:
+            async with asyncio.timeout(t):
+                async with self.pool.stream("GET", url, headers=list(headers.items()),
+                                            extensions={"timeout": {"connect": t, "read": t, "write": t,
+                                                                    "pool": t}}) as resp:
+                    data, cut = await _read_binary(resp, limit)
+                    return resp.status, data, cut
+        except (TimeoutError, httpcore.TimeoutException):
+            raise HttpTimeout() from None
+        except (httpcore.NetworkError, httpcore.ProtocolError, httpcore.UnsupportedProtocol) as e:
+            raise HttpError(type(e).__name__) from None
+
     async def request(self, method: str, url: str, headers: dict[str, str], body: bytes | None) -> Response:
         t = self.timeout_s
         try:
@@ -434,6 +464,32 @@ def sign(secret: str, body: bytes, now: int | None = None) -> str:
     return f"t={t},v1={mac}"
 
 
+async def auth_parts(auth: S.Auth, ctx: ToolContext, client: SafeHttp, refresh_token: bool = False
+                     ) -> tuple[dict[str, str], list[tuple[str, str]]]:
+    """Los headers y parametros de query de la autenticacion de una herramienta (o de un pedido de sus medios al
+    mismo origen)."""
+    headers: dict[str, str] = {}
+    query: list[tuple[str, str]] = []
+    if auth.type == "credential":
+        raise ToolFailure("missing_credential", f"No existe la credencial {auth.credential}")
+    if auth.type == "bearer":
+        prefix = "Bearer " if auth.prefix is None else auth.prefix
+        headers[auth.header or "Authorization"] = prefix + _lookup(ctx, "secrets", auth.secret)
+    elif auth.type == "api_key":
+        key = _lookup(ctx, "secrets", auth.secret)
+        if (auth.in_ or "header") == "query":
+            query.append((auth.name, key))
+        else:
+            headers[auth.name] = key
+    elif auth.type == "basic":
+        user = render(auth.username or "", ctx)
+        password = _lookup(ctx, "secrets", auth.secret)
+        headers["Authorization"] = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
+    elif auth.type == "oauth2_client_credentials":
+        headers["Authorization"] = "Bearer " + await oauth_token(auth, ctx, client, refresh_token)
+    return headers, query
+
+
 @dataclass
 class Built:
     method: str
@@ -465,24 +521,9 @@ async def build_request(tool: S.HttpTool, args: dict, ctx: ToolContext, client: 
                "X-Atentina-Conversation-Id": ctx.conversation_id, "X-Atentina-Tool": ""}
     for name, value in h.headers.items():
         headers[name] = render(value, ctx)
-    auth = h.auth
-    if auth.type == "credential":
-        raise ToolFailure("missing_credential", f"No existe la credencial {auth.credential}")
-    if auth.type == "bearer":
-        prefix = "Bearer " if auth.prefix is None else auth.prefix
-        headers[auth.header or "Authorization"] = prefix + _lookup(ctx, "secrets", auth.secret)
-    elif auth.type == "api_key":
-        key = _lookup(ctx, "secrets", auth.secret)
-        if (auth.in_ or "header") == "query":
-            query.append((auth.name, key))
-        else:
-            headers[auth.name] = key
-    elif auth.type == "basic":
-        user = render(auth.username or "", ctx)
-        password = _lookup(ctx, "secrets", auth.secret)
-        headers["Authorization"] = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
-    elif auth.type == "oauth2_client_credentials":
-        headers["Authorization"] = "Bearer " + await oauth_token(auth, ctx, client, refresh_token)
+    auth_headers, auth_query = await auth_parts(h.auth, ctx, client, refresh_token)
+    headers.update(auth_headers)
+    query.extend(auth_query)
     if query:
         existing = parsed.query + "&" if parsed.query else ""
         parsed = parsed._replace(query=existing + urlencode(query))
@@ -516,6 +557,20 @@ async def build_request(tool: S.HttpTool, args: dict, ctx: ToolContext, client: 
 def _header(resp: httpcore.Response, name: str) -> str:
     wanted = name.lower().encode()
     return next((v.decode("latin-1") for k, v in resp.headers if k.lower() == wanted), "")
+
+
+async def _read_binary(resp: httpcore.Response, limit: int) -> tuple[bytes, bool]:
+    """El cuerpo crudo, cortado al pasar `limit` bytes (sin decodificar como texto)."""
+    length = _header(resp, "content-length")
+    if length.isdigit() and int(length) > limit:
+        return b"", True
+    chunks, size = [], 0
+    async for chunk in resp.aiter_stream():
+        size += len(chunk)
+        if size > limit:
+            return b"", True
+        chunks.append(chunk)
+    return b"".join(chunks), False
 
 
 async def _read(resp: httpcore.Response) -> tuple[Any, bool]:
@@ -644,5 +699,11 @@ async def run(spec: ToolSpec, args: Any, ctx: ToolContext, call_id: str | None =
         except Exception:
             logger.exception("tools: fallo %s", spec.slug)
             result = ToolResult(ok=False, error="error interno al ejecutar la herramienta", code="internal")
+    if result.ok and spec.tool.media is not None:
+        try:
+            from . import media
+            await media.apply(spec, result, ctx)
+        except Exception:
+            logger.exception("tools: fallo al procesar los medios de %s", spec.slug)
     result.ms = round((time.perf_counter() - started) * 1000)
     return finish(spec, result, ctx, redactor)

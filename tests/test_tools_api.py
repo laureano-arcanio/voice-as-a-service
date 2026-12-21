@@ -7,6 +7,7 @@ from cryptography.fernet import Fernet
 
 from app.agents.templates import reference_data
 from app.config import settings
+from app.tools import schema as S
 from scripts.tools import mock_api
 
 from .test_api import (  # noqa: F401  (admin: fixture)
@@ -231,6 +232,26 @@ def test_test_with_agent_secrets_and_with_inline_secrets(api, admin, mock_api_ur
                          json={"type": "http", "definition": tool["definition"],
                                "args": {"sucursal": "norte", "fecha": "2026-11-05"}}).json()
     assert not missing["ok"] and "MOCK_TOKEN" in missing["error"]
+
+
+def test_media_tool_description_and_test_use_the_trial_sink(api, admin, mock_api_url):
+    c = make_client(admin, max_tools=None)
+    definition = {"description": "Trae fotos.",
+                  "http": {"method": "GET", "url": mock_api_url + "/media/casos/foto"},
+                  "media": {"items": "fotos", "url": "archivo.url", "type": "tipo", "caption": "descripcion"}}
+    r = admin.post(f"{V1}/clients/{c['id']}/tools", json={"slug": "fotos", "type": "http", "definition": definition})
+    assert r.status_code == 201, r.text
+    assert r.json()["llm_tool"]["function"]["description"].endswith(f"{S.RESULT_NOTE} {S.MEDIA_NOTE}")
+    # La prueba descarga y valida aunque el canal del ejemplo sea voz (TrialSink).
+    out = admin.post(f"{V1}/clients/{c['id']}/tools/fotos/test",
+                     json={"args": {}, "call": {"channel": "voice"}}).json()
+    assert out["ok"], out
+    assert "se envía con tu respuesta" in out["llm"]
+    assert mock_api_url + "/media/foto" not in out["llm"]
+    assert mock_api_url + "/media/foto" not in json.dumps(out["data"])
+    draft = admin.post(f"{V1}/clients/{c['id']}/tools/test",
+                       json={"type": "http", "definition": definition, "args": {}}).json()
+    assert draft["ok"] and json.loads(draft["llm"])["media"][0]["tipo"] == "imagen"
 
 
 def test_code_test_without_runner_says_so(api, admin, monkeypatch):

@@ -31,6 +31,7 @@ from ..models import (
     ToolVersion,
 )
 from ..tools import schema as S
+from ..tools.media import TrialSink
 from ..tools.runtime import ToolContext, ToolResult, ToolSpec, run
 from ..whatsapp import crypto
 from . import limits as limits_service
@@ -733,7 +734,8 @@ async def test_tool(s_factory, client_id: str, tool_type: str, definition: dict,
     ctx = ToolContext(conversation_id=str(call.get("id") or "prueba"), channel=call.get("channel") or "voice",
                       mode=call.get("mode") or "prueba", from_=call.get("from"), to=call.get("to"),
                       phone=call.get("phone"), direction=call.get("direction"), summary=call.get("summary"),
-                      messages=messages, agent_slug=agent_slug, vars=values_in, secrets=values)
+                      messages=messages, agent_slug=agent_slug, vars=values_in, secrets=values,
+                      media=TrialSink())
     spec = ToolSpec(slug=slug, type=tool_type, revision=revision, tool=tool)
     return await run(spec, args, ctx)
 

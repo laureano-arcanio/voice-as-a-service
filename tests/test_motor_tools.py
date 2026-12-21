@@ -143,6 +143,31 @@ async def test_classic_calls_the_tool_and_answers_with_the_result(api, admin, mo
     assert state.progress.variable_sources["sucursal_nombre"] == "tool:consultar_turnos"
 
 
+async def test_media_tool_in_voice_does_not_download(api, admin, mock_api_url):
+    """Sin sumidero (voz y workflows) el medio se lista con el estado del canal y no se descarga."""
+    c = make_client(admin, max_tools=None)
+    tool = {"slug": "fotos", "type": "http", "definition": {
+        "description": "Trae fotos.", "http": {"method": "GET", "url": mock_api_url + "/media/casos/foto"},
+        "media": {"items": "fotos", "url": "archivo.url", "caption": "descripcion"}}}
+    assert admin.post(f"{V1}/clients/{c['id']}/tools", json=tool).status_code == 201
+    agent = admin.post(f"{V1}/agents", json={"client_id": c["id"], "name": "Fotos", "slug": "fotos_agent",
+                                             "definition": reference_data("demo_booking")}).json()
+    r = admin.put(f"{V1}/agents/{agent['id']}/definition",
+                  json={"definition": {**agent["definition"], "tools": [{"tool": "fotos"}]}})
+    assert r.status_code == 200, r.text
+    script = Script(("", [("fotos", {})]), ("Listo.", []))
+    engine = ConversationEngine(llm_with(script), ConversationStore(api.sessions), DbDefinitions(api.sessions))
+    initial, _ = engine.start_conversation(agent["id"], c["id"])      # canal voz por defecto
+    state, _ = await engine.process_turn(initial.conversation_id, "fotos", on_message=lambda t: None)
+    payload = json.loads(script.requests[1]["messages"][-1]["content"])
+    assert payload["media"][0]["estado"] == "este canal no muestra imágenes ni videos"
+    assert mock_api_url + "/media/foto" not in script.requests[1]["messages"][-1]["content"]
+    assert [r["path"] for r in mock_api.RECEIVED] == ["/media/casos/foto"]
+    trace = [t for t in state.messages[-1].llm if t["kind"] == "herramienta"][0]
+    assert trace["tool"]["media"][0]["host"] == "127.0.0.1"
+    assert mock_api_url + "/media/foto" not in json.dumps(state.messages[-1].llm)
+
+
 async def test_the_model_speaking_first_skips_the_start_phrase(api, admin, mock_api_url):
     script = Script(("Ya me fijo. ", [("consultar_turnos", {"sucursal": "norte", "fecha": "2026-11-05"})]),
                     ("A las 15.", []))

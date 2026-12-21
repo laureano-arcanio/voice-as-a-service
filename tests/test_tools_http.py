@@ -342,6 +342,24 @@ async def test_http_is_only_for_private_hosts(monkeypatch):
     assert not result.ok and "https" in result.error
 
 
+async def test_media_block_runs_after_http_and_before_finish(mock_api_url):
+    from app.tools import media
+    from app.tools.media import TrialSink
+
+    definition = http_tool(mock_api_url + "/media/casos/foto") | {
+        "media": {"items": "fotos", "url": "archivo.url", "caption": "descripcion"}}
+    result = await runtime.run(spec(definition), {}, ctx(media=TrialSink()))
+    assert result.ok
+    body = json.loads(result.llm)
+    assert list(body) == ["ok", "status", "media", "data"]
+    assert body["media"][0]["estado"] == media.STATE_SENT
+    assert mock_api_url + "/media/foto" not in result.llm and "url" not in result.data["fotos"][0]["archivo"]
+    # Sin bloque media, el resultado es el de siempre.
+    plain = await runtime.run(spec(http_tool(mock_api_url + "/sucursales/{sucursal}/turnos", **TURNOS)),
+                              {"sucursal": "centro", "fecha": "2026-11-05"}, ctx())
+    assert list(json.loads(plain.llm)) == ["ok", "status", "data"] and plain.media == []
+
+
 def test_sign_format():
     header = runtime.sign("s3cr3t", b'{"a":1}', now=1700000000)
     assert header == "t=1700000000,v1=" + __import__("hmac").new(

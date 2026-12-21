@@ -45,6 +45,8 @@ FORBIDDEN_HEADERS = {"host", "content-length", "transfer-encoding", "connection"
 SCALARS = ("string", "integer", "number", "boolean")
 MAX_CODE_CHARS = 50_000
 MAX_SECRET_CHARS = 10_000
+# Rutas con puntos e indices, como las de response.pick y las relativas de media.
+PATH_RE = re.compile(r"[A-Za-z0-9_\-]+(\[\d+\])*(\.[A-Za-z0-9_\-]+(\[\d+\])*)*")
 
 
 def templates(text: str) -> list[tuple[str, str | None]]:
@@ -147,8 +149,26 @@ class ResponseConfig(BaseModel):
     @classmethod
     def _paths(cls, value: list[str]) -> list[str]:
         for p in value:
-            if not re.fullmatch(r"[A-Za-z0-9_\-]+(\[\d+\])*(\.[A-Za-z0-9_\-]+(\[\d+\])*)*", p):
+            if not PATH_RE.fullmatch(p):
                 raise ValueError(f"response.pick: ruta invalida {p!r} (ej. data.items[0].nombre)")
+        return value
+
+
+class MediaConfig(BaseModel):
+    """Imagenes y videos que devuelve el resultado: rutas en los datos (items, url, type y caption relativas a
+    cada item) para extraerlos y descargarlos al turno (docs/features/HERRAMIENTAS.md)."""
+    model_config = {"extra": "forbid"}
+    items: str = Field(min_length=1, max_length=200)
+    url: str = Field(min_length=1, max_length=200)
+    type: str | None = Field(default=None, min_length=1, max_length=200)
+    caption: str | None = Field(default=None, min_length=1, max_length=200)
+    max: int = Field(default=5, ge=1, le=5)
+
+    @field_validator("items", "url", "type", "caption")
+    @classmethod
+    def _paths(cls, value: str | None) -> str | None:
+        if value is not None and not PATH_RE.fullmatch(value):
+            raise ValueError(f"media: ruta invalida {value!r} (ej. fotos[0].archivo.url)")
         return value
 
 
@@ -296,6 +316,7 @@ class ToolBase(BaseModel):
     messages: Messages = Field(default_factory=Messages)
     response: ResponseConfig = Field(default_factory=ResponseConfig)
     assign: list[Assign] = Field(default_factory=list, max_length=10)
+    media: MediaConfig | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -545,11 +566,14 @@ def llm_parameters(tool: HttpTool | CodeTool) -> dict:
 
 # Protocolo del resultado (lo que devuelve runtime.finish), al final de cada descripcion.
 RESULT_NOTE = 'Devuelve {"ok": true, "data": ...} o {"ok": false, "error": ...}.'
+MEDIA_NOTE = ('Si el resultado trae "media", son imágenes o videos que se envían con tu respuesta: cada uno tiene '
+              '"id", "tipo", "descripcion" y "estado". No inventes ni escribas URLs.')
 
 
 def openai_tool(slug: str, tool: HttpTool | CodeTool) -> dict:
     """Formato de function calling de OpenAI (chat completions), el que hablan todos los proveedores."""
-    description = " ".join(p for p in (tool.description.strip(), RESULT_NOTE) if p)
+    description = " ".join(p for p in (tool.description.strip(), RESULT_NOTE,
+                                       MEDIA_NOTE if tool.media else "") if p)
     return {"type": "function", "function": {"name": slug, "description": description,
                                              "parameters": llm_parameters(tool)}}
 

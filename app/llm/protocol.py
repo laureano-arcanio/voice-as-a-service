@@ -4,8 +4,9 @@ constante o la funcion que usa el motor, sin copiar el texto: lo que se muestra 
 "Lo que recibe el modelo" (GET /variables/catalog -> protocol); es el mismo para todos los clientes."""
 from ..conversation.models import WEB_CHAT_CHANNEL
 from ..services.handoff import SUMMARY_FORMAT
+from ..tools import media as tool_media
 from ..tools.conversation import not_found
-from ..tools.schema import RESULT_NOTE
+from ..tools.schema import MEDIA_NOTE, RESULT_NOTE
 from ..voice import dtmf
 from .anthropic_client import OPENING
 from .prompt import (
@@ -35,6 +36,15 @@ def entries() -> list[dict]:
          "text": OPENING, "channels": ALL},
         {"key": "tool_result_note", "label": "Final de la descripción de cada herramienta del cliente",
          "text": RESULT_NOTE, "channels": ALL},
+        {"key": "media_note", "label": "Final de la descripción de una herramienta que devuelve imágenes y videos",
+         "text": MEDIA_NOTE, "channels": ["whatsapp", WEB_CHAT_CHANNEL]},
+        {"key": "media_sent", "label": "Estado de un medio que se envía con la respuesta",
+         "text": tool_media.STATE_SENT, "channels": ["whatsapp", WEB_CHAT_CHANNEL]},
+        {"key": "media_channel", "label": "Estado de un medio en un canal que no muestra imágenes ni videos",
+         "text": tool_media.STATE_CHANNEL, "channels": ["voice"]},
+        {"key": "media_failed",
+         "label": "Estado de un medio que no se pudo obtener (motivos: " + ", ".join(tool_media.REASONS) + ")",
+         "text": tool_media.failed("<motivo>"), "channels": ["whatsapp", WEB_CHAT_CHANNEL]},
         {"key": "tool_not_found", "label": "Resultado de una herramienta del cliente que el turno no tiene",
          "text": not_found("<nombre>"), "channels": ALL},
         {"key": "truncated", "label": "Marca de recorte de los argumentos y el resultado de una herramienta en el "
