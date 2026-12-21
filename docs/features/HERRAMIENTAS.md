@@ -438,9 +438,10 @@ worker puede morir con la llamada. Corre **una sola vez por conversación**.
   dejan fila, sin archivo, con el motivo fijo en `reason`.
 - **Cuota y disco:** suma de `bytes` por `sha256` distinto de las filas vivas no rechazadas del cliente contra
   `media_storage_mb` efectivo (ajustes por cliente incluidos; `NULL` sin tope, `0` no incluido). El mismo
-  contenido pedido dos veces no suma. Antes de descargar se mira plan, cuota y `api_content.has_room()`; al
-  guardar se mira el tamaño real. Dos turnos pueden pasarse como mucho un turno de la cuota. Sin lugar o sin
-  disco queda con "sin espacio"; plan sin medios, con "el plan no incluye imágenes ni videos".
+  contenido pedido dos veces no suma. Antes de descargar se mira el plan y `api_content.has_room()` (el tope de 5
+  del turno también se reserva ahí); la cuota se decide al guardar, por `sha256`, así un lote con la cuota llena
+  puede reusar medios ya guardados y lo nuevo que no entra queda con "sin espacio". Dos turnos pueden pasarse como
+  mucho un turno de la cuota; el plan sin medios queda con "el plan no incluye imágenes ni videos".
 - **Respuesta:** `TurnTools.media` junta los ids aceptados y el motor los pone en `Message.media` (y en
   `AgentTurn.media`); la API los devuelve en `MessageOut.media`. No van al LLM ni a `{{call.messages}}`. En el
   turno rehecho, `TurnTools._media_reserved` arranca en `len(progress.carry_media)`. Si el segundo intento falla en
