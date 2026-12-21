@@ -252,8 +252,11 @@ producción: LiveKit Cloud no se usa. Detalle, formatos de número, síntomas y 
 - `atentina-hostmon.service`: colector del host para Prometheus (`make monitoring-host-install`), solo server2.
 - El monitoreo, el CRM y Registros vuelven por `restart: unless-stopped`.
 - **Disco de datos de server2** (`DATA_DISK`, ext4, `/etc/fstab` por UUID, antes de Docker, `nofail`): `audios/`
-  (`RECORDINGS_DIR`, con el spool `line-spool/` de Asterisk, el Estudio en `studio/` y el contenido de la API de inferencia en
-  `api/`; todo menos `line-spool/` se sincroniza sin cifrar a R2; con menos de `API_CONTENT_MIN_FREE_GB` libres no se guarda contenido de la API) y `backups/` (`BACKUP_DIR`). `/etc/hdparm.conf` le saca el reposo: la grabación escribe en el
+  (`RECORDINGS_DIR`, con el spool `line-spool/` de Asterisk, el Estudio en `studio/`, el contenido de la API de inferencia en
+  `api/` y los medios de las herramientas en `media/`; todo menos `line-spool/` y `media/` se sincroniza sin cifrar a
+  R2; con menos de `API_CONTENT_MIN_FREE_GB` libres no se guarda contenido de la API ni medios) y `backups/` (`BACKUP_DIR`).
+  `media/` vive solo en el disco de datos: queda fuera de R2 y del backup y lo vence el barrido de la app (30 días).
+  `/etc/hdparm.conf` le saca el reposo: la grabación escribe en el
   event loop del worker. Sin montar, el backup falla a propósito y el chequeo avisa.
 
 **Cron del usuario, solo en server2** (`deploy/crontab`, `make cron-install`; logs en `~/atentina-ops/`):
@@ -271,7 +274,7 @@ producción: LiveKit Cloud no se usa. Detalle, formatos de número, síntomas y 
   correr `make cron-install` para que las corridas de 00:00 y 12:00 usen el código nuevo. `backup.sh` sube a `r2://<bucket>/daily/<STAMP>/` la base, `crm` y las extra, `.env`,
   agentes en JSON, `storage/`, `secrets/` (Google Analytics del CRM y clave del registro MCP),
   certificado SIP y embeddings, cifrados con `deploy/backup-key.asc`, y
-  `latest` apunta al último completo. Los **audios** (`RECORDINGS_DIR`, sin `line-spool/`, incluido el
+  `latest` apunta al último completo. Los **audios** (`RECORDINGS_DIR`, sin `line-spool/` ni `media/`, incluido el
   Estudio y `api/`) y el **checkpoint del TTS** van como espejo incremental bajo `audios/` y `tts/`, sin
   cifrar: no se re-suben ni se borran al borrarse en el server. Restaurar: `make backup-fetch TTS=1 AUDIOS=1`.
   `make backup-list` lista los últimos. Costo hoy ~5 GB (checkpoint 4,3 GB, audios 254 MB y 60

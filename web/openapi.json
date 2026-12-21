@@ -29472,6 +29472,20 @@
       ],
       "title": "Tools"
      },
+     "media": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Media"
+     },
      "voice_note": {
       "type": "boolean",
       "title": "Voice Note",

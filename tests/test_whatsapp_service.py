@@ -243,6 +243,40 @@ async def test_text_arriving_while_the_llm_answers_redoes_the_turn(sessions):
     assert [m["text"] for m in conv.messages] == ["hola\nquiero un turno", "combinada"]
 
 
+async def test_text_arriving_while_the_llm_answers_keeps_the_media_ids(sessions):
+    """El turno deshecho ya habia guardado medios: el combinado los conserva en su respuesta (carry_media)."""
+    from app.conversation.models import ToolSettings
+    from app.tools.conversation import TurnTools
+    from app.tools.runtime import ToolContext
+
+    started, gate = asyncio.Event(), asyncio.Event()
+
+    class SlowMediaLLM(FakeLLM):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.media = iter(["m1", "m2"])
+
+        async def converse(self, workflow, state, user_message, on_message=None, tools=None):
+            started.set()
+            await gate.wait()
+            if tools is not None:
+                tools.media.append(next(self.media))
+            return await super().converse(workflow, state, user_message, on_message, tools=tools)
+
+    w = make_wa(sessions, llm=SlowMediaLLM(reply("vieja"), reply("combinada")))
+    w.engine.tools.turn = lambda workflow, state, actor: TurnTools(
+        specs=[], ctx=ToolContext(), settings=ToolSettings())
+    w.service.handle_payload(text_payload("hola", "wamid.a"))
+    await asyncio.wait_for(started.wait(), 1)
+    w.service.handle_payload(text_payload("quiero un turno", "wamid.b"))
+    gate.set()
+    await w.service.drain()
+    assert [c[0] for c in w.llm.calls] == ["hola", "hola\nquiero un turno"]
+    (conv,) = conversations(sessions)
+    assert [m["text"] for m in conv.messages] == ["hola\nquiero un turno", "combinada"]
+    assert conv.messages[-1]["media"] == ["m1", "m2"]
+
+
 def image_payload(wamid: str) -> dict:
     p = fixture("audio.json")
     msg = p["entry"][0]["changes"][0]["value"]["messages"][0]

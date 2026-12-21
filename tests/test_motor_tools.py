@@ -168,6 +168,71 @@ async def test_media_tool_in_voice_does_not_download(api, admin, mock_api_url):
     assert mock_api_url + "/media/foto" not in json.dumps(state.messages[-1].llm)
 
 
+async def test_media_tool_in_webchat_saves_media_and_message_has_ids(api, admin, mock_api_url):
+    """En el chat web (y WhatsApp) el sumidero guarda el medio del cliente y la respuesta lleva sus ids."""
+    from app.models import ConversationMedia
+    from app.services import media_store
+    from sqlalchemy import select
+
+    c = make_client(admin, max_tools=None)
+    tool = {"slug": "fotos", "type": "http", "definition": {
+        "description": "Trae fotos.", "http": {"method": "GET", "url": mock_api_url + "/media/casos/foto"},
+        "media": {"items": "fotos", "url": "archivo.url", "caption": "descripcion"}}}
+    assert admin.post(f"{V1}/clients/{c['id']}/tools", json=tool).status_code == 201
+    agent = admin.post(f"{V1}/agents", json={"client_id": c["id"], "name": "Fotos", "slug": "fotos_agent",
+                                             "definition": reference_data("demo_booking")}).json()
+    r = admin.put(f"{V1}/agents/{agent['id']}/definition",
+                  json={"definition": {**agent["definition"], "tools": [{"tool": "fotos"}]}})
+    assert r.status_code == 200, r.text
+    script = Script(("", [("fotos", {})]), ("Listo.", []))
+    engine = ConversationEngine(llm_with(script), ConversationStore(api.sessions), DbDefinitions(api.sessions))
+    initial, _ = engine.start_conversation(agent["id"], c["id"], channel="webchat", opening=False)
+    state, turn = await engine.process_turn(initial.conversation_id, "fotos", on_message=lambda t: None)
+    payload = json.loads(script.requests[1]["messages"][-1]["content"])
+    assert payload["media"][0]["estado"] == "se envía con tu respuesta"
+    ids = state.messages[-1].media
+    assert ids and turn.media == ids
+    with api.sessions() as s:
+        rows = list(s.scalars(select(ConversationMedia)).all())
+        assert len(rows) == 1 and rows[0].id == ids[0]
+        row = rows[0]
+        assert (row.client_id, row.conversation_id, row.turn) == (c["id"], initial.conversation_id, 1)
+        assert (row.tool_slug, row.tool_revision, row.status) == ("fotos", 1, "ok")
+        assert media_store.path_of(row).is_file()
+        assert media_store.used_bytes(s, c["id"]) == row.bytes
+
+
+async def test_media_turn_cap_is_five_across_parallel_calls(api, admin, mock_api_url):
+    """El tope de 5 es del turno entre todas las llamadas (corren en paralelo): el resto queda rechazado."""
+    from urllib.parse import urlencode
+
+    from app.models import ConversationMedia
+    from app.tools.media import REASON_LIMIT
+    from sqlalchemy import select
+
+    c = make_client(admin, max_tools=None)
+    url = mock_api_url + "/media/items?" + urlencode({"nombres": "foto,foto,foto,foto"})
+    tool = {"slug": "fotos", "type": "http", "definition": {
+        "description": "Trae fotos.", "http": {"method": "GET", "url": url},
+        "media": {"items": "fotos", "url": "archivo.url", "caption": "descripcion"}}}
+    assert admin.post(f"{V1}/clients/{c['id']}/tools", json=tool).status_code == 201
+    agent = admin.post(f"{V1}/agents", json={"client_id": c["id"], "name": "Fotos", "slug": "fotos_agent",
+                                             "definition": reference_data("demo_booking")}).json()
+    r = admin.put(f"{V1}/agents/{agent['id']}/definition",
+                  json={"definition": {**agent["definition"], "tools": [{"tool": "fotos"}]}})
+    assert r.status_code == 200, r.text
+    script = Script(("", [("fotos", {}), ("fotos", {})]), ("Listo.", []))
+    engine = ConversationEngine(llm_with(script), ConversationStore(api.sessions), DbDefinitions(api.sessions))
+    initial, _ = engine.start_conversation(agent["id"], c["id"], channel="webchat", opening=False)
+    state, _ = await engine.process_turn(initial.conversation_id, "fotos", on_message=lambda t: None)
+    assert len(state.messages[-1].media) == 5
+    with api.sessions() as s:
+        rows = list(s.scalars(select(ConversationMedia)).all())
+    assert len([r for r in rows if r.status == "ok"]) == 5
+    rejected = [r for r in rows if r.status == "rechazado"]
+    assert len(rejected) == 3 and {r.reason for r in rejected} == {REASON_LIMIT}
+
+
 async def test_the_model_speaking_first_skips_the_start_phrase(api, admin, mock_api_url):
     script = Script(("Ya me fijo. ", [("consultar_turnos", {"sucursal": "norte", "fecha": "2026-11-05"})]),
                     ("A las 15.", []))

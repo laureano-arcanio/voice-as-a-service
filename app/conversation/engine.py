@@ -242,9 +242,12 @@ class ConversationEngine:
         # relee el estado y el turno solo agrega lo suyo.
         state = self.store.get(conversation_id)
         # Las herramientas del turno que se deshizo van en esta respuesta y se limpian aca: si este tambien se
-        # deshace, vuelven con las suyas (retract_last_turn).
+        # deshace, vuelven con las suyas (retract_last_turn). Los medios, igual.
         tool_calls = state.progress.carry_tools + (result.tools or [])
         state.progress.carry_tools = []
+        media_ids = state.progress.carry_media + (turn_tools.media if turn_tools else [])
+        state.progress.carry_media = []
+        result.media = media_ids or None
         undo = state.model_dump(include={"status", "fields", "progress"}, exclude={"progress": {"undo"}})
         undo["n_messages"] = len(state.messages)
         state.progress.model_tools = offered
@@ -261,7 +264,8 @@ class ConversationEngine:
         _use_last_reply(result, state)
         state.messages += [Message(role="user", text=user_message, voice_note=media.user_voice_note, dtmf=dtmf),
                            Message(role="assistant", text=result.assistant_message, llm=trace,
-                                   handoff=result.handoff, tools=tool_calls or None, repeat=result.repeat)]
+                                   handoff=result.handoff, tools=tool_calls or None, media=media_ids or None,
+                                   repeat=result.repeat)]
         self.store.save(state)
 
         # Igual en todos los canales: se extrae al terminar (end_call) o al cortar la conversacion
@@ -492,5 +496,7 @@ class ConversationEngine:
         restored = ConversationState.model_validate({**state.model_dump(), **undo})
         restored.progress.carry_tools = ([t for m in removed for t in (m.tools or [])]
                                          + restored.progress.carry_tools)
+        restored.progress.carry_media = ([i for m in removed for i in (m.media or [])]
+                                         + restored.progress.carry_media)
         self.store.save(restored)
         return True

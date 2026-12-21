@@ -9452,6 +9452,8 @@ export interface components {
             tools?: {
                 [key: string]: unknown;
             }[] | null;
+            /** Media */
+            media?: string[] | null;
             /**
              * Voice Note
              * @default false

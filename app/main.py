@@ -78,6 +78,7 @@ from .mcp import server as mcp_server
 from .services.demo import allowed_origins
 from .services.line_recordings import line_recordings_loop
 from .services.line_spool import line_spool_loop
+from .services.media_store import media_sweep_loop
 from .services.web_chats import web_chat_loop
 from .agent_tests.runs import agent_tests_loop
 from .services.studio import studio_loop
@@ -118,6 +119,8 @@ async def lifespan(app: FastAPI):
     line_recordings = asyncio.create_task(line_recordings_loop())
     # Chats web sin mensajes del visitante: cierre y extraccion final (app/services/web_chats.py).
     web_chats_sweep = asyncio.create_task(web_chat_loop())
+    # Medios de las herramientas vencidos y archivos huerfanos (app/services/media_store.py).
+    media_sweep = asyncio.create_task(media_sweep_loop())
     yield
     sweep.cancel()
     sending.cancel()
@@ -131,6 +134,7 @@ async def lifespan(app: FastAPI):
     line_spool.cancel()
     line_recordings.cancel()
     web_chats_sweep.cancel()
+    media_sweep.cancel()
 
 
 def create_app() -> FastAPI:

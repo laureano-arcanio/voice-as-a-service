@@ -17,7 +17,8 @@ modelo no ve: antes y después de la conversación (ver Workflows). Estado: en p
 | `agent_secrets` (0032) | `agent_id`, `name`, `value_enc`, `last4`, `description`: valor propio del agente, pisa al del cliente |
 | `credentials` (0035) | `client_id`, `slug`, `name`, `description`, `auth` (JSON de un `Auth`, sin valor: `auth.secret` es el nombre del secreto) |
 | `tool_runs` (0036) | una fila por ejecución en una conversación: `slug`, `type`, `ok`, `status_code`, `ms`, `error` (reportes del admin) |
-| `tiers` (0032) | `max_tools` (`NULL` = sin tope, `0` = no incluido), `code_tools` |
+| `tiers` (0032, 0078) | `max_tools` (`NULL` = sin tope, `0` = no incluido), `media_storage_mb` (espacio para imágenes y videos en MB; `NULL` sin tope, `0` no incluido, default 200), `code_tools` |
+| `conversation_media` (0078) | una fila por medio y llamada (rechazados incluidos, sin archivo): `client_id`, `conversation_id`, `turn`, `tool_slug`, `tool_revision`, `sha256`, `mime`, `bytes`, `width`, `height`, `duration_ms`, `caption`, `status` (`ok`, `rechazado`, `enviado`, `fallido`), `reason`, `source_host`, `created_at`, `expires_at` (30 días) |
 | `conversations.post_call_status`, `_attempts`, `_next_at`, `_note` (0048) | Estado del post-call de la conversación (ver Workflows) |
 
 - Secretos: nombre `^[A-Z][A-Z0-9_]{1,63}$`, valor hasta 10.000 caracteres, cifrado con Fernet y `WA_TOKEN_KEY`
@@ -413,9 +414,35 @@ worker puede morir con la llamada. Corre **una sola vez por conversación**.
    igual en cada turno, que es lo que mantiene el prefix cache de vLLM. Si el turno se deshace
    (`retract_last_turn`, interrupción), sus herramientas pasan a `progress.carry_tools` y el turno siguiente las
    pone en su respuesta: una que ya tuvo efecto (reservar, cobrar) no se pierde ni se repite.
+   Los medios que guardó el turno pasan igual a `progress.carry_media`; los ids de los medios de cada respuesta
+   van en `Message.media` (ver "Guardado, cuota y vencimiento de medios").
 8. Con un LLM BYOK y respaldo propio: si el proveedor falla después de ejecutar una herramienta, no hay respaldo (la
    repetiría; `app/llm/resolver.py`).
 9. Si la persona interrumpe mientras corre una herramienta, la herramienta sigue: el pedido ya salió.
+
+## Guardado, cuota y vencimiento de medios
+
+- **Sumidero por canal:** `ConversationTools.turn` arma un `StoreSink` (`app/services/media_store.py`) solo en
+  `whatsapp` y `webchat` con cliente; en voz, workflows y casos de prueba no hay sumidero y no se descarga nada.
+  El tope es de 5 medios por turno entre todas las llamadas (corren en paralelo), reservado sin `await` entre
+  chequeo y suma; los que no entran quedan rechazados con "tope de 5 por respuesta".
+- **Guardado:** un archivo por `(cliente, sha256)` en `RECORDINGS_DIR/media/<client_id>/<sha256>.<ext>`
+  (`client_id` UUID y `sha256` hex validados al armar la ruta), siempre por temporal + `os.replace` (renueva el
+  mtime; dos escritores del mismo sha no se pisan a medias). Una fila de `conversation_media` por medio y llamada
+  (`turn` = 1 + mensajes de usuario del turno), con `expires_at = created_at + 30 días`; los rechazados también
+  dejan fila, sin archivo, con el motivo fijo en `reason`.
+- **Cuota y disco:** suma de `bytes` por `sha256` distinto de las filas vivas no rechazadas del cliente contra
+  `media_storage_mb` efectivo (ajustes por cliente incluidos; `NULL` sin tope, `0` no incluido). El mismo
+  contenido pedido dos veces no suma. Antes de descargar se mira plan, cuota y `api_content.has_room()`; al
+  guardar se mira el tamaño real. Dos turnos pueden pasarse como mucho un turno de la cuota. Sin lugar o sin
+  disco queda con "sin espacio"; plan sin medios, con "el plan no incluye imágenes ni videos".
+- **Respuesta:** `TurnTools.media` junta los ids aceptados y el motor los pone en `Message.media` (y en
+  `AgentTurn.media`); la API los devuelve en `MessageOut.media`. No van al LLM ni a `{{call.messages}}`.
+- **Vencimiento:** un barrido en el lifespan de `app` cada 3600 s (`media_store.sweep`) borra las filas vencidas,
+  los archivos sin fila viva con mtime de más de 1 h (gracia para un escritor que todavía no insertó su fila) y
+  las carpetas de clientes que quedan vacías. `RECORDINGS_DIR/media/` está en el disco de datos, fuera del espejo
+  a R2 y del backup. `media_store` expone además `get(s, client_id, id)`, `path_of(row)`, `live(row)` y
+  `set_status(s, client_id, id, status, reason=None)` para el envío de WhatsApp y el servidor de medios.
 
 No hay confirmación de plataforma: el pedido de confirmar con la persona va escrito en la `description` y decide el
 modelo. `confirm` está deprecado y se acepta un ciclo más (`ToolBase._without_confirm`): se quita y, con `true`, suma
