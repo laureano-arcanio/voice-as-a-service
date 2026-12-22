@@ -13,22 +13,26 @@ import { useAreaPath } from '@/features/support/paths';
 import { formatDateTimeLong, formatValue } from '@/lib/format';
 import type { MessageDetail } from './api';
 import { useMessage } from './api';
+import { useWaAccounts, useWaTemplates } from '@/features/whatsapp/api';
 import { errorText, kindLabel, phoneText } from './labels';
+import { findTemplate, renderTemplate, type TemplateParam } from './templateText';
 import { StatusBadge } from './MessagesTable';
 
-/** Lo que se ve en la burbuja: el texto libre, o la plantilla con un renglón `nombre: valor` por parámetro. */
-function bubbleText(m: MessageDetail): string {
-  const d = m.detail as {
-    body?: string;
-    template?: { name?: string; language?: string; params?: { name?: string | null; value?: string }[] };
-  };
-  if (d.body) return d.body;
-  const t = d.template;
+type Detail = {
+  body?: string;
+  template?: { name?: string; language?: string | null; params?: TemplateParam[] };
+};
+
+/** Plantilla enviada: "Plantilla nombre (idioma)" y un renglón `nombre: valor` por parámetro. */
+function templateSummary(m: MessageDetail): string {
+  const t = (m.detail as Detail).template;
   if (!t?.name) return '';
   const head = `Plantilla ${t.name}${t.language ? ` (${t.language})` : ''}`;
   const lines = (t.params ?? []).map((p, i) => `${p.name || i + 1}: ${p.value ?? ''}`);
   return [head, ...lines].join('\n');
 }
+
+const digits = (s: string | null | undefined) => (s ?? '').replace(/\D/g, '');
 
 /** Un mensaje saliente de la plataforma (aviso al equipo, campaña, eco de la app): una sola burbuja. */
 export function MessageDetailPage() {
@@ -37,6 +41,15 @@ export function MessageDetailPage() {
   const areaPath = useAreaPath();
   const isAdmin = useIsAdmin();
   const { enter } = useSupportSwitch();
+  const m0 = query.data;
+  // El cuerpo de una plantilla vive en Meta: se busca en la cuenta de la línea (cache largo, no se le pega a Meta en cada detalle).
+  const tpl = (m0?.detail as Detail | undefined)?.template;
+  const accounts = useWaAccounts(isAdmin ? (m0?.client_id ?? undefined) : undefined);
+  const account = tpl?.name
+    ? (accounts.data ?? []).find((a) => digits(a.display_phone_number) === digits(m0?.business_number))
+    : undefined;
+  const templates = useWaTemplates(account?.id, 10 * 60_000);
+  const found = tpl?.name ? findTemplate(templates.data, tpl.name, tpl.language) : undefined;
 
   const back = (
     <Button
@@ -75,7 +88,11 @@ export function MessageDetailPage() {
       <QueryState query={query}>
         {(m) => {
           const err = errorText(m.error, waErrorText);
-          const text = bubbleText(m);
+          const body = (m.detail as Detail).body;
+          const rendered = found ? renderTemplate(found.components ?? [], tpl?.params ?? []) : '';
+          const summary = body ? '' : templateSummary(m);
+          // Con la plantilla de Meta la burbuja lleva el texto que llegó; si no, lo que se guardó al enviar.
+          const text = body || rendered || summary;
           const messages: ChatMessage[] = text
             ? [{ role: 'assistant', text, at: m.created_at ?? undefined } as ChatMessage]
             : [];
@@ -147,6 +164,13 @@ export function MessageDetailPage() {
               {messages.length > 0 && (
                 <Card>
                   <ChatView messages={messages} agentLabel={m.direction === 'out' ? 'Enviado' : 'Recibido'} />
+                  {rendered && (
+                    <Text size="xs" c="dimmed" mt="sm" style={{ whiteSpace: 'pre-line' }}>
+                      {summary}
+                      {'\n'}Texto actual de la plantilla en Meta: si la editaron después, puede no ser el que
+                      se envió.
+                    </Text>
+                  )}
                 </Card>
               )}
             </Stack>

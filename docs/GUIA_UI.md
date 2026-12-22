@@ -506,8 +506,10 @@ alcanza. En la navegación, arriba de todo.
   enviado; el error, en el tooltip).
 - Un chat abre la conversación de siempre (su botón vuelve a Mensajes). Un saliente abre `/mensajes/{id}`: destinatario,
   número, línea, tipo, área, fecha, estado y error (código de Meta, o el motivo en español si no llegó a Meta), el link a
-  la conversación de origen o a la campaña, y su texto en una burbuja (plantilla con un renglón `nombre: valor` por
-  parámetro, o el `body` guardado en un texto por QR).
+  la conversación de origen o a la campaña, y su texto en una burbuja: el `body` guardado en un texto por QR; una
+  plantilla muestra el texto que llegó (encabezado, cuerpo con los valores y pie, leídos de la plantilla en Meta, con un aviso de
+  que es el texto actual) y debajo, en chico, su nombre, idioma y un renglón `nombre: valor` por parámetro; si no se encuentra la
+  plantilla o Meta no responde, solo esto último en la burbuja.
 - Solo el admin de la plataforma tiene el borrar por fila, únicamente en los chats: confirmación y deshabilitado mientras
   el chat está **Activa**. Se borra el chat con sus mensajes; un saliente no se borra por fila.
 - El Admin del cliente (y el admin) ve en los chats cerrados el ícono **Volver a correr el análisis**, igual que en Conversaciones y Chat web (menú de versión y confirmación). No aparece en chats **Activa**, sin análisis, con la extracción en cola ni en los salientes.

@@ -158,6 +158,7 @@ borra con confirmación (`POST /calls/bulk-delete`, deshabilitado mientras está
 El Admin del cliente (y el admin) tiene además "Volver a correr el análisis" (`POST /calls/{id}/analyze`, el de Conversaciones) en los chats cerrados con `has_analysis` y sin extracción en cola; refresca la lista.
 Los salientes no se borran por fila. Conversaciones ya no pide `mode=whatsapp`; Contactos y Campañas siguen mostrando los
 chats por `GET /calls`.
+El detalle de una plantilla busca la cuenta por `business_number` y pide sus plantillas a `GET /whatsapp/accounts/{id}/templates` (cache de 10 min en el navegador) para mostrar el texto con los valores en el cuerpo; si falla, muestra lo guardado en `detail`.
 
 Webhook (`app/whatsapp/webhook.py`, fuera de `/api/v1`):
 
