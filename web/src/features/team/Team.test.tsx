@@ -1024,6 +1024,59 @@ describe('equipo: áreas con rutas y WhatsApp', () => {
     );
   });
 
+  it('si la plantilla creció, el campo del {{n}} nuevo acepta el valor y se manda con los guardados', async () => {
+    // Guardada con 4 parámetros y la plantilla de Meta ahora tiene 5 {{n}}.
+    const guardia = {
+      ...VENTAS,
+      id: 'a3',
+      name: 'Guardia',
+      whatsapp: {
+        account_id: 'wa1',
+        call_template: {
+          name: 'derivacion_guardia',
+          language: 'es_AR',
+          params: ['persona', 'area', 'ficha', 'resumen'],
+        },
+        wait_seconds: 120,
+      },
+    };
+    const calls = mockApi({
+      ...waRoutes(),
+      'GET /api/v1/whatsapp/accounts/wa1/templates': () =>
+        jsonResponse([
+          tpl('derivacion_guardia', 'Llamada de {{1}} en {{2}}. Ficha {{3}}: {{4}}. Cliente {{5}}.'),
+        ]),
+      'GET /api/v1/plan/features': PLAN_WA(true),
+      'GET /api/v1/handoff-areas': () => jsonResponse([guardia, POSVENTA]),
+      'PATCH /api/v1/handoff-areas/a3': () => jsonResponse(guardia),
+    });
+    renderWithProviders(<TeamPage />, { me: CLIENT_USER });
+    await userEvent.click(await screen.findByRole('button', { name: 'Editar el área Guardia' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Editar área Guardia' });
+    const field = (n: number) =>
+      within(dialog).getByRole('textbox', { name: new RegExp(`Valor de \\{\\{${n}\\}\\}`) });
+    // Los cuatro guardados siguen en su campo.
+    expect(field(1)).toHaveValue('persona');
+    expect(field(2)).toHaveValue('area');
+    expect(field(3)).toHaveValue('ficha');
+    expect(field(4)).toHaveValue('resumen');
+    // El {{5}} del cuerpo acepta el valor, aunque no estuviera en los parámetros guardados.
+    expect(field(5)).toHaveValue('');
+    await userEvent.type(field(5), 'cliente');
+    expect(field(5)).toHaveValue('cliente');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Guardar cambios' }));
+    await waitFor(() => expect(sent(calls, 'PATCH', '/api/v1/handoff-areas/a3')).toBeDefined());
+    expect(sent(calls, 'PATCH', '/api/v1/handoff-areas/a3')).toMatchObject({
+      whatsapp: {
+        call_template: {
+          name: 'derivacion_guardia',
+          language: 'es_AR',
+          params: ['persona', 'area', 'ficha', 'resumen', 'cliente'],
+        },
+      },
+    });
+  });
+
   it('la lista de cada {{n}} trae plataforma, pre-call y herramientas, sin la del post-call', async () => {
     const calls = mockApi({
       ...waRoutes(),

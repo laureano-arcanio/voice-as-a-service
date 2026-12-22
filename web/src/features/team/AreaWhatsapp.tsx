@@ -79,8 +79,15 @@ function TemplateField({
       params: Array.from({ length: n }, (_, i) => value?.params[i] ?? ''),
     });
   };
+  // La plantilla puede haber crecido desde que se guardo el area: el campo de un {{n}} nuevo extiende el array.
   const setParam = (i: number, text: string) =>
-    value && onChange({ ...value, params: value.params.map((p, j) => (j === i ? text : p)) });
+    value &&
+    onChange({
+      ...value,
+      params: Array.from({ length: Math.max(value.params.length, i + 1) }, (_, j) =>
+        j === i ? text : (value.params[j] ?? ''),
+      ),
+    });
   const detail = new Map(variables.map((v) => [v.name, v.detail]));
 
   return (
