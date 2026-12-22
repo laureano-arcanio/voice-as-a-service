@@ -5,9 +5,27 @@
 | Desarrollo | `192.168.1.99` | Copia de trabajo, cualquier rama | Base propia, sin datos de producción; credenciales en `.env.dev` |
 | Producción | server2 (`192.168.1.98`) | Siempre `main`, sin cambios locales | Base y `.env` reales |
 
-**Flujo:** se planifica ([ciclo de `AGENTS.md`](../AGENTS.md#ciclo-de-desarrollo)) → cada tarea se desarrolla, se prueba en el entorno local y se documenta → commit a `main` y push → se despliega con el agente
-[`deploy`](../.claude/agents/deploy.md). Nada se prueba por primera vez en producción. Los `make up*` de producción se niegan si
+**Flujo:** `make rama-nueva SLUG=<slug>` → se planifica ([ciclo de `AGENTS.md`](../AGENTS.md#ciclo-de-desarrollo)) → cada tarea
+se desarrolla en el worktree, se prueba en el entorno local y se documenta → commit en la rama → `make rama-cerrar SLUG=<slug>`
+(merge a `development`) → `make promover` (`main`) → se despliega con el agente [`deploy`](../.claude/agents/deploy.md). Nada se prueba por primera vez en producción. Los `make up*` de producción se niegan si
 el repo no está en `main` o tiene cambios locales (`solo-principal`).
+
+## Ramas y worktrees
+
+Una rama y un worktree por plan o pedido, desde `development`. El checkout principal queda en `development`: ahí solo se
+mergea y se hace lo de fuera del ciclo (docs, `marketing/`, `comercial/`). `main` avanza solo con `make promover`.
+
+| Comando | Qué hace |
+|---|---|
+| `make rama-nueva SLUG=x` | Rama `x` desde `origin/development` en `scratch/wt-x`, con enlaces a `.env`, `.env.dev`, `.venv` y `web/node_modules`, `storage/` del usuario (si la crea Docker queda de root y el worktree no se puede borrar) y la imagen `wt-x-app` como tag de la compartida (si no, compose construye ~1,2 GB por worktree) |
+| `make rama-cerrar SLUG=x` | Se niega con cambios sin commitear o conflicto. Merge `--no-ff` a `development`, push, y borra worktree, rama local y remota, recursos Docker `wt-x` y `scratch/planes/x.md` |
+| `make promover` | `development` → `main` por fast-forward y push. Se niega si `development` no está pusheado, si no es fast-forward o si hay sobras |
+| `make sobras` | Solo lectura: lo que sobra (ramas y worktrees mergeados, stashes, checkout principal sucio, `scratch/wt-*` huérfanas, Docker `wt-*`, planes sin rama), con el comando para limpiar cada cosa, y lo que está en curso. Sale con 1 si sobra algo |
+
+El stack de :8211 monta el checkout principal, no los worktrees. Para ver la UI de un worktree, desde `scratch/wt-x`:
+`PORT=81NN LIVEKIT_URL= make dev-backend` y `cd web && VITE_API_PROXY=http://127.0.0.1:81NN npx vite --port 51NN`, con
+puertos propios si hay otra sesión; se bajan al terminar. `make test` y `make web-check` corren igual que en el checkout
+principal.
 
 ## Entorno local
 

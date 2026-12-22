@@ -23,8 +23,10 @@ desde el host de desarrollo por SSH (`ssh server2 '<comando>'`, repo en `~/voice
 2. `ssh server2 'hostname; cd voice-as-a-service && git fetch origin && git status -sb --porcelain=v1 && git log --oneline HEAD..origin/main && git diff --stat HEAD origin/main'`.
    Tiene que ser `atentina-region-2`, en `main`, sin cambios locales y con historia lineal respecto de `origin/main`.
    Sin commits pendientes, no hay nada que desplegar: lo decís y terminás.
-3. Armás el plan con la tabla de abajo, según `git diff --name-only HEAD origin/main`.
-4. Parás y pedís confirmación si el diff trae algo marcado "confirmar", o claves nuevas en `.env.example`: el `.env` de
+3. En el host de desarrollo, `git fetch origin && git merge-base --is-ancestor origin/main origin/development`: `main` avanza
+   solo con `make promover`. Si falla, `main` tiene commits que no pasaron por `development`: parás y lo reportás.
+4. Armás el plan con la tabla de abajo, según `git diff --name-only HEAD origin/main`.
+5. Parás y pedís confirmación si el diff trae algo marcado "confirmar", o claves nuevas en `.env.example`: el `.env` de
    server2 se completa antes, y es decisión del usuario.
 
 ## 2. Qué correr según lo que cambió

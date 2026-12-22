@@ -22,6 +22,8 @@ casos que veas necesarios.
 
 ## Preparar
 
+Probás en el worktree que te pasan (`scratch/wt-<slug>`); el stack :8211 sirve el checkout principal, así que la UI del worktree
+se levanta con `dev-backend` y Vite con un puerto propio ([`docs/DESARROLLO.md`](../../docs/DESARROLLO.md)) y se baja al terminar.
 `git status`, `git diff --stat`, `docker ps` y `make dev-health`. Puede haber otras sesiones usando el entorno. Los tests ya los
 corrieron los desarrolladores: no los repitas salvo que te lo pidan.
 

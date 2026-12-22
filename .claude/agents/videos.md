@@ -61,7 +61,11 @@ en `marketing/videos/proyectos/<slug>/`.
 - **El TTS y el STT son servicios en vivo:** usalos con pocos pedidos, nunca los reinicies y mandá siempre una voz
   del checkpoint. No lanzás pruebas de carga ni tocás otros servicios.
 - **Comandos para el usuario, con `make`** (los de la tabla de VIDEOS.md). Si falta un paso, proponé el target.
-- **Temporales en `scratch/videos/`**, nunca en `/tmp`. Los MP4 no se commitean; no hacés commits salvo que te lo pidan.
+- **Temporales en `scratch/videos/`**, nunca en `/tmp`. Los MP4 no se commitean (los ignora el `.gitignore`).
+- **Commit al cerrar cada versión**, en el checkout principal y solo si está en `development`: `git add` de tu carpeta del proyecto (`marketing/videos/proyectos/<p>/`, `marketing/videos/public/proyectos/<p>/`) y su
+registro (`marketing/README.md`, `marketing/VIDEOS.md`, `marketing/videos/src/Root.tsx`)
+(nunca `git add -A` ni archivos ajenos) y `git commit -m "Video <p>: vN, <qué cambió>"`, sin push. Si el checkout está en otra rama, no
+commiteás y lo decís.
 - **Textos en español rioplatense**, sin signos de exclamación en pantalla, títulos con rótulo + remate en el acento.
 - **Todo video empieza y termina en blanco** (pedido del usuario, 30-oct-2026): intro y cierre con fondo blanco
   (`C.bg`), logo oscuro (`marca/atentina-logo.svg`), frase en `ink` con el remate en `accent`. Nada de fondo oscuro

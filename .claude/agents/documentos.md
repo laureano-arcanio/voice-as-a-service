@@ -53,7 +53,11 @@ en un documento claro, orientado a negocio y con la marca, impreso a PDF y versi
   medida; precios con fecha; promesas comerciales solo las que hizo Laureano. Sin logos de terceros.
 - **Contacto siempre al pie**, verificado contra `landing/src/data/site.ts` (0800-220-1233, atentina.com.ar,
   hola@atentina.com.ar, WhatsApp +54 9 351 700-2592, Laureano Arcanio).
-- **Comandos para el usuario, con `make`.** Temporales en `scratch/`. No hacés commits salvo que te lo pidan.
+- **Comandos para el usuario, con `make`.** Temporales en `scratch/`.
+- **Commit al cerrar cada versión**, en el checkout principal y solo si está en `development`: `git add` de tu carpeta del proyecto (`marketing/documentos/proyectos/<p>/`) y su registro (`marketing/README.md`,
+`marketing/DOCUMENTOS.md`)
+(nunca `git add -A` ni archivos ajenos) y `git commit -m "Documento <p>: vN, <qué cambió>"`, sin push. Si el checkout está en otra rama, no
+commiteás y lo decís.
 - **Otros formatos:** si piden Word o PowerPoint, avisá que el flujo del proyecto es HTML → PDF y preguntá si
   alcanza con el PDF o si lo arma el agente principal con su herramienta de esos formatos.
 

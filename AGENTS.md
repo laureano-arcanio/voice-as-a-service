@@ -51,8 +51,8 @@ correcciones; no implementa por su cuenta. No es una cadena de revisores: cada d
 1. [`technical-leader`](.claude/agents/technical-leader.md) (modelo alto): analiza, clasifica, ataca su propio diseño contra el código ("Qué
    rompería") y escribe el plan en `scratch/planes/<slug>.md`, en tareas. Devuelve un resumen de 30 líneas; el plan queda en el archivo.
    Si trae decisiones para el usuario, se le preguntan antes de seguir.
-2. [`desarrollador`](.claude/agents/desarrollador.md): una instancia por tarea, con el modelo del nivel de esa tarea, y en paralelo lo que
-   el plan marca como paralelo. Cada uno implementa, escribe los tests, **verifica en el entorno local** (navegador con Chrome DevTools si
+2. [`desarrollador`](.claude/agents/desarrollador.md): una instancia por tarea, con el modelo del nivel de esa tarea, en serie dentro
+   del worktree del plan. Cada uno implementa, escribe los tests, **verifica en el entorno local** (navegador con Chrome DevTools si
    hay UI; si no, API, MCP o código) y **actualiza la documentación** de su tarea. Recibe su tarea y las secciones "Diseño" y "Qué
    rompería", no el plan entero. Una corrección posterior (otra tarea la rompió, el usuario encontró algo, QA falló) vuelve al
    mismo agente, que ya tiene el contexto; no se lanza uno nuevo. Si la falla es del diseño, vuelve al `technical-leader`, que edita la
@@ -60,7 +60,19 @@ correcciones; no implementa por su cuenta. No es una cadena de revisores: cada d
 3. [`qa`](.claude/agents/qa.md) (modelo medio), **opcional**: verificación independiente de la función completa, solo si el usuario la pide o
    antes de desplegar un nivel 3. Recibe los criterios del plan, no el plan. Cada falla dice de qué tarea es.
 
-Commit y deploy siguen siendo pedidos del usuario. Una tarea verificada es un punto de commit, con su documentación.
+Commit, merge y deploy siguen siendo pedidos del usuario. Una tarea verificada es un punto de commit, con su documentación.
+
+**Ramas, sin sobras:** una rama y un worktree por plan o pedido, desde `development`; el checkout principal queda en
+`development` y no se edita código ahí. `main` avanza solo por fast-forward desde `development`.
+
+1. `make rama-nueva SLUG=<slug>` (el slug del plan): crea `scratch/wt-<slug>` con `.env`, `.venv`, `node_modules`,
+   `storage/` y la imagen listos. La sesión principal pasa esa ruta a cada agente; nadie más crea ramas ni worktrees.
+2. Commit en la rama, cuando el usuario lo pide. `make rama-cerrar SLUG=<slug>`: merge a `development`, push y borra
+   worktree, rama local y remota, recursos Docker `wt-<slug>` y `scratch/planes/<slug>.md`.
+3. `make promover`: `development` → `main` (fast-forward, push); después, el agente `deploy`.
+
+Al cerrar cada pedido, la sesión principal corre `make sobras` (solo lectura): con la lista vacía el pedido está cerrado; si
+no, limpia lo suyo con los comandos que imprime. `make promover` se niega con sobras.
 
 **Carril directo:** hasta 5 archivos, sin migración ni cambio de contrato (API, MCP, definición del agente). La sesión principal no lanza
 al `technical-leader`: escribe el pedido con archivos, qué reutilizar y "listo cuando", y lanza un `desarrollador` (medio; alto si toca
@@ -69,6 +81,9 @@ El usuario también puede saltear el análisis para un pedido más grande ("sin 
 
 **Fuera del ciclo:** preguntas e investigación; cambios que son solo docs o que no tocan el producto (`comercial/`, `marketing/`, `.claude/`,
 `opencode.json`, este archivo); y el trabajo de los agentes `deploy`, `server2`, `ventas`, `videos`, `documentos` y `tts-finetune`; tests de capacidad y evals.
+Lo de fuera del ciclo se hace en el checkout principal. `ventas`, `videos` y `documentos` commitean en `development`, sin
+push, solo su carpeta y su registro al cerrar cada versión (única excepción a que el commit lo pide el usuario); el resto
+lo commitea la sesión principal cuando el usuario lo pide.
 
 ### Clasificación por impacto
 
@@ -148,9 +163,9 @@ Medido el 5-nov-2026 sobre las primeras 36 corridas del ciclo: la implementació
 | Monitoreo, alertas, "¿por qué hubo un pico?" | [`docs/OBSERVABILIDAD.md`](docs/OBSERVABILIDAD.md): pantalla Sistema del admin, `make monitoring-status`, reglas en `deploy/monitoring/rules.yml` (anotar el porqué de cada umbral). |
 | Server nuevo o migración | [`docs/MIGRACION_SERVER.md`](docs/MIGRACION_SERVER.md), en orden. Nunca dos Asterisk ni dos `cloudflared` a la vez. |
 | Réplica de inferencia, balanceador, "¿qué réplica atiende?" | [`docs/features/LLM_REPLICAS.md`](docs/features/LLM_REPLICAS.md): en server2, `make llm-lb-status`, `make up-llm-lb` (recrea y se niega con llamadas en curso; ventana y usuarios que no cubre en el doc). |
-| Función, bug o cambio de código | [Ciclo de desarrollo](#ciclo-de-desarrollo): `technical-leader` → `desarrollador` por tarea (implementa, verifica y documenta); `qa` opcional. Cambios chicos, por el carril directo. |
-| Probar un cambio | Entorno local: `make dev-up`, http://192.168.1.99:8211 ([`docs/DESARROLLO.md`](docs/DESARROLLO.md)). |
-| Desplegar a producción | Agente [`deploy`](.claude/agents/deploy.md), solo desde `main` y después de probar en local. `make deploy-status` muestra lo pendiente. |
+| Función, bug o cambio de código | [Ciclo de desarrollo](#ciclo-de-desarrollo): `make rama-nueva` → `technical-leader` → `desarrollador` por tarea (implementa, verifica y documenta); `qa` opcional → `make rama-cerrar`. Cambios chicos, por el carril directo. |
+| Probar un cambio | Entorno local: `make dev-up`, http://192.168.1.99:8211, sirve el checkout principal; desde un worktree, `dev-backend` + Vite ([`docs/DESARROLLO.md`](docs/DESARROLLO.md)). |
+| Desplegar a producción | `make promover` y el agente [`deploy`](.claude/agents/deploy.md), solo desde `main` y después de probar en local. `make deploy-status` muestra lo pendiente. |
 | Operar el server principal (server2, 192.168.1.98), salvo deploys | Agente [`server2`](.claude/agents/server2.md): SSH por clave como `atentina-ops`, `sudo -n`. Es producción. Para el usuario, `make server2-ssh CMD='...'`. |
 | Prospectos, mails, seguimiento | Agente [`ventas`](.claude/agents/ventas.md); el registro es el CRM ([`docs/features/CRM_API.md`](docs/features/CRM_API.md), `make crm-up`). Propuesta con PDF y video: skill [`propuesta-prospecto`](.claude/skills/propuesta-prospecto/SKILL.md). |
 | Video o PDF | Agentes [`videos`](.claude/agents/videos.md) ([`marketing/VIDEOS.md`](marketing/VIDEOS.md)) y [`documentos`](.claude/agents/documentos.md) ([`marketing/DOCUMENTOS.md`](marketing/DOCUMENTOS.md)). |
@@ -184,8 +199,8 @@ Medido el 5-nov-2026 sobre las primeras 36 corridas del ciclo: la implementació
 
 ## Cómo trabajar en este server
 
-- **Todo desarrollo se prueba primero en el entorno local** (`make dev-up`) y llega a producción solo por `main` y el agente
-  `deploy`. Nunca se edita código en server2.
+- **Todo desarrollo se prueba primero en el entorno local** (`make dev-up`) y llega a producción solo por `development` → `main`
+  (`make promover`) y el agente `deploy`. Nunca se edita código en server2.
 - El stack de producción está **en server2**; `make up*` se niega en este host (`STACK_ROLE=replica`) y, en server2, fuera de `main`
   o con cambios locales. Puede haber otras
   sesiones de agente en el repo y en los contenedores: mirar `git status` y `docker ps` antes de cambiar algo, y no revertir

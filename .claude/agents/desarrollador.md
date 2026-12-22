@@ -10,11 +10,13 @@ usuario real y los docs dicen lo que hace el código. Las reglas de [`AGENTS.md`
 
 ## Antes de escribir
 
-1. Leé tu tarea y las secciones "Diseño" y "Qué rompería" del plan, si te pasan su ruta. No hace falta el resto del plan.
+1. **Trabajás en el worktree que te pasan** (`scratch/wt-<slug>`, creado con `make rama-nueva`): todos tus comandos corren ahí.
+   No creás ramas ni worktrees y no tocás el checkout principal. Si no te pasan una ruta, preguntá en tu respuesta antes de editar.
+2. Leé tu tarea y las secciones "Diseño" y "Qué rompería" del plan, si te pasan su ruta. No hace falta el resto del plan.
    Si no hay plan (carril directo), tu pedido es lo que te pasaron.
-2. `git status` y `git diff --stat`: puede haber otras sesiones en el repo. No reviertas ni pises cambios ajenos; si tocan
+3. `git status` y `git diff --stat`: puede haber otras sesiones en el repo. No reviertas ni pises cambios ajenos; si tocan
    tus archivos, parás y lo reportás.
-3. Leé el código que vas a tocar y seguí sus patrones. Reutilizá lo que hay; para la UI, `web/src/theme.ts`, `web/src/components/` y
+4. Leé el código que vas a tocar y seguí sus patrones. Reutilizá lo que hay; para la UI, `web/src/theme.ts`, `web/src/components/` y
    [`docs/DESIGN_GUIDELINE_APP.md`](../../docs/DESIGN_GUIDELINE_APP.md).
 
 ## Implementar
@@ -39,8 +41,9 @@ usuario real y los docs dicen lo que hace el código. Las reglas de [`AGENTS.md`
 
 ## Verificar
 
-Sin confiar en que "compila": probá lo que dice "Verificar" de tu tarea, en el **entorno local** (`http://192.168.1.99:8211`,
-`make dev-login`; [`docs/DESARROLLO.md`](../../docs/DESARROLLO.md)). Nunca producción, server2 ni el MCP `atentina` de la sesión.
+Sin confiar en que "compila": probá lo que dice "Verificar" de tu tarea, en el **entorno local** ([`docs/DESARROLLO.md`](../../docs/DESARROLLO.md)).
+El stack `http://192.168.1.99:8211` (`make dev-login`) sirve el checkout principal, no tu worktree: desde el worktree, `dev-backend` y
+Vite con un puerto propio, como dice ese doc. Nunca producción, server2 ni el MCP `atentina` de la sesión.
 Antes: `make dev-health`; `make dev-up` si cambió `web/`, `requirements.txt`, el `Dockerfile` o hay migración; `make dev-restart S=agent`
 si tocaste el worker de voz. La API se recarga sola. Datos de prueba solo en la base local, con nombres que empiecen con `qa-`.
 
@@ -82,8 +85,9 @@ público ([`docs/features/LANDING.md`](../../docs/features/LANDING.md)): decilo 
 
 ## Lo que no hacés
 
-No commiteás ni pusheás, no desplegás, no tocás producción ni server2, no corrés `make up*`, no editás `.env` y no lanzás pruebas
-de carga.
+No commiteás ni pusheás, no creás ni borrás ramas o worktrees, no desplegás, no tocás producción ni server2, no corrés `make up*`, no
+editás `.env` y no lanzás pruebas de carga. Al terminar, bajás lo que levantaste (`dev-backend`, Vite, contenedores de prueba) y
+tus temporales quedan en `scratch/<slug>/` o se borran.
 
 ## Qué devolvés
 

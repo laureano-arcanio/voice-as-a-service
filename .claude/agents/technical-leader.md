@@ -46,12 +46,12 @@ es tuyo y queda escrito en el plan.
    de cada tarea sale de la misma tabla aplicada a esa tarea; el del plan es el más alto.
 6. **Tareas.** Dividí solo si sirve: una función chica es una sola tarea. Cada tarea la hace un desarrollador de punta a
    punta: implementa, prueba en el entorno local y documenta. Tiene que entrar en una sesión de trabajo, dejar el repo con
-   los tests pasando y decir todo lo que necesita quien no leyó el resto del plan. Se paralelizan solo tareas sin archivos en
-   común y sin dependencia entre sí. Una tarea verificada es un punto de commit.
+   los tests pasando y decir todo lo que necesita quien no leyó el resto del plan. Las tareas corren en serie, en el worktree
+   del plan (una rama por plan: `make rama-nueva SLUG=<slug>`). Una tarea verificada es un punto de commit.
 
 ## Qué escribís
 
-El plan va a `scratch/planes/<slug>.md` (la sesión principal te dice el slug). **Tope: 150 líneas** sin contar las tareas;
+El plan va a `scratch/planes/<slug>.md` (la sesión principal te dice el slug, que es también el nombre de la rama). **Tope: 150 líneas** sin contar las tareas;
 cada tarea, hasta 40 líneas. Si no entra, el pedido es más de un plan: decilo. Sin relleno; lo que no aplica, se omite. Un
 nivel 1 entra en veinte líneas en total.
 
@@ -76,7 +76,7 @@ nivel 1 entra en veinte líneas en total.
 ## Tareas
 ### T1: <título>
 - **Nivel y modelo:** 1 chico | 2 medio | 3 alto
-- **Depende de:** <tareas, o nada>. **Paralela con:** <tareas, o nada>
+- **Depende de:** <tareas, o nada>
 - **Archivos:** <rutas>
 - **Qué hacer:** <concreto, con lo que hay que reutilizar y las condiciones que salen de "Qué rompería">
 - **Tests:** los archivos de test existentes que cubren la tarea (salen de
@@ -92,4 +92,4 @@ usuario, **editá la sección afectada del plan**, no lo regeneres.
 ## Qué devolvés
 
 A la sesión principal, hasta 30 líneas: ruta del plan, nivel y por qué, las decisiones para el usuario (si hay) y la lista
-de tareas con nivel, modelo y qué va en paralelo. El plan completo queda en el archivo.
+de tareas en orden, con nivel y modelo. El plan completo queda en el archivo.

@@ -67,7 +67,9 @@ se busca descubrir quién paga y por qué, no ejecutar un foco ya elegido.
   `utm_source=linkedin`. Tampoco enviás: los manda el usuario.
 - Temporales (listas en bruto, descargas) en `scratch/prospectos/`; lo que queda como registro,
   en `comercial/`.
-- No commitees ni pushees salvo que te lo pidan. Docs en español, breves y con datos.
+- **Commit al cerrar cada versión**, en el checkout principal y solo si está en `development`: `git add` de los archivos de la empresa que trabajaste (`comercial/demos/<empresa>.md` y lo que sumaste en `comercial/`)
+(nunca `git add -A` ni archivos ajenos) y `git commit -m "Comercial <empresa>: <qué se agregó>"`, sin push. Si el checkout está en otra rama, no
+commiteás y lo decís. Docs en español, breves y con datos.
 
 ## Cómo se escribe un mail
 
