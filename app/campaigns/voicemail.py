@@ -16,6 +16,10 @@ import unicodedata
 # Frases en minusculas y sin acentos (ver normalize); se buscan como palabras enteras.
 PHRASES = (
     r"deje (su|un|el) mensaje", r"deja (tu|un|el) mensaje", r"deje (su )?recado", r"grabe (su|un) mensaje",
+    # Menu del buzon de la operadora: "esta usando el telefono... si queres dejar un mensaje predeterminado, presiona
+    # tres" (medido en una campaña, dic-2026: sin estas frases se detecto recien en el cuarto turno, a los 88 s).
+    r"(dejar|grabar) (su|un|tu|el) mensaje", r"mensaje predeterminado", r"esta usando el telefono",
+    r"(presione|presiona|marque|marca|pulse|pulsa) (el )?(uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|cero|[0-9])",
     r"buzon", r"casilla de (voz|mensajes)", r"mensaje de voz", r"contestador",
     r"(despues|luego) (de|del) (la )?(senal|tono|bip|pitido)", r"(al|cuando) (oir|escuchar|oiga|escuche) (la )?(senal|tono)",
     r"no (esta|se encuentra) disponible", r"no (puede|podemos|puedo) atender", r"no (se )?encuentra en este momento",

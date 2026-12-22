@@ -759,6 +759,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{agent_id}/analysis-fields": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Analysis Fields
+         * @description Los datos del análisis del agente de todas sus versiones (vigentes primero), para filtrar las
+         *     conversaciones con `field`.
+         */
+        get: operations["analysis_fields_api_v1_agents__agent_id__analysis_fields_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{agent_id}": {
         parameters: {
             query?: never;
@@ -5368,6 +5389,28 @@ export interface components {
             definition?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /**
+         * AnalysisFieldOut
+         * @description Un dato del análisis por el que se puede filtrar las conversaciones del agente.
+         */
+        AnalysisFieldOut: {
+            /** Name */
+            name: string;
+            /** Label */
+            label: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "string" | "integer" | "boolean" | "email" | "email_or_phone" | "choice" | "phone";
+            /** Options */
+            options: string[];
+            /**
+             * Current
+             * @description false: solo está en versiones anteriores del agente
+             */
+            current: boolean;
         };
         /** ApiAudioOut */
         ApiAudioOut: {
@@ -16367,6 +16410,37 @@ export interface operations {
             };
         };
     };
+    analysis_fields_api_v1_agents__agent_id__analysis_fields_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisFieldOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     read_agent_api_v1_agents__agent_id__get: {
         parameters: {
             query?: never;
@@ -17174,6 +17248,8 @@ export interface operations {
                 phone?: string | null;
                 /** @description Las del teléfono de ese contacto de la agenda */
                 contact_id?: string | null;
+                /** @description Filtro por un dato del análisis, repetible (AND, hasta 5): `nombre:operador[:valor]`. Operadores: string/email: contains, eq, present, empty; phone: contains, present, empty; integer: eq, gte, lte, present, empty; boolean: eq (true/false), present, empty; choice: eq, present, empty. Exige `agent_id`; los nombres y tipos, en GET /agents/{agent_id}/analysis-fields */
+                field?: string[] | null;
                 limit?: number;
                 offset?: number;
             };
@@ -17566,6 +17642,10 @@ export interface operations {
                 type?: ("chat" | "team_notice" | "team_relay" | "template" | "app" | "other") | null;
                 /** @description active y closed: chats; el resto, salientes (failed incluye los que no llegaron a Meta) */
                 status?: ("active" | "closed" | "sent" | "delivered" | "read" | "failed") | null;
+                /** @description Solo los chats de ese agente (sin los salientes) */
+                agent_id?: string | null;
+                /** @description Filtro por un dato del análisis, repetible (AND, hasta 5): `nombre:operador[:valor]`. Operadores: string/email: contains, eq, present, empty; phone: contains, present, empty; integer: eq, gte, lte, present, empty; boolean: eq (true/false), present, empty; choice: eq, present, empty. Exige `agent_id`; los nombres y tipos, en GET /agents/{agent_id}/analysis-fields */
+                field?: string[] | null;
                 date_from?: string | null;
                 date_to?: string | null;
                 /** @description Zona IANA de las fechas; default BILLING_TIMEZONE */
@@ -25476,6 +25556,8 @@ export interface operations {
                 date_to?: string | null;
                 /** @description Zona IANA de las fechas; default BILLING_TIMEZONE */
                 tz?: string | null;
+                /** @description Filtro por un dato del análisis, repetible (AND, hasta 5): `nombre:operador[:valor]`. Operadores: string/email: contains, eq, present, empty; phone: contains, present, empty; integer: eq, gte, lte, present, empty; boolean: eq (true/false), present, empty; choice: eq, present, empty. Exige `agent_id`; los nombres y tipos, en GET /agents/{agent_id}/analysis-fields */
+                field?: string[] | null;
                 limit?: number;
                 offset?: number;
             };

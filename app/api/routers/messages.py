@@ -12,6 +12,7 @@ from ...services.messages import MessageFilter, Messages
 from ...services.reports import Reports
 from ..deps import DB, CurrentPrincipal, Definitions, scoped_client_id
 from ..schemas import MessageDetail, MessagePage
+from .agents import FieldQuery, field_conditions
 
 router = APIRouter(tags=["messages"])
 
@@ -27,6 +28,8 @@ def list_messages(
                         "other: el resto")] = None,
         status: Annotated[Literal["active", "closed", "sent", "delivered", "read", "failed"] | None, Query(
             description="active y closed: chats; el resto, salientes (failed incluye los que no llegaron a Meta)")] = None,
+        agent_id: Annotated[str | None, Query(description="Solo los chats de ese agente (sin los salientes)")] = None,
+        field: FieldQuery = None,
         date_from: datetime.date | None = None, date_to: datetime.date | None = None,
         tz: Annotated[str | None, Query(description="Zona IANA de las fechas; default BILLING_TIMEZONE")] = None,
         limit: int = Query(default=100, ge=1, le=500), offset: int = Query(default=0, ge=0)):
@@ -36,7 +39,8 @@ def list_messages(
     except (ZoneInfoNotFoundError, ValueError):
         raise Invalid(f"Zona horaria inexistente: {tz}") from None
     flt = MessageFilter(client_id=scoped_client_id(p, client_id), account_id=account_id, direction=direction,
-                        type=type, status=status, date_from=date_from, date_to=date_to, tz=zone)
+                        type=type, status=status, date_from=date_from, date_to=date_to, tz=zone,
+                        agent_id=agent_id, fields=field_conditions(db, p, agent_id, field))
     items, total = Messages(db, Reports(db, definitions)).page(flt, limit, offset)
     return MessagePage(items=items, total=total)
 

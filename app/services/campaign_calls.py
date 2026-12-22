@@ -39,6 +39,8 @@ from .quota import STALE_MARGIN_SECONDS
 # Codigo SIP -> resultado (plan, seccion 5). Lo que no esta aca (otro codigo, 5xx) es `failed`.
 SIP_RESULTS = {486: "busy", 600: "busy", 408: "no_answer", 480: "no_answer", 487: "no_answer",
                404: "invalid", 484: "invalid", 604: "invalid", 403: "rejected", 603: "rejected"}
+# Lo que queda como error de la llamada y del intento cuando no es una falla: el error tecnico de LiveKit va al log.
+RESULT_MESSAGES = {"no_answer": "No atendió", "busy": "Ocupado"}
 # Terminan `failed` (no `done`) cuando no se reintentan: el numero no existe o fallo la telefonia.
 FAILED_RESULTS = ("invalid", "failed")
 
@@ -59,9 +61,13 @@ def classify_sip(status: int | None, *, timeout: bool = False) -> str:
 
 def classify_error(e: BaseException) -> tuple[str, int | None]:
     """(resultado, codigo SIP) de lo que levanto `create_sip_participant`. Sin codigo SIP, un
-    vencimiento (el `ringing_timeout` o el plazo del pedido) es `no_answer`; el resto, `failed`."""
+    vencimiento (el `ringing_timeout` o el plazo del pedido) es `no_answer`; el resto, `failed`. LiveKit avisa el
+    `ringing_timeout` vencido con `canceled` y HTTP 408 ("sip request timed out"), sin codigo SIP: Anura dio
+    180 y nadie atendio (medido en Asterisk, dic-2026)."""
     status = sip_status(e)
-    timeout = status is None and (isinstance(e, asyncio.TimeoutError) or getattr(e, "code", None) == "deadline_exceeded")
+    code = getattr(e, "code", None)
+    timeout = status is None and (isinstance(e, asyncio.TimeoutError) or code == "deadline_exceeded"
+                                  or (code == "canceled" and getattr(e, "status", None) == 408))
     return classify_sip(status, timeout=timeout), status
 
 

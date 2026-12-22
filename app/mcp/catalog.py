@@ -136,6 +136,13 @@ def _i(description: str, **extra) -> dict:
     return {"type": "integer", "description": description, **extra}
 
 
+# Filtro por los datos del análisis (app/services/field_filters.py, docs/features/FILTRO_ANALISIS.md).
+_FIELD_FILTER = {"type": "array", "items": {"type": "string"}, "description": (
+    "Filtra por datos del análisis, requiere `agent_id`. Cada uno `nombre:operador[:valor]` (AND, hasta 5; el "
+    "mismo dato dos veces arma un rango). Operadores: string, email: contains, eq, present, empty; phone: "
+    "contains, present, empty; integer: eq, gte, lte, present, empty; boolean: eq (true/false), present, "
+    "empty; choice: eq, present, empty. Los nombres y tipos, en `analysis.fields` de get_agent.")}
+
 _DATE_RANGE = {
     "date_from": _s("Desde esta fecha (YYYY-MM-DD), inclusive, en la zona `tz`.", format="date"),
     "date_to": _s("Hasta esta fecha (YYYY-MM-DD), inclusive, en la zona `tz`.", format="date"),
@@ -275,7 +282,7 @@ _READ: tuple[Tool, ...] = (
                  "phone": _s("Solo las de este teléfono: llamadas y WhatsApp (se normaliza: +5493511234567 o "
                              "351 123-4567)."),
                  "contact_id": _s("Solo las del teléfono de este contacto de la agenda."),
-                 **_PAGE}),
+                 "field": _FIELD_FILTER, **_PAGE}),
     Tool("get_call", "calls", "Llamada",
          "Una conversación con su transcripción, los datos que tomó el agente y la grabación "
          "por mensaje si la hay. `analysis_status` de una llamada de voz: pending o running, la extracción final "
@@ -363,7 +370,7 @@ _READ: tuple[Tool, ...] = (
                  "date_from": _s("Desde este día (YYYY-MM-DD), inclusive, en la zona `tz`.", format="date"),
                  "date_to": _s("Hasta este día (YYYY-MM-DD), inclusive, en la zona `tz`.", format="date"),
                  "tz": _s("Zona horaria IANA de las fechas (default: America/Argentina/Buenos_Aires)."),
-                 **_PAGE},
+                 "field": _FIELD_FILTER, **_PAGE},
          features=("web_chat",)),
     Tool("get_web_chat", "web_chat", "Chat web de una conversación",
          "Una conversación del chat web con sus mensajes, los datos que tomó el agente, su post-call y cómo "
@@ -975,7 +982,7 @@ _ADMIN: tuple[Tool, ...] = (
          required=("client_id",)),
     Tool("admin_list_calls", "admin", "Llamadas de un cliente",
          "Las conversaciones de un cliente, de la más nueva a la más vieja." + _UNTRUSTED, path="/calls",
-         params={**_CLIENT, **_DATE_RANGE, "mode": _s("Solo este canal o tipo."), **_PAGE},
+         params={**_CLIENT, **_DATE_RANGE, "mode": _s("Solo este canal o tipo."), "field": _FIELD_FILTER, **_PAGE},
          required=("client_id",)),
     Tool("admin_list_api_requests", "admin", "Pedidos a la API de inferencia",
          "Los pedidos a la API de inferencia y las pruebas de voz, con su consumo y su estado.", path="/api-requests",

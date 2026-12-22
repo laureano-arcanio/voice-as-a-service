@@ -1071,6 +1071,15 @@ class AgentDetail(AgentOut):
                                  description="Avisos del modelo de lenguaje de la definición guardada: {path, code, message}")
 
 
+class AnalysisFieldOut(BaseModel):
+    """Un dato del análisis por el que se puede filtrar las conversaciones del agente."""
+    name: str
+    label: str
+    type: Literal["string", "integer", "boolean", "email", "email_or_phone", "choice", "phone"]
+    options: list[str]
+    current: bool = Field(description="false: solo está en versiones anteriores del agente")
+
+
 class AgentVersionOut(ORM):
     version: int
     created_at: UTCDateTime

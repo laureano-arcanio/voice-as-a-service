@@ -34,9 +34,10 @@ en el sitio del cliente), [`HERRAMIENTAS`](docs/features/HERRAMIENTAS.md),
 [`REPORTES`](docs/features/REPORTES.md), [`LLM_REPLICAS`](docs/features/LLM_REPLICAS.md) (segundo server y
 balanceo del LLM), [`COBROS`](docs/features/COBROS.md), [`LEGAL`](docs/features/LEGAL.md),
 [`LANDING`](docs/features/LANDING.md), [`ESTUDIO`](docs/features/ESTUDIO.md) (texto a voz y transcripción), [`PRIMERA_VEZ`](docs/features/PRIMERA_VEZ.md) (asistente de primera vez,
-Inicio y llamada de prueba al celular), [`CRM`](docs/features/CRM.md), [`CRM_API`](docs/features/CRM_API.md) y
-[`REGISTROS`](docs/features/REGISTROS.md) (app de fichas, `apps/registros/`) y
-[`CASOS_DE_PRUEBA`](docs/features/CASOS_DE_PRUEBA.md) (conversaciones grabadas con chequeos por agente).
+Inicio y llamada de prueba al celular), [`CRM`](docs/features/CRM.md), [`CRM_API`](docs/features/CRM_API.md),
+[`REGISTROS`](docs/features/REGISTROS.md) (app de fichas, `apps/registros/`),
+[`CASOS_DE_PRUEBA`](docs/features/CASOS_DE_PRUEBA.md) (conversaciones grabadas con chequeos por agente) y
+[`FILTRO_ANALISIS`](docs/features/FILTRO_ANALISIS.md) (filtrar conversaciones por los datos del análisis).
 
 Cada doc dice su estado y sus pendientes; este archivo no repite estados. Al cambiar una función, se actualiza su
 doc (y ARQUITECTURA si cambia el modelo o la API) en el mismo commit.

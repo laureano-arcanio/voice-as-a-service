@@ -1,4 +1,15 @@
-import { ActionIcon, Badge, Card, Group, Pagination, Select, Table, Text, Title, Tooltip } from '@mantine/core';
+import {
+  ActionIcon,
+  Badge,
+  Card,
+  Group,
+  Pagination,
+  Select,
+  Table,
+  Text,
+  Title,
+  Tooltip,
+} from '@mantine/core';
 import { IconArrowDownLeft, IconArrowUpRight, IconTrash } from '@tabler/icons-react';
 import { Dash } from '@/components/Badges';
 import { confirmAction } from '@/components/confirm';
@@ -83,6 +94,7 @@ export function MessagesTable({
   direction,
   type,
   status,
+  onlyChats,
   onPage,
   onDirection,
   onType,
@@ -97,6 +109,8 @@ export function MessagesTable({
   direction: string | null;
   type: string | null;
   status: string | null;
+  /** Con un agente elegido la lista trae solo chats: lo dice el texto vacío. */
+  onlyChats?: boolean;
   onPage: (p: number) => void;
   onDirection: (v: string | null) => void;
   onType: (v: string | null) => void;
@@ -166,8 +180,9 @@ export function MessagesTable({
         <ErrorAlert error={error} />
       ) : !loading && items.length === 0 ? (
         <EmptyState>
-          Todavía no hay mensajes con estos filtros. Los chats y los mensajes que envía la plataforma por
-          WhatsApp aparecen acá; conectá un número en Canales › WhatsApp.
+          {onlyChats
+            ? 'Ningún chat de WhatsApp coincide con el agente y los datos elegidos. Con un agente, la lista trae solo chats: los mensajes salientes no tienen agente.'
+            : 'Todavía no hay mensajes con estos filtros. Los chats y los mensajes que envía la plataforma por WhatsApp aparecen acá; conectá un número en Canales › WhatsApp.'}
         </EmptyState>
       ) : (
         <Table.ScrollContainer minWidth={900 + (showClient ? 130 : 0) + (showActions ? 90 : 0)}>

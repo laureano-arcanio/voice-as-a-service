@@ -129,7 +129,8 @@ antes. Comprueba, en orden:
 
 Lista por fecha de lo que pasó por WhatsApp (`app/services/messages.py`, `app/api/routers/messages.py`). Mismo principal y
 alcance que `/calls` (un cliente ve lo suyo, el admin filtra con `client_id`; `client_id` ajeno da 403 y un
-`account_id` ajeno, lista vacía). Dos tipos de fila (`kind`):
+`account_id` ajeno, lista vacía). `agent_id` y `field` (datos del análisis, [`FILTRO_ANALISIS.md`](FILTRO_ANALISIS.md))
+limitan la lista a chats: los salientes no tienen agente ni análisis. Dos tipos de fila (`kind`):
 
 - `chat`: un `wa_threads` con su conversación (entrante). `id` es el `conversation_id`; `status` `active` o `closed`
   (cerrado el hilo o terminada la conversación).

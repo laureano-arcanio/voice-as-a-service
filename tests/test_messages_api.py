@@ -216,3 +216,22 @@ def test_el_chat_trae_los_datos_del_reanalisis_y_los_salientes_no(api, admin, wo
     assert items[plain_chat]["has_analysis"] is False
     out = items[world["ids"]["n1"]]
     assert (out["has_analysis"], out["analysis_status"], out["agent_version"]) == (False, None, None)
+
+
+def test_filtra_chats_por_agente_y_datos_sin_los_salientes(api, admin, world):
+    with api.sessions() as s:
+        row = s.get(ConversationRow, world["chat"])
+        agent_id = row.agent_id
+        row.fields = {"contact_name": "Laura"}
+        s.commit()
+    assert ids(admin.get(f"{V1}/messages", params={"agent_id": agent_id, "field": "contact_name:contains:lau"})) == [
+        world["chat"]]
+    # Con agente, la lista trae solo chats (los salientes no tienen agente ni datos).
+    only = admin.get(f"{V1}/messages", params={"agent_id": agent_id}).json()
+    assert only["total"] == 2 and {i["type"] for i in only["items"]} == {"chat"}
+    assert ids(admin.get(f"{V1}/messages", params={"agent_id": agent_id, "field": "contact_name:empty"})) != [world["chat"]]
+    assert admin.get(f"{V1}/messages", params={"field": "contact_name:present"}).status_code == 422
+    # Un cliente con el agente del otro: 404.
+    user_b = client_user(api, admin, world["b"], email="b@beta.com")
+    r = user_b.get(f"{V1}/messages", params={"agent_id": agent_id, "field": "contact_name:present"})
+    assert r.status_code == 404

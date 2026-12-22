@@ -33,9 +33,11 @@ from ..conversation.store import ConversationStore
 from ..db import get_sessionmaker, utcnow
 from ..models import Agent, Client, ConversationRow, WebChat, WebWidget
 from . import demo as demo_service
+from . import field_filters
 from . import limits as limits_service
 from . import media_serve, quota, security, web_chat_usage, web_widgets
 from .errors import Forbidden, Invalid, NotFound, QuotaExceeded, ServiceError
+from .field_filters import FieldCondition
 from .ratelimit import Limit, RateLimiter, client_key
 from .reports import Reports, _utc, iso
 
@@ -187,6 +189,7 @@ class WebChatFilter:
     status: str | None = None           # active | idle | closed
     date_from: datetime.date | None = None
     date_to: datetime.date | None = None
+    fields: list[FieldCondition] = field(default_factory=list)   # datos del analisis, en AND
     tz: ZoneInfo = field(default_factory=lambda: ZoneInfo("UTC"))
 
     def where(self, now: datetime.datetime | None = None) -> list:
@@ -206,7 +209,7 @@ class WebChatFilter:
             conds.append(WebChat.created_at >= _utc(self.date_from, self.tz))
         if self.date_to:
             conds.append(WebChat.created_at < _utc(self.date_to + datetime.timedelta(days=1), self.tz))
-        return conds
+        return conds + field_filters.conditions(self.fields)
 
 
 def _status(chat: WebChat, now: datetime.datetime) -> str:
@@ -245,7 +248,8 @@ def page(s: Session, flt: WebChatFilter, definitions, limit: int = 100, offset: 
     """Los chats web del filtro, del más nuevo al más viejo, con agente y cliente en una sola consulta."""
     now = utcnow()
     conds = flt.where(now)
-    total = s.scalar(select(func.count()).select_from(WebChat).where(*conds)) or 0
+    total = s.scalar(select(func.count()).select_from(WebChat)
+                     .join(ConversationRow, ConversationRow.id == WebChat.conversation_id).where(*conds)) or 0
     rows = s.execute(_base_query().where(*conds).order_by(WebChat.created_at.desc())
                      .limit(limit).offset(offset)).all()
     reports = Reports(s, definitions)

@@ -1,6 +1,8 @@
 import { Card, Group, Select, Stack } from '@mantine/core';
 import { PageHeader } from '@/components/PageHeader';
 import { useIsAdmin } from '@/features/auth/api';
+import { useAgents } from '@/features/agents/api';
+import { AnalysisFieldFilters } from '@/features/calls/AnalysisFieldFilters';
 import { PeriodFilter } from '@/features/calls/CallFiltersBar';
 import { PAGE_SIZE } from '@/features/calls/CallsTable';
 import { useClients } from '@/features/clients/api';
@@ -16,6 +18,7 @@ export function MessagesPage() {
   const { filters, update, dates, apiFilters } = useMessageFilters();
   const clients = useClients(isAdmin);
   const accounts = useWaAccounts(filters.client ?? undefined);
+  const agents = useAgents(filters.client ?? undefined, true);
   const messages = useMessages({ ...apiFilters, limit: PAGE_SIZE, offset: (filters.page - 1) * PAGE_SIZE });
 
   return (
@@ -51,8 +54,29 @@ export function MessagesPage() {
             allowDeselect={false}
             w={220}
           />
+          <Select
+            label="Agente"
+            data={[
+              { value: '', label: 'Todos' },
+              ...(agents.data ?? []).map((a) => ({
+                value: a.id,
+                label: a.archived ? `${a.name} (archivado)` : a.name,
+              })),
+            ]}
+            value={filters.agent ?? ''}
+            onChange={(v) => update({ agent: v || null })}
+            allowDeselect={false}
+            searchable
+            w={220}
+          />
           <PeriodFilter filters={filters} update={update} />
         </Group>
+        <AnalysisFieldFilters
+          key={filters.agent ?? ''}
+          agentId={filters.agent}
+          fields={filters.fields}
+          onChange={(fields) => update({ fields })}
+        />
       </Card>
       <MessagesTable
         items={messages.data?.items ?? []}
@@ -64,6 +88,7 @@ export function MessagesPage() {
         direction={filters.direction}
         type={filters.type}
         status={filters.status}
+        onlyChats={!!filters.agent}
         onPage={(page) => update({ page })}
         onDirection={(direction) => update({ direction })}
         onType={(type) => update({ type })}

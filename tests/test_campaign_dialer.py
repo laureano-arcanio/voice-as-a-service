@@ -109,6 +109,10 @@ def test_classify_error_reads_the_twirp_metadata():
     # Sin codigo SIP: un vencimiento (timbre o plazo del pedido) es no_answer; el resto, failed.
     assert campaign_calls.classify_error(SipCallError("deadline_exceeded", "x", status=408)) == ("no_answer", None)
     assert campaign_calls.classify_error(TimeoutError()) == ("no_answer", None)
+    # Como llega de LiveKit el timbre vencido: canceled, HTTP 408, sin metadata.
+    rang = SipCallError("canceled", "twirp error unknown: sip request timed out", status=408)
+    assert campaign_calls.classify_error(rang) == ("no_answer", None)
+    assert campaign_calls.classify_error(SipCallError("canceled", "x", status=499)) == ("failed", None)
     assert campaign_calls.classify_error(RuntimeError("trunk")) == ("failed", None)
     assert campaign_calls.classify_error(
         SipCallError("unavailable", "x", status=503, metadata={"sip_status_code": "basura"})) == ("failed", None)

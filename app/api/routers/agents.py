@@ -1,4 +1,6 @@
-from fastapi import APIRouter, BackgroundTasks
+from typing import Annotated
+
+from fastapi import APIRouter, BackgroundTasks, Query
 from sqlalchemy import select
 
 from ...agents.templates import (
@@ -14,7 +16,7 @@ from ...llm import platform_tools
 from ...llm.prompt import build_system_prompt
 from ...models import Agent, AgentVersion, PhoneNumber, User, WaAccount
 from ...services import agents as service
-from ...services import call_links, web_widgets
+from ...services import call_links, field_filters, web_widgets
 from ...services import handoff as handoff_service
 from ...services import tools as tools_service
 from ...services.errors import Invalid, NotFound
@@ -28,6 +30,7 @@ from ..schemas import (
     AgentPublished,
     AgentUpdate,
     AgentVersionOut,
+    AnalysisFieldOut,
     DefinitionIn,
     PromptIn,
     PromptOut,
@@ -79,6 +82,23 @@ def get_agent(db, p, agent_id: str) -> Agent:
     if agent is None or not p.can_access(agent.client_id):
         raise NotFound("Agente inexistente")
     return agent
+
+
+def field_conditions(db, p, agent_id: str | None, raw: list[str] | None) -> list:
+    """Los filtros `field` de una lista de conversaciones. Exigen `agent_id` (404 si no es accesible)."""
+    if not raw:
+        return []
+    if not agent_id:
+        raise Invalid("El filtro por datos del análisis necesita agent_id", "field_filter_needs_agent")
+    get_agent(db, p, agent_id)
+    return field_filters.parse(db, agent_id, raw)
+
+
+FieldQuery = Annotated[list[str] | None, Query(description=(
+    "Filtro por un dato del análisis, repetible (AND, hasta 5): `nombre:operador[:valor]`. Operadores: "
+    "string/email: contains, eq, present, empty; phone: contains, present, empty; integer: eq, gte, lte, "
+    "present, empty; boolean: eq (true/false), present, empty; choice: eq, present, empty. Exige `agent_id`; "
+    "los nombres y tipos, en GET /agents/{agent_id}/analysis-fields"))]
 
 
 @router.get("/agents/schema", response_model=dict)
@@ -167,6 +187,13 @@ def create_agent(body: AgentCreate, p: ClientAdminPrincipal, db: DB, background:
     _pregenerate_opening(background, agent)
     return _out(agent, detail=True).model_copy(
         update={"warnings": llm_warnings(db, agent.definition, lambda c: c == agent.client_id)})
+
+
+@router.get("/agents/{agent_id}/analysis-fields", response_model=list[AnalysisFieldOut])
+def analysis_fields(agent_id: str, p: CurrentPrincipal, db: DB):
+    """Los datos del análisis del agente de todas sus versiones (vigentes primero), para filtrar las
+    conversaciones con `field`."""
+    return field_filters.catalog(db, get_agent(db, p, agent_id).id)
 
 
 @router.get("/agents/{agent_id}", response_model=AgentDetail)

@@ -10,6 +10,8 @@ export type MessageDetail = components['schemas']['MessageDetail'];
 export interface MessageListParams {
   client_id?: string;
   account_id?: string;
+  agent_id?: string;
+  field?: string[];
   direction?: 'in' | 'out';
   type?: 'chat' | 'team_notice' | 'team_relay' | 'template' | 'app' | 'other';
   status?: 'active' | 'closed' | 'sent' | 'delivered' | 'read' | 'failed';

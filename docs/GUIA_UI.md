@@ -497,7 +497,8 @@ alcanza. En la navegación, arriba de todo.
 
 - Chats de WhatsApp y mensajes que envía la plataforma (avisos al equipo, plantillas de campañas, ecos de la app si el
   número lo permite), en una lista por fecha, igual para el cliente y el admin (que además filtra por **Cliente**).
-  Filtros de arriba, en la URL: **Número** (línea de WhatsApp) y **Período**; en la tabla, selects **Dirección**, **Tipo** y
+  Filtros de arriba, en la URL: **Número** (línea de WhatsApp), **Agente** (con **Datos del análisis**, ver Conversaciones; con
+  un agente la lista trae solo chats y el texto vacío lo aclara) y **Período**; en la tabla, selects **Dirección**, **Tipo** y
   **Estado**.
 - Columnas: **Fecha**, **Cliente** (solo admin sin filtro), **Dirección** (flecha verde hacia abajo: entrante; azul hacia
   arriba: saliente), **Tipo** (el propósito: Aviso de derivación, Campaña, etc.; Chat para las conversaciones),
@@ -515,7 +516,7 @@ alcanza. En la navegación, arriba de todo.
 
 - Las conversaciones del chat embebible del sitio del cliente, de la más nueva a la más vieja, con los mismos roles que
   Conversaciones: el cliente ve las suyas; el admin ve todas o filtra por **Cliente**. Filtros de arriba, en la URL:
-  **Agente**, **Estado** (En curso, Inactiva, Cerrada) y **Período**.
+  **Agente** (con **Datos del análisis**, ver Conversaciones), **Estado** (En curso, Inactiva, Cerrada) y **Período**.
 - Columnas: **Inicio**, **Cliente** (solo admin sin filtro), **Agente**, **Sitio** (el host donde se abrió), **Turnos**,
   **Duración**, **Estado** (verde En curso: abierta con un mensaje en los últimos 5 min; amarillo Inactiva: abierta;
   gris Cerrada) y **Datos** (Completos, Parciales o Vacíos: cuántos tomó el agente).
@@ -537,6 +538,12 @@ alcanza. En la navegación, arriba de todo.
 - En `/admin/calls`, una tabla por solapa: **Entrantes**; **Salientes** (del agente y directas); **Pruebas de
   clientes** (del panel y al celular, de cualquier cliente); **Link web**; **Landing** (la demo de la landing, siempre
   del cliente Atentina); **API y otras** (API y loadtest). El cliente ve todas juntas.
+- **Datos del análisis** ([`FILTRO_ANALISIS.md`](features/FILTRO_ANALISIS.md)): con un **Agente** elegido aparece el bloque
+  "Datos del análisis" (en Conversaciones, Mensajes y Chat web). **Agregar dato** suma una fila (hasta 5, todas deben
+  cumplirse): el dato (grupos **Versión vigente** y **Versiones anteriores**), el operador según su tipo (contiene, es,
+  desde, hasta, tiene dato, sin dato) y el valor (texto, número >= 0, Sí/No u opción). El texto se aplica al dejar de
+  escribir. Las filas viven en la URL (`f=nombre:operador:valor`, repetido) y sobreviven a recargar; cambiar de agente o de
+  cliente las borra. Las conversaciones sin análisis solo entran con **sin dato**.
 - Se puede filtrar por campaña (también en Reportes): los intentos de una campaña de llamadas y las
   conversaciones que abrió la respuesta de un contacto.
 - Tabla paginada, filtrable además por estado y origen. Cada conversación ocupa una fila de una línea, con las

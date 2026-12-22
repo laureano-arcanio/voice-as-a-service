@@ -5,6 +5,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from livekit.api import SipCallError
 from sqlalchemy import select
 
 from app.config import settings
@@ -385,6 +386,19 @@ def test_always_does_not_arm_when_the_call_never_connected(api, admin, client, m
     asyncio.run(h.run({"conversation_id": conversation_id, "phone": PHONE}, sip_error=RuntimeError("sin canal")))
     assert h.call(conversation_id).status == CallStatus.fallida
     assert row(api, conversation_id).post_call_status is None
+
+
+@pytest.mark.parametrize("error,reason,text", [
+    (SipCallError("canceled", "twirp error unknown: sip request timed out", status=408), "no_answer", "No atendió"),
+    (SipCallError("unavailable", "busy", status=503, metadata={"sip_status_code": "486"}), "busy", "Ocupado"),
+    (RuntimeError("sin canal"), "sip_call_failed", "sin canal")])
+def test_outbound_that_does_not_connect_keeps_a_readable_error(api, agent, client, monkeypatch, error, reason, text):
+    # No atendió y ocupado no son fallas: la llamada guarda el resultado legible; el error de LiveKit, solo el log.
+    conversation_id = seed_call(api, agent["id"], client["id"], CallMode.saliente, PHONE)
+    h = Harness(api, monkeypatch)
+    asyncio.run(h.run({"conversation_id": conversation_id, "phone": PHONE}, sip_error=error))
+    call = h.call(conversation_id)
+    assert (call.status, call.ended_reason, call.error) == (CallStatus.fallida, reason, text)
 
 
 @pytest.mark.parametrize("mode,extra", [(CallMode.prueba, {}), (CallMode.loadtest, {"loadtest": True}),

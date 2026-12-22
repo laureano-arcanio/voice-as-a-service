@@ -151,7 +151,10 @@ plan, variables, seguimiento) en `app/services/campaigns.py`.
    - `CALL_CAMPAIGN_FAILURE_STREAK` (10) intentos `failed` seguidos pausan la campaña (trunk o Anura caídos).
 4. El worker pasa `ringing_timeout` (`CALL_RINGING_TIMEOUT_SECONDS`, 30 s) y clasifica el error de
    `create_sip_participant` por `sip_status_code` (`SIP_RESULTS`): 486/600 `busy`; 408/480/487 o timeout
-   `no_answer`; 404/484/604 `invalid`; 403/603 `rejected`; otro `failed`.
+   `no_answer` (el timbre vencido llega de LiveKit como `canceled`, HTTP 408, "sip request timed out", sin código
+   SIP); 404/484/604 `invalid`; 403/603 `rejected`; otro `failed`. No atendió y ocupado guardan como error de la
+   llamada y del intento el texto legible (`RESULT_MESSAGES`: "No atendió", "Ocupado"); el error de LiveKit va solo
+   al log del worker.
 5. **Cierre** (`close_contact`, `close_attempt`): `answered` → `done`; resultado en `retry_on` con intentos que
    sobran → `retry` a los `retry_minutes` (default 3 intentos, 60 min, `no_answer`, `busy`, `voicemail`, `failed`);
    si no, `done` (incluye `rejected`) o `failed` (`invalid`, `failed`). Sin nada pendiente, la campaña pasa a `done`.
@@ -174,7 +177,7 @@ plan, variables, seguimiento) en `app/services/campaigns.py`.
   mensaje, el prompt o una herramienta las nombran; una que falta queda vacía y el texto se acomoda. Nada se
   agrega solo al prompt ni precarga datos del análisis.
 - **Contestador** (`app/campaigns/voicemail.py`): lista de frases ("deje su mensaje", "buzón", "después de la
-  señal"…) sobre las primeras 4 transcripciones del que atendió; si matchea, `voicemail`, corta y reintenta.
+  señal", el menú del buzón de la operadora "está usando el teléfono… presioná tres"…) sobre las primeras 4 transcripciones del que atendió; si matchea, `voicemail`, corta y reintenta.
 - **Baja por voz:** la que pedía la persona en un resultado del agente (`no_contact`) ya no existe: las bajas de voz
   quedan por respuesta del contacto (WhatsApp, `keyword`) o manuales (contacts.py).
 - **Seguimiento por WhatsApp** (`followup`: `after`, `account_id`, `template_name`, `template_language` o `text`,

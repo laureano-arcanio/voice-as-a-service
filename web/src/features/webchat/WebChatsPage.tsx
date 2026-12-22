@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { PageHeader } from '@/components/PageHeader';
 import { useAgents } from '@/features/agents/api';
 import { useIsAdmin } from '@/features/auth/api';
+import { AnalysisFieldFilters } from '@/features/calls/AnalysisFieldFilters';
 import { PeriodFilter } from '@/features/calls/CallFiltersBar';
 import { PAGE_SIZE } from '@/features/calls/CallsTable';
 import { useClients } from '@/features/clients/api';
@@ -71,6 +72,12 @@ export function WebChatsPage() {
           />
           <PeriodFilter filters={filters} update={update} />
         </Group>
+        <AnalysisFieldFilters
+          key={filters.agent ?? ''}
+          agentId={filters.agent}
+          fields={filters.fields}
+          onChange={(fields) => update({ fields })}
+        />
       </Card>
       <WebChatsTable
         items={chats.data?.items ?? []}
