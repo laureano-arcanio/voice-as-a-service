@@ -45,6 +45,7 @@ INFERENCE_SERVICES := vllm-llm stt-parakeet vllm-tts
         monitoring-config monitoring-host-install up-monitoring monitoring-down monitoring-status monitoring-test-alert alert-ntfy-setup \
         server2-ssh server2-setup server2-discos replica-host-disable solo-principal crm-tunnel \
         registros-db registros-migrate registros-up registros-down registros-restore registros-logs registros-psql registros-cli registros-test registros-dev registros-dev-down registros-ops-test \
+        rama-nueva rama-cerrar promover sobras \
         dev-env dev-wa-qr-env dev-up dev-down dev-restart dev-ps dev-logs dev-migrate dev-psql dev-web dev-health dev-login dev-reset deploy-status \
         dev-wa-qr-up dev-wa-qr-down dev-wa-qr-logs wa-qr-db wa-qr-test wa-qr-gw-test wa-qr-wg-keys \
         wa-qr-vps-deploy wa-qr-vps-status wa-qr-vps-down wa-qr-tunnel-status \
@@ -479,6 +480,18 @@ sip-cert: ## Certificado de Let's Encrypt para WA_SIP_HOST por DNS de Cloudflare
 		certbot/dns-cloudflare certonly --non-interactive --agree-tos --register-unsafely-without-email \
 		--dns-cloudflare --dns-cloudflare-credentials /cloudflare.ini --dns-cloudflare-propagation-seconds 30 \
 		--keep-until-expiring -d $$host
+
+rama-nueva: ## Rama + worktree en scratch/wt-SLUG desde origin/development, con .env, .venv y node_modules enlazados. Ej: make rama-nueva SLUG=mi-cambio
+	@scripts/dev/rama.sh nueva "$(SLUG)"
+
+rama-cerrar: ## Mergea la rama SLUG a development (--no-ff), pushea y borra worktree, rama, imagen, volumenes y plan. Desde el checkout principal en development
+	@scripts/dev/rama.sh cerrar "$(SLUG)"
+
+promover: ## Fast-forward de main a development (push). Se niega con sobras o si no es fast-forward. El deploy es con el agente deploy
+	@scripts/dev/rama.sh promover
+
+sobras: ## Lo que quedo sin limpiar (worktrees, ramas, stashes, imagenes y volumenes wt-*, planes) con el comando para cada una; sale 1 si hay
+	@scripts/dev/rama.sh sobras
 
 dev-backend: ## API de desarrollo sobre SQLite (scratch/dev.db) en :8111, sin tocar el stack. Requiere .venv
 	scripts/dev_backend.sh
