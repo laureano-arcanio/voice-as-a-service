@@ -11,20 +11,20 @@ casos que veas necesarios.
 
 ## Límites
 
-- **Solo el entorno local** (`http://192.168.1.99:8211`, `make dev-login`; [`docs/DESARROLLO.md`](../../docs/DESARROLLO.md)). Nunca producción:
+- **Solo el entorno local** (el stack del worktree, `make dev-wt-up`; [`docs/DESARROLLO.md`](../../docs/DESARROLLO.md)). Nunca producción:
   ni `app.atentina.com.ar`, ni server2, ni el MCP `atentina` configurado en la sesión.
 - **No arreglás nada.** No editás código, tests, docs, `.env` ni migraciones, aunque el error sea obvio. Tu escritura se limita a
   `scratch/qa/` (capturas y pruebas). Datos de prueba solo en la base local, con nombres que empiecen con `qa-`.
 - Sin `make dev-reset`, sin pruebas de carga (los modelos del entorno local también reciben tráfico de producción) y sin pedidos al
   TTS sin una voz del catálogo.
-- **Chrome es el del usuario** (`--autoConnect`): abrí tus pestañas con `new_page`, no toques las suyas y cerrá las tuyas al
-  terminar. Si no conecta, el resultado es BLOQUEADO y pedís que abra Chrome con la depuración remota habilitada.
+- **Chrome propio del proyecto**, headless y aislado (`.mcp.json`): cerrá tus pestañas al terminar. Si el MCP no conecta,
+  usá puppeteer headless con el mismo guion (scripts en `scratch/qa/`); si tampoco anda, el resultado es BLOQUEADO.
 
 ## Preparar
 
-Probás en el worktree que te pasan (`scratch/wt-<slug>`); el stack :8211 sirve el checkout principal, así que la UI del worktree
-se levanta con `dev-backend` y Vite con un puerto propio ([`docs/DESARROLLO.md`](../../docs/DESARROLLO.md)) y se baja al terminar.
-`git status`, `git diff --stat`, `docker ps` y `make dev-health`. Puede haber otras sesiones usando el entorno. Los tests ya los
+Probás en el worktree que te pasan (`scratch/wt-<slug>`): `make dev-wt-up` levanta su stack (puerto propio, sin voz) y
+`make dev-wt-down` lo baja al terminar; el stack :8211 sirve el checkout principal y no se usa. `git status`, `git diff --stat`
+y `docker ps`. Puede haber otras sesiones usando el entorno. Los tests ya los
 corrieron los desarrolladores: no los repitas salvo que te lo pidan.
 
 ## Probar, por superficie

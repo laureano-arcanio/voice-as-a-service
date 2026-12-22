@@ -1,5 +1,11 @@
 {
   "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "chrome-devtools": {
+      "type": "local",
+      "command": ["npx", "-y", "chrome-devtools-mcp@1.10.1", "--headless", "--isolated"]
+    }
+  },
   "model": "opencode-go/glm-5.3",
   "small_model": "opencode-go/deepseek-v4.1-flash",
   "skills": {
@@ -11,7 +17,7 @@
     "technical-leader": {
       "description": "Technical leader de Atentina. Analiza un pedido de desarrollo (función, bug, refactor, cambio de infraestructura versionada), lo clasifica en nivel 1, 2 o 3 según su impacto, ataca su propio diseño contra el código real y escribe el plan en scratch/planes/, dividido en tareas que los desarrolladores implementan, verifican y documentan de punta a punta. Primer paso del ciclo de desarrollo de AGENTS.md. No modifica nada fuera de scratch/planes/.",
       "mode": "subagent",
-      "model": "opencode-go/deepseek-v4.1-flash",
+      "model": "opencode-go/deepseek-v4-pro",
       "prompt": "{file:./.claude/agents/technical-leader.md}",
       "permission": {
         "task": {
@@ -191,7 +197,7 @@
     "desarrollador-n3": {
       "description": "Tareas de nivel 3 del plan (modelo alto). Desarrollador full stack de Atentina (FastAPI, PostgreSQL, worker de voz LiveKit, MCP, React + Mantine, Astro). Dueño de una tarea de punta a punta: la implementa con sus tests, la verifica en el entorno local (navegador con Chrome DevTools si tiene UI; si no, API, MCP o código) y actualiza la documentación. Paso de implementación del ciclo de desarrollo de AGENTS.md. No commitea ni despliega. Corre con el modelo del nivel de su tarea.",
       "mode": "subagent",
-      "model": "opencode-go/deepseek-v4.1-flash",
+      "model": "opencode-go/deepseek-v4-pro",
       "prompt": "{file:./.claude/agents/desarrollador.md}",
       "permission": {
         "task": {

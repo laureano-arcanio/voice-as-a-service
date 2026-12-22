@@ -67,12 +67,12 @@ Commit, merge y deploy siguen siendo pedidos del usuario. Una tarea verificada e
 
 1. `make rama-nueva SLUG=<slug>` (el slug del plan): crea `scratch/wt-<slug>` con `.env`, `.venv`, `node_modules`,
    `storage/` y la imagen listos. La sesión principal pasa esa ruta a cada agente; nadie más crea ramas ni worktrees.
-2. Commit en la rama, cuando el usuario lo pide. `make rama-cerrar SLUG=<slug>`: merge a `development`, push y borra
+2. Commit en la rama, cuando el usuario lo pide; "commiteá y cerrá" vale por los dos pasos. `make rama-cerrar SLUG=<slug>`: merge a `development`, push y borra
    worktree, rama local y remota, recursos Docker `wt-<slug>` y `scratch/planes/<slug>.md`.
-3. `make promover`: `development` → `main` (fast-forward, push); después, el agente `deploy`.
+3. `make promover`: corre la suite sobre `development` y lo lleva a `main` (fast-forward, push); después, el agente `deploy`.
 
 Al cerrar cada pedido, la sesión principal corre `make sobras` (solo lectura): con la lista vacía el pedido está cerrado; si
-no, limpia lo suyo con los comandos que imprime. `make promover` se niega con sobras.
+no, limpia lo suyo con los comandos que imprime. En `make promover` las sobras son aviso; lo frenan los tests.
 
 **Carril directo:** hasta 5 archivos, sin migración ni cambio de contrato (API, MCP, definición del agente). La sesión principal no lanza
 al `technical-leader`: escribe el pedido con archivos, qué reutilizar y "listo cuando", y lanza un `desarrollador` (medio; alto si toca
@@ -108,7 +108,9 @@ plan es el de su tarea más alta.
 | 3 | Alto | Además, intentar romperlo: otro cliente, otro tier, concurrencia | `qa` independiente de la función completa |
 
 El `technical-leader` siempre corre en el alto, porque clasifica antes de que se conozca el nivel. El modelo es por tarea, no por
-plan: una línea de configuración dentro de un plan de nivel 3 sigue siendo nivel 1.
+plan: el nivel de una tarea sale de lo que toca su propio diff (archivos y comportamiento), no de la función a la que
+pertenece. Una línea de configuración o una pantalla dentro de un plan de nivel 3 sigue siendo nivel 1 o 2; el factor
+"Voz" cuenta solo si la tarea toca el camino de la llamada.
 
 ### Claude Code y OpenCode
 
@@ -119,12 +121,13 @@ agente, se cambian los dos lugares.
 
 | Modelo | Claude Code | OpenCode (plan Go) |
 |---|---|---|
-| Alto | `opus` | `opencode-go/deepseek-v4-pro` |
-| Medio | `sonnet` | `opencode-go/glm-5.3` |
-| Chico | `haiku` | `opencode-go/glm-5.3-flash` |
+| Alto | `opus` | `opencode-go/deepseek-v4-pro` (`technical-leader`, `desarrollador-n3`) |
+| Medio | `sonnet` | `opencode-go/deepseek-v4.1-flash` |
+| Chico | `haiku` | `opencode-go/deepseek-v4.1-flash` (`qa`: `opencode-go/glm-5.3-flash`) |
 
-En OpenCode, `ventas` y los resúmenes internos (`small_model`) van con `opencode-go/deepseek-v4.1-flash`, y los agentes que en Claude
-Code heredan el modelo de la sesión (`deploy`, `server2`, `documentos`, `videos`, `tts-finetune`), con el medio.
+En OpenCode, la sesión principal va con `opencode-go/glm-5.3`; los resúmenes internos (`small_model`) y los agentes que en Claude
+Code heredan el modelo de la sesión (`deploy`, `server2`, `documentos`, `videos`, `tts-finetune`, `ventas`), con
+`opencode-go/deepseek-v4.1-flash`.
 
 | Paso | Claude Code | OpenCode |
 |---|---|---|
@@ -140,9 +143,10 @@ Medido el 5-nov-2026 sobre las primeras 36 corridas del ciclo: la implementació
 - **Plan corto y por tareas:** hasta 150 líneas más 40 por tarea; se edita por secciones, nunca se regenera. Lo que no entra es más de un plan.
 - **Cada agente recibe lo que necesita**, no el plan entero: la tarea y dos secciones al desarrollador; los criterios al `qa`.
 - **Un agente por tarea, de principio a fin:** las correcciones vuelven al mismo agente; un agente nuevo relee todo desde cero.
-- **Tests una vez por tarea**, los corre el desarrollador; `qa` no los repite.
-- **Tests:** los afectados mientras se implementa (`make test-afectados`); la suite completa (`make test`, ~1 min),
-  una vez por tarea al cerrarla.
+- **Tests los corre el desarrollador**; `qa` no los repite.
+- **Tests:** los afectados mientras se implementa y al cerrar cada tarea (`make test-afectados`, `make web-afectados`). La
+  suite completa (`make test` ~2:20, `make web-check` ~1 min) corre por tarea solo en nivel 3; en niveles 1 y 2, una vez
+  al cerrar el plan, en la última tarea. `make promover` la vuelve a correr sobre `development`.
 - **Navegador guionado:** `evaluate_script` que complete, guarde, recargue y lea, no un clic por turno.
 
 ## Pedidos frecuentes
@@ -164,7 +168,7 @@ Medido el 5-nov-2026 sobre las primeras 36 corridas del ciclo: la implementació
 | Server nuevo o migración | [`docs/MIGRACION_SERVER.md`](docs/MIGRACION_SERVER.md), en orden. Nunca dos Asterisk ni dos `cloudflared` a la vez. |
 | Réplica de inferencia, balanceador, "¿qué réplica atiende?" | [`docs/features/LLM_REPLICAS.md`](docs/features/LLM_REPLICAS.md): en server2, `make llm-lb-status`, `make up-llm-lb` (recrea y se niega con llamadas en curso; ventana y usuarios que no cubre en el doc). |
 | Función, bug o cambio de código | [Ciclo de desarrollo](#ciclo-de-desarrollo): `make rama-nueva` → `technical-leader` → `desarrollador` por tarea (implementa, verifica y documenta); `qa` opcional → `make rama-cerrar`. Cambios chicos, por el carril directo. |
-| Probar un cambio | Entorno local: `make dev-up`, http://192.168.1.99:8211, sirve el checkout principal; desde un worktree, `dev-backend` + Vite ([`docs/DESARROLLO.md`](docs/DESARROLLO.md)). |
+| Probar un cambio | Entorno local: `make dev-up`, http://192.168.1.99:8211, sirve el checkout principal; desde un worktree, `make dev-wt-up` (stack propio sin voz) ([`docs/DESARROLLO.md`](docs/DESARROLLO.md)). |
 | Desplegar a producción | `make promover` y el agente [`deploy`](.claude/agents/deploy.md), solo desde `main` y después de probar en local. `make deploy-status` muestra lo pendiente. |
 | Operar el server principal (server2, 192.168.1.98), salvo deploys | Agente [`server2`](.claude/agents/server2.md): SSH por clave como `atentina-ops`, `sudo -n`. Es producción. Para el usuario, `make server2-ssh CMD='...'`. |
 | Prospectos, mails, seguimiento | Agente [`ventas`](.claude/agents/ventas.md); el registro es el CRM ([`docs/features/CRM_API.md`](docs/features/CRM_API.md), `make crm-up`). Propuesta con PDF y video: skill [`propuesta-prospecto`](.claude/skills/propuesta-prospecto/SKILL.md). |

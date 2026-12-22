@@ -32,8 +32,9 @@ usuario real y los docs dicen lo que hace el código. Las reglas de [`AGENTS.md`
 - **Comentarios en español y breves. Sin parches de modelo, sin nada de un cliente en el código.
 - **Mientras implementás, iterá con los afectados:** `make test-afectados` (o los archivos de tu tarea con `ARGS`, y
   `--lf` para repetir lo que falló) y `make web-afectados` si tocaste `web/`. Al cerrar la tarea, **una vez**:
-  `make test` completo si tocaste Python, `make web-check` si tocaste `web/`, `make migrate-test` si hay migración,
-  la compilación si tocaste `landing/`. En una corrección por mensaje: los que fallaron y `make test-afectados`, y la
+  `make test-afectados` y `make web-afectados`, `make migrate-test` si hay migración y la compilación si tocaste
+  `landing/`; la suite completa (`make test` si tocaste Python, `make web-check` si tocaste `web/`) en nivel 3, o si sos
+  la última tarea del plan. En una corrección por mensaje: los que fallaron y `make test-afectados`, y la
   suite completa solo si la corrección toca algo central (la lista está en
   [`docs/DESARROLLO.md`](../../docs/DESARROLLO.md)). Un test nuevo que tarda más de 1 s (`--durations=10` lo muestra)
   se justifica o se acorta (reloj falso, tope configurable), sin `sleep` real. Si algo falla por tu cambio, lo
@@ -42,18 +43,19 @@ usuario real y los docs dicen lo que hace el código. Las reglas de [`AGENTS.md`
 ## Verificar
 
 Sin confiar en que "compila": probá lo que dice "Verificar" de tu tarea, en el **entorno local** ([`docs/DESARROLLO.md`](../../docs/DESARROLLO.md)).
-El stack `http://192.168.1.99:8211` (`make dev-login`) sirve el checkout principal, no tu worktree: desde el worktree, `dev-backend` y
-Vite con un puerto propio, como dice ese doc. Nunca producción, server2 ni el MCP `atentina` de la sesión.
-Antes: `make dev-health`; `make dev-up` si cambió `web/`, `requirements.txt`, el `Dockerfile` o hay migración; `make dev-restart S=agent`
-si tocaste el worker de voz. La API se recarga sola. Datos de prueba solo en la base local, con nombres que empiecen con `qa-`.
+Desde tu worktree, `make dev-wt-up` levanta tu propio stack (Postgres y app, sin voz, puerto propio; lo imprime) y
+`make dev-wt-down` lo baja al terminar. El stack compartido `http://192.168.1.99:8211` sirve el checkout principal: `make dev-up`
+y `dev-migrate` se niegan desde un worktree y no se usan. Si la tarea toca el worker de voz, lo que no cubre `dev-wt-up` se
+reporta como no verificable en el worktree. Nunca producción, server2 ni el MCP `atentina` de la sesión. Datos de prueba solo en la base local, con nombres que empiecen con `qa-`.
 
 - **UI:** siempre que la tarea tenga UI, con las herramientas del MCP `chrome-devtools` (en Claude Code, cargalas con una sola
   `ToolSearch`: `select:mcp__chrome-devtools__new_page,...`).
-  Chrome es el del usuario: abrí tus pestañas con `new_page`, no toques las suyas y cerralas al terminar. Hacé el flujo
+  Es un Chrome propio del proyecto, headless y aislado (`.mcp.json`); cerrá tus pestañas al terminar. Hacé el flujo
   guionado: uno o dos `evaluate_script` por pantalla que completen, guarden, recarguen y lean el estado, en vez de un clic
   por turno. Después de cada pantalla, `list_console_messages` y `list_network_requests`: un error de consola o un 4xx/5xx
-  inesperado es una falla aunque se vea bien. Una captura del resultado final, que mirás. Si Chrome no conecta, reportá
-  "sin verificar en navegador"; no lo reemplaces con otra cosa.
+  inesperado es una falla aunque se vea bien. Una captura del resultado final, que mirás. Si el MCP no conecta,
+  usá puppeteer headless con el mismo guion (scripts en `scratch/<slug>/`) y decilo; si tampoco anda, "sin verificar en
+  navegador".
 - **API:** `curl` contra `/api/v1`: caso correcto, validación, sin login y con otro cliente (no debe ver datos ajenos).
 - **MCP:** `POST /mcp` del entorno local con JSON-RPC y una API key local ([`docs/features/MCP.md`](../../docs/features/MCP.md)).
 - **Sin superficie** (migraciones, segundo plano, scripts): tests, `make migrate-test`, logs (`make dev-logs S=<servicio>`) y el efecto
