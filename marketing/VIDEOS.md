@@ -38,6 +38,8 @@ Proyectos hoy: [`general`](../marketing/videos/proyectos/general/README.md) (el 
 blanco: el PDF de la propuesta, con las etapas y el diagrama de cómo funciona; paula y gonzalo en partes iguales, como diálogo) y
 [`experto-analisis`](../marketing/videos/proyectos/experto-analisis/README.md) (Experto Construcción Inteligente, 58,3 s y todo en
 blanco: el PDF de la propuesta, con lo que hacen bien, dónde mejorar, la propuesta y el panel; paula y gonzalo) y
+[`riosegundo-analisis`](../marketing/videos/proyectos/riosegundo-analisis/README.md) (Municipalidad de Río Segundo, 100,6 s y
+todo en blanco: el PDF de encuestas ciudadanas, con las dos vías, la campaña de Meta, el resultado, la conclusión y el costo al final; paula y gonzalo) y
 [`primeros-pasos`](../marketing/videos/proyectos/primeros-pasos/README.md) (tutorial vertical 9:16 para clientes: crear un agente y
 probarlo con una llamada desde el navegador; el panel recreado en un teléfono, zoom al escribir; solo paula) y
 [`derivaciones`](../marketing/videos/proyectos/derivaciones/README.md) (tutorial vertical 9:16 para clientes: cómo

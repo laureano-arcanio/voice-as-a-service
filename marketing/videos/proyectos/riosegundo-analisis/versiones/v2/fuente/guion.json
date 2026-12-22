@@ -1,0 +1,72 @@
+{
+  "nota": "v2: sigue al PDF riocuarto-propuesta v5 (el cliente es la Municipalidad de Río Segundo; la carpeta del documento conserva el nombre viejo). Narradora paula a 1x y gonzalo en una línea secundaria (la segunda vía). Ortografía normal, números en palabras, pausas con puntuación. Titular nuevo 'Escuchar a los vecinos, con datos que sirven para decidir'. No se dice que las 50 llamadas sean simultáneas: son una prueba. En el costo se aclara que la campaña de Meta se factura por impresiones y va por cuenta del municipio. Sin datos oficiales del municipio (población, intendente, seguidores) y sin su logo ni su marca: solo el nombre. Material de venta: no dice qué está construido.",
+  "musica_segundos": 112,
+  "ganancia_db": -2.2,
+  "lineas": [
+    {
+      "id": "a1",
+      "voz": "paula",
+      "texto": "En Río Segundo, escuchar a los vecinos con datos que sirven para decidir. Proponemos dos caminos."
+    },
+    {
+      "id": "a2",
+      "voz": "paula",
+      "texto": "El primero, el actual y más efectivo: anuncios de Meta con Click-to-WhatsApp, y la encuesta en el chat."
+    },
+    {
+      "id": "a3",
+      "voz": "gonzalo",
+      "texto": "El segundo, sin cargo: cincuenta llamadas salientes a adultos mayores."
+    },
+    {
+      "id": "a4",
+      "voz": "paula",
+      "texto": "Una campaña de Meta es un anuncio en Facebook e Instagram. El vecino hace clic, y el chat se abre solo."
+    },
+    {
+      "id": "a5",
+      "voz": "paula",
+      "texto": "El agente hace la encuesta, y cada respuesta queda atribuida a la campaña, al anuncio y al segmento."
+    },
+    {
+      "id": "a6",
+      "voz": "paula",
+      "texto": "El anuncio sale de la cuenta de Meta del municipio, y la pauta se calcula aparte. Atentina configura el agente, mide, y entrega panel y CSV. Las cincuenta llamadas son una prueba."
+    },
+    {
+      "id": "a7",
+      "voz": "paula",
+      "texto": "El costo, en detalle: cien mil pesos por cada quinientas conversaciones, de tres o cuatro turnos. Cero coma cero veintiséis dólares por mensaje de Meta. La campaña de Meta se factura por impresiones, y va por cuenta del municipio."
+    },
+    {
+      "id": "a8",
+      "voz": "paula",
+      "texto": "Ciento treinta mil pesos por cada quinientas llamadas, de doscientas a quinientas por día. Y las cincuenta llamadas de prueba, sin cargo."
+    },
+    {
+      "id": "a9",
+      "voz": "paula",
+      "texto": "El noventa y tres coma cinco por ciento de los internautas mayores de dieciséis usa WhatsApp, y lo abre treinta y siete veces por día."
+    },
+    {
+      "id": "a10",
+      "voz": "paula",
+      "texto": "El sesenta por ciento inicia la encuesta, y el noventa y dos la completa. Las telefónicas de hoy quedan en cinco al siete por ciento."
+    },
+    {
+      "id": "a11",
+      "voz": "paula",
+      "texto": "Quinientas encuestas completas dan un margen de cuatro a cinco puntos, con noventa y cinco por ciento de confianza."
+    },
+    {
+      "id": "a12",
+      "voz": "paula",
+      "texto": "Por eso, WhatsApp con Click-to-WhatsApp es la vía segura: el vecino inicia el chat, con opt-in real. Y es la que más convierte. Las llamadas quedan como complemento de control."
+    },
+    {
+      "id": "a13",
+      "voz": "paula",
+      "texto": "¿Agendamos una reunión personalmente?"
+    }
+  ]
+}

@@ -26,6 +26,8 @@ import { TOTAL as EXPERTO_ANALISIS_TOTAL } from "../proyectos/experto-analisis/s
 import { ExpertoAnalisisVideo } from "../proyectos/experto-analisis/src/Video";
 import { TOTAL as LAESTRELLA_PROPUESTA_TOTAL } from "../proyectos/laestrella-propuesta/src/timeline";
 import { LaestrellaPropuestaVideo } from "../proyectos/laestrella-propuesta/src/Video";
+import { TOTAL as RIOSEGUNDO_ANALISIS_TOTAL } from "../proyectos/riosegundo-analisis/src/timeline";
+import { RiosegundoAnalisisVideo } from "../proyectos/riosegundo-analisis/src/Video";
 import { TOTAL as PRIMEROS_PASOS_TOTAL } from "../proyectos/primeros-pasos/src/timeline";
 import { PrimerosPasosVideo } from "../proyectos/primeros-pasos/src/Video";
 import { TOTAL as DERIVACIONES_TOTAL } from "../proyectos/derivaciones/src/timeline";
@@ -55,6 +57,8 @@ import { T as LANDING_PANEL_T } from "../proyectos/landing-panel/src/timeline";
 import { LandingPanelVideo } from "../proyectos/landing-panel/src/Video";
 import { TOTAL as PRUEBA_IMAGENES_TOTAL } from "../proyectos/prueba-imagenes/src/timeline";
 import { PruebaImagenesVideo } from "../proyectos/prueba-imagenes/src/Video";
+import { TOTAL as META_VERIFICACION_EMPRESA_TOTAL } from "../proyectos/meta-verificacion-empresa/src/timeline";
+import { MetaVerificacionEmpresaVideo } from "../proyectos/meta-verificacion-empresa/src/Video";
 
 // Una composición por proyecto, con el id igual a la carpeta de proyectos/ (lo usa `make video P=<id>`)
 export const RemotionRoot: React.FC = () => (
@@ -72,6 +76,7 @@ export const RemotionRoot: React.FC = () => (
     <Composition id="simtecuida-analisis" component={SimtecuidaAnalisisVideo} durationInFrames={f(SIMTECUIDA_ANALISIS_TOTAL)} fps={FPS} width={1920} height={1080} />
     <Composition id="experto-analisis" component={ExpertoAnalisisVideo} durationInFrames={f(EXPERTO_ANALISIS_TOTAL)} fps={FPS} width={1920} height={1080} />
     <Composition id="laestrella-propuesta" component={LaestrellaPropuestaVideo} durationInFrames={f(LAESTRELLA_PROPUESTA_TOTAL)} fps={FPS} width={1920} height={1080} />
+    <Composition id="riosegundo-analisis" component={RiosegundoAnalisisVideo} durationInFrames={f(RIOSEGUNDO_ANALISIS_TOTAL)} fps={FPS} width={1920} height={1080} />
     <Composition id="mcp-claude-code" component={McpClaudeCodeVideo} durationInFrames={f(MCP_CLAUDE_CODE_TOTAL)} fps={FPS} width={1920} height={1080} />
     <Composition id="api-desarrolladores" component={ApiDesarrolladoresVideo} durationInFrames={f(API_DESARROLLADORES_TOTAL)} fps={FPS} width={1920} height={1080} />
     <Composition id="atencion-punta-a-punta" component={AtencionPuntaAPuntaVideo} durationInFrames={f(ATENCION_PUNTA_A_PUNTA_TOTAL)} fps={FPS} width={1920} height={1080} />
@@ -93,5 +98,7 @@ export const RemotionRoot: React.FC = () => (
     <Composition id="tutorial-agente-free-mobile" component={TutorialAgenteFreeMobileVideo} durationInFrames={f(TUTORIAL_AGENTE_FREE_MOBILE_TOTAL)} fps={FPS} width={1080} height={1920} />
     {/* Prueba interna del pipeline de imágenes generadas (Qwen-Image-2.1): no se publica */}
     <Composition id="prueba-imagenes" component={PruebaImagenesVideo} durationInFrames={f(PRUEBA_IMAGENES_TOTAL)} fps={FPS} width={1920} height={1080} />
+    {/* Tutorial para clientes: verificar la empresa en Meta, con capturas reales */}
+    <Composition id="meta-verificacion-empresa" component={MetaVerificacionEmpresaVideo} durationInFrames={f(META_VERIFICACION_EMPRESA_TOTAL)} fps={FPS} width={1920} height={1080} />
   </>
 );

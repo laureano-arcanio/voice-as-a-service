@@ -1,0 +1,30 @@
+{
+  "nota": "Tutorial horizontal 16:9 para clientes: verificar la empresa en Meta Business Suite para habilitar las llamadas de WhatsApp y el volumen de las plantillas. Recorrido completo con capturas reales (datos del cliente tapados y reescritos), 23 escenas. Narradora paula, sin velocidad. Termina en la verificación: la activación del número y de las llamadas va en otro video.",
+  "musica_segundos": 220,
+  "ganancia_db": -1.0,
+  "lineas": [
+    {"id": "v01", "voz": "paula", "texto": "Para usar plantillas de WhatsApp y recibir llamadas al número, Meta te pide verificar tu empresa. Es gratis y se hace una sola vez. Te muestro el recorrido completo."},
+    {"id": "v02", "voz": "paula", "texto": "Sin verificar, el número queda en el primer nivel: doscientas cincuenta conversaciones por día, y no puede recibir llamadas de WhatsApp. Al verificar, el nivel sube a dos mil y las llamadas se habilitan."},
+    {"id": "v03", "voz": "paula", "texto": "Antes de arrancar necesitás tres cosas: ser administrador del portfolio con control total, la razón social igual que en el documento, y un correo del dominio de la empresa. La mayoría de los rechazos son por un dato que no coincide."},
+    {"id": "v04", "voz": "paula", "texto": "Son cinco pasos: entrar, cargar los datos, elegir el registro, subir los documentos y esperar la revisión. Si el teléfono del registro no sirve, hay un camino alternativo."},
+    {"id": "v05", "voz": "paula", "texto": "El estado está en Configuración, Información del negocio. Si dice sin verificar, entrá por Ver detalles, en Estado de verificación de la empresa."},
+    {"id": "v06", "voz": "paula", "texto": "Te lleva al Centro de seguridad. En Verificación de la empresa elegís el caso de uso y tocás Iniciar verificación."},
+    {"id": "v07", "voz": "paula", "texto": "Meta te muestra tres pasos: los datos de la empresa, cómo confirmar la conexión y los documentos. Tocás Empezar."},
+    {"id": "v08", "voz": "paula", "texto": "Elegís el país, el tipo de empresa y si está registrada oficialmente. Si trabajás como monotributista o autónomo, va Sociedad unipersonal."},
+    {"id": "v09", "voz": "paula", "texto": "Cargás la razón social exactamente como figura en el papel. El nombre con el que te conoce la gente va como nombre alternativo."},
+    {"id": "v10", "voz": "paula", "texto": "La dirección, igual que en el documento: calle y número, localidad, provincia y código postal."},
+    {"id": "v11", "voz": "paula", "texto": "Un teléfono donde puedas recibir un código, y el sitio web de la empresa, que tiene que cargar de forma segura. Confirmás que no sos un robot y seguís."},
+    {"id": "v12", "voz": "paula", "texto": "Meta busca tu empresa en los registros públicos. Si aparece, elegís el que coincide con tu domicilio y tu CUIT."},
+    {"id": "v13", "voz": "paula", "texto": "Revisá los detalles. Acá Meta toma el teléfono del registro público y no te deja editarlo."},
+    {"id": "v14", "voz": "paula", "texto": "Ojo con esto: el código va a ese número, no al que cargaste vos."},
+    {"id": "v15", "voz": "paula", "texto": "Si está dado de baja, no llega nunca. Volvé atrás y elegí otro camino."},
+    {"id": "v16", "voz": "paula", "texto": "Volvés atrás y elegís Mi empresa no figura en la lista. Así verificás con documentos, sin depender de ese teléfono."},
+    {"id": "v17", "voz": "paula", "texto": "Meta te ofrece correo, llamada, mensaje de texto, WhatsApp o dominio. El correo es el recomendado, y es el que conviene si el teléfono del registro no sirve."},
+    {"id": "v18", "voz": "paula", "texto": "Subís un documento fiscal vigente, a nombre de la razón social, y marcás si trae la dirección o el teléfono. Acá se subió la póliza, que incluye la dirección."},
+    {"id": "v19", "voz": "paula", "texto": "Confirmás un correo del dominio de la empresa y te llega un código de seis dígitos. Ese código no se comparte con nadie."},
+    {"id": "v20", "voz": "paula", "texto": "Dos cosas vencen y frenan el trámite: el código dura sesenta minutos, y un documento vencido se rechaza. Si pasa, se pide otro código o se sube un papel nuevo."},
+    {"id": "v21", "voz": "paula", "texto": "Lo cargás y listo: Información enviada. La pantalla dice dos días hábiles; el máximo que da Meta son catorce."},
+    {"id": "v22", "voz": "paula", "texto": "El estado queda En revisión en el Centro de seguridad. Cuando Meta responda, te llega un correo: si aprueba, sube el límite; si rechaza, dice qué dato corregir."},
+    {"id": "v23", "voz": "paula", "texto": "Queda en revisión. Si algo no coincide o no te cierra, escribinos por WhatsApp. La activación del número y de las llamadas va en otro video."}
+  ]
+}

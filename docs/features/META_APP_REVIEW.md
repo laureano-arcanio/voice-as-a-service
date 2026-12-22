@@ -26,6 +26,21 @@ Revisado en developers.facebook.com y Business Settings el 16-nov-2026.
 - El MCP de WhatsApp Business todavía responde `NOT_AVAILABLE` a `partner_onboarding_status` y `partner_clients`:
   los clientes conectados como partner no se pueden listar desde ahí.
 
+## Messenger e Instagram (sin función todavía)
+
+El 15-dic-2026 se agregaron a la app los casos de uso "Interactuar con los clientes en Messenger from Meta" y
+"Administrar mensajes y contenido en Instagram". No hay código que los use. Estado en ese momento:
+
+- En acceso estándar (solo cuentas con rol en la app): `pages_messaging`, `pages_manage_metadata`, `pages_show_list` y
+  `business_management`.
+- A pedir en App Review para atender páginas de clientes, por el camino de inicio de sesión con Facebook (una página
+  da Messenger y el Instagram vinculado): `pages_messaging`, `pages_manage_metadata`, `pages_show_list`,
+  `pages_read_engagement`, `instagram_basic`, `instagram_manage_messages` y Business Asset User Profile Access (nombre
+  y foto de quien escribe). Human Agent (respuesta de una persona hasta 7 días) es opcional y lleva su propia revisión.
+- Falta: webhook de Messenger (URL y token de verificación; necesita el endpoint), conectar una página de prueba en
+  "Generar tokens de acceso", y el video de cada permiso con un mensaje real recibido y contestado desde Atentina,
+  que solo se puede grabar con la función hecha.
+
 ## Pendientes
 
 - Prender Embedded Signup y hacer la primera alta real: ver los pendientes de [WHATSAPP.md](WHATSAPP.md).

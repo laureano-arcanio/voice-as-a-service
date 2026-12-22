@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Atentina · Propuesta para la Municipalidad de Río Segundo</title>
+<link rel="stylesheet" href="../../../../plantilla/base.css">
+<style>
+  /* Ajustes locales de este documento (no tocan base.css) */
+  .linea { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4mm; margin: 0 0 3.5mm; }
+  .linea div { border-left: 2px solid var(--accent); padding: .2mm 0 .2mm 3mm; font-size: 8.4pt; line-height: 1.32; }
+  .linea b { display: block; font-family: "Bricolage"; font-weight: 800; font-size: 10.5pt; color: var(--ink); margin-bottom: .4mm; line-height: 1.15; }
+
+  .vias { display: grid; grid-template-columns: 1fr 1fr; gap: 3.5mm; margin: 0 0 3mm; }
+  .via { border-radius: 3.5mm; padding: 2.3mm 4mm 1.2mm; font-size: 8.6pt; }
+  .via .eyebrow { margin-bottom: 1.2mm; }
+  .via b { display: block; font-family: "Bricolage"; font-weight: 800; font-size: 11.5pt; color: var(--ink); line-height: 1.15; margin-bottom: 1mm; }
+  .via p { margin: 0; font-size: 8.6pt; }
+  .via.main { border: 1.5px solid var(--accent); background: var(--accent-soft); }
+  .via.soft { border: 1.5px solid #9fd4b6; background: var(--ok-soft); }
+  .via.soft .eyebrow { color: var(--ok); }
+
+  .cards.cuatro { grid-template-columns: repeat(4, 1fr); gap: 3mm; margin: 2mm 0 2.5mm; }
+  .cards.cuatro .card { padding: 2.4mm 3mm; }
+  .cards.cuatro .card .num { width: 6.5mm; height: 6.5mm; font-size: 9.5pt; margin-bottom: 1.4mm; }
+  .cards.cuatro .card h3 { font-size: 9.8pt; margin-bottom: .8mm; }
+  .cards.cuatro .card p { font-size: 8.3pt; margin: 0; }
+
+  .why { display: grid; grid-template-columns: 1fr 1fr; gap: 3.5mm; margin: 1.5mm 0 2.5mm; }
+  .why > div { border-radius: 3.5mm; padding: 2mm 3.4mm .8mm; font-size: 8.4pt; }
+  .why .shield { border: 1.5px solid #9fd4b6; background: var(--ok-soft); }
+  .why .conv { border: 1.5px solid #c9d7ff; background: var(--accent-soft); }
+  .why .eyebrow { margin-bottom: 1.2mm; }
+  .why .shield .eyebrow { color: var(--ok); }
+  .why li { margin-bottom: .7mm; }
+  .why li::before { width: 2.6mm; height: 1.4mm; border-radius: 0; background: none; border-left: 1.4px solid var(--ok); border-bottom: 1.4px solid var(--ok); transform: rotate(-45deg); top: 1.4mm; }
+  .why .conv li::before { border-color: var(--accent); }
+  .why b.num { font-family: "Bricolage"; font-weight: 800; color: var(--ink); }
+
+  .cierre { border-left: 3px solid var(--accent); padding: .6mm 0 .6mm 4mm; margin: 0 0 3mm; }
+  .cierre b { font-family: "Bricolage"; font-weight: 800; font-size: 11.5pt; color: var(--ink); }
+  .src-line { font-size: 7.6pt; color: var(--muted); }
+
+  .demo { display: grid; grid-template-columns: 58mm 1fr; gap: 6mm; align-items: center; border: 1.5px solid var(--accent); border-radius: 4mm; padding: 2.8mm 5mm; background: linear-gradient(180deg, var(--accent-soft), #fff 85%); margin: 2mm 0 3.5mm; }
+  .demo h2 { font-size: 13pt; margin-bottom: 1.4mm; }
+  .demo .gratis { font-family: "Bricolage"; font-weight: 800; font-size: 19pt; color: var(--accent); line-height: 1.05; }
+  .demo .gratis + p { font-size: 8.2pt; color: var(--ink2); margin: 1mm 0 0; }
+  .demo p { margin: 0 0 1.4mm; font-size: 8.8pt; }
+
+  .pconv { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3mm; margin: 0 0 2mm; }
+  .pconv > div { background: var(--bg2); border: 1px solid var(--line); border-radius: 3mm; padding: 2.2mm 3mm; font-size: 8.5pt; }
+  .pconv .eyebrow { margin-bottom: 1.2mm; }
+  .pconv p { margin: 0; }
+
+  table.presup { width: 100%; border-collapse: collapse; font-size: 8.2pt; margin: 1mm 0 2.5mm; }
+  table.presup th { font-family: "Plex Mono"; font-weight: 500; font-size: 7pt; letter-spacing: .06em; text-transform: uppercase; text-align: left; padding: 0 3mm 1.4mm 0; color: var(--muted); }
+  table.presup th:last-child { color: var(--accent); }
+  table.presup td { padding: 1.1mm 3mm 1.1mm 0; border-top: 1px solid var(--line); vertical-align: top; }
+  table.presup td:first-child { width: 30%; color: var(--ink2); }
+  table.presup td.c { width: 24%; font-family: "Bricolage"; font-weight: 700; color: var(--ink); }
+  table.presup td:last-child { color: var(--ink2); }
+  table.presup strong { color: var(--ink); }
+
+  .steps.four { grid-template-columns: repeat(4, 1fr); margin-bottom: 2.5mm; }
+  .steps.four .step { padding: 2.4mm 2.8mm; font-size: 8.2pt; }
+  .steps.four .step::before { font-size: 13pt; margin-bottom: 1mm; }
+</style>
+</head>
+<body>
+
+<!-- ========== HOJA 1: la promesa, quiénes son, cómo funciona y por qué es la forma correcta ========== -->
+<section class="page">
+  <header>
+    <img src="../../../../plantilla/marca/atentina-logo.svg" alt="Atentina">
+    <div class="meta">PROPUESTA · MUNICIPALIDAD DE RÍO SEGUNDO<br>NOVIEMBRE 2026</div>
+  </header>
+
+  <div class="hero" style="margin:4.5mm 0 3mm">
+    <div class="eyebrow">Encuestas ciudadanas por WhatsApp, con respuesta medible</div>
+    <h1>Conocer a sus vecinos, <span class="accent">antes de que todos lo pregunten.</span></h1>
+    <p class="lead" style="font-size:10.5pt">
+      Después del análisis que compartimos, esta es la propuesta de Atentina para las encuestas ciudadanas:
+      <strong>dos caminos para llegar a los vecinos</strong>, con cada respuesta medida.
+    </p>
+  </div>
+
+  <h2>Dos formas de llegar al vecino</h2>
+  <div class="vias">
+    <div class="via main">
+      <div class="eyebrow">La actual y más efectiva</div>
+      <b>Anuncios de Meta con Click-to-WhatsApp</b>
+      <p>El vecino hace clic en el anuncio de Facebook o Instagram y contesta la encuesta en el chat de WhatsApp que
+        él mismo inicia. Este documento la desarrolla en detalle.</p>
+    </div>
+    <div class="via soft">
+      <div class="eyebrow">En paralelo, sin cargo</div>
+      <b>Prueba de concepto: 50 llamadas salientes</b>
+      <p>La vía telefónica tradicional, gratuita, para medir qué arroja la llamada saliente directa y compararla con
+        WhatsApp en el mismo panel.</p>
+    </div>
+  </div>
+
+  <h2>Cómo funciona</h2>
+  <div class="diagram" style="margin-top:1.5mm;padding:3.5mm 4mm 2.5mm">
+    <svg viewBox="0 0 720 142" xmlns="http://www.w3.org/2000/svg" font-family="Figtree, sans-serif">
+      <defs>
+        <marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" fill="#2456e6"/>
+        </marker>
+      </defs>
+
+      <!-- Caja 1: el anuncio -->
+      <rect x="4" y="6" width="150" height="130" rx="12" fill="#fff" stroke="#cbd5e1"/>
+      <text x="20" y="30" font-family="Plex Mono, monospace" font-size="8.5" letter-spacing="1" fill="#64748b">EL ANUNCIO</text>
+      <g fill="#94a3b8">
+        <rect x="118" y="18" width="24" height="18" rx="3"/>
+        <rect x="122" y="22" width="10" height="3" fill="#fff"/>
+        <rect x="122" y="28" width="16" height="2" fill="#fff" opacity=".7"/>
+        <rect x="122" y="31" width="13" height="2" fill="#fff" opacity=".7"/>
+      </g>
+      <text x="20" y="58" font-family="Bricolage, sans-serif" font-weight="800" font-size="14" fill="#0b1220">Anuncio de Meta</text>
+      <text x="20" y="86" font-size="9.5" fill="#33415c">En Facebook e Instagram,</text>
+      <text x="20" y="99" font-size="9.5" fill="#33415c">segmentado por barrio,</text>
+      <text x="20" y="112" font-size="9.5" fill="#33415c">edad e intereses.</text>
+
+      <path d="M158 71 L188 71" fill="none" stroke="#2456e6" stroke-width="2" marker-end="url(#ar)"/>
+      <text x="173" y="62" text-anchor="middle" font-size="9.5" font-weight="700" fill="#2456e6" stroke="#fff" stroke-width="4" paint-order="stroke">clic</text>
+
+      <!-- Caja 2: el chat lo inicia el vecino -->
+      <rect x="194" y="6" width="150" height="130" rx="12" fill="#fff" stroke="#9fd4b6"/>
+      <text x="210" y="30" font-family="Plex Mono, monospace" font-size="8.5" letter-spacing="1" fill="#13843f">WHATSAPP</text>
+      <g fill="#13843f">
+        <circle cx="132" cy="27" r="11"/>
+        <path d="M124 36 l-3 5 6 -2 z"/>
+        <circle cx="127" cy="27" r="1.6" fill="#fff"/><circle cx="132" cy="27" r="1.6" fill="#fff"/><circle cx="137" cy="27" r="1.6" fill="#fff"/>
+      </g>
+      <text x="210" y="58" font-family="Bricolage, sans-serif" font-weight="800" font-size="14" fill="#0b1220">El chat lo inicia</text>
+      <text x="210" y="74" font-family="Bricolage, sans-serif" font-weight="800" font-size="14" fill="#0b1220">el vecino</text>
+      <text x="210" y="92" font-size="9.5" fill="#33415c">WhatsApp se abre con la</text>
+      <text x="210" y="105" font-size="9.5" fill="#33415c">conversación ya empezada:</text>
+      <text x="210" y="118" font-size="9.5" fill="#33415c">opt-in real, sin envíos masivos.</text>
+
+      <path d="M348 71 L378 71" fill="none" stroke="#2456e6" stroke-width="2" marker-end="url(#ar)"/>
+
+      <!-- Caja 3: el agente encuesta -->
+      <rect x="384" y="6" width="150" height="130" rx="12" fill="#eaf0ff" stroke="#2456e6" stroke-width="1.6"/>
+      <text x="400" y="30" font-family="Plex Mono, monospace" font-size="8.5" letter-spacing="1" fill="#2456e6">LA ENCUESTA</text>
+      <g fill="#2456e6">
+        <circle cx="516" cy="23" r="5.5"/>
+        <path d="M506 38 a10 10 0 0 1 20 0 z"/>
+      </g>
+      <text x="400" y="58" font-family="Bricolage, sans-serif" font-weight="800" font-size="14" fill="#0b1220">El agente encuesta</text>
+      <text x="400" y="86" font-size="9.5" fill="#33415c">Una pregunta por vez, texto o</text>
+      <text x="400" y="99" font-size="9.5" fill="#33415c">nota de voz, dentro de la</text>
+      <text x="400" y="112" font-size="9.5" fill="#33415c">ventana de 24 horas.</text>
+
+      <path d="M538 71 L568 71" fill="none" stroke="#2456e6" stroke-width="2" marker-end="url(#ar)"/>
+
+      <!-- Caja 4: todo queda medido -->
+      <rect x="574" y="6" width="142" height="130" rx="12" fill="#fff" stroke="#2456e6" stroke-width="1.6"/>
+      <text x="590" y="30" font-family="Plex Mono, monospace" font-size="8.5" letter-spacing="1" fill="#2456e6">LA MEDICIÓN</text>
+      <g fill="#2456e6">
+        <rect x="686" y="26" width="5" height="10" rx="1"/>
+        <rect x="694" y="20" width="5" height="16" rx="1"/>
+        <rect x="702" y="14" width="5" height="22" rx="1"/>
+      </g>
+      <text x="590" y="58" font-family="Bricolage, sans-serif" font-weight="800" font-size="14" fill="#0b1220">Todo queda</text>
+      <text x="590" y="74" font-family="Bricolage, sans-serif" font-weight="800" font-size="14" fill="#0b1220">medido</text>
+      <text x="590" y="92" font-size="9.5" fill="#33415c">De qué campaña, anuncio y</text>
+      <text x="590" y="105" font-size="9.5" fill="#33415c">segmento vino cada clic,</text>
+      <text x="590" y="118" font-size="9.5" fill="#33415c">con panel y CSV.</text>
+    </svg>
+    <div class="caption">El anuncio se paga por clic; los mensajes de la encuesta corren dentro de la ventana de
+      servicio de 24 horas.</div>
+  </div>
+
+  <div class="cards cuatro">
+    <div class="card"><div class="num">1</div><h3>El vecino ve el anuncio</h3>
+      <p>En Facebook o Instagram, segmentado por barrio, edad e intereses.</p></div>
+    <div class="card"><div class="num">2</div><h3>Hace clic y WhatsApp se abre solo</h3>
+      <p>El chat lo inicia él: opt-in real, 24 horas de conversación.</p></div>
+    <div class="card"><div class="num">3</div><h3>El agente encuesta</h3>
+      <p>Una pregunta por vez, al ritmo del vecino: anónima, en unos 2 minutos.</p></div>
+    <div class="card"><div class="num">4</div><h3>Todo queda medido</h3>
+      <p>Cada respuesta con su campaña, su anuncio y su segmento, en un panel con CSV.</p></div>
+  </div>
+
+  <h2>Por qué es la forma correcta</h2>
+  <div class="why">
+    <div class="shield">
+      <div class="eyebrow">Protege la cuenta de WhatsApp</div>
+      <ul>
+        <li>Meta <strong>prohíbe en su política</strong> que partidos, candidatos y campañas usen la API de WhatsApp: esos mensajes se rechazan o suspenden la cuenta.</li>
+        <li>Acá <strong>el chat lo inicia el vecino</strong> (opt-in real): ni mensajes masivos ni plantillas.</li>
+        <li>La conversación corre en la <strong>ventana de servicio de 24 horas</strong>: atención al vecino, no marketing saliente.</li>
+      </ul>
+    </div>
+    <div class="conv">
+      <div class="eyebrow">Maximiza la conversión</div>
+      <ul>
+        <li><b class="num">93,5 %</b> de los internautas mayores de 16 en Argentina usa WhatsApp y lo abre <b class="num">37 veces por día</b>.</li>
+        <li><b class="num">60 %</b> de los contactados inicia la encuesta y <b class="num">92 %</b> de los que inician la completan; el teléfono discado queda en <b class="num">5-7 %</b>.</li>
+        <li>Caso argentino reciente: <b class="num">500 encuestas en 6 días</b>, con 48 % de respuesta y ~40 % menos costo.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="cierre" style="margin-bottom:1mm"><b>Por eso esta es la forma más segura de asegurarse una alta tasa de conversión.</b></div>
+
+  <p class="src-line">Fuentes: Del Sur Diario (oct-2026); IPA/J-PAL (2015); El Confidencial (nov-2025); prensa argentina
+    (2025-2026); Política de uso de WhatsApp Business de Meta (leído el 24-nov-2026).</p>
+
+  <div class="pagefoot"><span>Atentina · Municipalidad de Río Segundo</span><span>1 / 2</span></div>
+</section>
+
+<!-- ========== HOJA 2: la campaña, la medición, la demo y la puesta en marcha ========== -->
+<section class="page">
+  <header>
+    <img src="../../../../plantilla/marca/atentina-logo.svg" alt="Atentina">
+    <div class="meta">PROPUESTA · MUNICIPALIDAD DE RÍO SEGUNDO<br>NOVIEMBRE 2026</div>
+  </header>
+
+  <div class="hero" style="margin:3.5mm 0 2mm">
+    <div class="eyebrow">La integración con su marketing</div>
+    <h2 style="font-size:18pt">La campaña la lanzan ustedes. <span class="accent">La medimos nosotros.</span></h2>
+    <p class="lead" style="font-size:10pt;max-width:176mm">
+      La encuesta se monta sobre una campaña de pauta en Meta que <strong>lanzan ustedes, con su presupuesto</strong>,
+      apuntada a los vecinos de Río Segundo: cada clic llega identificado y cada respuesta queda atribuida a su origen.
+    </p>
+  </div>
+
+  <div class="ops" style="margin:0 0 2mm">
+    <div class="theirs">
+      <div class="eyebrow" style="margin-bottom:1.5mm;color:var(--ok)">La pauta: del municipio</div>
+      <ul>
+        <li>La campaña se lanza desde la cuenta de anuncios del municipio; la pauta es <strong>a cuenta del municipio</strong>.</li>
+        <li>La pauta queda de su lado: la misma cuenta sirve para las campañas siguientes.</li>
+      </ul>
+    </div>
+    <div class="ours">
+      <div class="eyebrow" style="margin-bottom:1.5mm">La medición: Atentina</div>
+      <ul>
+        <li>Medimos <strong>desde dónde se hizo cada clic</strong>: campaña, anuncio, segmento, barrio y edad.</li>
+        <li>Panel y CSV con tasas por canal y segmento: WhatsApp vs. teléfono, en un mismo panel.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="note" style="margin-bottom:2.5mm;padding:2mm 4mm">
+    <strong>Tamaño del piloto.</strong> Una pauta suficiente para unas <strong>500 encuestas completas</strong> permite
+    leer intención de voto con un margen de <strong>±4-5 puntos con 95 % de confianza</strong>. Llegar a 10.000
+    personas mide la tasa de conversión de la campaña, no estadística.
+  </div>
+
+  <h2 style="margin-bottom:.5mm">La prueba de concepto: 50 llamadas salientes, gratis</h2>
+  <p style="max-width:178mm;margin-bottom:2mm">La misma encuesta, por <strong>llamada saliente directa</strong>: la
+    segunda vía, sin cargo y en paralelo con la campaña.</p>
+  <div class="pconv">
+    <div>
+      <div class="eyebrow">El target</div>
+      <p><strong>Adultos mayores</strong>: los que responden por teléfono y no hacen clic en anuncios.</p>
+    </div>
+    <div>
+      <div class="eyebrow">Qué se mide</div>
+      <p>Qué resultado arroja la llamada saliente directa: cuántos atienden, inician y completan la encuesta.</p>
+    </div>
+    <div>
+      <div class="eyebrow">Para qué sirve</div>
+      <p>Corregir el sesgo del canal WhatsApp (el IVR deja 55 % que inicia y 77 % completa).</p>
+    </div>
+  </div>
+  <h2 style="margin:0 0 1mm">Presupuesto</h2>
+  <table class="presup">
+    <tr><th>Vía</th><th>Costo</th><th>Detalle</th></tr>
+    <tr><td><strong>WhatsApp</strong> · campaña de Meta Ads</td><td class="c">A cuenta del municipio</td><td>Se calcula aparte, por otro medio; referencia: USD 0,6-2,4 por conversación (ARS 930-3.630).</td></tr>
+    <tr><td><strong>WhatsApp</strong> · Atentina</td><td class="c">ARS 100.000 por cada 500 conversaciones</td><td>Cada conversación comprende 3 o 4 turnos de la encuesta.</td></tr>
+    <tr><td><strong>WhatsApp</strong> · Meta</td><td class="c">USD 0,026 por mensaje</td><td>La facturación de la plataforma por los mensajes del chat.</td></tr>
+    <tr><td><strong>Teléfono</strong> · llamadas salientes</td><td class="c">ARS 130.000 por cada 500 llamadas</td><td>Capacidad: entre 200 y 500 llamadas por día.</td></tr>
+    <tr><td><strong>Prueba de concepto</strong></td><td class="c">50 llamadas, sin cargo</td><td>Con informe de resultados incluido.</td></tr>
+  </table>
+
+  <h2 style="margin:0 0 1.5mm">Puesta en marcha</h2>
+  <div class="steps four">
+    <div class="step"><b>Relevamiento</b>Definimos el cuestionario con su equipo y revisamos la creativa (autorización de Meta, si se pide).</div>
+    <div class="step"><b>Configuración y pruebas</b>Armamos el agente encuestador y probamos el anuncio, el clic y el chat de punta a punta.</div>
+    <div class="step"><b>Salida</b>Salen la campaña con la pauta del municipio y, en paralelo, las 50 llamadas de la prueba.</div>
+    <div class="step"><b>Revisión con números</b>Panel completo, tasas por segmento y por canal, y la decisión de cómo seguir.</div>
+  </div>
+
+  <p class="src-line" style="margin-bottom:2mm">Fuentes: benchmark de Meta Ads Argentina 2026 (acucgroup);
+    IPA/J-PAL (2015). Precios: cotización de Atentina a noviembre de 2026; la campaña de Meta Ads se calcula aparte;
+    las 50 llamadas sin cargo son una oferta de Atentina.</p>
+
+  <footer class="contact">
+    <img src="../../../../plantilla/marca/atentina-logo-blanco.svg" alt="Atentina">
+    <div><div class="tag">Encuestas ciudadanas,<br><span>con respuesta medible.</span></div><div class="who">Contacto: Laureano Arcanio</div></div>
+    <div class="data">
+      <b>0800-220-1233</b><br>
+      <a href="https://atentina.com.ar">atentina.com.ar</a> · <a href="mailto:hola@atentina.com.ar">hola@atentina.com.ar</a><br>
+      WhatsApp +54 9 351 700-2592
+    </div>
+  </footer>
+</section>
+</body>
+</html>
