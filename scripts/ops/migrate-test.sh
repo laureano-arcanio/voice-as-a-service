@@ -12,9 +12,12 @@ cd "$(dirname "$0")/../.."
 DEST="${BACKUP_DIR:-$(grep -m1 '^BACKUP_DIR=' .env | cut -d= -f2- || true)}"; DEST="${DEST:-$HOME/atentina-backups}"
 DUMP="${DUMP:-$(ls -t "$DEST"/db/db-*.sql.gz 2>/dev/null | head -1)}"
 [[ -r "$DUMP" ]] || { echo "No hay volcado de la base en $DEST/db (o DUMP=$DUMP no se puede leer)" >&2; exit 1; }
+if [[ -n "$(find "$DUMP" -mtime +7 -print 2>/dev/null)" ]]; then
+  echo "AVISO: el volcado $(basename "$DUMP") tiene mas de 7 dias: las migraciones nuevas se prueban contra datos viejos" >&2
+fi
 PG_USER="$(grep -m1 '^POSTGRES_USER=' .env | cut -d= -f2-)"
 PG_DB="$(grep -m1 '^POSTGRES_DB=' .env | cut -d= -f2-)"
-NAME=atentina-migtest
+NAME=atentina-migtest-$$   # unico por corrida: dos sesiones a la vez no se pisan
 IMAGE="${IMAGE:-voice-as-a-service-app:latest}"
 
 cleanup() { docker rm -f "$NAME-db" >/dev/null 2>&1 || true; docker network rm "$NAME" >/dev/null 2>&1 || true; }

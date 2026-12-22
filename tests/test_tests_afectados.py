@@ -47,6 +47,12 @@ def test_py_fuera_del_mapa_da_todo():
     assert es_todo(elegir({"scripts/dev/tests_afectados.py"}, MAPA, TEXTOS))
 
 
+def test_py_de_otras_carpetas_se_ignora():
+    # marketing/, landing/: no son raices del mapa, no disparan la suite completa
+    assert not es_todo(elegir({"marketing/videos/preparar.py", "app/voice/handoff.py"}, MAPA, TEXTOS))
+    assert es_todo(elegir({"marketing/videos/preparar.py"}, MAPA, TEXTOS))  # seleccion vacia
+
+
 def test_sin_mapa_da_todo():
     assert es_todo(elegir({"app/voice/handoff.py"}, None, TEXTOS))
 

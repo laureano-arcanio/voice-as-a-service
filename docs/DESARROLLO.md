@@ -17,15 +17,24 @@ mergea y se hace lo de fuera del ciclo (docs, `marketing/`, `comercial/`). `main
 
 | Comando | Qué hace |
 |---|---|
-| `make rama-nueva SLUG=x` | Rama `x` desde `origin/development` en `scratch/wt-x`, con enlaces a `.env`, `.env.dev`, `.venv` y `web/node_modules`, `storage/` del usuario (si la crea Docker queda de root y el worktree no se puede borrar) y la imagen `wt-x-app` como tag de la compartida (si no, compose construye ~1,2 GB por worktree) |
-| `make rama-cerrar SLUG=x` | Se niega con cambios sin commitear o conflicto. Merge `--no-ff` a `development`, push, y borra worktree, rama local y remota, recursos Docker `wt-x` y `scratch/planes/x.md` |
-| `make promover` | `development` → `main` por fast-forward y push. Se niega si `development` no está pusheado, si no es fast-forward o si hay sobras |
-| `make sobras` | Solo lectura: lo que sobra (ramas y worktrees mergeados, stashes, checkout principal sucio, `scratch/wt-*` huérfanas, Docker `wt-*`, planes sin rama), con el comando para limpiar cada cosa, y lo que está en curso. Sale con 1 si sobra algo |
+| `make rama-nueva SLUG=x` | Rama `x` desde `origin/development` en `scratch/wt-x`, con enlaces a `.env`, `.env.dev` y `.venv`, `web/node_modules` con hardlinks (`npm ci` en el worktree no toca el del principal; un enlace simbólico sí lo vaciaría), `storage/` del usuario (si la crea Docker queda de root y el worktree no se puede borrar) y la imagen `wt-x-app` como tag de la compartida (si no, compose construye ~1,2 GB por worktree) |
+| `make rama-cerrar SLUG=x` | Se niega con cambios sin commitear, conflicto, migraciones de número repetido entre `development` y la rama, o contenedores montados desde el worktree (salvo su stack `wt-x`). Merge `--no-ff` a `development`, push, y borra worktree (lista antes los ignorados de su `scratch/`), rama local, rama remota (solo si está mergeada; si no, avisa), stack y recursos Docker `wt-x` y `scratch/planes/x.md` |
+| `make promover` | `development` → `main` por fast-forward y push, después de `make test` (y `make web-check` si el rango cambió `web/`) sobre el checkout principal: se niega si fallan, si `development` no está pusheado o si no es fast-forward. Las sobras se muestran como aviso |
+| `make sobras` | Solo lectura: lo que sobra (ramas y worktrees mergeados, stashes, checkout principal sucio, `scratch/wt-*` huérfanas, Docker `wt-*`, imágenes `*-app` de proyectos sin contenedores, planes de más de 30 días sin rama), con el comando para limpiar cada cosa, y lo que está en curso (los planes de menos de 30 días sin rama cuentan acá). Sale con 1 si sobra algo |
+| `make dev-wt-up`, `make dev-wt-down` | Desde `scratch/wt-x`: stack chico del worktree (abajo). `dev-up`, `dev-migrate`, `dev-reset` y `dev-wa-qr-up` se niegan fuera del checkout principal |
 
-El stack de :8211 monta el checkout principal, no los worktrees. Para ver la UI de un worktree, desde `scratch/wt-x`:
-`PORT=81NN LIVEKIT_URL= make dev-backend` y `cd web && VITE_API_PROXY=http://127.0.0.1:81NN npx vite --port 51NN`, con
-puertos propios si hay otra sesión; se bajan al terminar. `make test` y `make web-check` corren igual que en el checkout
-principal.
+El stack de :8211 monta el checkout principal, no los worktrees (`make dev-health` imprime desde qué carpeta monta `app`).
+Para probar un worktree, desde `scratch/wt-x`: `make dev-wt-up` levanta un stack chico, proyecto compose `wt-x`
+(`docker-compose.wt.yml`): Postgres propio y `app` con el código y las migraciones del worktree (imagen `wt-x-app`,
+código montado con recarga); aplica las migraciones y el seed en cada `up`, así que una migración nueva se aplica
+volviendo a correrlo. **Sin voz:** no levanta `agent`, LiveKit ni `tools-runner` (la app arranca sin ellos; las llamadas
+por el navegador y las herramientas de código se prueban en el :8211 después de `rama-cerrar`). Usa las credenciales de
+`.env.dev` y deja vacío lo que manda algo afuera (Resend, WhatsApp, MercadoPago, LiveKit), y la inferencia es la de
+`.env.dev`. El puerto sale del slug (8300-8699; `WT_PORT=n` elige otro); al levantar imprime URL, login y el comando de
+Vite (`cd web && VITE_API_PROXY=http://127.0.0.1:<puerto> npx vite --port <puerto+500>`). `make dev-wt-down` lo baja y
+borra su base; `rama-cerrar` también lo baja. Alternativa rápida sin Docker: `make dev-backend` (SQLite en `scratch/dev.db`,
+:8111, `PORT=n` cambia el puerto), con las mismas claves vacías: no ejercita Postgres ni las restricciones de la base.
+`make test` y `make web-check` corren igual que en el checkout principal.
 
 ## Entorno local
 
@@ -49,16 +58,16 @@ y el admin. Volver a verlos: `make dev-login`. Es **http://192.168.1.99:8211** (
 | `make test`, `make web-check` | Tests sin modelo real, como siempre |
 | `make test N=0 ARGS="tests/test_api.py"` | Serie (para depurar con `pdb`/`-s`); `N` son los workers de pytest-xdist (default 6) |
 | `make test ARGS="--lf"` | Repite lo que falló en la corrida anterior (la caché vive en `scratch/.pytest_cache`; dos sesiones del mismo checkout la comparten: `--lf` puede sumar tests de la otra) |
-| `make test-afectados` | Corre solo los tests afectados por el diff contra `main` (o `ARCHIVOS="..."`); si el cambio es central, corre la suite completa. `LISTAR=1` solo lista, con el motivo |
+| `make test-afectados` | Corre solo los tests afectados por el diff contra `origin/development` (o `ARCHIVOS="..."`); si el cambio es central, corre la suite completa. `LISTAR=1` solo lista, con el motivo |
 | `make web-test`, `make web-afectados` | Tests de la UI (`vitest`, sin `npm ci`); los afectados por el diff (`vitest related`) |
 | `make test-image` | Reconstruye la imagen de `app` si `make test` avisa que le falta `pytest-xdist` |
 
-**Tests afectados:** `make test` en suite completa (sin `ARGS`) escribe `scratch/test-mapa.json`: qué archivos de
+**Tests afectados:** `make test` en suite completa (sin `ARGS`) escribe `scratch/test-mapa.json` (el del checkout principal, también desde un worktree): qué archivos de
 `app/`, `migrations/`, `crm/` y `scripts/` ejecuta cada archivo de test, con el tiempo por archivo
 (`tests/mapa_plugin.py`, ~2 % de sobrecosto). `scripts/dev/tests_afectados.py` elige con ese mapa los tests del diff
 (`make test-afectados`) y corre la suite completa si el cambio es central (`tests/conftest.py`, `tests/helpers.py`,
-`pytest.ini`, `requirements.txt`, `app/models/**`, `app/db.py`, `app/config.py`, `migrations/env.py`), si un `.py` no
-está en el mapa o si lo elegido pasa del 60 % del tiempo de la suite. Limitación: el código a nivel de módulo (clases
+`pytest.ini`, `requirements.txt`, `app/models/**`, `app/db.py`, `app/config.py`, `migrations/env.py`), si un `.py` de
+`app/`, `migrations/`, `crm/` o `scripts/` no está en el mapa (los `.py` de otras carpetas se ignoran) o si lo elegido pasa del 60 % del tiempo de la suite. Limitación: el código a nivel de módulo (clases
 de `app/models/`, constantes, `Settings`) corre al importar y no queda atribuido a ningún test; archivo sin tests en
 el mapa ⇒ suite completa. El cierre de cada tarea sigue siendo la suite completa.
 

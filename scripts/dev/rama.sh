@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Protocolo de ramas: rama desde development -> merge a development -> main por fast-forward.
+# Protocolo de ramas: rama desde development -> merge a development -> main por fast-forward (con tests).
 # Uso: rama.sh nueva|cerrar SLUG | promover | sobras
 # El repo sale de git (no de una ruta fija); los worktrees viven en scratch/wt-<slug>.
 set -uo pipefail
@@ -47,7 +47,10 @@ cmd_nueva() {
   ln -s "$REPO/.env" "$dir/.env"
   [ -e "$REPO/.env.dev" ] && ln -s "$REPO/.env.dev" "$dir/.env.dev"
   [ -e "$REPO/.venv" ] && ln -s "$REPO/.venv" "$dir/.venv"
-  [ -d "$REPO/web/node_modules" ] && ln -s "$REPO/web/node_modules" "$dir/web/node_modules"
+  # node_modules con hardlinks: sin disco extra, y `npm ci` en el worktree no toca el del principal (un enlace simbolico si).
+  if [ -d "$REPO/web/node_modules" ]; then
+    cp -al "$REPO/web/node_modules" "$dir/web/node_modules" 2>/dev/null || echo "aviso: no se pudo copiar web/node_modules con hardlinks; make web-check hace npm ci"
+  fi
   # Como el usuario, para que make test no la cree como root (volumen ./storage) y el worktree se pueda borrar.
   mkdir -p "$dir/storage/recordings"
   if tiene_docker && docker image inspect "$IMG_PRINCIPAL" >/dev/null 2>&1; then
@@ -60,9 +63,9 @@ cmd_nueva() {
 Rama $s lista en $dir (desde origin/development, sin upstream).
   cd scratch/wt-$s
   make test-afectados            # tests
-  UI: make dev-backend (API en :8111) y, en otra terminal,
-      cd web && VITE_API_PROXY=http://127.0.0.1:8111 npm run dev -- --port <puerto propio>
-      (el stack :8211 sirve solo el checkout principal)
+  UI: make dev-wt-up (stack propio con Postgres, puerto y login impresos) y, en otra terminal,
+      cd web && VITE_API_PROXY=http://127.0.0.1:<puerto> npx vite --port <otro puerto>
+      (alternativa rapida sin Docker: make dev-backend; el stack :8211 sirve solo el checkout principal)
   Push (cuando haga falta): git push -u origin $s
   Al terminar, desde el checkout principal en development: make rama-cerrar SLUG=$s
 MSG
@@ -79,7 +82,19 @@ cmd_cerrar() {
     git -C "$dir" status --short >&2
     die "el worktree $dir tiene cambios sin commitear: commitealos o descartalos"
   fi
+  # Contenedores montados desde el worktree (salvo su propio stack wt-$s, que se baja mas abajo).
+  if [ -d "$dir" ] && tiene_docker; then
+    local en_uso
+    en_uso=$(docker ps -a --filter "label=com.docker.compose.project.working_dir=$dir" --format '{{.Names}} {{.Label "com.docker.compose.project"}}' | awk -v p="wt-$s" '$2!=p{print $1}')
+    [ -z "$en_uso" ] || { echo "$en_uso" >&2; die "hay contenedores montados desde $dir: bajalos antes de cerrar"; }
+  fi
   git pull --ff-only origin development || die "git pull --ff-only origin development fallo"
+
+  # Dos migraciones con el mismo numero dejan dos heads de Alembic: se mira la union de development y la rama.
+  local dup
+  dup=$( { git ls-tree -r --name-only development migrations/versions; git ls-tree -r --name-only "$s" migrations/versions; } \
+    | sort -u | sed -nE 's|^migrations/versions/([0-9]+)_.*\.py$|\1|p' | sort | uniq -d)
+  [ -z "$dup" ] || die "hay migraciones con el mismo numero entre development y $s: $(echo $dup): renumera la de la rama (cd scratch/wt-$s) y volve a cerrar"
 
   if git merge-base --is-ancestor "$s" development; then
     echo "la rama $s no tiene commits nuevos: sin merge, solo limpieza"
@@ -103,9 +118,15 @@ cmd_cerrar() {
     if [ -n "$(docker ps -a -q --filter "label=com.docker.compose.project=wt-$s")$(docker volume ls -q --filter "label=com.docker.compose.project=wt-$s")$(docker network ls -q --filter "label=com.docker.compose.project=wt-$s")" ]; then
       (cd "$REPO" && docker compose -p "wt-$s" -f "$REPO/docker-compose.yml" down -v --remove-orphans) || echo "aviso: compose down fallo"
     fi
+    # El compose principal no declara los volumenes de wt.yml: se borran por etiqueta.
+    docker volume ls -q --filter "label=com.docker.compose.project=wt-$s" | xargs -r docker volume rm >/dev/null
     docker image inspect "wt-$s-app:latest" >/dev/null 2>&1 && docker rmi "wt-$s-app:latest" >/dev/null && echo "imagen wt-$s-app:latest quitada"
   fi
   local pendiente=0
+  if [ -d "$dir/scratch" ]; then
+    local ign; ign=$(git -C "$dir" ls-files --others --ignored --exclude-standard scratch 2>/dev/null)
+    [ -z "$ign" ] || { echo "se borran los ignorados de $dir/scratch:"; echo "$ign" | head -20 | sed 's/^/  /'; }
+  fi
   if [ -d "$dir" ]; then
     git worktree remove --force "$dir" 2>/dev/null || rm -rf "$dir" 2>/dev/null
     if [ -d "$dir" ]; then
@@ -117,7 +138,12 @@ cmd_cerrar() {
   git worktree prune
   git branch -d "$s" || echo "aviso: no se pudo borrar la rama local $s"
   if git ls-remote --exit-code --heads origin "$s" >/dev/null 2>&1; then
-    git push origin --delete "$s" || echo "aviso: no se pudo borrar origin/$s"
+    # Solo si lo que hay en origin/$s ya esta en development (otra sesion pudo pushear ahi).
+    if git fetch -q origin "$s" 2>/dev/null && git merge-base --is-ancestor FETCH_HEAD development; then
+      git push origin --delete "$s" || echo "aviso: no se pudo borrar origin/$s"
+    else
+      echo "aviso: origin/$s tiene commits que no estan en development: no se borra (revisalo)"
+    fi
   fi
   git fetch -q --prune origin 2>/dev/null
   rm -f "$REPO/scratch/planes/$s.md"
@@ -230,20 +256,30 @@ cmd_sobras() {
     imgs=$(docker images --format '{{.Repository}}:{{.Tag}}' | sed -nE 's/^wt-(.+)-app:latest$/\1/p' | while read -r s; do grep -qx "$s" <<<"$reg" || echo "wt-$s-app:latest"; done)
     vols=$(docker volume ls -q | grep -E '^wt-[^_]+_' | while read -r v; do s=${v#wt-}; s=${s%%_*}; grep -qx "$s" <<<"$reg" || echo "$v"; done)
     nets=$(docker network ls --format '{{.Name}}' | grep -E '^wt-[^_]+_' | while read -r v; do s=${v#wt-}; s=${s%%_*}; grep -qx "$s" <<<"$reg" || echo "$v"; done)
+    # Imagenes *-app de otros proyectos (qa-*, atentina-dev-*) sin contenedores; no las del stack principal ni del dev.
+    local huerf
+    huerf=$(docker images --format '{{.Repository}}' | sort -u | sed -nE 's/^(.+)-app$/\1/p' | while read -r pr; do
+      case "$pr" in wt-*|voice-as-a-service|atentina-dev|"$(basename "$REPO" | tr '[:upper:]' '[:lower:]')") continue ;; esac
+      [ -z "$(docker ps -a -q --filter "label=com.docker.compose.project=$pr")" ] && echo "$pr-app"
+    done)
+    [ -n "$huerf" ] && sobra "$(wc -l <<<"$huerf") imagen(es) *-app de proyectos sin contenedores" "docker rmi $(tr '\n' ' ' <<<"$huerf")"
     [ -n "$imgs" ] && sobra "$(wc -l <<<"$imgs") imagen(es) wt-*-app sin worktree" "docker rmi $(tr '\n' ' ' <<<"$imgs")"
     [ -n "$vols" ] && sobra "$(wc -l <<<"$vols") volumen(es) wt-* sin worktree" "docker volume rm $(tr '\n' ' ' <<<"$vols")"
     [ -n "$nets" ] && sobra "$(wc -l <<<"$nets") red(es) wt-* sin worktree" "docker network rm $(tr '\n' ' ' <<<"$nets")"
   fi
 
   # Planes sin rama
-  local planes=0 f
+  local planes=0 recientes=0 f
   for f in "$REPO"/scratch/planes/*.md; do
     [ -f "$f" ] || continue
     s=$(basename "$f" .md)
-    git show-ref --verify --quiet "refs/heads/$s" || planes=$((planes+1))
+    git show-ref --verify --quiet "refs/heads/$s" && continue
+    # Un plan reciente sin rama es normal (plan no implica implementar): en curso, no sobra.
+    if [ -n "$(find "$f" -mtime -30 -print -quit)" ]; then recientes=$((recientes+1)); else planes=$((planes+1)); fi
   done
-  [ "$planes" -gt 0 ] && sobra "$planes plan(es) en scratch/planes sin rama local" \
-    'for f in scratch/planes/*.md; do git show-ref --verify --quiet "refs/heads/$(basename $f .md)" || rm -f "$f"; done'
+  [ "$recientes" -gt 0 ] && en_curso+=("$recientes plan(es) de menos de 30 dias en scratch/planes sin rama")
+  [ "$planes" -gt 0 ] && sobra "$planes plan(es) de mas de 30 dias en scratch/planes sin rama local" \
+    'find scratch/planes -name "*.md" -mtime +30 -print | while read -r f; do git show-ref --verify --quiet "refs/heads/$(basename "$f" .md)" || rm -f "$f"; done'
 
   [ $SOBRAS = 0 ] && echo "  (ninguna)"
   echo
@@ -261,11 +297,19 @@ cmd_promover() {
   [ "$(git rev-parse development)" = "$(git rev-parse origin/development)" ] || die "development no esta pusheado: git push origin development"
   git show-ref --verify --quiet refs/remotes/origin/main || die "no existe origin/main"
   git merge-base --is-ancestor origin/main development || die "origin/main no es ancestro de development: no es fast-forward. Mergea origin/main dentro de development (git merge origin/main), proba y pushea; no se promueve nada"
-  local sal
-  if ! sal=$(cmd_sobras); then echo "$sal"; die "hay sobras: limpialas antes de promover (make sobras)"; fi
   local rango="origin/main..development"
   if [ -z "$(git rev-list "$rango")" ]; then echo "main ya esta al dia con development"; return 0; fi
+  # Las sobras avisan, no bloquean (un plan sin implementar o un stash ajeno no afectan lo que se promueve).
+  local sal
+  sal=$(cmd_sobras) || { echo "$sal"; echo "AVISO: hay sobras (no bloquean la promocion; make sobras)"; }
   echo "Commits a promover:"; git log --oneline "$rango"
+  # Nadie corrio los tests sobre lo mergeado: se corren aca, sobre el checkout principal.
+  echo "== make test =="
+  make test || die "make test fallo sobre development: no se promueve nada"
+  if [ -n "$(git diff --name-only "$rango" -- web/)" ]; then
+    echo "== make web-check (cambio web/) =="
+    make web-check || die "make web-check fallo sobre development: no se promueve nada"
+  fi
   git push origin development:main || die "git push origin development:main fallo"
   git fetch -q origin main:main 2>/dev/null || git update-ref refs/heads/main "$(git rev-parse origin/main)"
   ok "main promovido a $(git rev-parse --short development)"

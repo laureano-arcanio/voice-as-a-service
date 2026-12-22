@@ -1,0 +1,79 @@
+# Stack chico de un worktree (docs/DESARROLLO.md, "Ramas y worktrees"): Postgres propio y la app con el código y las
+# migraciones del worktree. Sin voz: sin agent, LiveKit ni tools-runner (la app arranca sin ellos; las herramientas de
+# código y las llamadas por el navegador no andan acá, se prueban en el :8211 después de rama-cerrar).
+# Lo levanta `make dev-wt-up` desde scratch/wt-<slug> con el proyecto `wt-<slug>`, la imagen `wt-<slug>-app` y --env-file
+# .env.dev. Credenciales de .env.dev (sin las de Anura, WhatsApp, MercadoPago ni Resend); lo que manda algo afuera
+# se vacía acá otra vez, con el mismo criterio que scripts/dev_backend.sh. La inferencia es la de .env.dev.
+x-app: &app
+  image: ${WT_IMAGE}
+  env_file:
+    - .env.dev
+  environment: &app-env
+    DB_DSN: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+    APP_URL: http://${DEV_HOST}:${WT_PORT}
+    APP_ORIGINS: http://${DEV_HOST}:${WT_PORT}
+    TOOLS_RUNNER_URL: ""
+    LIVEKIT_URL: ""
+    DEMO_LIVEKIT_URL: ""
+    LIVEKIT_SIP_SYNC: "false"
+    RESEND_API_KEY: ""
+    CONTACT_TO: ""
+    BILLING_NOTIFY_TO: ""
+    TURNSTILE_SECRET_KEY: ""
+    MP_BILLING_ACCESS_TOKEN: ""
+    MP_BILLING_PUBLIC_KEY: ""
+    MP_BILLING_WEBHOOK_SECRET: ""
+    MP_BILLING_TEST_PAYER_EMAIL: ""
+    WA_ACCESS_TOKEN: ""
+    WA_APP_ID: ""
+    WA_APP_SECRET: ""
+    WA_VERIFY_TOKEN: ""
+    WA_REGISTRATION_PIN: ""
+    WA_CONFIG_ID: ""
+    WA_QR_ENABLED: "false"
+    WA_QR_TOKEN: ""
+  volumes:
+    - ./app:/app/app:ro
+    - ./migrations:/app/migrations:ro
+    - storage:/app/storage
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  migrate:
+    <<: *app
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["sh", "-c", "alembic upgrade head && python -m app.cli seed"]
+    healthcheck:
+      disable: true
+    restart: "no"
+
+  app:
+    <<: *app
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8011", "--proxy-headers", "--no-server-header", "--reload", "--reload-dir", "app"]
+    ports:
+      - "${WT_PORT}:8011"
+
+volumes:
+  postgres:
+  storage:

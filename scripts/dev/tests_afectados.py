@@ -2,13 +2,13 @@
 """Que tests correr despues de un cambio: los afectados, o `todo` (suite completa).
 
 Lo llama `make test-afectados`. El mapa lo escribe `make test` en cada corrida completa
-(tests/mapa_plugin.py con TEST_MAPA) y vive en scratch/ del checkout principal: lo busca
+(tests/mapa_plugin.py con TEST_MAPA) y vive en scratch/ del checkout principal (los worktrees escriben ahi tambien, MAPA_MOUNT del Makefile): lo busca
 con git rev-parse --git-common-dir, asi tambien funciona desde un worktree (scratch/wt-*).
 
 Reglas:
 - Suite completa (`todo`) si cambio algo central (tests/conftest.py, tests/helpers.py,
   pytest.ini, requirements.txt, app/models/**, app/db.py, app/config.py, migrations/env.py);
-  o un .py que no esta en el mapa; o no hay mapa; o lo elegido pasa del 60 % del tiempo
+  o un .py de app/, migrations/, crm/ o scripts/ que no esta en el mapa (los .py de otras carpetas se ignoran); o no hay mapa; o lo elegido pasa del 60 % del tiempo
   de la suite (el mapa guarda los segundos por archivo); o la seleccion quedo vacia.
 - Si no: los archivos de test del diff (cambiados o nuevos); los que el mapa asocia a
   cada .py cambiado; para lo que no es Python, los archivos de test cuyo texto menciona
@@ -40,6 +40,8 @@ CENTRAL = {
     "migrations/env.py",
 }
 
+# Raices con .py que el mapa sigue; un .py de otro lado (marketing/, landing/, ...) no afecta los tests.
+RAICES_MAPA = ("app/", "migrations/", "crm/", "scripts/")
 UMBRAL_TIEMPO = 0.60
 RE_TEST = re.compile(r"^\s*(?:async )?def test_", re.M)
 
@@ -60,8 +62,12 @@ def cambiados(base: str | None) -> set[str]:
 
 
 def base_defecto() -> str | None:
-    mb = git("merge-base", "main", "HEAD")
-    return mb or None
+    # Las ramas salen de origin/development; contra main el diff arrastraria lo que development tiene de mas.
+    for ref in ("origin/development", "development", "main"):
+        mb = git("merge-base", ref, "HEAD")
+        if mb:
+            return mb
+    return None
 
 
 def ruta_mapa() -> Path:
@@ -124,6 +130,8 @@ def elegir(
                 migra_sin_test.append(f)
             continue
         if f.endswith(".py"):
+            if not f.startswith(RAICES_MAPA):
+                continue
             if mapa and mapa["fuentes"].get(f):
                 for t in mapa["fuentes"][f]:
                     agregar(t, f"ejecuta {f}")
@@ -164,7 +172,7 @@ def contar(tests: list[str]) -> int:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--base", help="ref contra la que mirar el diff (default: merge-base con main)")
+    ap.add_argument("--base", help="ref contra la que mirar el diff (default: merge-base con origin/development)")
     ap.add_argument("--archivos", help="lista de archivos separados por espacio, en vez del diff")
     ap.add_argument("--listar", action="store_true", help="imprime la lista con el motivo, sin correr nada")
     ap.add_argument("--web", action="store_true", help="imprime los archivos de web/src del mismo diff")

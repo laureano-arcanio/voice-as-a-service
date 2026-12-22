@@ -45,7 +45,7 @@ INFERENCE_SERVICES := vllm-llm stt-parakeet vllm-tts
         monitoring-config monitoring-host-install up-monitoring monitoring-down monitoring-status monitoring-test-alert alert-ntfy-setup \
         server2-ssh server2-setup server2-discos replica-host-disable solo-principal crm-tunnel \
         registros-db registros-migrate registros-up registros-down registros-restore registros-logs registros-psql registros-cli registros-test registros-dev registros-dev-down registros-ops-test \
-        rama-nueva rama-cerrar promover sobras \
+        rama-nueva rama-cerrar promover sobras dev-solo-principal dev-wt-up dev-wt-down \
         dev-env dev-wa-qr-env dev-up dev-down dev-restart dev-ps dev-logs dev-migrate dev-psql dev-web dev-health dev-login dev-reset deploy-status \
         dev-wa-qr-up dev-wa-qr-down dev-wa-qr-logs wa-qr-db wa-qr-test wa-qr-gw-test wa-qr-wg-keys \
         wa-qr-vps-deploy wa-qr-vps-status wa-qr-vps-down wa-qr-tunnel-status \
@@ -186,13 +186,18 @@ WA_QR_VPS_DIR := deploy/wa-qr-vps
 WA_QR_VPS_DEV_ENV := $(WA_QR_VPS_DIR)/.env.dev-local
 VPS_DEV_COMPOSE := docker compose -p waqr-dev --env-file $(WA_QR_VPS_DEV_ENV) -f $(WA_QR_VPS_DIR)/docker-compose.yml
 
+# El stack atentina-dev monta ./app y ./migrations del directorio donde se corre: desde un worktree quedaria
+# atado a el (y muerto al cerrarlo). Los worktrees usan make dev-wt-up.
+dev-solo-principal:
+	@[ "$(CURDIR)" = "$$(dirname $$(git rev-parse --path-format=absolute --git-common-dir))" ] || { echo "Este target es solo del checkout principal ($$(dirname $$(git rev-parse --path-format=absolute --git-common-dir))): el stack atentina-dev monta el codigo de la carpeta donde se corre. Desde un worktree, make dev-wt-up"; exit 1; }
+
 dev-env: ## Crea .env.dev con credenciales propias, sin las de produccion (no pisa uno existente)
 	@scripts/dev_env.sh
 
 dev-wa-qr-env: ## Agrega a .env.dev las variables WA_QR_* que falten y crea/actualiza deploy/wa-qr-vps/.env.dev-local sin tocar las demas
 	@scripts/dev_env.sh --wa-qr
 
-dev-up: dev-env ## Levanta o actualiza el entorno de desarrollo con el codigo del repo (build, migraciones y seed). No toca los modelos
+dev-up: dev-solo-principal dev-env ## Levanta o actualiza el entorno de desarrollo con el codigo del repo (build, migraciones y seed). No toca los modelos
 	$(DEV_COMPOSE) up -d --build --wait db app agent tools-runner tools-egress livekit
 	@$(MAKE) --no-print-directory dev-login
 
@@ -209,7 +214,7 @@ dev-ps: ## Estado del entorno de desarrollo
 dev-logs: ## Logs del entorno de desarrollo. Ej: make dev-logs S=app
 	$(DEV_COMPOSE) logs -f --tail=200 $(S)
 
-dev-migrate: ## Migraciones y seed en la base de desarrollo
+dev-migrate: dev-solo-principal ## Migraciones y seed en la base de desarrollo
 	$(DEV_COMPOSE) run --rm --build --no-deps migrate
 
 dev-psql: ## Cliente psql contra la base de desarrollo
@@ -218,7 +223,8 @@ dev-psql: ## Cliente psql contra la base de desarrollo
 dev-web: ## UI con recarga al instante (Vite, :5173, en la red) contra la API de desarrollo. Requiere Node 22+
 	@port=$$(sed -n 's/^DEV_PORT=//p' .env.dev); cd web && npm install && VITE_API_PROXY=http://127.0.0.1:$$port npm run dev -- --host
 
-dev-health: ## Chequea el entorno de desarrollo y que la app llegue a los modelos
+dev-health: ## Chequea el entorno de desarrollo (y desde que carpeta monta el codigo) y que la app llegue a los modelos
+	@cid=$$($(DEV_COMPOSE) ps -q app); [ -z "$$cid" ] || echo "app monta: $$(docker inspect -f '{{ index .Config.Labels "com.docker.compose.project.working_dir" }}' $$cid)"
 	@$(DEV_URL_SH); curl -sf -o /dev/null -m 5 $$url/health && echo "app ($$url): OK" || { echo "app ($$url): no responde (make dev-logs S=app)"; exit 1; }
 	@$(DEV_COMPOSE) exec -T app python -c "import os, urllib.request as u; [print(n, u.urlopen(os.environ[v].removesuffix('/v1') + '/health', timeout=5).status) for n, v in (('llm', 'VLLM_LLM_BASE_URL'), ('stt', 'VLLM_STT_BASE_URL'), ('tts', 'VLLM_TTS_BASE_URL'))]"
 	@$(DEV_COMPOSE) logs --tail=200 agent | grep -q 'registered worker' && echo "agent: registrado en el LiveKit de desarrollo" || { echo "agent: sin registrar (make dev-logs S=agent)"; exit 1; }
@@ -226,12 +232,12 @@ dev-health: ## Chequea el entorno de desarrollo y que la app llegue a los modelo
 dev-login: ## URL y credenciales del entorno de desarrollo
 	@$(DEV_URL_SH); echo "$$url  (admin: $$(sed -n 's/^ADMIN_EMAIL=//p' .env.dev) / $$(sed -n 's/^ADMIN_PASSWORD=//p' .env.dev))"
 
-dev-reset: ## Borra la base y los audios de desarrollo (pide confirmar) y recrea todo
+dev-reset: dev-solo-principal ## Borra la base y los audios de desarrollo (pide confirmar) y recrea todo
 	@read -p "Borra la base y los audios de desarrollo. Escribi 'borrar': " r; [ "$$r" = borrar ]
 	$(DEV_COMPOSE) down -v
 	@$(MAKE) --no-print-directory dev-up
 
-dev-wa-qr-up: dev-env ## Levanta el bucle local de WhatsApp por QR: gw de dev y stack del VPS como proyecto waqr-dev (docs/DESARROLLO.md); usa .env.dev y deploy/wa-qr-vps/.env.dev-local
+dev-wa-qr-up: dev-solo-principal dev-env ## Levanta el bucle local de WhatsApp por QR: gw de dev y stack del VPS como proyecto waqr-dev (docs/DESARROLLO.md); usa .env.dev y deploy/wa-qr-vps/.env.dev-local
 	@for k in WA_QR_TOKEN WA_QR_DB_PASSWORD WA_QR_WG_PRIVATE_KEY WA_QR_VPS_WG_PUBLIC_KEY WA_QR_VPS_ENDPOINT; do grep -q "^$$k=." .env.dev || { echo "Falta $$k en .env.dev: corre make dev-wa-qr-env para agregarlo"; exit 1; }; done
 	@[ -f $(WA_QR_VPS_DEV_ENV) ] || { echo "Falta $(WA_QR_VPS_DEV_ENV): corre make dev-wa-qr-env para generarlo"; exit 1; }
 	@OPS_ENV_FILE=.env.dev DB_EXEC="$(DEV_COMPOSE) exec -T db" scripts/ops/wa_qr_db.sh
@@ -481,17 +487,23 @@ sip-cert: ## Certificado de Let's Encrypt para WA_SIP_HOST por DNS de Cloudflare
 		--dns-cloudflare --dns-cloudflare-credentials /cloudflare.ini --dns-cloudflare-propagation-seconds 30 \
 		--keep-until-expiring -d $$host
 
-rama-nueva: ## Rama + worktree en scratch/wt-SLUG desde origin/development, con .env, .venv y node_modules enlazados. Ej: make rama-nueva SLUG=mi-cambio
+rama-nueva: ## Rama + worktree en scratch/wt-SLUG desde origin/development, con .env, .env.dev y .venv enlazados y web/node_modules con hardlinks. Ej: make rama-nueva SLUG=mi-cambio
 	@scripts/dev/rama.sh nueva "$(SLUG)"
 
-rama-cerrar: ## Mergea la rama SLUG a development (--no-ff), pushea y borra worktree, rama, imagen, volumenes y plan. Desde el checkout principal en development
+rama-cerrar: ## Mergea la rama SLUG a development (--no-ff), pushea y borra worktree, rama (local y remota si esta mergeada), imagen, stack wt-SLUG y plan. Se niega con migraciones de numero repetido o contenedores montados en el worktree. Desde el checkout principal en development
 	@scripts/dev/rama.sh cerrar "$(SLUG)"
 
-promover: ## Fast-forward de main a development (push). Se niega con sobras o si no es fast-forward. El deploy es con el agente deploy
+promover: ## Fast-forward de main a development (push), tras make test (y make web-check si cambio web/) sobre el checkout principal. Se niega si fallan o no es fast-forward; las sobras avisan. El deploy es con el agente deploy
 	@scripts/dev/rama.sh promover
 
-sobras: ## Lo que quedo sin limpiar (worktrees, ramas, stashes, imagenes y volumenes wt-*, planes) con el comando para cada una; sale 1 si hay
+sobras: ## Lo que quedo sin limpiar (worktrees, ramas, stashes, imagenes *-app y volumenes wt-*, planes de mas de 30 dias) con el comando para cada una; sale 1 si hay
 	@scripts/dev/rama.sh sobras
+
+dev-wt-up: ## Desde scratch/wt-SLUG: stack chico del worktree (Postgres propio y app con su codigo y migraciones, sin voz), proyecto wt-SLUG. Imprime URL, login y como apuntar Vite. WT_PORT=n elige el puerto
+	@scripts/dev/wt_stack.sh up
+
+dev-wt-down: ## Desde scratch/wt-SLUG: baja el stack chico del worktree y borra su base (rama-cerrar tambien lo baja)
+	@scripts/dev/wt_stack.sh down
 
 dev-backend: ## API de desarrollo sobre SQLite (scratch/dev.db) en :8111, sin tocar el stack. Requiere .venv
 	scripts/dev_backend.sh
@@ -557,7 +569,7 @@ mcp-registry-publish: ## Publica deploy/mcp/server.json en el registro oficial d
 
 # --- Tests ---------------------------------------------------------------
 
-# Workers de pytest-xdist. Medido en este host (Ryzen 7 5700X, 8 nucleos/16 hilos que
+# Workers de pytest-xdist (suite completa de 3196 tests, 22-dic-2026: ~2:05 con 6 workers y el host en uso). Medido en este host (Ryzen 7 5700X, 8 nucleos/16 hilos que
 # ademas corren el stack de desarrollo y otras sesiones de agente), suite completa con
 # el setup rapido: 1: 310 s, 4: 92, 6: 71, 8: 60. De 6 a 8 se gana poco (15 %) ocupando
 # todos los nucleos fisicos: dos sesiones con 8 saturan los 16 hilos y bajo saturacion
@@ -568,9 +580,11 @@ N ?= 6
 # completa y scripts/dev/tests_afectados.py lo lee para elegir los tests afectados.
 # Solo con ARGS vacio (suite completa); el commit va por env porque el contenedor no ve .git.
 SHA := $(shell git rev-parse --short HEAD)
+# El mapa va al scratch/ del checkout principal (lo lee tests_afectados.py desde cualquier worktree).
+COMUN_DIR := $(shell dirname $$(git rev-parse --path-format=absolute --git-common-dir))
 ifeq ($(strip $(ARGS)),)
 MAPA_ENV := -e TEST_MAPA=/app/scratch/test-mapa.json -e TEST_MAPA_COMMIT=$(SHA)
-MAPA_MOUNT := -v $(CURDIR)/scratch:/app/scratch
+MAPA_MOUNT := -v $(COMUN_DIR)/scratch:/app/scratch
 MAPA_PLUGIN := -p tests.mapa_plugin
 endif
 
@@ -581,7 +595,7 @@ test: ## Tests (LLM falso, sin servicios reales; los del sandbox de codigo, con 
 test-image: ## Reconstruye la imagen de app (la usa make test; no levanta nada)
 	$(COMPOSE) build app
 
-test-afectados: ## Tests afectados por el diff contra main (o ARCHIVOS="..."). LISTAR=1 solo lista
+test-afectados: ## Tests afectados por el diff contra origin/development (o ARCHIVOS="..."). LISTAR=1 solo lista
 	@if [ "$(LISTAR)" = "1" ]; then \
 	  python3 scripts/dev/tests_afectados.py --listar $(if $(ARCHIVOS),--archivos "$(ARCHIVOS)"); \
 	else \
@@ -594,7 +608,7 @@ test-afectados: ## Tests afectados por el diff contra main (o ARCHIVOS="..."). L
 	  fi; \
 	fi
 
-web-afectados: ## Tests de UI afectados por el diff contra main (o ARCHIVOS="..."), con vitest related
+web-afectados: ## Tests de UI afectados por el diff contra origin/development (o ARCHIVOS="..."), con vitest related
 	@files=$$(python3 scripts/dev/tests_afectados.py --web $(if $(ARCHIVOS),--archivos "$(ARCHIVOS)")); \
 	[ -n "$$files" ] || { echo "sin cambios en web/src: nada que correr"; exit 0; }; \
 	echo "vitest related: $$files"; cd web && npx vitest related --run $$(echo $$files | sed 's/\bweb\///g')
