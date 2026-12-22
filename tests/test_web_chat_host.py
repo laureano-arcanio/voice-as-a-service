@@ -1,13 +1,18 @@
 """Chat web embebible (docs/features/CHAT_WEB.md): el host chat., la pagina del iframe con su CSP por
 widget, la pagina de prueba, el loader y los headers de seguridad (frame-ancestors vs. XFO)."""
+import datetime
+import hashlib
 import json
 import re
+import uuid
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.config import settings
-from app.models import WebWidget
+from app.db import utcnow
+from app.models import ConversationMedia, ConversationRow, WebChat, WebWidget
+from app.services import media_serve, media_store
 
 from .test_api import V1, client_user, make_agent, make_client
 from .test_whatsapp_api import admin  # noqa: F401  (fixture)
@@ -155,6 +160,44 @@ def test_chat_host_serves_only_the_loader_page_and_test_page(chat):
     assert host.get("/", follow_redirects=False).headers["location"] == "https://atentina.example"
     for path in (f"{V1}/agents", f"{V1}/auth/me", "/login", "/chat/w/x", "/admin"):
         assert host.get(path).status_code == 404, path
+
+
+def test_chat_host_serves_signed_media_and_keeps_the_csp(chat):
+    widget = create(chat, title="Prueba")
+    conv_id, media_id = str(uuid.uuid4()), str(uuid.uuid4())
+    data = b"\xff\xd8\xff\xe0foto"
+    sha = hashlib.sha256(data).hexdigest()
+    now = utcnow()
+    with chat.sessions() as s:
+        s.add(ConversationRow(id=conv_id, client_id=chat.acme["id"], agent_id=chat.agent["id"], agent_version=1,
+                              channel="webchat", status="active", fields={}, messages=[]))
+        s.flush()
+        s.add(WebChat(conversation_id=conv_id, widget_id=widget["id"], client_id=chat.acme["id"],
+                      agent_id=chat.agent["id"], last_user_at=now))
+        s.add(ConversationMedia(
+            id=media_id, client_id=chat.acme["id"], conversation_id=conv_id, turn=1, tool_slug="fotos",
+            tool_revision=1, sha256=sha, mime="image/jpeg", bytes=len(data), width=10, height=20,
+            duration_ms=None, caption="Foto", status="ok", reason=None, source_host="cdn.example.com",
+            created_at=now, expires_at=now + datetime.timedelta(days=1)))
+        s.commit()
+    media_store._write_file(chat.acme["id"], sha, "jpg", data)
+
+    host = TestClient(chat.app, base_url=f"https://{HOST}")
+    exp = int(now.replace(tzinfo=datetime.UTC).timestamp()) + 3600
+    url = media_serve.public_url(widget["token"], widget["id"], media_id, exp)
+    r = host.get(url)
+    assert r.status_code == 200 and r.content == data
+    assert r.headers["content-type"] == "image/jpeg"
+    assert r.headers["x-content-type-options"] == "nosniff"
+
+    # La CSP del iframe no suma dominios ni directivas: img-src/media-src siguen en 'self'.
+    page = host.get(f"/w/{widget['token']}")
+    csp = page.headers["content-security-policy"]
+    assert csp == ("default-src 'self'; script-src 'self' https://challenges.cloudflare.com; "
+                   "style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "
+                   "frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; "
+                   "form-action 'self'; frame-ancestors 'self' https://app.example.com https://otro.example.com")
+    assert "media-src" not in csp
 
 
 # ---------- headers de seguridad ----------

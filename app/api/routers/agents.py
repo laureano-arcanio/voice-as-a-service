@@ -21,7 +21,7 @@ from ...services import handoff as handoff_service
 from ...services import tools as tools_service
 from ...services.errors import Invalid, NotFound
 from ...services.llm_warnings import llm_warnings
-from ...tools.schema import openai_tool
+from ...tools.schema import channel_shows_media, openai_tool
 from ..deps import DB, ClientAdminPrincipal, CurrentPrincipal, scoped_client_id
 from ..schemas import (
     AgentCreate,
@@ -135,7 +135,8 @@ def preview_prompt(body: PromptIn, p: CurrentPrincipal, db: DB):
         if body.channel != WEB_CHAT_CHANNEL:
             state.progress.handoff_areas = handoff_service.call_areas(db, agent.client_id, w.handoff, body.channel)
         if w.external is None:
-            client_tools = [openai_tool(spec.slug, spec.tool)
+            shows_media = channel_shows_media(body.channel)
+            client_tools = [openai_tool(spec.slug, spec.tool, shows_media=shows_media)
                             for spec in tools_service.agent_tool_specs(db, agent.client_id, w)]
     tools = platform_tools.model_tools(state, w, client_tools)
     if w.external is not None:

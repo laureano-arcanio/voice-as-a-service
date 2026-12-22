@@ -27,7 +27,7 @@ Modelos en `app/models/whatsapp.py`. El texto de los mensajes no está acá: va 
 |---|---|---|
 | `wa_accounts` | Un número conectado: `client_id`, `agent_id` (agente por defecto), `phone_number_id` (único entre las no archivadas: índice parcial), `waba_id`, `display_phone_number`, `access_token` (cifrado; NULL = `WA_ACCESS_TOKEN`), `attendance` (`agent` u `owner`: quién atiende), `on_biz_app` (sigue en la app de WhatsApp Business), `status` (`connected`, `pending`, `disconnected`) y `status_reason`, `quality_rating`, `messaging_limit`, `source` (`manual`, `embedded_signup`, `coexistence`, `own_app`, `qr`), `pin_enc`, `show_owner_messages` (ecos del dueño visibles en Mensajes; default falso); en `own_app`, `app_secret` y `verify_token` cifrados y `webhook_key` única; `archived_at` (archivada: ver [Archivar un número](#archivar-un-número)) | 0004, 0005, 0038, 0061, 0068, 0077 |
 | `wa_threads` | Una fila por conversación de WhatsApp: `account_id`, `wa_id` (como lo manda Meta, `549…`), `contact_name`, `last_user_at`, `closed_at` (cerrada: el próximo mensaje abre otra). La derivación a una persona del equipo vive acá: `handoff_status`, `handoff_area_id`, `handoff_leg_id`, `handoff_started_at`, `handoff_closed_at`, `handoff_deadline`, `handoff_voice_note`, `handoff_delivery_tries` y `handoff_retakes` | 0004, 0007, 0048, 0049 |
-| `wa_messages` | Por `wamid` (único): dedupe y estados. `direction` (`in`/`out`), `type` (`text`, `audio`, `template`…; `team_notice` y `team_relay` para lo que se le envía al equipo), `origin` (`app` en el eco de lo que el dueño manda desde la app), `status` (entrante: `received`, `answered`, `ignored`, `error`; saliente: `sent`, `delivered`, `read`, `failed` si lo rechazó Meta, `not_sent` si falló antes de llegar a Meta: sin `wamid`, `error` `{reason}`), `error` de Meta, `client_id` (nullable; en la lectura, `coalesce` con el de la cuenta) y `detail` (qué se mandó y por qué: `purpose`, área y persona con su nombre, plantilla con valores, `body`, campaña; valores de 1024 caracteres y `body` de 4096, `store.clip_detail`) | 0004, 0061, 0068 |
+| `wa_messages` | Por `wamid` (único): dedupe y estados. `direction` (`in`/`out`), `type` (`text`, `audio`, `image`, `video`, `template`…; `team_notice` y `team_relay` para lo que se le envía al equipo), `origin` (`app` en el eco de lo que el dueño manda desde la app), `status` (entrante: `received`, `answered`, `ignored`, `error`; saliente: `sent`, `delivered`, `read`, `failed` si lo rechazó Meta, `not_sent` si falló antes de llegar a Meta: sin `wamid`, `error` `{reason}`), `error` de Meta, `client_id` (nullable; en la lectura, `coalesce` con el de la cuenta) y `detail` (qué se mandó y por qué: `purpose`, área y persona con su nombre, plantilla con valores, `body`, campaña, `media_id`; valores de 1024 caracteres y `body` de 4096, `store.clip_detail`) | 0004, 0061, 0068 |
 | `wa_routes` | Ruteo por contacto: `account_id`, `agent_id` y `contacts` (lista de `wa_id`) | 0015 |
 | `wa_account_status_log` | Historial de estado, calidad y límite de cada cuenta (para Reportes) | 0036 |
 | `tiers.whatsapp` | Si el plan incluye WhatsApp (cuentas, mensajes y llamadas) | 0025 |
@@ -67,6 +67,7 @@ Todo envío deja una fila en `wa_messages` con `client_id` y `detail`; nada de e
 | Lo que escribe la persona, reenviado al operador | `team_relay` | `reenvio` |
 | Plantilla de campaña y de su seguimiento (`sender.py`) | `template` | `campana`, `seguimiento` |
 | Envío por API (`api_send.py`) | `template` | `api` (más `idempotency_key` si vino; en QR, `body` en lugar de `template`) |
+| Imagen o video de la respuesta (`service._send_medias`) | `image`, `video` | — (`detail.media_id`: la fila de `conversation_media`) |
 
 Las plantillas guardan `template` (`name`, `language`, `params` con `name` si la variable tiene nombre y su valor), más
 `area_id`/`area_name` y `team_member_id`/`person_name` (los nombres de ese momento); los textos libres, `body`; las
@@ -182,10 +183,10 @@ Todo corre en `app` (no en `agent`): el webhook es HTTP y no hay room.
 |---|---|
 | `app/whatsapp/webhook.py` | Challenge y firma; responde 200 enseguida y procesa en segundo plano |
 | `app/whatsapp/service.py` | Del webhook al motor y de vuelta: dedupe, lock por contacto, debounce, ventana, audios, eventos de cuenta, barrido |
-| `app/whatsapp/channel.py` | Canal por cuenta: `CloudChannel` (Graph) o `QrChannel` (sidecar); capacidades, destino, envíos, lectura, audio y motivo de falla de la cuenta |
-| `app/whatsapp/graph.py` | Cliente de la Graph API (`WA_GRAPH_VERSION`, v25.0): texto, audio, plantillas, media, registro |
+| `app/whatsapp/channel.py` | Canal por cuenta: `CloudChannel` (Graph) o `QrChannel` (sidecar); capacidades, destino, envíos (texto, nota de voz, imagen y video), lectura, audio y motivo de falla de la cuenta |
+| `app/whatsapp/graph.py` | Cliente de la Graph API (`WA_GRAPH_VERSION`, v25.0): texto, audio, imagen, video, plantillas, media, registro |
 | `app/whatsapp/audio.py` | OGG/Opus → WAV 16 kHz → STT; TTS → WAV → OGG/Opus (PyAV, sin ffmpeg) |
-| `app/whatsapp/store.py` | Acceso a `wa_accounts`, `wa_threads`, `wa_messages` |
+| `app/whatsapp/store.py` | Acceso a `wa_accounts`, `wa_threads`, `wa_messages` y la caché `wa_media_uploads` |
 | `app/whatsapp/handoffs.py` | Derivación a personas del equipo: reserva, rotación por plantillas o textos, toque, entrega, reenvío (`TextHandoffs`) |
 | `app/whatsapp/team_notify.py` | Envío de plantillas o textos al equipo y aviso de un área; lo usan también `agent` y `app/voice/handoff.py` |
 | `app/whatsapp/signup.py` | Embedded Signup: código → token, suscripción, registro, plantillas |
@@ -200,7 +201,9 @@ Todo corre en `app` (no en `agent`): el webhook es HTTP y no hay room.
    inactiva o desconectada, el cliente está inactivo o su plan no incluye WhatsApp. En modo `owner` no se sigue con
    el flujo: ver [Modo de atención](#modo-de-atención-attendance).
 2. Junta lo que llega en `WA_DEBOUNCE_SECONDS` (2 s) en un turno, ordenado por el timestamp de Meta; un turno a la
-   vez por contacto. Si llega texto mientras responde el LLM, deshace el turno y responde todo junto.
+   vez por contacto. Si llega texto mientras responde el LLM, deshace el turno y responde todo junto; los medios del
+   turno deshecho se conservan sin repetirse (mismo `sha256`) y el tope de 5 es entre los dos intentos
+   ([HERRAMIENTAS.md](HERRAMIENTAS.md)).
 3. Conversación activa del contacto, o una nueva **sin apertura** (el primer mensaje del cliente es el turno 1). Si
    el contacto responde a una campaña, la apertura es el cuerpo de la plantilla (o el texto renderizado en QR) y
    atiende el agente de la campaña.
@@ -209,6 +212,9 @@ Todo corre en `app` (no en `agent`): el webhook es HTTP y no hay room.
    WhatsApp. El resumen para la persona del equipo usa `handoff.summary_prompt`, como en voz.
 5. Envío (`send_text`, recortado a `WA_MAX_REPLY_CHARS`, 4096) y `mark_read`. Los `statuses` no retroceden
    (`sent < delivered < read`); `failed` gana y guarda el error de Meta. Un envío fallido no se reintenta.
+   Justo después del texto, el entrante pasa a `answered` y, si el turno deriva, `handoffs.start` arranca la
+   rotación; después salen los medios si el turno los guardó (imágenes o videos de las herramientas), uno por
+   mensaje y en orden ([Imágenes y videos de respuesta](#imágenes-y-videos-de-respuesta)).
 
 **Topes:** `WA_MAX_TURN_CHARS` (2000) por turno, lo que pase se descarta; `WA_MAX_TURNS` (40) por conversación,
 después sigue en otra. Los turnos por `/conversations/{id}/turns` a una conversación de WhatsApp dan 409.
@@ -235,6 +241,30 @@ después sigue en otra. Los turnos por `/conversations/{id}/turns` a una convers
 
 Medido en vivo (número de prueba, voz `sofia`): STT 80 ms (417 ms en frío), TTS 1,1–2,1 s, turno total 2,9–4,2 s;
 OGG ~240 bytes por carácter (600 caracteres ≈ 140 KB, bajo los 512 KB en que WhatsApp deja de mostrar play).
+
+### Imágenes y videos de respuesta
+
+Los medios que guarda una herramienta en el turno ([HERRAMIENTAS.md](HERRAMIENTAS.md)) quedan en `Message.media`
+(ids de `conversation_media`) y el canal los manda con la respuesta:
+
+- **Entrega:** después del texto o de la nota de voz (y de `set_inbound` y `handoffs.start` si deriva, para que la
+  rotación no espere las subidas), `service._send_medias` lee cada fila y archivo del cliente de
+  la cuenta (`media_store.get`, `live`, `path_of`; una fila de otro cliente no existe) y manda un mensaje por medio
+  en orden. Cada envío pasa por `_deliver` con tipo `image`/`video` y `detail={"media_id": ...}`, deja su fila en
+  `wa_messages` y pone la fila de `conversation_media` en `enviado` o `fallido`. Una falla no corta los demás ni
+  cambia el estado `answered` del entrante; un `token_rejected` desconecta la cuenta como en cualquier envío. Una
+  respuesta vacía con medios igual manda los medios. Si la fila venció, está rechazada o falta el archivo, se omite
+  (o queda `fallido`) sin cortar el resto.
+- **Turno rehecho que falla con derivación:** si el segundo intento levanta y vale la derivación del turno deshecho,
+  sus medios se envían una vez y, antes de mandarlos, se relee el estado, se vacía `progress.carry_media` y se guarda:
+  el turno siguiente no los repite.
+- **Cloud (Meta):** `CloudChannel.send_media` sube una sola vez cada archivo por cuenta (`wa_media_uploads`,
+  `(account_id, sha256)` valido 25 días) con su mime y nombre, y manda `send_image`/`send_video` con `id` y
+  `caption`. Si Meta rechaza un envío con un `media_id` cacheado (un error de respuesta que no es de token ni de red),
+  borra la caché, sube una vez más y reintenta; si se repite, la falla queda registrada.
+- **QR:** `QrChannel.send_media` manda los bytes al sidecar (`POST /sessions/{sid}/media`), con el wamid con prefijo
+  `<sid>:` y timeout de 60 s; 429, 409 o 413 del sidecar quedan en `wa_messages` `failed` y en `conversation_media`
+  `fallido`, sin cortar los medios siguientes ([WHATSAPP_QR.md](WHATSAPP_QR.md)).
 
 ### Fin de una conversación y ventana de contexto
 

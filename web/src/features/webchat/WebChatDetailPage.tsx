@@ -181,7 +181,14 @@ export function WebChatDetailPage() {
                       onChange={(e) => setShowLlm(e.currentTarget.checked)}
                     />
                   </Group>
-                  <ChatView messages={c.messages} showLlm={showLlm} llmTitle={llmTitle} markdown />
+                  <ChatView
+                    messages={c.messages}
+                    showLlm={showLlm}
+                    llmTitle={llmTitle}
+                    conversationId={c.id}
+                    media={c.media}
+                    markdown
+                  />
                 </Card>
               </Grid.Col>
             </Grid>

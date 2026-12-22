@@ -5,6 +5,8 @@ import {
   fromToolDraft,
   llmParameters,
   llmTool,
+  MEDIA_NOTE,
+  mediaNote,
   requiredSecrets,
   rowsToSchema,
   schemaToRows,
@@ -106,6 +108,17 @@ describe('toToolDraft / fromToolDraft', () => {
     const out = fromToolDraft({ ...d, http: { ...d.http, method: 'GET' } });
     expect((out.http as Record<string, unknown>).body).toBeUndefined();
   });
+
+  it('conserva el bloque media en http y en código, con y sin media', () => {
+    const media = { items: 'fotos', url: 'archivo.url', type: 'tipo', caption: 'descripcion' };
+    const withHttp = { ...HTTP, media };
+    expect(fromToolDraft(toToolDraft('http', withHttp))).toEqual(withHttp);
+    const withCode = { ...CODE, media: { ...media, max: 3 } };
+    expect(fromToolDraft(toToolDraft('code', withCode))).toEqual(withCode);
+    const defaultMax = { ...HTTP, media: { ...media, max: 5 } };
+    expect(fromToolDraft(toToolDraft('http', defaultMax))).toEqual(withHttp);
+    expect('media' in fromToolDraft(toToolDraft('http', HTTP))).toBe(false);
+  });
 });
 
 describe('parámetros', () => {
@@ -194,6 +207,8 @@ describe('errores del servidor', () => {
     expect(errorTab('definition.http.auth')).toBe('auth');
     expect(errorTab('definition.http', 'http.path: las {variables} de la URL')).toBe('ruta');
     expect(errorTab('definition.messages.start')).toBe('voz');
+    expect(errorTab('definition.media.items')).toBe('respuesta');
+    expect(toolPathLabel('definition.media.items')).toBe('Imágenes y videos › Lista');
   });
 });
 
@@ -210,5 +225,19 @@ describe('llmTool', () => {
     expect((sinFrase.function as { description: string }).description).toBe(
       'Consulta. Devuelve {"ok": true, "data": ...} o {"ok": false, "error": ...}.',
     );
+  });
+
+  it('la descripción no fija la nota de medios: va aparte, como en describe, para WhatsApp y chat web', () => {
+    const d = { description: 'Trae fotos.', http: { url: 'https://x' }, media: { items: 'fotos', url: 'archivo.url' } };
+    const t = llmTool('fotos', 'http', d);
+    expect((t.function as { description: string }).description).toBe(
+      'Trae fotos. Devuelve {"ok": true, "data": ...} o {"ok": false, "error": ...}.',
+    );
+    expect((t.function as { description: string }).description).not.toContain(MEDIA_NOTE);
+    expect(mediaNote(d)).toBe(
+      'Si el resultado trae "media", son imágenes o videos que se envían con tu respuesta: cada uno tiene ' +
+        '"id", "tipo", "descripcion" y "estado". No inventes ni escribas URLs.',
+    );
+    expect(mediaNote({ description: 'Consulta.', http: { url: 'https://x' } })).toBeNull();
   });
 });

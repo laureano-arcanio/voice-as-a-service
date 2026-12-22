@@ -34,7 +34,7 @@ from ..models import (
     WaMessage,
     WaThread,
 )
-from . import field_filters, phones
+from . import field_filters, media_serve, phones
 from .field_filters import FieldCondition
 
 
@@ -292,6 +292,7 @@ class Reports:
             "workflow_status": conv.status, "fields": fields,
             "outcome": self.outcome(conv),
             "messages": conv.messages,
+            "media": media_serve.panel_media(self.s, conv.id),
             "summary": progress.summary,
             "variables": variables.detail(state, workflow),
             "system_prompt": progress.system_prompt,

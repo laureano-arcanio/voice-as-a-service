@@ -35,7 +35,7 @@ from ..models import Agent, Client, ConversationRow, WebChat, WebWidget
 from . import demo as demo_service
 from . import field_filters
 from . import limits as limits_service
-from . import quota, security, web_chat_usage, web_widgets
+from . import media_serve, quota, security, web_chat_usage, web_widgets
 from .errors import Forbidden, Invalid, NotFound, QuotaExceeded, ServiceError
 from .field_filters import FieldCondition
 from .ratelimit import Limit, RateLimiter, client_key
@@ -277,7 +277,8 @@ def detail(s: Session, conversation_id: str, definitions) -> dict | None:
     item = _item(chat, conv, agent_name, client_name, analysis, utcnow())
     item.update({
         "agent_version": conv.agent_version, "page_url": chat.page_url, "close_reason": chat.close_reason,
-        "messages": conv.messages or [], "fields": fields, "outcome": reports.outcome(conv),
+        "messages": conv.messages or [], "media": media_serve.panel_media(s, conversation_id),
+        "fields": fields, "outcome": reports.outcome(conv),
         "summary": progress.summary, "post_call_status": conv.post_call_status,
         "post_call_note": conv.post_call_note,
     })
@@ -448,15 +449,27 @@ async def _stream(queue: asyncio.Queue) -> AsyncIterator[str]:
         if kind == "delta":
             yield _event("delta", {"text": payload})
         elif kind == "done":
-            yield _event("done", {"message": payload, "ended": False})
+            yield _event("done", {"message": payload["message"], "ended": False, "media": payload["media"]})
         elif kind == "error":
             yield _event("error", {"code": "unavailable", "detail": UNAVAILABLE})
         elif kind == "end":
             return
 
 
+def _done_media(conversation_id: str, client_id: str, ids: list[str] | None, widget_id: str, token: str,
+                exp: int) -> list[dict]:
+    try:
+        sessions = get_sessionmaker()
+        with sessions() as s:
+            return media_serve.done_media(s, client_id, conversation_id, ids, widget_id=widget_id, token=token,
+                                          exp=exp)
+    except Exception:
+        logger.exception("chat web %s: no se pudieron armar los medios del turno", conversation_id)
+        return []
+
+
 async def _turn(engine: ConversationEngine, conversation_id: str, text: str, queue: asyncio.Queue,
-                lock: asyncio.Lock) -> None:
+                lock: asyncio.Lock, info: _WidgetInfo, token: str, exp: int) -> None:
     try:
         _, turn = await engine.process_turn(
             conversation_id, text, on_message=lambda chunk: queue.put_nowait(("delta", chunk)))
@@ -464,7 +477,9 @@ async def _turn(engine: ConversationEngine, conversation_id: str, text: str, que
             await asyncio.to_thread(_count_turn, conversation_id)
         except Exception:
             logger.exception("chat web %s: no se pudo contar el turno", conversation_id)
-        queue.put_nowait(("done", turn.assistant_message))
+        media = await asyncio.to_thread(_done_media, conversation_id, info.client_id, turn.media,
+                                        info.id, token, exp)
+        queue.put_nowait(("done", {"message": turn.assistant_message, "media": media}))
     except Exception:
         logger.exception("chat web %s: fallo el turno", conversation_id)
         queue.put_nowait(("error", "unavailable"))
@@ -510,34 +525,44 @@ async def send_message(engine: ConversationEngine, token: str, session_token: st
         _spawn(_finish(engine, conversation_id))
         raise ChatUnavailable(UNAVAILABLE)
     queue: asyncio.Queue = asyncio.Queue()
-    _spawn(_turn(engine, conversation_id, clean, queue, lock))
+    _spawn(_turn(engine, conversation_id, clean, queue, lock, info, token, claims["exp"]))
     return _stream(queue)
 
 
 # ---------- transcripcion, cierre y barrido ----------
 
-def _transcript(conversation_id: str, widget_id: str) -> dict:
+def _transcript(conversation_id: str, widget_id: str, token: str, exp: int) -> dict:
     sessions = get_sessionmaker()
     with sessions() as s:
         chat = s.get(WebChat, conversation_id)
         if chat is None or chat.widget_id != widget_id:
             raise SessionInvalid(SESSION_INVALID)
         row = s.get(ConversationRow, conversation_id)
-        messages = [{"role": m.get("role"), "text": m.get("text") or "", "at": m.get("at")}
-                    for m in (row.messages if row else []) if m.get("role") in ("assistant", "user")]
+        raw = [m for m in (row.messages if row else []) if m.get("role") in ("assistant", "user")]
+        all_ids = [i for m in raw for i in (m.get("media") or [])]
+        rows = media_serve.load_rows(s, chat.client_id, conversation_id, all_ids)
+        messages = [
+            {
+                "role": m.get("role"), "text": m.get("text") or "", "at": m.get("at"),
+                "media": media_serve.transcript_media(
+                    s, chat.client_id, conversation_id, m.get("media") or [],
+                    widget_id=widget_id, token=token, exp=exp, rows=rows),
+            }
+            for m in raw
+        ]
         return {"messages": messages, "closed": chat.closed_at is not None,
                 "busy": _lock_for(conversation_id).locked()}
 
 
 async def transcript(token: str, session_token: str) -> dict:
-    """La conversacion para retomarla al recargar: solo role, text y at (nunca llm, tools ni fields)."""
+    """La conversacion para retomarla al recargar: solo role, text, at y media (nunca llm, tools ni fields)."""
     claims = security.decode_widget_session(session_token)
     if claims is None:
         raise SessionInvalid(SESSION_INVALID)
     info = await asyncio.to_thread(_widget_info, token)
     if claims.get("wid") != info.id:
         raise SessionInvalid(SESSION_INVALID)
-    return await asyncio.to_thread(_transcript, claims["sub"], info.id)
+    return await asyncio.to_thread(_transcript, claims["sub"], info.id, token, claims["exp"])
 
 
 def _arm_text_end(s: Session, conversation_id: str, definitions) -> None:

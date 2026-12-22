@@ -210,6 +210,34 @@ pre.code {
   margin-top: 6px;
 }
 
+.bubble-media {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.bubble-media-item {
+  margin: 0;
+}
+
+.bubble-media-item img,
+.bubble-media-item video {
+  display: block;
+  max-width: min(100%, 320px);
+  max-height: 240px;
+  height: auto;
+  border-radius: 8px;
+  background: var(--mantine-color-body);
+}
+
+.bubble-media-caption {
+  margin: 4px 0 0;
+  font-size: var(--mantine-font-size-xs);
+  color: var(--mantine-color-dimmed);
+  white-space: normal;
+}
+
 .bubble .voice-note {
   display: flex;
   align-items: center;

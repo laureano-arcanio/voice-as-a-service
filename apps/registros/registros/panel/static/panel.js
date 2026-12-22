@@ -494,6 +494,215 @@ function listPage() {
   load();
 }
 
+// --- Archivos ---
+
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+async function uploadFile(url, file) {
+  let response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": file.type || "application/octet-stream" },
+      body: file,
+    });
+  } catch {
+    return { status: 0, data: { detail: "No se pudo conectar. Revisá tu conexión y probá de nuevo." } };
+  }
+  if (response.status === 401) {
+    location.assign(`/login?next=${encodeURIComponent(location.pathname)}`);
+    return new Promise(() => {});
+  }
+  let data = null;
+  try {
+    data = await response.json();
+  } catch { /* 204 o un error sin JSON */ }
+  return { status: response.status, data };
+}
+
+class MediaPage {
+  constructor() {
+    this.form = byId("upload");
+    this.filters = byId("filters");
+    this.uploadPersona = this.form.elements.persona;
+    this.filterPersona = this.filters.elements.persona;
+    this.form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      this.upload();
+    });
+    this.filters.addEventListener("submit", (event) => {
+      event.preventDefault();
+      this.load();
+    });
+    this.loadPersons();
+    this.load();
+  }
+
+  async loadPersons() {
+    await loadAllPersons(
+      (page) => api("GET", `/panel/api/persons?per_page=${PERSONS_PER_PAGE}&page=${page}`),
+      (item) => {
+        const forUpload = document.createElement("option");
+        forUpload.value = item.id;
+        forUpload.textContent = item.name;
+        this.uploadPersona.append(forUpload);
+        const forFilter = document.createElement("option");
+        forFilter.value = item.id;
+        forFilter.textContent = item.name;
+        this.filterPersona.append(forFilter);
+      },
+    );
+  }
+
+  query() {
+    const params = new URLSearchParams();
+    const etiqueta = this.filters.elements.etiqueta.value.trim();
+    const persona = this.filterPersona.value;
+    if (etiqueta) params.set("etiqueta", etiqueta);
+    if (persona) params.set("persona", persona);
+    return params.toString();
+  }
+
+  async load() {
+    show(byId("error"), "");
+    const query = this.query();
+    const result = await api("GET", `/panel/api/media${query ? `?${query}` : ""}`);
+    if (result.status !== 200) {
+      show(byId("error"), errorText(result));
+      byId("empty").hidden = true;
+      byId("list").replaceChildren();
+      return;
+    }
+    this.render(result.data.items);
+  }
+
+  render(items) {
+    byId("empty").hidden = items.length > 0;
+    const box = byId("list");
+    box.replaceChildren();
+    for (const item of items) box.append(this.item(item));
+  }
+
+  item(media) {
+    const card = document.createElement("article");
+    card.className = "card media-item";
+    const preview = document.createElement("div");
+    preview.className = "media-preview";
+    if (media.tipo === "imagen") {
+      const img = document.createElement("img");
+      img.src = media.url;
+      img.alt = media.descripcion || media.etiqueta;
+      img.loading = "lazy";
+      preview.append(img);
+    } else if (media.tipo === "video") {
+      const video = document.createElement("video");
+      video.src = media.url;
+      video.controls = true;
+      video.preload = "metadata";
+      preview.append(video);
+    }
+    card.append(preview);
+
+    const meta = document.createElement("div");
+    meta.className = "media-meta";
+    const label = document.createElement("strong");
+    label.textContent = media.etiqueta;
+    const info = document.createElement("span");
+    info.className = "muted";
+    const parts = [media.tipo || media.mime, media.mime, formatBytes(media.bytes), fullDate(media.created_at)];
+    if (media.persona_name) parts.push(media.persona_name);
+    info.textContent = parts.join(" · ");
+    meta.append(label, info);
+    card.append(meta);
+
+    const edit = document.createElement("div");
+    edit.className = "media-desc";
+    const input = document.createElement("input");
+    input.value = media.descripcion || "";
+    input.maxLength = 500;
+    input.placeholder = "Descripción";
+    input.setAttribute("aria-label", "Descripción");
+    const save = document.createElement("button");
+    save.type = "button";
+    save.className = "ghost";
+    save.textContent = "Guardar descripción";
+    const status = document.createElement("span");
+    status.className = "muted";
+    save.addEventListener("click", async () => {
+      save.disabled = true;
+      status.textContent = "";
+      const result = await api("PUT", `/panel/api/media/${media.id}`, { descripcion: input.value });
+      save.disabled = false;
+      if (result.status === 200) {
+        media.descripcion = result.data.descripcion;
+        input.value = result.data.descripcion;
+        status.textContent = "Guardado.";
+      } else {
+        status.textContent = errorText(result);
+      }
+    });
+    edit.append(input, save, status);
+    card.append(edit);
+
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "danger";
+    remove.textContent = "Borrar";
+    remove.addEventListener("click", async () => {
+      if (!window.confirm("¿Borrar este archivo?")) return;
+      remove.disabled = true;
+      const result = await api("DELETE", `/panel/api/media/${media.id}`);
+      if (result.status === 204) {
+        this.load();
+      } else {
+        remove.disabled = false;
+        show(byId("error"), errorText(result));
+      }
+    });
+    actions.append(remove);
+    card.append(actions);
+    return card;
+  }
+
+  async upload() {
+    show(byId("upload-error"), "");
+    show(byId("upload-ok"), "");
+    const fileInput = this.form.elements.archivo;
+    const file = fileInput.files && fileInput.files[0];
+    const etiqueta = this.form.elements.etiqueta.value.trim();
+    if (!etiqueta) {
+      show(byId("upload-error"), "Falta la etiqueta.");
+      return;
+    }
+    if (!file) {
+      show(byId("upload-error"), "Elegí un archivo.");
+      return;
+    }
+    const params = new URLSearchParams({ etiqueta });
+    const descripcion = this.form.elements.descripcion.value.trim();
+    if (descripcion) params.set("descripcion", descripcion);
+    if (this.uploadPersona.value) params.set("persona", this.uploadPersona.value);
+    const button = this.form.querySelector("button[type=submit]");
+    button.disabled = true;
+    const result = await uploadFile(`/panel/api/media?${params}`, file);
+    button.disabled = false;
+    if (result.status === 201) {
+      show(byId("upload-ok"), "Archivo subido.");
+      this.form.elements.descripcion.value = "";
+      fileInput.value = "";
+      await this.load();
+    } else {
+      show(byId("upload-error"), errorText(result));
+    }
+  }
+}
+
 // --- Login ---
 
 function loginPage() {
@@ -531,4 +740,5 @@ if (logout) {
   login: loginPage,
   list: listPage,
   person: () => new PersonPage(),
+  media: () => new MediaPage(),
 })[document.body.dataset.page]?.();

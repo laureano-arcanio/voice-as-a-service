@@ -162,6 +162,36 @@ export function TestResult({ result }: { result: ToolTestResult }) {
       {result.data !== undefined && result.data !== null && (
         <Block title="Respuesta">{prettyJson(result.data)}</Block>
       )}
+      {result.media && result.media.length > 0 && (
+        <div role="group" aria-label="Imágenes y videos">
+          <Text className="label" mb={4}>
+            Imágenes y videos
+          </Text>
+          <Stack gap={4}>
+            {result.media.map((m, i) => (
+              <Group key={i} gap={6} wrap="wrap">
+                <Badge size="xs" variant="light">
+                  {m.tipo}
+                </Badge>
+                {m.descripcion && <Text size="sm">{m.descripcion}</Text>}
+                {m.host && (
+                  <Text span size="xs" c="dimmed" className="mono">
+                    {m.host}
+                  </Text>
+                )}
+                {m.bytes != null && (
+                  <Text span size="xs" c="dimmed" className="mono">
+                    {m.bytes} bytes
+                  </Text>
+                )}
+                <Text span size="xs" c={m.estado.startsWith('no se pudo') ? 'red.7' : 'dimmed'}>
+                  {m.estado}
+                </Text>
+              </Group>
+            ))}
+          </Stack>
+        </div>
+      )}
       <Block title="Lo que recibe el agente">{prettyJson(result.llm)}</Block>
       {result.logs.length > 0 && <Block title="Logs">{result.logs.join('\n')}</Block>}
       {Object.keys(result.assigned ?? {}).length > 0 && (

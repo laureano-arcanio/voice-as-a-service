@@ -12,6 +12,7 @@ LISTEN_PORT="${WA_QR_GW_LISTEN_PORT:-51820}"
 ADDR_SERVER2="${WA_QR_GW_ADDR_SERVER2:-10.77.0.1}"
 ADDR_VPS="${WA_QR_GW_ADDR_VPS:-10.77.0.2}"
 AUDIO_MAX="${WA_AUDIO_MAX_BYTES:-4194304}"
+MEDIA_MAX="${WA_QR_MEDIA_MAX_BYTES:-16777216}"
 
 CONF=/run/nginx.conf
 KEY_FILE=/run/wg.key
@@ -22,7 +23,7 @@ TEMPLATES=/etc/waqr-gw
 REASON=""
 OWN_ADDR=""
 PEER_ADDR=""
-AUDIO_BODY_MAX=0
+BODY_MAX=0
 
 log() { echo "[waqr-gw] $*" >&2; }
 
@@ -65,13 +66,19 @@ validate_config() {
     is_port "$LISTEN_PORT" || { REASON="puerto_invalido"; return 1; }
     case "$AUDIO_MAX" in ""|*[!0-9]*) REASON="audio_max_invalido"; return 1 ;; esac
     [ "${#AUDIO_MAX}" -le 9 ] && [ "$AUDIO_MAX" -ge 1 ] || { REASON="audio_max_invalido"; return 1; }
+    case "$MEDIA_MAX" in ""|*[!0-9]*) REASON="media_max_invalido"; return 1 ;; esac
+    [ "${#MEDIA_MAX}" -le 9 ] && [ "$MEDIA_MAX" -ge 1 ] || { REASON="media_max_invalido"; return 1; }
     if [ "$ROLE" = server2 ]; then
         OWN_ADDR="$ADDR_SERVER2"; PEER_ADDR="$ADDR_VPS"
     else
         OWN_ADDR="$ADDR_VPS"; PEER_ADDR="$ADDR_SERVER2"
     fi
     [ "$OWN_ADDR" != "$PEER_ADDR" ] || { REASON="direccion_invalida"; return 1; }
-    AUDIO_BODY_MAX=$((AUDIO_MAX + 1048576))
+    if [ "$AUDIO_MAX" -ge "$MEDIA_MAX" ]; then
+        BODY_MAX=$((AUDIO_MAX + 1048576))
+    else
+        BODY_MAX=$((MEDIA_MAX + 1048576))
+    fi
     REASON=""
     return 0
 }
@@ -138,7 +145,7 @@ build_wg() {
 render_full() {
     sed -e "s/__ADDR_SERVER2__/$ADDR_SERVER2/g" \
         -e "s/__ADDR_VPS__/$ADDR_VPS/g" \
-        -e "s/__AUDIO_BODY_MAX__/$AUDIO_BODY_MAX/g" \
+        -e "s/__BODY_MAX__/$BODY_MAX/g" \
         "$TEMPLATES/nginx-$ROLE.conf.tmpl" > "$CONF.new" || return 1
     chmod 644 "$CONF.new"
     mv "$CONF.new" "$CONF"

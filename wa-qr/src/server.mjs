@@ -18,6 +18,12 @@ import { createVersionTracker } from './version.mjs';
 
 const MAX_BODY_BYTES = 64 * 1024;
 export const DEFAULT_MAX_AUDIO_BYTES = 4 * 1024 * 1024;
+export const DEFAULT_MAX_MEDIA_BYTES = 16 * 1024 * 1024;
+const MAX_MEDIA_CAPTION_CHARS = 1024; // unidades UTF-16 (largo de string JS), igual que Baileys
+const MEDIA_CONTENT_TYPES = {
+  image: new Set(['image/jpeg', 'image/png']),
+  video: new Set(['video/mp4']),
+};
 
 export function isAuthorized(header, token) {
   if (!token || typeof header !== 'string') return false;
@@ -84,7 +90,28 @@ function readJson(req) {
   });
 }
 
-function readBinary(req, maxBytes) {
+function normalizeContentType(raw) {
+  if (typeof raw !== 'string') return '';
+  return raw.split(';')[0].trim().toLowerCase();
+}
+
+// El caption de /media viaja en X-Wa-Caption como base64url de UTF-8 (evita la query y el buffer de
+// la línea de pedido de nginx). La query `caption` se acepta solo como compatibilidad de despliegue.
+function parseMediaCaption(req, url) {
+  const raw = req.headers['x-wa-caption'];
+  if (raw !== undefined) {
+    if (typeof raw !== 'string' || !/^[A-Za-z0-9_-]*={0,2}$/.test(raw)) throw new BadRequestError();
+    if (raw.length % 4 === 1 || (raw.includes('=') && raw.length % 4 !== 0)) throw new BadRequestError();
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(raw, 'base64url'));
+    } catch {
+      throw new BadRequestError();
+    }
+  }
+  return url.searchParams.get('caption') ?? '';
+}
+
+function readBinary(req, maxBytes, tooLargeCode = 'audio_too_large') {
   return new Promise((resolve, reject) => {
     let size = 0;
     let failed = false;
@@ -94,7 +121,7 @@ function readBinary(req, maxBytes) {
       size += chunk.length;
       if (size > maxBytes) {
         failed = true;
-        reject(new HttpError(413, 'audio_too_large'));
+        reject(new HttpError(413, tooLargeCode));
         return;
       }
       chunks.push(chunk);
@@ -143,7 +170,12 @@ export function behaviorOptions(env = process.env) {
   };
 }
 
-export function createServer({ token, manager, maxAudioBytes = DEFAULT_MAX_AUDIO_BYTES }) {
+export function createServer({
+  token,
+  manager,
+  maxAudioBytes = DEFAULT_MAX_AUDIO_BYTES,
+  maxMediaBytes = DEFAULT_MAX_MEDIA_BYTES,
+}) {
   return http.createServer(async (req, res) => {
     try {
       let url;
@@ -293,13 +325,44 @@ export function createServer({ token, manager, maxAudioBytes = DEFAULT_MAX_AUDIO
           sendJson(res, 400, { error: 'invalid_request' });
           return;
         }
-        const data = await readBinary(req, maxAudioBytes);
+        const data = await readBinary(req, maxAudioBytes, 'audio_too_large');
         if (data.length === 0) {
           sendJson(res, 400, { error: 'invalid_request' });
           return;
         }
         const voice = url.searchParams.get('voice') !== '0';
         const result = await manager.sendAudio(sid, to.trim(), data, { voice });
+        sendJson(res, 200, { id: result.id });
+        return;
+      }
+
+      if (action === 'media') {
+        if (method !== 'POST') {
+          sendJson(res, 405, { error: 'method_not_allowed' });
+          return;
+        }
+        const to = url.searchParams.get('to');
+        if (typeof to !== 'string' || !to.trim()) {
+          sendJson(res, 400, { error: 'invalid_request' });
+          return;
+        }
+        const type = url.searchParams.get('type');
+        const mimetype = normalizeContentType(req.headers['content-type']);
+        if (!MEDIA_CONTENT_TYPES[type]?.has(mimetype)) {
+          sendJson(res, 400, { error: 'invalid_request' });
+          return;
+        }
+        const caption = parseMediaCaption(req, url);
+        if (caption.length > MAX_MEDIA_CAPTION_CHARS) {
+          sendJson(res, 400, { error: 'invalid_request' });
+          return;
+        }
+        const data = await readBinary(req, maxMediaBytes, 'media_too_large');
+        if (data.length === 0) {
+          sendJson(res, 400, { error: 'invalid_request' });
+          return;
+        }
+        const result = await manager.sendMedia(sid, to.trim(), data, { type, mimetype, caption });
         sendJson(res, 200, { id: result.id });
         return;
       }
@@ -370,6 +433,7 @@ async function main() {
   const appUrl = process.env.APP_URL || 'http://app:8011';
   const port = Number(process.env.PORT || 8090);
   const maxAudioBytes = parseByteLimit(process.env.WA_AUDIO_MAX_BYTES, DEFAULT_MAX_AUDIO_BYTES);
+  const maxMediaBytes = parseByteLimit(process.env.WA_QR_MEDIA_MAX_BYTES, DEFAULT_MAX_MEDIA_BYTES);
 
   let store;
   try {
@@ -391,7 +455,7 @@ async function main() {
     getVersion: () => versions.version,
   });
   await manager.resume();
-  const server = createServer({ token, manager, maxAudioBytes });
+  const server = createServer({ token, manager, maxAudioBytes, maxMediaBytes });
   server.listen(port, '0.0.0.0', () => {
     console.log(`wa-qr: escuchando en :${port}`);
   });

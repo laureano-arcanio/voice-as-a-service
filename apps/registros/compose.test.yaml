@@ -23,7 +23,9 @@ services:
 
   tests:
     profiles: ["test"]
-    build: .
+    build:
+      context: .
+      target: test
     depends_on:
       db:
         condition: service_healthy

@@ -200,6 +200,9 @@ class TierIn(BaseModel):
                                                             "detras de su endpoint, con la voz de la plataforma")
     max_tools: int | None = Field(default=0, ge=0, description="Herramientas del cliente (APIs y codigo). "
                                                                "null: sin tope; 0: no incluido")
+    media_storage_mb: int | None = Field(default=200, ge=0, description="Espacio para imagenes y videos que "
+                                                                        "devuelven las herramientas (MB). "
+                                                                        "null: sin tope; 0: no incluido")
     code_tools: bool = Field(default=False, description="Las herramientas pueden ser codigo (JavaScript)")
     # Chat web embebible (docs/features/CHAT_WEB.md). None: sin tope; 0: no incluido.
     max_web_widgets: int | None = Field(default=0, ge=0, description="Widgets del chat web (uno por agente)")
@@ -250,6 +253,7 @@ class TierUpdate(BaseModel):
     whatsapp: bool | None = None
     external_agent: bool | None = None
     max_tools: int | None = Field(default=None, ge=0)
+    media_storage_mb: int | None = Field(default=None, ge=0)
     code_tools: bool | None = None
     max_web_widgets: int | None = Field(default=None, ge=0)
     web_chat_conversations_month: int | None = Field(default=None, ge=0)
@@ -294,6 +298,7 @@ class TierOut(ORM):
     whatsapp: bool
     external_agent: bool
     max_tools: int | None
+    media_storage_mb: int | None
     code_tools: bool
     max_web_widgets: int | None
     web_chat_conversations_month: int | None
@@ -372,7 +377,7 @@ LimitField = Literal[
     "call_minutes", "inbound_minutes", "outbound_minutes", "max_phone_numbers",
     "api_llm_input_tokens", "api_llm_output_tokens", "api_tts_minutes", "api_stt_minutes", "api_rate_limit",
     "max_campaigns_per_month", "max_campaign_contacts", "max_campaign_concurrency", "max_contacts",
-    "max_call_links", "max_team_members", "max_tools",
+    "max_call_links", "max_team_members", "max_tools", "media_storage_mb",
     "max_web_widgets", "web_chat_conversations_month", "web_chat_max_concurrent", "web_chat_turns_month",
     "max_wa_qr_accounts",
 ]
@@ -1343,7 +1348,11 @@ class ToolOut(BaseModel):
     revision: int
     secrets: list[str] = Field(description="Secretos que usa (con su credencial): del cliente o de cada agente que "
                                            "la use")
-    llm_tool: dict[str, Any] | None = Field(description="Lo que ve el modelo (formato de function calling de OpenAI)")
+    llm_tool: dict[str, Any] | None = Field(description="Lo que ve el modelo (formato de function calling de OpenAI) "
+                                                       "sin la nota de medios")
+    media_note: str | None = Field(default=None, description="Nota que se suma al final de la descripcion solo en los "
+                                                             "canales que muestran imagenes y videos (WhatsApp y chat "
+                                                             "web); null si la herramienta no trae media")
     used_by: list[ToolAgentRef]
     last_test_at: UTCDateTime | None
     last_test_ok: bool | None
@@ -1378,6 +1387,15 @@ class ToolDraftTestIn(ToolTestIn):
     definition: dict[str, Any]
 
 
+class ToolTestMediaOut(BaseModel):
+    """Un medio que devolvio la herramienta en la prueba (ToolResult.media): sin URL, solo host y estado."""
+    tipo: str = Field(description="imagen o video")
+    descripcion: str = ""
+    host: str = ""
+    bytes: int | None = Field(default=None, description="Tamano del archivo normalizado; null si no se obtuvo")
+    estado: str = Field(description="se envía con tu respuesta, no se pudo obtener: <motivo> o estado del canal")
+
+
 class ToolTestOut(BaseModel):
     ok: bool
     status: int | None = Field(description="HTTP de la API (herramientas http)")
@@ -1388,6 +1406,14 @@ class ToolTestOut(BaseModel):
     request: dict[str, Any] | None = Field(description="El pedido enviado, con los secretos tachados")
     logs: list[str] = Field(description="console.log del codigo")
     assigned: dict[str, Any]
+    media: list[ToolTestMediaOut] = Field(default_factory=list, description=(
+        "Imagenes y videos que extrajo la prueba (descargados y validados sin guardar)"))
+
+    @classmethod
+    def from_result(cls, result) -> "ToolTestOut":
+        return cls(ok=result.ok, status=result.status, ms=result.ms, data=result.data, error=result.error,
+                   llm=result.llm, request=result.request, logs=result.logs, assigned=result.assigned,
+                   media=result.media)
 
 
 class ToolTemplateOut(BaseModel):
@@ -1836,6 +1862,8 @@ class MessageOut(BaseModel):
     llm: list[LlmCall] | None = None
     # Herramientas del cliente que usó el turno: [{id, name, arguments, result}], con los textos recortados.
     tools: list[dict[str, Any]] | None = None
+    # Ids de las imágenes y videos que devolvió una herramienta en ese turno (conversation_media).
+    media: list[str] | None = None
     # WhatsApp: del usuario, transcripcion de una nota de voz; del agente, enviada como nota de voz.
     voice_note: bool = False
     # Llamada con agent.record_audio: numero de su WAV (/calls/{id}/recordings/{n}), uno por mensaje.
@@ -1862,6 +1890,19 @@ class WhatsAppInfo(BaseModel):
     last_error: dict | None
 
 
+class ConversationMediaOut(BaseModel):
+    """Una imagen o video que devolvio una herramienta en la conversacion (conversation_media)."""
+    id: str
+    type: Literal["image", "video"] | None = Field(default=None, description="image o video; null si rechazado")
+    mime: str | None = None
+    caption: str | None = None
+    width: int | None = None
+    height: int | None = None
+    duration_ms: int | None = None
+    status: str = Field(description="ok, rechazado, enviado o fallido")
+    available: bool = Field(description="true si se puede ver ahora (viva y con archivo)")
+
+
 class CallDetail(BaseModel):
     id: str
     client_id: str | None
@@ -1875,6 +1916,8 @@ class CallDetail(BaseModel):
     # Etiqueta del resultado de plataforma ("Fuera de tema", "Incompleta"); un id viejo de agente, tal cual.
     outcome: str | None
     messages: list[MessageOut]
+    media: list[ConversationMediaOut] = Field(default_factory=list, description=(
+        "Imagenes y videos que devolvieron las herramientas en la conversacion (con su estado y disponibilidad)"))
     # Del análisis (app/conversation/engine.py): el resumen y las variables de la conversación, en el orden de la
     # definición; las ocultas, enmascaradas.
     summary: str | None = None
@@ -2208,10 +2251,20 @@ class WebChatMessageIn(BaseModel):
     text: str = Field(max_length=10000, description="Hasta 1000 caracteres (lo valida el servicio)")
 
 
+class WebChatMediaOut(BaseModel):
+    """Un medio de un mensaje en la transcripcion publica del chat web."""
+    type: Literal["image", "video"] = Field(description="image o video")
+    url: str | None = Field(default=None, description="URL firmada; null si no esta disponible")
+    caption: str | None = None
+    available: bool = Field(default=True, description="false si vencio o falta el archivo")
+
+
 class WebChatMessageOut(BaseModel):
     role: str
     text: str
     at: str | None
+    media: list[WebChatMediaOut] = Field(default_factory=list, description=(
+        "Imagenes y videos que devolvio una herramienta en ese mensaje del agente"))
 
 
 class WebChatTranscriptOut(BaseModel):
@@ -2253,6 +2306,8 @@ class WebChatDetail(WebChatItem):
     page_url: str
     close_reason: str | None = Field(description="idle, limit o widget_off")
     messages: list[MessageOut] = Field(description="Con las trazas del LLM; es la vista privada")
+    media: list[ConversationMediaOut] = Field(default_factory=list, description=(
+        "Imagenes y videos que devolvieron las herramientas en la conversacion"))
     fields: list[FieldValue]
     outcome: str | None = None
     summary: str | None = None

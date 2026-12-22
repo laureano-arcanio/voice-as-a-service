@@ -9,7 +9,7 @@ from ...config import settings
 from ...conversation.recordings import full_recording_path
 from ...models import ACTIVE_CALL_STATUSES, CallRow, Contact, ConversationRow
 from ...services import calls as service
-from ...services import phones
+from ...services import media_serve, media_store, phones
 from ...services.errors import Conflict, Invalid, NotFound
 from ...services.reports import CallFilter, Reports
 from ..deps import (
@@ -220,5 +220,22 @@ def get_recording(conversation_id: str, n: int, p: CurrentPrincipal, db: DB, def
     if not path.is_file():
         raise NotFound("Grabación inexistente")
     return FileResponse(path, media_type="audio/wav", filename=path.name)
+
+
+@router.get("/calls/{conversation_id}/media/{media_id}")
+def get_call_media(conversation_id: str, media_id: str, p: CurrentPrincipal, db: DB):
+    """La imagen o el video que devolvio una herramienta en esa conversacion (tambien del chat web).
+    404 si es de otro cliente u otra conversacion, si vencio o si falta el archivo."""
+    conv = db.get(ConversationRow, conversation_id)
+    if conv is None or not p.can_access(conv.client_id):
+        raise NotFound("Medio inexistente")
+    row = media_store.get(db, conv.client_id, media_id)
+    if row is None or row.conversation_id != conversation_id or not media_serve.available(row):
+        raise NotFound("Medio inexistente")
+    path = media_store.path_of(row)
+    return FileResponse(path, media_type=row.mime, headers={
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private",
+    })
 
 

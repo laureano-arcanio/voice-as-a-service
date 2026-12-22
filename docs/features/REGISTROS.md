@@ -24,7 +24,7 @@ lo lleva en su imagen: `tests/test_apps_isolation.py`). Las herramientas solo sa
 ## Modelo
 
 Base `registros` y rol `registros` en la misma instancia de Postgres que la plataforma (como el CRM, con rol propio).
-Migraciones propias en `apps/registros/migrations/` (`0001_inicial`, `0002_admin`, `0003_tenant_active`).
+Migraciones propias en `apps/registros/migrations/` (`0001_inicial`, `0002_admin`, `0003_tenant_active`, `0004_media`).
 
 | Tabla | Qué guarda |
 |---|---|
@@ -33,6 +33,7 @@ Migraciones propias en `apps/registros/migrations/` (`0001_inicial`, `0002_admin
 | `persons`, `person_phones` | Ficha (datos del formulario, `al_dia`, versión, baja lógica) y sus teléfonos, sacados del formulario por el manifiesto |
 | `conversation_choices` | La ficha que la persona confirmó en una conversación, para el link y el cobro |
 | `charges` | Un cobro por `(tenant, conversation_id)`; hoy `simulated` |
+| `media_files` | Archivos del tenant (imagen JPG/PNG/WebP o video MP4): etiqueta, ficha opcional, descripción, mime, bytes, datos y autor; tope total por tenant `REGISTROS_MEDIA_MAX_MB` (200 MB por defecto) y auditoría de alta, cambio de descripción y baja |
 | `record_links` | Link `/c/<token>` de una conversación, con vencimiento |
 | `audit_log` | Login, vistas y cambios de fichas, aperturas de link. Nada de lo que hace el admin |
 
@@ -51,6 +52,16 @@ login, también `/c/<token>`) y `/v1` responde **403 "Espacio desactivado"** a u
 inválida o revocada). El pre-call falla sin reintento y el agente atiende sin la ficha; el post-call queda `failed` y esa
 conversación no se cobra. Desactivar espera a los cobros en curso: después del 204 no se registra ninguno. El admin sigue
 viendo y editando el espacio y sus fichas. Reactivar revive las claves no revocadas y el login; las sesiones no vuelven.
+
+**Archivos:** el panel (`/media`, JSON `/panel/api/media`) sube imágenes JPG/PNG/WebP (hasta 5 MB) y videos MP4
+(hasta 16 MB; `ftyp` con marca `isom`, `mp41`, `mp42` o `avc1`, principal o compatible; el códec H.264/AAC se
+comprueba al enviar) con el cuerpo crudo por `fetch`, sin multipart; la app
+corta la lectura a 16 MB. El tipo se decide por bytes
+mágicos, todo se filtra por tenant y el tope total por espacio es `REGISTROS_MEDIA_MAX_MB` (200 por defecto). La API
+`/v1/media` los lista y sirve con clave `read` (`GET /v1/media?etiqueta=&persona=`,
+`GET /v1/media/{id}/content`), con `url` absoluta desde `REGISTROS_PUBLIC_URL` para que la herramienta mande la misma
+clave; el contenido sale con `nosniff` y `Content-Security-Policy: sandbox`. Los archivos viven en `media_files` de la
+base de Registros (sin volumen propio).
 
 ## Operación
 
@@ -84,7 +95,8 @@ variables `REGISTROS_*`, no los secretos de la plataforma. Pool de 7 conexiones 
   otro dueño o sin migrar también da 503.
 - **Claves** (`.env.example`): `REGISTROS_DB_PASSWORD` (solo letras, números, `_` y `-`: va en una URL),
   `REGISTROS_SESSION_SECRET`, `REGISTROS_PUBLIC_URL`, `REGISTROS_SESSION_HOURS`, `REGISTROS_DB_POOL_SIZE`,
-  `REGISTROS_DB_MAX_OVERFLOW`, `REGISTROS_HEALTH_URL`. Regenerarlas: README de la app.
+  `REGISTROS_DB_MAX_OVERFLOW`, `REGISTROS_HEALTH_URL`, `REGISTROS_MEDIA_MAX_MB` (opcional, 200). Regenerarlas: README
+  de la app.
 
 ## Desplegar
 
@@ -107,11 +119,13 @@ Sin Registros los workflows fallan, el agente atiende y deriva igual, y los post
 
 ## Riesgos aceptados
 
-- **Datos sensibles legibles** (el formulario de un tenant puede pedir datos de salud): sin cifrado propio, en la instancia compartida, en los backups y con `make psql` para quien
-  opere el server.
+- **Datos sensibles legibles** (el formulario de un tenant puede pedir datos de salud, y los archivos de `media_files`
+  se guardan enteros en la base): sin cifrado propio, en la instancia compartida, en los backups y con `make psql` para
+  quien opere el server.
 - **Backups solo en server2 mientras R2 no esté activo** ([`INFRA.md`](../INFRA.md)): sin `BACKUP_R2_BUCKET`, perder ese server es perder la base, las fichas y los backups. Con R2 activo, la base y los audios quedan fuera.
 - **Sin límites en el borde:** `registros.atentina.com.ar` se expone sin tope de cuerpo ni límite de login por IP. Los
   intentos fallidos se cuentan por correo (5 cada 15 minutos): quien sepa un correo puede bloquearle el login 15 minutos.
+  La subida de archivos se lee con corte a 16 MB y exige sesión.
 - **Una persona cargada como contacto en una sola ficha** que llama por otra ficha cobra a esa ficha: sin anulación y
   sin detección de caller ID falsificado. La nota del operador la nombra y el cobro se ve en el panel.
 - **Cualquier usuario del tenant** que abra el link ve la ficha completa, igual que en el panel; la apertura queda en
@@ -131,6 +145,6 @@ Sin Registros los workflows fallan, el agente atiende y deriva igual, y los post
 
 - Pasarela de pago real: el cobro es simulado (`charges.status = simulated`).
 - Anulación de cobros.
-- Cifrado propio y adjuntos: el formulario solo marca "documento recibido".
+- Cifrado propio: los datos y los archivos de `media_files` se guardan en claro en la base.
 - Identificación por nombre, DNI o código: hoy solo por teléfono.
 - Probar con un operador real: el aviso por WhatsApp, el link y la sesión, y un cobro de punta a punta.

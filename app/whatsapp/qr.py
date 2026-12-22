@@ -8,6 +8,7 @@ ids de Baileys no son únicos entre cuentas. El token, el QR, el código y los t
 """
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import re
@@ -32,6 +33,8 @@ logger = logging.getLogger(__name__)
 SOURCE = "qr"
 DEFAULT_BASE_URL = "http://wa-qr-gw:8090"
 TIMEOUT = httpx.Timeout(15.0, connect=5.0)
+# Envio de imagenes y videos: el gateway y el sidecar tardan mas (hasta 60 s de lectura).
+MEDIA_TIMEOUT = httpx.Timeout(60.0, connect=5.0)
 SID_RE = re.compile(r"^qr[0-9a-f]{30}$")
 SID_PREFIX = "qr"
 DB_STATUS = {"starting": "pending", "qr": "pending", "connected": "connected", "disconnected": "disconnected"}
@@ -39,11 +42,29 @@ OUT_STATUSES = {"sent", "delivered", "read"}
 EVENT_KINDS = {"connection", "message", "echo", "status"}
 AUDIO_MIME = "audio/ogg; codecs=opus"
 AUDIO_UPLOAD_MIME = "audio/ogg"
+CAPTION_MAX_UNITS = 1024
+CAPTION_HEADER = "x-wa-caption"
 
 
 class QrUnavailable(ServiceError):
     status_code = 502
     default_code = "wa_qr_unavailable"
+
+
+def clip_caption(caption: str) -> str:
+    """Recorta el pie de foto a 1024 unidades UTF-16 (lo que cuenta JS en el sidecar y el tope de
+    WhatsApp), sin partir un par surogado."""
+    if not caption:
+        return ""
+    units = 0
+    out: list[str] = []
+    for ch in caption:
+        width = 2 if ord(ch) > 0xFFFF else 1
+        if units + width > CAPTION_MAX_UNITS:
+            break
+        out.append(ch)
+        units += width
+    return "".join(out)
 
 
 def enabled() -> bool:
@@ -105,18 +126,21 @@ class QrClient:
         return f"/sessions/{self.session_id}"
 
     async def _request(self, method: str, path: str, *, json: dict | None = None, content: bytes | None = None,
-                       params: dict | None = None, headers: dict | None = None) -> dict:
+                       params: dict | None = None, headers: dict | None = None,
+                       timeout: httpx.Timeout | None = None) -> dict:
         return (await self._request_status(method, path, json=json, content=content, params=params,
-                                            headers=headers))[0]
+                                            headers=headers, timeout=timeout))[0]
 
     async def _request_status(self, method: str, path: str, *, json: dict | None = None,
                               content: bytes | None = None, params: dict | None = None,
-                              headers: dict | None = None) -> tuple[dict, int]:
+                              headers: dict | None = None,
+                              timeout: httpx.Timeout | None = None) -> tuple[dict, int]:
         """El cuerpo JSON y el status HTTP de la respuesta del sidecar."""
         request_headers = {**self._auth(), **(headers or {})}
+        extra = {"timeout": timeout} if timeout is not None else {}
         try:
             resp = await self._client().request(method, f"{self.base_url}{path}", json=json, content=content,
-                                                params=params, headers=request_headers)
+                                                params=params, headers=request_headers, **extra)
         except httpx.HTTPError as e:
             raise GraphError(f"fallo de red en {path}: {type(e).__name__}", status=0) from None
         if resp.status_code == 204:
@@ -176,6 +200,28 @@ class QrClient:
         extra, status = await self._request_status(
             "POST", f"{self._path}/audio", params={"to": to, "voice": "1" if voice else "0"},
             content=bytes(data), headers={"content-type": AUDIO_UPLOAD_MIME})
+        raw = extra.get("id")
+        if not isinstance(raw, str) or not raw:
+            raise GraphError("envio por QR sin id", status=status)
+        return raw
+
+    async def send_media(self, to: str, data: bytes, kind: str, mime: str, caption: str = "") -> str:
+        """Manda una imagen o un video (`POST /media` con el cuerpo crudo) y devuelve el id del sidecar.
+        El pie va en `X-Wa-Caption` (base64url UTF-8) y tambien en la query `caption` durante una version
+        (transicion de despliegue: el sidecar viejo solo lee la query y el nuevo prioriza el header);
+        recortado a 1024 unidades UTF-16. La subida y la demora de presencia del lado de Baileys pueden
+        tardar: timeout propio de 60 s."""
+        if not isinstance(data, (bytes, bytearray)) or not data:
+            raise GraphError("medio vacio")
+        headers = {"content-type": mime}
+        params = {"to": to, "type": kind}
+        text = clip_caption(caption or "")
+        if text:
+            headers[CAPTION_HEADER] = base64.urlsafe_b64encode(text.encode("utf-8")).decode("ascii")
+            params["caption"] = text
+        extra, status = await self._request_status(
+            "POST", f"{self._path}/media", params=params,
+            content=bytes(data), headers=headers, timeout=MEDIA_TIMEOUT)
         raw = extra.get("id")
         if not isinstance(raw, str) or not raw:
             raise GraphError("envio por QR sin id", status=status)

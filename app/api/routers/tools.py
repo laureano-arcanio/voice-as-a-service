@@ -40,8 +40,7 @@ def _out(db, row, used: dict[str, list[dict]]) -> ToolOut:
 
 
 def _test_out(result) -> ToolTestOut:
-    return ToolTestOut(ok=result.ok, status=result.status, ms=result.ms, data=result.data, error=result.error,
-                       llm=result.llm, request=result.request, logs=result.logs, assigned=result.assigned)
+    return ToolTestOut.from_result(result)
 
 
 @router.get("/tools/schema", response_model=dict)

@@ -17,6 +17,7 @@ Variables, todas con prefijo `REGISTROS_`:
 | `SESSION_SECRET` | Sesión del panel. Sin ella no hay login y `/health` da 503 |
 | `SESSION_HOURS` | Duración de la sesión; por defecto, 12 |
 | `PUBLIC_URL` | Base de los links y origen permitido. Con `https://`, la cookie sale `Secure` |
+| `MEDIA_MAX_MB` | Tope total de archivos por tenant en MB; por defecto, 200 |
 
 ## Desarrollo
 
@@ -81,6 +82,17 @@ python -m registros.cli create-key --tenant empresa --scope charge --name post-c
 - `create-user` con un correo que ya existe cambia la clave y cierra sus sesiones. Clave de 8 a 1024 caracteres.
 - `create-key` muestra la clave una sola vez. `read` sirve para `identify` y `select`; `charge`, además, para `charges`. Usá `charge` solo en el post-call.
 - Los comandos de la CLI no operan sobre el tenant `admin`.
+
+## Archivos (medios)
+
+El panel (`/media`, JSON `/panel/api/media`) guarda imágenes JPG, PNG o WebP (hasta 5 MB) y videos MP4 (hasta 16
+MB; marcas `isom`, `mp41`, `mp42` o `avc1` en el `ftyp`, principal o compatibles; el códec H.264/AAC se comprueba
+al enviar) por tenant. Se suben con el cuerpo crudo (sin multipart), con etiqueta obligatoria, ficha opcional y descripción
+editable; el tipo sale de los bytes mágicos, nunca de la extensión ni del `Content-Type`. Se listan filtrando por
+etiqueta o ficha (id o teléfono), se sirven en `/panel/api/media/{id}/content` con `nosniff` y `CSP sandbox`, y se
+borran. Todo queda filtrado por el tenant de la sesión y el tope total es `MEDIA_MAX_MB` (200 por defecto); los
+archivos viven en `media_files`, en la misma base, así que el backup de `registros` los cubre. La API `/v1/media`
+los expone con clave `read` ([`docs/API.md`](docs/API.md)).
 
 ## Sesión y límites
 

@@ -117,9 +117,10 @@ la ruta da 401.
 |---|---|
 | `GET /public/web-widgets/{token}` | La vista pública (`public_view`): título, subtítulo, imagen, color, posición, `opening` (el primer mensaje del agente renderizado), privacidad, `allowed_origins` y `available`. 404 `widget_not_found` |
 | `GET /public/web-widgets/{token}/image` | La imagen del widget (`w-<hex>` en `CALL_LINK_IMAGES_DIR`), 404 si no tiene |
+| `GET /public/web-widgets/{token}/media/{media_id}?e=&s=` | La imagen o el video de un mensaje del agente, con URL firmada (ver "Medios") |
 | `POST .../sessions` | `{turnstile_token, site, page_url}` → 201 `{session_token, expires_in, opening}` (`opening` = la apertura guardada, `""` sin ella) |
 | `POST .../messages` | `{text}` → `text/event-stream` con el turno |
-| `GET .../messages` | `{messages: [{role, text, at}], closed, busy}` para retomar al recargar |
+| `GET .../messages` | `{messages: [{role, text, at, media}], closed, busy}` para retomar al recargar; `media` es `[{type, url \| null, caption, available}]` por mensaje |
 
 ### Flujo
 
@@ -152,10 +153,22 @@ que loguea) que llama a `engine.process_turn` con `on_message` a una `asyncio.Qu
 termina, se guarda y el `GET` lo muestra al volver. Al terminar bien, `UPDATE turns = turns + 1`; un turno fallido no
 se cuenta.
 
-Eventos SSE: `event: delta` `{"text": ...}`, `event: done` `{"message": ..., "ended": false}` (el texto final
-reemplaza los deltas), `event: error` `{"code": "unavailable", "detail": ...}` y `: ping` cada 15 s. Headers:
+Eventos SSE: `event: delta` `{"text": ...}`, `event: done` `{"message": ..., "ended": false, "media": [{"type": "image"|"video", "url": ..., "caption": ...}]}` (el texto final
+reemplaza los deltas; `media` trae solo los disponibles, con URL firmada; si armar los medios falla por un error de base, se loguea y el `done` sale con `media: []`), `event: error` `{"code": "unavailable", "detail": ...}` y `: ping` cada 15 s. Headers:
 `Cache-Control: no-cache` y `X-Accel-Buffering: no`. `EventSource` no hace POST: el iframe lo lee con `fetch` +
 `ReadableStream` (T6).
+
+### Medios
+
+Las imágenes y videos que devolvieron las herramientas en el turno (`Message.media` / `AgentTurn.media`,
+[`HERRAMIENTAS.md`](HERRAMIENTAS.md)) se sirven con URL firmada (`app/services/media_serve.py`):
+`/api/v1/public/web-widgets/{token}/media/{media_id}?e=<exp>&s=<firma>`, con `exp` = el del JWT del visitante (2 h)
+y `s` = HMAC-SHA256 con clave `sha256(AUTH_SECRET|web-chat-media)` sobre `widget_id|media_id|exp`. Rotar el token del
+widget crea otro widget (otro id y otro token) y la URL vieja deja de valer. El `GET` exige widget activo por token
+(no revocado, no pausado, cliente activo y agente no archivado), firma y `exp` vigentes, fila viva no rechazada,
+que la conversación del medio tenga ese `web_chats.widget_id` y el archivo en disco; si no, 404 `media_not_found`
+sin detalle. Devuelve el archivo con `Content-Type` de la fila, `X-Content-Type-Options: nosniff`,
+`Cache-Control: private, max-age=<hasta exp>` y rangos (`FileResponse` de Starlette 0.46).
 
 ### Errores al visitante
 
@@ -222,8 +235,8 @@ resto de los límites, cuentan en el mes en que empezó la conversación.
   guardado y el iframe muestra el error y conserva el texto. El post-call armado lo retoma el loop.
 - **Cloudflare:** el túnel corta a los 100 s sin bytes; el `: ping` cada 15 s lo mantiene. No está comprobado que el
   túnel no bufferee: queda para `qa` en producción.
-- **Aislamiento:** el JWT lleva `wid` y la transcripción solo `role`, `text`, `at` (nunca `llm`, `tools` ni `fields`).
-  No se guarda la IP del visitante.
+- **Aislamiento:** el JWT lleva `wid` y la transcripción solo `role`, `text`, `at` y `media` (nunca `llm`, `tools` ni
+  `fields`). No se guarda la IP del visitante.
 - **Turnstile en local:** con las claves de prueba (`TURNSTILE_SITE_KEY=1x00000000000000000000AA`,
   `TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA`) valida cualquier token; sin las dos claves el chat dice
   `available: false` y las sesiones dan `unavailable`.
@@ -238,10 +251,10 @@ resto de los límites, cuentan en el mes en que empezó la conversación.
 
 - **Host `chat.`** (`WEB_CHAT_BASE_URL`, p. ej. `https://chat.atentina.com.ar`): `WebChatHostMiddleware`
   (`app/api/web_chat_host.py`) reescribe `/widget.js` → `/chat/widget.js`, `/w/<token>` → `/chat/w/<token>` y
-  `/prueba/<token>` → `/chat/prueba/<token>`. Pasan `/assets/`, `/api/v1/public/web-widgets/` y los íconos;
-  `/` redirige a `SITE_URL` y todo lo demás (el panel, `/api/v1/agents`, login) es 404. Sin la variable, todo
-  vive en `<panel>/chat/...`. Al desplegar, la ruta del túnel a `chat.` se crea **después** de `app` y de
-  `WEB_CHAT_BASE_URL`: si existe antes, `chat.` sirve el panel y la API enteros.
+  `/prueba/<token>` → `/chat/prueba/<token>`. Pasan `/assets/`, `/api/v1/public/web-widgets/` (incluida la ruta
+  firmada de medios) y los íconos; `/` redirige a `SITE_URL` y todo lo demás (el panel, `/api/v1/agents`, login)
+  es 404. Sin la variable, todo vive en `<panel>/chat/...`. Al desplegar, la ruta del túnel a `chat.` se crea
+  **después** de `app` y de `WEB_CHAT_BASE_URL`: si existe antes, `chat.` sirve el panel y la API enteros.
 - **Página del iframe** (`GET /chat/w/{token}`, `web/chat.html`, entrada `chat` de Vite): el server completa el
   título y los datos en `<script type="application/json" id="chat-data">`, escapados como en el link
   (`_json_for_html`). CSP propia: `default-src 'self'; script-src 'self' https://challenges.cloudflare.com;
@@ -308,6 +321,11 @@ El iframe (`web/src/chat/`) usa las primitivas de `@assistant-ui/react` (`Thread
 - **Storage:** el JWT va en `localStorage` con clave `atentina-chat:<token>` dentro de `try/catch`, con
   respaldo en memoria. Sin storage el chat anda hasta recargar. Con sesión guardada, al abrir hace
   `GET messages` y retoma la conversación (`closed` si ya terminó).
+- **Medios:** debajo del mensaje del agente van las imágenes (`<img loading="lazy">`) y los videos
+  (`<video controls preload="metadata">`) de su `media`, en un bloque `data-media` del mensaje, con el `caption` si
+  lo trae. Si el medio no está disponible (venció o falta el archivo; `available: false` o `url: null` en la
+  transcripción) se muestra "Imagen no disponible" o "Video no disponible". Las URLs son relativas al mismo
+  origen: la CSP no suma dominios (`img-src` y `default-src` ya son `'self'`).
 - **Texto del modelo:** Markdown GFM con `react-markdown` + `remark-gfm` (`web/src/chat/markdown.tsx`), sin HTML crudo ni
   `dangerouslySetInnerHTML`. Los enlaces son solo `http(s)` (`safeHttp`), en `target="_blank" rel="noopener noreferrer"`;
   `javascript:` o `data:` quedan texto. Las imágenes nunca son `<img>` (la CSP no las permite): enlace si son `http(s)`, si no su
@@ -363,10 +381,14 @@ puede volver a correr la extracción y el estado de la cola). Una consulta con j
 
 `GET /web-chats/{id}` (404 si no existe o no es del cliente, `p.can_access`) suma `agent_version`, `page_url`,
 `close_reason`, `fields` (con su etiqueta y `rejected`), `messages` (la transcripción completa, **con las trazas del
-LLM** y las herramientas: es la vista privada; la pública de T4 nunca las trae), `outcome`, `summary`,
+LLM** y las herramientas: es la vista privada; la pública de T4 nunca las trae), `media` (los de la conversación:
+`[{id, type, mime, caption, width, height, duration_ms, status, available}]`, también en el detalle de llamadas y
+en MCP `get_call`), `outcome`, `summary`,
 `post_call_status` y `post_call_note`. El post-call del agente puede traer los mensajes (`{{call.messages}}`) sin
 pedir el detalle. No hay IP (no se guarda). MCP: `list_web_chats` y `get_web_chat` (toolset
-`web_chat`, plan con la función). En la UI, el detalle refresca cada 5 s mientras el chat está `active` y muestra la
+`web_chat`, plan con la función). El archivo de un medio se pide por `GET /calls/{id}/media/{media_id}` con sesión
+(`p.can_access` del cliente de la conversación y la fila de esa conversación; sirve también para chats web; 404 si
+es de otro cliente u otra conversación, venció o falta el archivo). En la UI, el detalle refresca cada 5 s mientras el chat está `active` y muestra la
 conversación con el switch de trazas del detalle de llamadas y un panel con los datos. La lista no está en
 Conversaciones ni en Reportes (ver "Motor y canal"); sin widgets muestra el estado vacío con el link a Mis agentes.
 

@@ -4,8 +4,10 @@ espera las tareas de fondo."""
 import asyncio
 import copy
 import datetime
+import hashlib
 import json
 import logging
+import uuid
 from pathlib import Path
 
 import httpx
@@ -14,19 +16,24 @@ from sqlalchemy import select
 
 from app.agents.definitions import DbDefinitions
 from app.agents.templates import reference_data
+from app.config import settings
 from app.conversation.engine import ConversationEngine
 from app.conversation.models import AgentTurn
 from app.conversation.store import ConversationStore
+from app.db import utcnow
 from app.models import (
     Agent,
     Client,
+    ConversationMedia,
     ConversationRow,
     Tier,
     WaAccount,
+    WaMediaUpload,
     WaMessage,
     WaThread,
 )
 from app.services import agents as agent_service
+from app.services import media_store
 from app.services.errors import Conflict, NotFound
 from app.whatsapp import store
 from app.whatsapp.graph import GraphClient, GraphError
@@ -61,19 +68,28 @@ def status_payload(name: str, wamid: str) -> dict:
 class FakeGraph:
     """send_text devuelve wamid.out1, wamid.out2...; fail: GraphError a levantar en send_text.
     Media: get_media da file_size (media_size) y la url; download_media, los bytes de media_data;
-    fail_media / fail_upload / fail_audio: GraphError a levantar en cada paso."""
+    fail_media / fail_upload / fail_audio: GraphError a levantar en cada paso.
+    imagenes y videos: upload_media devuelve media.up1, media.up2...; send_image/send_video responden
+    wamid.media1...; fail_image_for permite fallar el envio de un media_id una vez."""
 
     def __init__(self):
         self.sent: list[tuple[str, str, str]] = []
         self.read: list[str] = []
         self.fail: GraphError | None = None
+        self.log: list[str] = []
         self.media_size = 1234
         self.media_mime = "audio/ogg; codecs=opus"
         self.media_data = b"OggS-entrante"
         self.media_asked: list[tuple[str, str]] = []
         self.downloaded: list[str] = []
         self.uploaded: list[tuple[str, bytes]] = []
+        self.uploaded_meta: list[tuple[str, str, str]] = []
         self.audios: list[tuple[str, str, str, bool]] = []
+        self.images: list[tuple[str, str, str, str | None]] = []
+        self.videos: list[tuple[str, str, str, str | None]] = []
+        self.image_calls: list[tuple[str, str, str, str | None]] = []
+        self.fail_image_for: dict[str, GraphError] = {}
+        self.media_seq = 0
         self.fail_media: GraphError | None = None
         self.fail_upload: GraphError | None = None
         self.fail_audio: GraphError | None = None
@@ -94,19 +110,40 @@ class FakeGraph:
         if self.fail_upload:
             raise self.fail_upload
         self.uploaded.append((pnid, data))
+        self.uploaded_meta.append((pnid, mime_type, filename))
         return f"media.up{len(self.uploaded)}"
 
     async def send_audio(self, pnid, to, media_id, voice=True):
         if self.fail_audio:
             raise self.fail_audio
         self.audios.append((pnid, to, media_id, voice))
+        self.log.append("audio")
         return {"messaging_product": "whatsapp", "contacts": [{"input": to, "wa_id": to}],
                 "messages": [{"id": f"wamid.audio{len(self.audios)}"}]}
+
+    async def send_image(self, pnid, to, media_id, caption=None):
+        self.image_calls.append((pnid, to, media_id, caption))
+        failure = self.fail_image_for.pop(media_id, None)
+        if failure is not None:
+            raise failure
+        self.images.append((pnid, to, media_id, caption))
+        self.log.append("image")
+        self.media_seq += 1
+        return {"messaging_product": "whatsapp", "contacts": [{"input": to, "wa_id": to}],
+                "messages": [{"id": f"wamid.media{self.media_seq}"}]}
+
+    async def send_video(self, pnid, to, media_id, caption=None):
+        self.videos.append((pnid, to, media_id, caption))
+        self.log.append("video")
+        self.media_seq += 1
+        return {"messaging_product": "whatsapp", "contacts": [{"input": to, "wa_id": to}],
+                "messages": [{"id": f"wamid.media{self.media_seq}"}]}
 
     async def send_text(self, pnid, to, body):
         if self.fail:
             raise self.fail
         self.sent.append((pnid, to, body))
+        self.log.append("text")
         return {"messaging_product": "whatsapp", "contacts": [{"input": to, "wa_id": to}],
                 "messages": [{"id": f"wamid.out{len(self.sent)}"}]}
 
@@ -241,6 +278,40 @@ async def test_text_arriving_while_the_llm_answers_redoes_the_turn(sessions):
     assert [b for _, _, b in w.graph.sent] == ["combinada"]
     (conv,) = conversations(sessions)
     assert [m["text"] for m in conv.messages] == ["hola\nquiero un turno", "combinada"]
+
+
+async def test_text_arriving_while_the_llm_answers_keeps_the_media_ids(sessions):
+    """El turno deshecho ya habia guardado medios: el combinado los conserva en su respuesta (carry_media)."""
+    from app.conversation.models import ToolSettings
+    from app.tools.conversation import TurnTools
+    from app.tools.runtime import ToolContext
+
+    started, gate = asyncio.Event(), asyncio.Event()
+
+    class SlowMediaLLM(FakeLLM):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.media = iter(["m1", "m2"])
+
+        async def converse(self, workflow, state, user_message, on_message=None, tools=None):
+            started.set()
+            await gate.wait()
+            if tools is not None:
+                tools.media.append(next(self.media))
+            return await super().converse(workflow, state, user_message, on_message, tools=tools)
+
+    w = make_wa(sessions, llm=SlowMediaLLM(reply("vieja"), reply("combinada")))
+    w.engine.tools.turn = lambda workflow, state, actor: TurnTools(
+        specs=[], ctx=ToolContext(), settings=ToolSettings())
+    w.service.handle_payload(text_payload("hola", "wamid.a"))
+    await asyncio.wait_for(started.wait(), 1)
+    w.service.handle_payload(text_payload("quiero un turno", "wamid.b"))
+    gate.set()
+    await w.service.drain()
+    assert [c[0] for c in w.llm.calls] == ["hola", "hola\nquiero un turno"]
+    (conv,) = conversations(sessions)
+    assert [m["text"] for m in conv.messages] == ["hola\nquiero un turno", "combinada"]
+    assert conv.messages[-1]["media"] == ["m1", "m2"]
 
 
 def image_payload(wamid: str) -> dict:
@@ -737,3 +808,283 @@ async def test_edit_and_revoke_get_no_reply(sessions):
             {"id": wamid, "from": WA_ID, "timestamp": "1760000000", "type": kind, kind: {"message_id": "x"}}]
         await send(w, p)
     assert w.graph.sent == [] and w.llm.calls == []
+
+
+# ---------- medios de la respuesta (conversation_media) ----------
+
+JPEG = b"\xff\xd8\xff\xe0foto"
+MP4 = b"\x00\x00\x00\x18ftypmp42video"
+
+
+def save_media(sessions, client_id, conversation_id, *, data=JPEG, mime="image/jpeg",
+               caption="La fachada", status="ok", reason=None, expires_days=30) -> tuple[str, str]:
+    """Inserta una fila de conversation_media (y su archivo si no esta rechazada), como StoreSink."""
+    sha = hashlib.sha256(data).hexdigest()
+    if status != "rechazado":
+        directory = media_store.client_dir(client_id)
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / f"{sha}.{media_store.EXT_BY_MIME[mime]}").write_bytes(data)
+    now = utcnow()
+    row = ConversationMedia(
+        id=str(uuid.uuid4()), client_id=client_id, conversation_id=conversation_id,
+        turn=1, tool_slug="fotos", tool_revision=1,
+        sha256=None if status == "rechazado" else sha,
+        mime=None if status == "rechazado" else mime,
+        bytes=None if status == "rechazado" else len(data),
+        caption=caption, status=status, reason=reason, source_host="cdn.example.com",
+        created_at=now, expires_at=now + datetime.timedelta(days=expires_days))
+    with sessions() as s:
+        s.add(row)
+        s.commit()
+    return row.id, sha
+
+
+class MediaRowsLLM(FakeLLM):
+    """En cada turno guarda los medios indicados (como si los devolviera una herramienta) y los suma a
+    `tools.media`. media: una lista de specs por turno; cada spec es un dict de save_media o un id ya hecho."""
+    def __init__(self, *turns, sessions, media=()):
+        super().__init__(*turns)
+        self.sessions = sessions
+        self.media_per_turn = [list(m) for m in media]
+        self.turns_media: list[list[str]] = []
+
+    def _turn_media(self, state, tools, specs) -> list[str]:
+        if tools is not None:
+            specs = specs[:tools.reserve_media(len(specs))]
+        ids: list[str] = []
+        for spec in specs:
+            if isinstance(spec, str):
+                media_id = spec
+            else:
+                media_id, _ = save_media(self.sessions, state.client_id, state.conversation_id, **spec)
+            if tools is not None:
+                tools.media.append(media_id)
+            ids.append(media_id)
+        self.turns_media.append(ids)
+        return ids
+
+    async def converse(self, workflow, state, user_message, on_message=None, tools=None):
+        specs = self.media_per_turn.pop(0) if self.media_per_turn else []
+        self._turn_media(state, tools, specs)
+        return await super().converse(workflow, state, user_message, on_message, tools=tools)
+
+    @property
+    def saved(self) -> list[str]:
+        return [media_id for ids in self.turns_media for media_id in ids]
+
+
+def enable_media_tools(w: Wa) -> Wa:
+    """El agente de prueba no tiene herramientas: un TurnTools vacio para que el motor reciba `tools.media`."""
+    from app.conversation.models import ToolSettings
+    from app.tools.conversation import TurnTools
+    from app.tools.runtime import ToolContext
+
+    w.engine.tools.turn = lambda workflow, state, actor: TurnTools(
+        specs=[], ctx=ToolContext(channel=state.channel), settings=ToolSettings(),
+        _media_reserved=len(state.progress.carry_media))
+    return w
+
+
+async def test_response_with_media_sends_text_then_one_message_per_media(sessions):
+    llm = MediaRowsLLM(reply("Mirá estas fotos."), sessions=sessions, media=[[
+        {"data": JPEG, "caption": "La fachada"},
+        {"data": MP4, "mime": "video/mp4", "caption": "El recorrido"},
+    ]])
+    w = enable_media_tools(make_wa(sessions, llm=llm))
+    await send(w, text_payload("mostrame fotos", "wamid.in1"))
+
+    image_id, video_id = llm.saved
+    assert w.graph.log == ["text", "image", "video"]
+    assert w.graph.sent == [(PNID, SEND_TO, "Mirá estas fotos.")]
+    assert w.graph.images == [(PNID, SEND_TO, "media.up1", "La fachada")]
+    assert w.graph.videos == [(PNID, SEND_TO, "media.up2", "El recorrido")]
+    assert w.graph.uploaded_meta == [(PNID, "image/jpeg", "image.jpg"), (PNID, "video/mp4", "video.mp4")]
+    out = messages(sessions, direction="out")
+    assert len(out) == 3
+    by_type = {m.type: m for m in out}
+    assert set(by_type) == {"text", "image", "video"}
+    assert by_type["image"].detail == {"media_id": image_id} and by_type["image"].status == "sent"
+    assert by_type["video"].detail == {"media_id": video_id} and by_type["video"].status == "sent"
+    (conv,) = conversations(sessions)
+    assert conv.messages[-1]["media"] == [image_id, video_id]
+    with sessions() as s:
+        assert media_store.get(s, w.client_id, image_id).status == "enviado"
+        assert media_store.get(s, w.client_id, video_id).status == "enviado"
+    (inb,) = messages(sessions, direction="in")
+    assert inb.status == "answered"
+
+
+async def test_media_upload_cache_used_and_renewed(sessions):
+    llm = MediaRowsLLM(reply("uno"), reply("dos"), reply("tres"), sessions=sessions,
+                       media=[[{"data": JPEG}], [{"data": JPEG}], [{"data": JPEG}]])
+    w = enable_media_tools(make_wa(sessions, llm=llm))
+    await send(w, text_payload("foto 1", "wamid.m1"))
+    await send(w, text_payload("foto 2", "wamid.m2"))
+    assert len(w.graph.uploaded) == 1
+    assert [i[2] for i in w.graph.images] == ["media.up1", "media.up1"]
+
+    # Pasados los 25 dias, la cache vence y se sube de nuevo.
+    with sessions() as s:
+        row = s.scalar(select(WaMediaUpload))
+        row.uploaded_at = utcnow() - datetime.timedelta(days=26)
+        s.commit()
+    await send(w, text_payload("foto 3", "wamid.m3"))
+    assert len(w.graph.uploaded) == 2
+    assert [i[2] for i in w.graph.images] == ["media.up1", "media.up1", "media.up2"]
+    with sessions() as s:
+        row = s.scalar(select(WaMediaUpload))
+        assert row.media_id == "media.up2"
+        for media_id in llm.saved:
+            assert media_store.get(s, w.client_id, media_id).status == "enviado"
+
+
+async def test_media_cache_expired_id_reuploaded_once(sessions):
+    llm = MediaRowsLLM(reply("uno"), reply("dos"), sessions=sessions,
+                       media=[[{"data": JPEG}], [{"data": JPEG}]])
+    w = enable_media_tools(make_wa(sessions, llm=llm))
+    await send(w, text_payload("foto 1", "wamid.m1"))
+    w.graph.fail_image_for["media.up1"] = GraphError("media expired", code=131052, status=400)
+    await send(w, text_payload("foto 2", "wamid.m2"))
+
+    assert len(w.graph.uploaded) == 2
+    assert [c[2] for c in w.graph.image_calls] == ["media.up1", "media.up1", "media.up2"]
+    assert [i[2] for i in w.graph.images] == ["media.up1", "media.up2"]
+    assert [m.status for m in messages(sessions, direction="out") if m.type == "image"] == ["sent", "sent"]
+    with sessions() as s:
+        row = s.scalar(select(WaMediaUpload))
+        assert row.media_id == "media.up2"
+        assert media_store.get(s, w.client_id, llm.saved[-1]).status == "enviado"
+
+
+async def test_empty_reply_with_media_still_sends_the_media(sessions):
+    llm = MediaRowsLLM(reply(""), sessions=sessions, media=[[{"data": JPEG}]])
+    w = enable_media_tools(make_wa(sessions, llm=llm))
+    await send(w, text_payload("foto", "wamid.m1"))
+    assert w.graph.sent == []
+    assert len(w.graph.images) == 1 and w.graph.log == ["image"]
+    (out,) = messages(sessions, direction="out")
+    assert out.type == "image" and out.detail == {"media_id": llm.saved[0]}
+    (inb,) = messages(sessions, direction="in")
+    assert inb.status == "answered"
+
+
+async def test_media_failure_does_not_stop_the_next_media_or_change_answered(sessions, monkeypatch):
+    llm = MediaRowsLLM(reply("Mirá."), sessions=sessions, media=[[
+        {"data": JPEG, "caption": "Foto"},
+        {"data": MP4, "mime": "video/mp4", "caption": "Video"},
+    ]])
+    w = enable_media_tools(make_wa(sessions, llm=llm))
+    w.graph.fail_image_for["media.up1"] = GraphError("rechazado", code=131047, status=400)
+    await send(w, text_payload("foto y video", "wamid.m1"))
+    image_id, video_id = llm.saved
+    assert [i[2] for i in w.graph.images] == []      # la imagen fallo
+    assert [v[2] for v in w.graph.videos] == ["media.up2"]  # el video salio igual
+    out = {m.type: m for m in messages(sessions, direction="out")}
+    assert out["image"].status == "failed" and out["image"].error["code"] == 131047
+    assert out["video"].status == "sent"
+    with sessions() as s:
+        assert media_store.get(s, w.client_id, image_id).status == "fallido"
+        assert media_store.get(s, w.client_id, video_id).status == "enviado"
+    (inb,) = messages(sessions, direction="in")
+    assert inb.status == "answered"
+
+
+async def test_voice_note_reply_then_media(sessions, monkeypatch):
+    from .test_whatsapp_audio import FakeAudio
+
+    monkeypatch.setattr(settings, "wa_audio_reply", "mirror")
+    a = FakeAudio("quiero un turno")
+    llm = MediaRowsLLM(reply("Perfecto, te anoto."), sessions=sessions, media=[[{"data": JPEG, "caption": "Mapa"}]])
+    w = enable_media_tools(make_wa(sessions, llm=llm, audio=a))
+    await send(w, fixture("audio.json"))
+
+    assert w.graph.log == ["audio", "image"]
+    assert w.graph.audios == [(PNID, SEND_TO, "media.up1", True)]
+    assert w.graph.images == [(PNID, SEND_TO, "media.up2", "Mapa")]
+    assert w.graph.uploaded_meta[1] == (PNID, "image/jpeg", "image.jpg")
+    (conv,) = conversations(sessions)
+    assert conv.messages[-1]["media"] == llm.saved
+    with sessions() as s:
+        assert media_store.get(s, w.client_id, llm.saved[0]).status == "enviado"
+    (inb,) = messages(sessions, direction="in")
+    assert inb.status == "answered"
+
+
+async def test_retract_keeps_and_sends_the_media_from_the_retracted_turn(sessions):
+    started, gate = asyncio.Event(), asyncio.Event()
+
+    class SlowMediaLLM(MediaRowsLLM):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.paused = False
+
+        async def converse(self, workflow, state, user_message, on_message=None, tools=None):
+            if not self.paused:
+                self.paused = True
+                started.set()
+                await gate.wait()
+            return await super().converse(workflow, state, user_message, on_message, tools=tools)
+
+    llm = SlowMediaLLM(reply("vieja"), reply("combinada"), sessions=sessions, media=[
+        [{"data": JPEG, "caption": "Foto 1"}],
+        [{"data": MP4, "mime": "video/mp4", "caption": "Video 2"}],
+    ])
+    w = enable_media_tools(make_wa(sessions, llm=llm))
+    w.service.handle_payload(text_payload("hola", "wamid.a"))
+    await asyncio.wait_for(started.wait(), 1)
+    w.service.handle_payload(text_payload("quiero un turno", "wamid.b"))
+    gate.set()
+    await w.service.drain()
+
+    assert [c[0] for c in w.llm.calls] == ["hola", "hola\nquiero un turno"]
+    assert w.graph.log == ["text", "image", "video"]
+    assert w.graph.sent == [(PNID, SEND_TO, "combinada")]
+    assert [i[3] for i in w.graph.images] == ["Foto 1"]
+    assert [v[3] for v in w.graph.videos] == ["Video 2"]
+    (conv,) = conversations(sessions)
+    assert conv.messages[-1]["media"] == llm.saved
+    with sessions() as s:
+        for media_id in llm.saved:
+            assert media_store.get(s, w.client_id, media_id).status == "enviado"
+    inb = messages(sessions, direction="in")
+    assert len(inb) == 2 and {m.status for m in inb} == {"answered"}
+
+
+async def test_text_arriving_while_the_llm_answers_does_not_duplicate_media(sessions):
+    """El turno rehecho no repite los medios del primero (mismo sha256) ni pasa de 5 entre los dos intentos."""
+    started, gate = asyncio.Event(), asyncio.Event()
+
+    class SlowMediaLLM(MediaRowsLLM):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.paused = False
+
+        async def converse(self, workflow, state, user_message, on_message=None, tools=None):
+            if not self.paused:
+                self.paused = True
+                started.set()
+                await gate.wait()
+            return await super().converse(workflow, state, user_message, on_message, tools=tools)
+
+    def photo(n):
+        return b"\xff\xd8Foto" + n.to_bytes(2, "big")
+
+    llm = SlowMediaLLM(reply("vieja"), reply("combinada"), sessions=sessions, media=[
+        [{"data": photo(1), "caption": "A"}, {"data": photo(2), "caption": "B"},
+         {"data": photo(3), "caption": "C"}],
+        [{"data": photo(1), "caption": "A"}, {"data": photo(2), "caption": "B"},
+         {"data": photo(4), "caption": "D"}, {"data": photo(5), "caption": "E"},
+         {"data": photo(6), "caption": "F"}],
+    ])
+    w = enable_media_tools(make_wa(sessions, llm=llm))
+    w.service.handle_payload(text_payload("hola", "wamid.a"))
+    await asyncio.wait_for(started.wait(), 1)
+    w.service.handle_payload(text_payload("quiero un turno", "wamid.b"))
+    gate.set()
+    await w.service.drain()
+
+    assert [c[0] for c in w.llm.calls] == ["hola", "hola\nquiero un turno"]
+    captions = [i[3] for i in w.graph.images]
+    assert captions == ["A", "B", "C"] and len(captions) <= 5 and len(set(captions)) == len(captions)
+    (conv,) = conversations(sessions)
+    assert conv.messages[-1]["media"] == llm.turns_media[0]

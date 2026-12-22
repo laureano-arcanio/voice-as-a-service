@@ -503,6 +503,9 @@ class Message(BaseModel):
     # Respuesta que repitio la anterior (repeat_last_reply, docs/features/ATENCION_TURNO.md): el texto es
     # tal cual la ultima respuesta del agente. Queda en el JSON del store; el panel todavia no lo distingue.
     repeat: bool = False
+    # Ids de los medios (conversation_media) que devolvio una herramienta en ese turno, en orden; el canal
+    # los envia con la respuesta (app/services/media_store.py).
+    media: list[str] | None = None
     # Teclas que marco esa parte (app/voice/dtmf.py): los digitos del grupo, tal cual; text dice "Marcó <digitos>".
     dtmf: str | None = None
 
@@ -536,6 +539,8 @@ class Progress(BaseModel):
     # Herramientas del turno que se deshizo (retract_last_turn) y todavia no vio el modelo: van en la respuesta
     # del turno siguiente, que las limpia (una herramienta con efecto no se repite).
     carry_tools: list[dict[str, Any]] = Field(default_factory=list)
+    # Los mismos ids: medios que el turno deshecho ya habia guardado y el modelo vio como enviados.
+    carry_media: list[str] = Field(default_factory=list)
     # Llamada con derivacion: las areas que puede usar el agente, como las ve el LLM ({id, name, when, schedule}).
     # Las fija el worker al empezar (app/voice/handoff.py) y no cambian en la llamada.
     handoff_areas: list[dict[str, Any]] = Field(default_factory=list)
@@ -594,6 +599,8 @@ class AgentTurn(BaseModel):
     # Herramientas del cliente ejecutadas en el turno (end_call y transfer_call no: van por status y handoff), para
     # el historial [{id, name, arguments, result}] (app/llm/prompt.py).
     tools: list[dict[str, Any]] | None = None
+    # Ids de los medios guardados en el turno (conversation_media), despues de sumar los que trae carry_media.
+    media: list[str] | None = None
     # Entradas de control para la traza del turno cuando no hay herramientas del cliente (con ellas van en
     # TurnTools.trace); no son parte del contrato.
     trace: list[dict[str, Any]] = Field(default_factory=list, exclude=True)

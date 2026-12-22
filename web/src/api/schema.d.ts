@@ -1249,6 +1249,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/calls/{conversation_id}/media/{media_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Call Media
+         * @description La imagen o el video que devolvio una herramienta en esa conversacion (tambien del chat web).
+         *     404 si es de otro cliente u otra conversacion, si vencio o si falta el archivo.
+         */
+        get: operations["get_call_media_api_v1_calls__conversation_id__media__media_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/messages": {
         parameters: {
             query?: never;
@@ -4936,6 +4957,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/public/web-widgets/{token}/media/{media_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Public Widget Media
+         * @description Imagen o video que devolvio una herramienta en este chat, con URL firmada (`e` y `s`).
+         */
+        get: operations["public_widget_media_api_v1_public_web_widgets__token__media__media_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/public/web-widgets/{token}/sessions": {
         parameters: {
             query?: never;
@@ -5915,6 +5956,11 @@ export interface components {
             outcome: string | null;
             /** Messages */
             messages: components["schemas"]["MessageOut"][];
+            /**
+             * Media
+             * @description Imagenes y videos que devolvieron las herramientas en la conversacion (con su estado y disponibilidad)
+             */
+            media?: components["schemas"]["ConversationMediaOut"][];
             /** Summary */
             summary?: string | null;
             /**
@@ -7492,6 +7538,39 @@ export interface components {
              */
             workflows?: boolean;
         };
+        /**
+         * ConversationMediaOut
+         * @description Una imagen o video que devolvio una herramienta en la conversacion (conversation_media).
+         */
+        ConversationMediaOut: {
+            /** Id */
+            id: string;
+            /**
+             * Type
+             * @description image o video; null si rechazado
+             */
+            type?: ("image" | "video") | null;
+            /** Mime */
+            mime?: string | null;
+            /** Caption */
+            caption?: string | null;
+            /** Width */
+            width?: number | null;
+            /** Height */
+            height?: number | null;
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /**
+             * Status
+             * @description ok, rechazado, enviado o fallido
+             */
+            status: string;
+            /**
+             * Available
+             * @description true si se puede ver ahora (viva y con archivo)
+             */
+            available: boolean;
+        };
         /** ConversationStartOut */
         ConversationStartOut: {
             /** Conversation Id */
@@ -8924,7 +9003,7 @@ export interface components {
              * Field
              * @enum {string}
              */
-            field: "max_concurrent_calls" | "max_calls_per_hour" | "max_calls_per_day" | "max_calls_per_month" | "call_minutes" | "inbound_minutes" | "outbound_minutes" | "max_phone_numbers" | "api_llm_input_tokens" | "api_llm_output_tokens" | "api_tts_minutes" | "api_stt_minutes" | "api_rate_limit" | "max_campaigns_per_month" | "max_campaign_contacts" | "max_campaign_concurrency" | "max_contacts" | "max_call_links" | "max_team_members" | "max_tools" | "max_web_widgets" | "web_chat_conversations_month" | "web_chat_max_concurrent" | "web_chat_turns_month" | "max_wa_qr_accounts";
+            field: "max_concurrent_calls" | "max_calls_per_hour" | "max_calls_per_day" | "max_calls_per_month" | "call_minutes" | "inbound_minutes" | "outbound_minutes" | "max_phone_numbers" | "api_llm_input_tokens" | "api_llm_output_tokens" | "api_tts_minutes" | "api_stt_minutes" | "api_rate_limit" | "max_campaigns_per_month" | "max_campaign_contacts" | "max_campaign_concurrency" | "max_contacts" | "max_call_links" | "max_team_members" | "max_tools" | "media_storage_mb" | "max_web_widgets" | "web_chat_conversations_month" | "web_chat_max_concurrent" | "web_chat_turns_month" | "max_wa_qr_accounts";
             /**
              * Mode
              * @enum {string}
@@ -8954,7 +9033,7 @@ export interface components {
              * Field
              * @enum {string}
              */
-            field: "max_concurrent_calls" | "max_calls_per_hour" | "max_calls_per_day" | "max_calls_per_month" | "call_minutes" | "inbound_minutes" | "outbound_minutes" | "max_phone_numbers" | "api_llm_input_tokens" | "api_llm_output_tokens" | "api_tts_minutes" | "api_stt_minutes" | "api_rate_limit" | "max_campaigns_per_month" | "max_campaign_contacts" | "max_campaign_concurrency" | "max_contacts" | "max_call_links" | "max_team_members" | "max_tools" | "max_web_widgets" | "web_chat_conversations_month" | "web_chat_max_concurrent" | "web_chat_turns_month" | "max_wa_qr_accounts";
+            field: "max_concurrent_calls" | "max_calls_per_hour" | "max_calls_per_day" | "max_calls_per_month" | "call_minutes" | "inbound_minutes" | "outbound_minutes" | "max_phone_numbers" | "api_llm_input_tokens" | "api_llm_output_tokens" | "api_tts_minutes" | "api_stt_minutes" | "api_rate_limit" | "max_campaigns_per_month" | "max_campaign_contacts" | "max_campaign_concurrency" | "max_contacts" | "max_call_links" | "max_team_members" | "max_tools" | "media_storage_mb" | "max_web_widgets" | "web_chat_conversations_month" | "web_chat_max_concurrent" | "web_chat_turns_month" | "max_wa_qr_accounts";
             /**
              * Mode
              * @enum {string}
@@ -8987,7 +9066,7 @@ export interface components {
              * Field
              * @enum {string}
              */
-            field: "max_concurrent_calls" | "max_calls_per_hour" | "max_calls_per_day" | "max_calls_per_month" | "call_minutes" | "inbound_minutes" | "outbound_minutes" | "max_phone_numbers" | "api_llm_input_tokens" | "api_llm_output_tokens" | "api_tts_minutes" | "api_stt_minutes" | "api_rate_limit" | "max_campaigns_per_month" | "max_campaign_contacts" | "max_campaign_concurrency" | "max_contacts" | "max_call_links" | "max_team_members" | "max_tools" | "max_web_widgets" | "web_chat_conversations_month" | "web_chat_max_concurrent" | "web_chat_turns_month" | "max_wa_qr_accounts";
+            field: "max_concurrent_calls" | "max_calls_per_hour" | "max_calls_per_day" | "max_calls_per_month" | "call_minutes" | "inbound_minutes" | "outbound_minutes" | "max_phone_numbers" | "api_llm_input_tokens" | "api_llm_output_tokens" | "api_tts_minutes" | "api_stt_minutes" | "api_rate_limit" | "max_campaigns_per_month" | "max_campaign_contacts" | "max_campaign_concurrency" | "max_contacts" | "max_call_links" | "max_team_members" | "max_tools" | "media_storage_mb" | "max_web_widgets" | "web_chat_conversations_month" | "web_chat_max_concurrent" | "web_chat_turns_month" | "max_wa_qr_accounts";
             /**
              * Tier
              * @description Valor del tier (null = ilimitado)
@@ -9495,6 +9574,8 @@ export interface components {
             tools?: {
                 [key: string]: unknown;
             }[] | null;
+            /** Media */
+            media?: string[] | null;
             /**
              * Voice Note
              * @default false
@@ -12735,6 +12816,12 @@ export interface components {
              */
             max_tools?: number | null;
             /**
+             * Media Storage Mb
+             * @description Espacio para imagenes y videos que devuelven las herramientas (MB). null: sin tope; 0: no incluido
+             * @default 200
+             */
+            media_storage_mb?: number | null;
+            /**
              * Code Tools
              * @description Las herramientas pueden ser codigo (JavaScript)
              * @default false
@@ -12863,6 +12950,8 @@ export interface components {
             external_agent: boolean;
             /** Max Tools */
             max_tools: number | null;
+            /** Media Storage Mb */
+            media_storage_mb: number | null;
             /** Code Tools */
             code_tools: boolean;
             /** Max Web Widgets */
@@ -12956,6 +13045,8 @@ export interface components {
             external_agent?: boolean | null;
             /** Max Tools */
             max_tools?: number | null;
+            /** Media Storage Mb */
+            media_storage_mb?: number | null;
             /** Code Tools */
             code_tools?: boolean | null;
             /** Max Web Widgets */
@@ -13083,11 +13174,16 @@ export interface components {
             secrets: string[];
             /**
              * Llm Tool
-             * @description Lo que ve el modelo (formato de function calling de OpenAI)
+             * @description Lo que ve el modelo (formato de function calling de OpenAI) sin la nota de medios
              */
             llm_tool: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Media Note
+             * @description Nota que se suma al final de la descripcion solo en los canales que muestran imagenes y videos (WhatsApp y chat web); null si la herramienta no trae media
+             */
+            media_note?: string | null;
             /** Used By */
             used_by: components["schemas"]["ToolAgentRef"][];
             /** Last Test At */
@@ -13152,6 +13248,37 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /**
+         * ToolTestMediaOut
+         * @description Un medio que devolvio la herramienta en la prueba (ToolResult.media): sin URL, solo host y estado.
+         */
+        ToolTestMediaOut: {
+            /**
+             * Tipo
+             * @description imagen o video
+             */
+            tipo: string;
+            /**
+             * Descripcion
+             * @default
+             */
+            descripcion?: string;
+            /**
+             * Host
+             * @default
+             */
+            host?: string;
+            /**
+             * Bytes
+             * @description Tamano del archivo normalizado; null si no se obtuvo
+             */
+            bytes?: number | null;
+            /**
+             * Estado
+             * @description se envía con tu respuesta, no se pudo obtener: <motivo> o estado del canal
+             */
+            estado: string;
+        };
         /** ToolTestOut */
         ToolTestOut: {
             /** Ok */
@@ -13191,6 +13318,11 @@ export interface components {
             assigned: {
                 [key: string]: unknown;
             };
+            /**
+             * Media
+             * @description Imagenes y videos que extrajo la prueba (descargados y validados sin guardar)
+             */
+            media?: components["schemas"]["ToolTestMediaOut"][];
         };
         /** ToolUpdate */
         ToolUpdate: {
@@ -14423,6 +14555,11 @@ export interface components {
              * @description Con las trazas del LLM; es la vista privada
              */
             messages: components["schemas"]["MessageOut"][];
+            /**
+             * Media
+             * @description Imagenes y videos que devolvieron las herramientas en la conversacion
+             */
+            media?: components["schemas"]["ConversationMediaOut"][];
             /** Fields */
             fields: components["schemas"]["FieldValue"][];
             /** Outcome */
@@ -14497,6 +14634,31 @@ export interface components {
              */
             analysis_status?: ("armed" | "pending" | "running" | "done" | "failed") | null;
         };
+        /**
+         * WebChatMediaOut
+         * @description Un medio de un mensaje en la transcripcion publica del chat web.
+         */
+        WebChatMediaOut: {
+            /**
+             * Type
+             * @description image o video
+             * @enum {string}
+             */
+            type: "image" | "video";
+            /**
+             * Url
+             * @description URL firmada; null si no esta disponible
+             */
+            url?: string | null;
+            /** Caption */
+            caption?: string | null;
+            /**
+             * Available
+             * @description false si vencio o falta el archivo
+             * @default true
+             */
+            available?: boolean;
+        };
         /** WebChatMessageIn */
         WebChatMessageIn: {
             /**
@@ -14513,6 +14675,11 @@ export interface components {
             text: string;
             /** At */
             at: string | null;
+            /**
+             * Media
+             * @description Imagenes y videos que devolvio una herramienta en ese mensaje del agente
+             */
+            media?: components["schemas"]["WebChatMediaOut"][];
         };
         /** WebChatPage */
         WebChatPage: {
@@ -17407,6 +17574,38 @@ export interface operations {
             path: {
                 conversation_id: string;
                 n: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_call_media_api_v1_calls__conversation_id__media__media_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conversation_id: string;
+                media_id: string;
             };
             cookie?: never;
         };
@@ -25064,7 +25263,7 @@ export interface operations {
                     "application/json": components["schemas"]["PublicWebWidgetOut"];
                 };
             };
-            /** @description widget_not_found o image_not_found */
+            /** @description widget_not_found, image_not_found o media_not_found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -25100,7 +25299,47 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description widget_not_found o image_not_found */
+            /** @description widget_not_found, image_not_found o media_not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    public_widget_media_api_v1_public_web_widgets__token__media__media_id__get: {
+        parameters: {
+            query?: {
+                e?: string | null;
+                s?: string | null;
+            };
+            header?: never;
+            path: {
+                token: string;
+                media_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description widget_not_found, image_not_found o media_not_found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -25149,7 +25388,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description widget_not_found o image_not_found */
+            /** @description widget_not_found, image_not_found o media_not_found */
             404: {
                 headers: {
                     [name: string]: unknown;

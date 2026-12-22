@@ -1,5 +1,5 @@
 # App de fichas Registros: imagen propia, sin código ni secretos de la plataforma.
-FROM python:3.12-slim-bookworm
+FROM python:3.12-slim-bookworm AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -19,6 +19,13 @@ COPY alembic.ini ./
 COPY migrations/ ./migrations/
 COPY registros/ ./registros/
 
+# La imagen de tests trae node para probar panel.js/admin.js; la app no.
+FROM base AS test
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends nodejs && rm -rf /var/lib/apt/lists/*
+USER appuser
+
+FROM base AS app
 USER appuser
 
 EXPOSE 8040

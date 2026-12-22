@@ -25,6 +25,7 @@ _LAYOUT = Template((TEMPLATES / "layout.html").read_text(encoding="utf-8"))
 _LOGIN = Template((TEMPLATES / "login.html").read_text(encoding="utf-8"))
 _LIST = (TEMPLATES / "list.html").read_text(encoding="utf-8")
 _PERSON = Template((TEMPLATES / "person.html").read_text(encoding="utf-8"))
+_MEDIA = (TEMPLATES / "media.html").read_text(encoding="utf-8")
 _HEADER = Template((TEMPLATES / "header.html").read_text(encoding="utf-8"))
 # Páginas del admin: cascarones que admin.js llena con /admin/api.
 _ADMIN_LIST = (TEMPLATES / "admin_list.html").read_text(encoding="utf-8")
@@ -35,7 +36,7 @@ _ADMIN_PERSON = Template((TEMPLATES / "admin_person.html").read_text(encoding="u
 HOME = "/personas"
 ADMIN_HOME = "/admin"
 # Rutas a las que se puede volver después del login. Solo estas: nada externo, ni //otro, ni /\otro.
-_NEXT_ALLOWED = re.compile(r"/personas(/nueva|/[0-9a-f-]{36})?|/c/[A-Za-z0-9_-]{1,64}"
+_NEXT_ALLOWED = re.compile(r"/personas(/nueva|/[0-9a-f-]{36})?|/media|/c/[A-Za-z0-9_-]{1,64}"
                            r"|/admin(/espacios/[0-9a-f-]{36}(/fichas(/[0-9a-f-]{36})?)?)?")
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{1,64}")
 # La de main.py, más form-action: el formulario del tenant no puede enviar a otro sitio.
@@ -93,6 +94,16 @@ def login_page(request: Request, s: DbSession, next: str | None = None):  # noqa
     if _user(request, s) is not None:
         return RedirectResponse(target, status_code=303)
     return _html("Ingresar", "login", _LOGIN.substitute(next=_esc(target)))
+
+
+@router.get("/media")
+def media_page(request: Request, s: DbSession):
+    user = _user(request, s)
+    if user is None:
+        return _to_login("/media")
+    if is_admin(s, user):
+        return _to_admin()
+    return _html("Archivos", "media", _MEDIA, header=_header(s, user))
 
 
 @router.get("/personas")

@@ -31,6 +31,7 @@ from ..models import (
     ToolVersion,
 )
 from ..tools import schema as S
+from ..tools.media import TrialSink
 from ..tools.runtime import ToolContext, ToolResult, ToolSpec, run
 from ..whatsapp import crypto
 from . import limits as limits_service
@@ -733,7 +734,8 @@ async def test_tool(s_factory, client_id: str, tool_type: str, definition: dict,
     ctx = ToolContext(conversation_id=str(call.get("id") or "prueba"), channel=call.get("channel") or "voice",
                       mode=call.get("mode") or "prueba", from_=call.get("from"), to=call.get("to"),
                       phone=call.get("phone"), direction=call.get("direction"), summary=call.get("summary"),
-                      messages=messages, agent_slug=agent_slug, vars=values_in, secrets=values)
+                      messages=messages, agent_slug=agent_slug, vars=values_in, secrets=values,
+                      media=TrialSink())
     spec = ToolSpec(slug=slug, type=tool_type, revision=revision, tool=tool)
     return await run(spec, args, ctx)
 
@@ -746,14 +748,17 @@ def record_test(s: Session, row: ClientTool, result: ToolResult) -> None:
 
 def describe(row: ClientTool, users: list[dict] | None = None,
              credentials: dict[str, S.Auth] | None = None) -> dict[str, Any]:
-    """secrets: los que pide, con la credencial resuelta (credentials)."""
+    """secrets: los que pide, con la credencial resuelta (credentials). llm_tool va sin la nota de medios; media_note
+    es la nota que algunos canales (WhatsApp y chat web) suman al final de la descripcion."""
     try:
         tool = S.resolve(S.parse(row.type, row.definition), credentials or {})
-        llm = S.openai_tool(row.slug, tool)
+        llm = S.openai_tool(row.slug, tool, shows_media=False)
+        media_note = S.MEDIA_NOTE if tool.media else None
         needed = sorted(S.required_secrets(tool))
     except (ValidationError, ValueError):
-        llm, needed = None, []
+        llm, media_note, needed = None, None, []
     return {"id": row.id, "slug": row.slug, "type": row.type, "definition": row.definition,
-            "revision": row.revision, "secrets": needed, "llm_tool": llm, "used_by": users or [],
+            "revision": row.revision, "secrets": needed, "llm_tool": llm, "media_note": media_note,
+            "used_by": users or [],
             "last_test_at": row.last_test_at, "last_test_ok": row.last_test_ok,
             "last_test_detail": row.last_test_detail, "created_at": row.created_at, "updated_at": row.updated_at}

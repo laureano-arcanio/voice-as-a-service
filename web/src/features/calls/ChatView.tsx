@@ -3,9 +3,9 @@ import { IconDialpad, IconHeadset, IconMicrophone } from '@tabler/icons-react';
 import { Fragment, useEffect, useRef } from 'react';
 import { EmptyState } from '@/components/QueryState';
 import { prettyJson } from '@/lib/format';
-import type { ChatMessage, LlmCall } from '@/api/types';
+import type { ChatMessage, ConversationMedia, LlmCall } from '@/api/types';
 import { Markdown } from '@/chat/markdown';
-import { recordingUrl } from './api';
+import { mediaUrl, recordingUrl } from './api';
 
 /** Detalle de una herramienta del cliente en la traza (docs/features/HERRAMIENTAS.md). */
 interface ToolTraceInfo {
@@ -248,6 +248,61 @@ function legStart(messages: ChatMessage[], i: number): string | null {
 const legEnd = (messages: ChatMessage[], i: number) =>
   !!messages[i - 1]?.handoff_leg && !messages[i]?.handoff_leg;
 
+/** Texto de un medio que no se puede mostrar: no disponible (vencio o falta) o el estado del envio. */
+function mediaUnavailable(item: ConversationMedia): string {
+  const label = item.type === 'video' ? 'Video' : item.type === 'image' ? 'Imagen' : 'Medio';
+  if (item.status === 'rechazado') return `${label} no disponible (rechazado)`;
+  if (item.status === 'fallido') return `${label} no disponible (falló el envío)`;
+  return `${label} no disponible`;
+}
+
+/** Miniaturas de las imagenes y videos que devolvio una herramienta en la respuesta del agente. */
+function MessageMedia({
+  ids,
+  byId,
+  conversationId,
+}: {
+  ids: string[];
+  byId: Map<string, ConversationMedia>;
+  conversationId: string;
+}) {
+  const items = ids
+    .map((id) => byId.get(id))
+    .filter((item): item is ConversationMedia => item !== undefined);
+  if (!items.length) return null;
+  return (
+    <div className="bubble-media">
+      {items.map((item) => {
+        const show = item.available && (item.type === 'image' || item.type === 'video');
+        const url = mediaUrl(conversationId, item.id);
+        return (
+          <figure key={item.id} className="bubble-media-item">
+            {show ? (
+              item.type === 'video' ? (
+                <video controls preload="metadata" src={url} />
+              ) : (
+                <img src={url} alt={item.caption?.trim() || 'Imagen'} loading="lazy" />
+              )
+            ) : (
+              <Text size="xs" c="dimmed" role="status">
+                {mediaUnavailable(item)}
+              </Text>
+            )}
+            {show && item.caption?.trim() && (
+              <figcaption className="bubble-media-caption">{item.caption}</figcaption>
+            )}
+            {show && item.status === 'fallido' && (
+              <Text size="xs" c="red.7">
+                Falló el envío
+              </Text>
+            )}
+          </figure>
+        );
+      })}
+    </div>
+  );
+}
+
 /** Burbujas agente / interesado; baja sola al llegar mensajes nuevos. Lo que habló una persona del equipo
  * (llamada derivada) va con su nombre, y cada tramo con ella arranca con un separador. Las teclas marcadas
  * (`dtmf`) van como un renglón chico centrado, no como burbuja. */
@@ -259,6 +314,7 @@ export function ChatView({
   userLabel = 'Interesado',
   maxHeight,
   conversationId,
+  media,
   onCreateCase,
   markdown = false,
 }: {
@@ -269,14 +325,17 @@ export function ChatView({
   agentLabel?: string;
   userLabel?: string;
   maxHeight?: number;
-  /** Para el reproductor de cada mensaje grabado (agent.record_audio). */
+  /** Para el reproductor de cada mensaje grabado (agent.record_audio) y las miniaturas de medios. */
   conversationId?: string;
+  /** Medios de la conversacion (detalle de llamada / chat web): los mensajes traen sus ids. */
+  media?: ConversationMedia[];
   /** Con la accion "Crear caso de eval" en cada respuesta del agente (indice del mensaje del usuario). */
   onCreateCase?: (userIndex: number) => void;
   /** Los mensajes del agente como Markdown (chat web). */
   markdown?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const mediaById = new Map((media ?? []).map((m) => [m.id, m]));
   const count = messages.length;
   useEffect(() => {
     const el = ref.current;
@@ -331,6 +390,9 @@ export function ChatView({
                   </span>
                 )}
                 {markdown && m.role === 'assistant' ? <Markdown text={m.text} /> : m.text}
+                {conversationId && m.role === 'assistant' && m.media && m.media.length > 0 && (
+                  <MessageMedia ids={m.media} byId={mediaById} conversationId={conversationId} />
+                )}
                 {conversationId && m.recording != null && (
                   <audio
                     controls

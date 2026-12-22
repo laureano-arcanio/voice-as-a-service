@@ -62,7 +62,7 @@ from ..db import utcnow
 from ..llm.prompt import VOICE_NOTE_TAG
 from ..models import Client, ConversationRow, WaAccount, WaThread
 from ..services import handoff as handoff_service
-from ..services import limits, wa_routing
+from ..services import limits, media_store, wa_routing
 from . import audio as audio_module
 from . import campaigns, handoffs, qr, store, team_notify
 from .audio import AudioError, AudioTooLong
@@ -379,8 +379,10 @@ class WhatsAppService:
         return self._qrs[session_id]
 
     def _channel(self, info: AccountInfo) -> Channel:
-        """El canal de la cuenta: el sidecar QR o la Graph API de Meta, con los clientes en cache."""
-        return for_account(info.source, info.phone_number_id, info.token, self._graph, self._qr)
+        """El canal de la cuenta: el sidecar QR o la Graph API de Meta, con los clientes en cache.
+        La cache de medios subidos de Cloud es por cuenta."""
+        return for_account(info.source, info.phone_number_id, info.token, self._graph, self._qr,
+                           account_id=info.id, sessions=self.sessions)
 
     # --- Mensajes ---
 
@@ -803,10 +805,12 @@ class WhatsAppService:
             except Exception:
                 logger.exception("wa: fallo el pre-call pnid=%s wamid=%s", info.phone_number_id, wamids[-1])
         retracted = None
+        media_ids: list[str] = []
         try:
             media = self._media(items)
             state, turn = await self.engine.process_turn(conversation_id, self._text(items), media=media,
                                                          actor=f"wa:{wa_id}")
+            media_ids = list(state.messages[-1].media or []) if state.messages else []
             if inbox.items:
                 # Llegaron mas mientras respondia el LLM: la respuesta no salio, se rehace
                 # el turno con todo (una sola vez; lo que llegue despues va en el siguiente).
@@ -821,6 +825,7 @@ class WhatsAppService:
                 media = self._media(items)
                 state, turn = await self.engine.process_turn(conversation_id, self._text(items), media=media,
                                                              actor=f"wa:{wa_id}")
+                media_ids = list(state.messages[-1].media or []) if state.messages else []
         except Exception:
             logger.exception("wa: fallo el turno pnid=%s wamid=%s", info.phone_number_id, wamids[-1])
             if retracted is None or not retracted.handoff:
@@ -830,10 +835,15 @@ class WhatsAppService:
                 return
             # El modelo ya habia decidido derivar y fallo su segundo intento: vale esa derivacion.
             turn = retracted
+            media_ids = list(retracted.media or [])
             self.handoffs._append(conversation_id, "user", self._text(items), media.user_voice_note)
             if retracted.assistant_message:
                 self.handoffs._append(conversation_id, "assistant", retracted.assistant_message)
             state = self.engine.store.get(conversation_id)
+            # Los medios se envian con la derivacion ahora: no quedan para el turno siguiente.
+            if state is not None:
+                state.progress.carry_media = []
+                self.engine.store.save(state)
 
         # Sin await hasta reservar: lo que se le promete a la persona ya esta escrito, y si esto se corta el barrido lo
         # retoma. Solo el ultimo turno deriva, y no se despachan dos rotaciones.
@@ -858,6 +868,8 @@ class WhatsAppService:
             s.commit()
         if booking is not None and booking.lease is not None:
             self.handoffs.start(conversation_id, booking.lease)
+        if media_ids:
+            await self._send_medias(channel, info, wa_id, conversation_id, media_ids)
 
     def _fill_areas(self, s: Session, state: ConversationState) -> None:
         """Las areas a las que puede derivar esta conversacion: las del agente con plantilla."""
@@ -950,6 +962,52 @@ class WhatsAppService:
             inbox.pending_writers -= 1
             if self._inbox.get(key) is inbox and inbox.idle(asyncio.get_running_loop().time(), self.debounce_seconds):
                 del self._inbox[key]
+
+    async def _send_medias(self, channel: Channel, info: AccountInfo, wa_id: str,
+                           conversation_id: str, media_ids: list[str]) -> None:
+        """Manda los medios de la respuesta despues del texto o la nota de voz, uno por mensaje y en orden.
+        Una falla no corta los demas ni cambia `answered`; la fila de `conversation_media` queda `enviado` o
+        `fallido` y cada envio deja su fila en `wa_messages` (`detail.media_id`)."""
+        for media_id in media_ids:
+            with self.sessions() as s:
+                row = media_store.get(s, info.client_id, media_id)
+                if row is None or not media_store.live(row):
+                    logger.warning("wa: medio inexistente, vencido o rechazado, se omite pnid=%s media=%s",
+                                   info.phone_number_id, media_id)
+                    continue
+                mime = row.mime or ""
+                kind = "image" if mime.startswith("image/") else "video" if mime == "video/mp4" else None
+                caption = row.caption or ""
+                sha256 = row.sha256 or ""
+                try:
+                    path = media_store.path_of(row) if kind and sha256 else None
+                except ValueError:
+                    path = None
+                if path is None:
+                    media_store.set_status(s, info.client_id, media_id, media_store.STATUS_FAILED,
+                                           "archivo invalido")
+                    s.commit()
+                    logger.warning("wa: medio invalido, no se envia pnid=%s media=%s",
+                                   info.phone_number_id, media_id)
+                    continue
+            try:
+                data = await asyncio.to_thread(path.read_bytes)
+            except OSError:
+                with self.sessions() as s:
+                    media_store.set_status(s, info.client_id, media_id, media_store.STATUS_FAILED,
+                                           "archivo no disponible")
+                    s.commit()
+                logger.warning("wa: medio sin archivo, no se envia pnid=%s media=%s",
+                               info.phone_number_id, media_id)
+                continue
+            sent = await self._deliver(channel, info, wa_id, conversation_id, kind,
+                                       channel.send_media(wa_id, kind, data, mime, caption, sha256),
+                                       detail={"media_id": media_id})
+            with self.sessions() as s:
+                media_store.set_status(s, info.client_id, media_id,
+                                       media_store.STATUS_SENT if sent else media_store.STATUS_FAILED,
+                                       None if sent else "envio fallido")
+                s.commit()
 
     async def _deliver(self, channel: Channel, info: AccountInfo, wa_id: str, conversation_id: str | None,
                        kind: str, request: Coroutine, detail: dict | None = None) -> bool:

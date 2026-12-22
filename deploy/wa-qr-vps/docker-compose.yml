@@ -37,6 +37,7 @@ services:
       WA_QR_GW_PEER_PUBLIC_KEY: ${WA_QR_WG_PUBLIC_KEY:-}
       WA_QR_GW_LISTEN_PORT: ${WA_QR_WG_PORT:-51820}
       WA_AUDIO_MAX_BYTES: ${WA_AUDIO_MAX_BYTES:-4194304}
+      WA_QR_MEDIA_MAX_BYTES: ${WA_QR_MEDIA_MAX_BYTES:-16777216}
     # Único puerto publicado del stack: WireGuard. La red egress es necesaria para devolver el UDP del túnel
     # (link es interna): server2 inicia y el gw del VPS responde a la IP de origen del paquete.
     ports:
@@ -55,6 +56,7 @@ services:
       WA_QR_DB_DSN: postgresql://wa_qr:${WA_QR_DB_PASSWORD:-}@gw:5432/${WA_QR_DB_NAME:-}
       APP_URL: http://gw:8091
       WA_AUDIO_MAX_BYTES: ${WA_AUDIO_MAX_BYTES:-4194304}
+      WA_QR_MEDIA_MAX_BYTES: ${WA_QR_MEDIA_MAX_BYTES:-16777216}
       WA_QR_BROWSER: ${WA_QR_BROWSER:-}
       WA_QR_TYPING_MS_PER_CHAR: ${WA_QR_TYPING_MS_PER_CHAR:-}
       WA_QR_TYPING_MIN_MS: ${WA_QR_TYPING_MIN_MS:-}

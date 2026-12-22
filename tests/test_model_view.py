@@ -11,8 +11,9 @@ from app.llm import platform_tools, protocol
 from app.llm.anthropic_client import OPENING
 from app.llm.prompt import TRUNCATED, VOICE_NOTE_TAG, handoff_result
 from app.services.handoff import SUMMARY_FORMAT
+from app.tools import media as tool_media
 from app.tools.conversation import not_found
-from app.tools.schema import RESULT_NOTE
+from app.tools.schema import MEDIA_NOTE, RESULT_NOTE
 from app.voice import dtmf
 
 from .test_api import (  # noqa: F401  (admin: fixture)
@@ -92,6 +93,24 @@ def test_preview_with_the_agent_has_its_tools_and_areas(api, admin):  # noqa: F8
     assert webchat["system"].startswith(CHANNEL_INSTRUCTIONS["webchat"] + "\n\n")
 
 
+def test_preview_media_note_follows_the_channel(api, admin):  # noqa: F811
+    """La nota de medios de una herramienta solo va en los canales que muestran imagenes y videos."""
+    c = make_client(admin, max_tools=None)
+    tool = {"slug": "fotos", "type": "http", "definition": {
+        "description": "Trae fotos.", "http": {"url": "https://api.acme.com/fotos"},
+        "media": {"items": "fotos", "url": "url"}}}
+    assert admin.post(f"{V1}/clients/{c['id']}/tools", json=tool).status_code == 201
+    agent = admin.post(f"{V1}/agents", json={"client_id": c["id"], "name": "Fotos", "slug": "fotos",
+                                             "definition": reference_data("demo_booking")}).json()
+    definition = {**agent["definition"], "tools": [{"tool": "fotos"}]}
+    r = admin.put(f"{V1}/agents/{agent['id']}/definition", json={"definition": definition})
+    assert r.status_code == 200, r.text
+    voice = preview(admin, r.json()["definition"], agent_id=agent["id"])
+    whatsapp = preview(admin, r.json()["definition"], agent_id=agent["id"], channel="whatsapp")
+    assert voice["tools"][-1]["description"] == f"Trae fotos. {RESULT_NOTE}"
+    assert whatsapp["tools"][-1]["description"] == f"Trae fotos. {RESULT_NOTE} {MEDIA_NOTE}"
+
+
 def test_preview_without_the_agent_has_only_platform_tools(api, admin):  # noqa: F811
     _, agent = setup_agent(admin)
     out = preview(admin, agent["definition"])
@@ -134,6 +153,10 @@ def test_each_protocol_entry_comes_from_its_constant():
     assert entries["dtmf"]["text"] == dtmf.text("<teclas>")
     assert entries["anthropic_opening"]["text"] == OPENING
     assert entries["tool_result_note"]["text"] == RESULT_NOTE
+    assert entries["media_note"]["text"] == MEDIA_NOTE
+    assert entries["media_sent"]["text"] == tool_media.STATE_SENT
+    assert entries["media_channel"]["text"] == tool_media.STATE_CHANNEL
+    assert entries["media_failed"]["text"] == tool_media.failed("<motivo>")
     assert entries["tool_not_found"]["text"] == not_found("<nombre>")
     assert entries["truncated"]["text"] == TRUNCATED
     assert entries["handoff_result"]["text"] == handoff_result("<área>")

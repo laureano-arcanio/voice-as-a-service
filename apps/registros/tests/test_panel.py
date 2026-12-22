@@ -228,7 +228,7 @@ def test_paginas_con_csp_sin_inline_y_sin_cache(browser, uno):
     assert " style=" not in r.text
 
 
-@pytest.mark.parametrize("name", ["panel.js", "panel.css", "admin.js"])
+@pytest.mark.parametrize("name", ["panel.js", "pagination.js", "panel.css", "admin.js"])
 def test_estaticos(client, name):
     r = client.get(f"/static/{name}")
     assert r.status_code == 200
@@ -237,7 +237,7 @@ def test_estaticos(client, name):
 
 def test_el_js_no_arma_html_con_datos():
     # Una ficha se pinta con textContent: un nombre con marcado no se ejecuta nunca.
-    for name in ("panel.js", "admin.js"):
+    for name in ("panel.js", "pagination.js", "admin.js"):
         assert "innerHTML" not in (STATIC / name).read_text(encoding="utf-8")
 
 
@@ -993,3 +993,27 @@ def test_admin_en_paginas_de_fichas_va_al_admin(admin_browser):
     for path in ("/personas", "/personas/nueva"):
         r = _no_redirect(admin_browser, path)
         assert r.status_code == 303 and r.headers["location"] == "/admin"
+
+
+def test_pagina_de_archivos(browser, uno):
+    client = browser(uno)
+    r = client.get("/media")
+    assert r.status_code == 200
+    assert 'id="upload"' in r.text and 'name="archivo"' in r.text
+    assert "video MP4 (isom, mp41, mp42, avc1); el códec H.264/AAC se comprueba al enviar" in r.text
+    assert 'src="/static/pagination.js"' in r.text
+    assert 'src="/static/panel.js"' in r.text and "admin.js" not in r.text
+    assert not re.search(r"<script(?![^>]*\bsrc=)", r.text) and " style=" not in r.text
+    assert "unsafe-inline" not in r.headers["content-security-policy"]
+    assert 'href="/media"' in client.get("/personas").text
+
+
+def test_archivos_sin_sesion_va_al_login_y_vuelve(client):
+    r = _no_redirect(client, "/media")
+    assert r.status_code == 303 and "/login?next=%2Fmedia" in r.headers["location"]
+    assert _next_of(client.get(r.headers["location"]).text) == "/media"
+
+
+def test_archivos_admin_va_al_admin(admin_browser):
+    r = _no_redirect(admin_browser, "/media")
+    assert (r.status_code, r.headers["location"]) == (303, "/admin")

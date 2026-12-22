@@ -17,6 +17,7 @@ Para la plataforma: el pre-call identifica por teléfono, una herramienta visibl
 |---|---|
 | 401 | Sin clave, inválida o revocada |
 | 403 | Clave `read` en `charges`, o "Espacio desactivado": la clave es válida pero el administrador desactivó el espacio. No se reintenta: el pre-call falla, el post-call queda `failed` y no se cobra |
+| 404 | Archivo inexistente o de otro tenant en `/v1/media/{id}/content` |
 | 422 | JSON inválido o campo faltante |
 | 503 | Sin base. La plataforma lo reintenta como falla de transporte |
 
@@ -104,6 +105,33 @@ Solo con clave `charge`. Mismo cuerpo que `identify`. El cobro se calcula al rec
 
 `operator_message` se usa por texto. En voz no se oye, pero el cobro queda en el panel.
 
+## `GET /v1/media`
+
+Con clave `read` (la `charge` también lee). Lista los archivos del tenant, más nuevos primero, hasta 20.
+
+| Parámetro | Qué filtra |
+|---|---|
+| `etiqueta` | La etiqueta exacta, sin distinguir mayúsculas |
+| `persona` | Una ficha: su id o un teléfono (normalizado como en `identify`; solo fichas activas) |
+
+```json
+{"fotos": [
+  {"id": "3fa9c1e0-7b2a-4c3d-9e1f-2b3c4d5e6f70",
+   "url": "https://registros.atentina.com.ar/v1/media/3fa9c1e0-7b2a-4c3d-9e1f-2b3c4d5e6f70/content",
+   "tipo": "imagen", "descripcion": "Radiografía de rodilla"}
+]}
+```
+
+- `tipo` es `imagen` (JPG, PNG o WebP) o `video` (MP4 (isom, mp41, mp42, avc1); el códec H.264/AAC se comprueba al enviar). Las marcas valen en la principal o en las compatibles del `ftyp`.
+- `url` es absoluta con `REGISTROS_PUBLIC_URL`, el mismo host de la herramienta, para que el pedido del archivo lleve
+  la misma clave `read`. Una herramienta con `media` la descarga con esa clave.
+- Sin coincidencias: `{"fotos": []}`.
+
+## `GET /v1/media/{id}/content`
+
+Devuelve el archivo crudo (`200`), con `Content-Type` de la fila, `X-Content-Type-Options: nosniff` y
+`Content-Security-Policy: sandbox`. Un id de otro tenant, inexistente o mal formado da `404`.
+
 ## `GET /health`
 
 `{"status":"ok"}`, o 503 sin base o sin secreto de sesión. Sin clave.
@@ -178,3 +206,29 @@ Los secretos del cliente son `REGISTROS_READ_KEY` y `REGISTROS_CHARGE_KEY`.
   }
 }
 ```
+
+**`enviar_fotos`, con la clave `read` y el bloque `media`:**
+```json
+{
+  "description": "Muestra las fotos y videos guardados para esta persona.",
+  "http": {
+    "method": "GET",
+    "url": "https://registros.atentina.com.ar/v1/media",
+    "auth": {"type": "bearer", "secret": "REGISTROS_READ_KEY"},
+    "timeout_ms": 3000,
+    "query": {
+      "etiqueta": {"type": "string", "value": "fotos"},
+      "persona": {"type": "string", "value": "{{call.phone}}"}
+    }
+  },
+  "media": {
+    "items": "fotos",
+    "url": "url",
+    "type": "tipo",
+    "caption": "descripcion"
+  }
+}
+```
+El panel sube los archivos (etiqueta `fotos`, ficha opcional y descripción): las imágenes se aceptan hasta 5 MB y los
+videos MP4 (isom, mp41, mp42, avc1); el códec H.264/AAC se comprueba al enviar, hasta 16 MB. Tope total por tenant de
+`REGISTROS_MEDIA_MAX_MB` (200 por defecto).

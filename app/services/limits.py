@@ -55,6 +55,7 @@ LIMIT_FIELDS = (
     "max_call_links",
     "max_team_members",
     "max_tools",
+    "media_storage_mb",
     "max_web_widgets",
     "web_chat_conversations_month",
     "web_chat_max_concurrent",
@@ -93,6 +94,8 @@ class Limits:
     max_team_members: int | None = None
     # Herramientas del cliente (docs/features/HERRAMIENTAS.md). None = ilimitado, 0 = no incluido.
     max_tools: int | None = None
+    # Espacio para imágenes y videos que devuelven las herramientas, en MB. None = sin tope, 0 = no incluido.
+    media_storage_mb: int | None = None
     # Chat web embebible (docs/features/CHAT_WEB.md). None = ilimitado, 0 = no incluido.
     max_web_widgets: int | None = None
     web_chat_conversations_month: int | None = None

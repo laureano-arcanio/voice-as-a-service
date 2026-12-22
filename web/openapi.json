@@ -4244,6 +4244,61 @@
     }
    }
   },
+  "/api/v1/calls/{conversation_id}/media/{media_id}": {
+   "get": {
+    "tags": [
+     "calls"
+    ],
+    "summary": "Get Call Media",
+    "description": "La imagen o el video que devolvio una herramienta en esa conversacion (tambien del chat web).\n404 si es de otro cliente u otra conversacion, si vencio o si falta el archivo.",
+    "operationId": "get_call_media_api_v1_calls__conversation_id__media__media_id__get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "conversation_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Conversation Id"
+      }
+     },
+     {
+      "name": "media_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Media Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/messages": {
    "get": {
     "tags": [
@@ -18070,7 +18125,7 @@
       }
      },
      "404": {
-      "description": "widget_not_found o image_not_found"
+      "description": "widget_not_found, image_not_found o media_not_found"
      },
      "422": {
       "description": "Validation Error",
@@ -18108,7 +18163,87 @@
       "description": "Successful Response"
      },
      "404": {
-      "description": "widget_not_found o image_not_found"
+      "description": "widget_not_found, image_not_found o media_not_found"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/public/web-widgets/{token}/media/{media_id}": {
+   "get": {
+    "tags": [
+     "web-widgets"
+    ],
+    "summary": "Public Widget Media",
+    "description": "Imagen o video que devolvio una herramienta en este chat, con URL firmada (`e` y `s`).",
+    "operationId": "public_widget_media_api_v1_public_web_widgets__token__media__media_id__get",
+    "parameters": [
+     {
+      "name": "token",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Token"
+      }
+     },
+     {
+      "name": "media_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Media Id"
+      }
+     },
+     {
+      "name": "e",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "E"
+      }
+     },
+     {
+      "name": "s",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "S"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "404": {
+      "description": "widget_not_found, image_not_found o media_not_found"
      },
      "422": {
       "description": "Validation Error",
@@ -18164,7 +18299,7 @@
       }
      },
      "404": {
-      "description": "widget_not_found o image_not_found"
+      "description": "widget_not_found, image_not_found o media_not_found"
      },
      "403": {
       "description": "captcha_failed u origin_not_allowed"
@@ -20704,6 +20839,14 @@
       },
       "type": "array",
       "title": "Messages"
+     },
+     "media": {
+      "items": {
+       "$ref": "#/components/schemas/ConversationMediaOut"
+      },
+      "type": "array",
+      "title": "Media",
+      "description": "Imagenes y videos que devolvieron las herramientas en la conversacion (con su estado y disponibilidad)"
      },
      "summary": {
       "anyOf": [
@@ -24882,6 +25025,103 @@
     ],
     "title": "ConversationIn"
    },
+   "ConversationMediaOut": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "type": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "image",
+         "video"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Type",
+      "description": "image o video; null si rechazado"
+     },
+     "mime": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Mime"
+     },
+     "caption": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Caption"
+     },
+     "width": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Width"
+     },
+     "height": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Height"
+     },
+     "duration_ms": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Duration Ms"
+     },
+     "status": {
+      "type": "string",
+      "title": "Status",
+      "description": "ok, rechazado, enviado o fallido"
+     },
+     "available": {
+      "type": "boolean",
+      "title": "Available",
+      "description": "true si se puede ver ahora (viva y con archivo)"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "status",
+     "available"
+    ],
+    "title": "ConversationMediaOut",
+    "description": "Una imagen o video que devolvio una herramienta en la conversacion (conversation_media)."
+   },
    "ConversationStartOut": {
     "properties": {
      "conversation_id": {
@@ -28075,6 +28315,7 @@
        "max_call_links",
        "max_team_members",
        "max_tools",
+       "media_storage_mb",
        "max_web_widgets",
        "web_chat_conversations_month",
        "web_chat_max_concurrent",
@@ -28173,6 +28414,7 @@
        "max_call_links",
        "max_team_members",
        "max_tools",
+       "media_storage_mb",
        "max_web_widgets",
        "web_chat_conversations_month",
        "web_chat_max_concurrent",
@@ -28293,6 +28535,7 @@
        "max_call_links",
        "max_team_members",
        "max_tools",
+       "media_storage_mb",
        "max_web_widgets",
        "web_chat_conversations_month",
        "web_chat_max_concurrent",
@@ -29648,6 +29891,20 @@
        }
       ],
       "title": "Tools"
+     },
+     "media": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Media"
      },
      "voice_note": {
       "type": "boolean",
@@ -38447,6 +38704,20 @@
       "description": "Herramientas del cliente (APIs y codigo). null: sin tope; 0: no incluido",
       "default": 0
      },
+     "media_storage_mb": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Media Storage Mb",
+      "description": "Espacio para imagenes y videos que devuelven las herramientas (MB). null: sin tope; 0: no incluido",
+      "default": 200
+     },
      "code_tools": {
       "type": "boolean",
       "title": "Code Tools",
@@ -38834,6 +39105,17 @@
       ],
       "title": "Max Tools"
      },
+     "media_storage_mb": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Media Storage Mb"
+     },
      "code_tools": {
       "type": "boolean",
       "title": "Code Tools"
@@ -38959,6 +39241,7 @@
      "whatsapp",
      "external_agent",
      "max_tools",
+     "media_storage_mb",
      "code_tools",
      "max_web_widgets",
      "web_chat_conversations_month",
@@ -39315,6 +39598,18 @@
       ],
       "title": "Max Tools"
      },
+     "media_storage_mb": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Media Storage Mb"
+     },
      "code_tools": {
       "anyOf": [
        {
@@ -39639,7 +39934,19 @@
        }
       ],
       "title": "Llm Tool",
-      "description": "Lo que ve el modelo (formato de function calling de OpenAI)"
+      "description": "Lo que ve el modelo (formato de function calling de OpenAI) sin la nota de medios"
+     },
+     "media_note": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Media Note",
+      "description": "Nota que se suma al final de la descripcion solo en los canales que muestran imagenes y videos (WhatsApp y chat web); null si la herramienta no trae media"
      },
      "used_by": {
       "items": {
@@ -39788,6 +40095,49 @@
     "type": "object",
     "title": "ToolTestIn"
    },
+   "ToolTestMediaOut": {
+    "properties": {
+     "tipo": {
+      "type": "string",
+      "title": "Tipo",
+      "description": "imagen o video"
+     },
+     "descripcion": {
+      "type": "string",
+      "title": "Descripcion",
+      "default": ""
+     },
+     "host": {
+      "type": "string",
+      "title": "Host",
+      "default": ""
+     },
+     "bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bytes",
+      "description": "Tamano del archivo normalizado; null si no se obtuvo"
+     },
+     "estado": {
+      "type": "string",
+      "title": "Estado",
+      "description": "se envía con tu respuesta, no se pudo obtener: <motivo> o estado del canal"
+     }
+    },
+    "type": "object",
+    "required": [
+     "tipo",
+     "estado"
+    ],
+    "title": "ToolTestMediaOut",
+    "description": "Un medio que devolvio la herramienta en la prueba (ToolResult.media): sin URL, solo host y estado."
+   },
    "ToolTestOut": {
     "properties": {
      "ok": {
@@ -39855,6 +40205,14 @@
       "additionalProperties": true,
       "type": "object",
       "title": "Assigned"
+     },
+     "media": {
+      "items": {
+       "$ref": "#/components/schemas/ToolTestMediaOut"
+      },
+      "type": "array",
+      "title": "Media",
+      "description": "Imagenes y videos que extrajo la prueba (descargados y validados sin guardar)"
      }
     },
     "type": "object",
@@ -42804,6 +43162,14 @@
       "title": "Messages",
       "description": "Con las trazas del LLM; es la vista privada"
      },
+     "media": {
+      "items": {
+       "$ref": "#/components/schemas/ConversationMediaOut"
+      },
+      "type": "array",
+      "title": "Media",
+      "description": "Imagenes y videos que devolvieron las herramientas en la conversacion"
+     },
      "fields": {
       "items": {
        "$ref": "#/components/schemas/FieldValue"
@@ -43047,6 +43413,54 @@
     "title": "WebChatItem",
     "description": "Una conversación del chat web en el panel (docs/features/CHAT_WEB.md, \"Panel: Chat web\")."
    },
+   "WebChatMediaOut": {
+    "properties": {
+     "type": {
+      "type": "string",
+      "enum": [
+       "image",
+       "video"
+      ],
+      "title": "Type",
+      "description": "image o video"
+     },
+     "url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Url",
+      "description": "URL firmada; null si no esta disponible"
+     },
+     "caption": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Caption"
+     },
+     "available": {
+      "type": "boolean",
+      "title": "Available",
+      "description": "false si vencio o falta el archivo",
+      "default": true
+     }
+    },
+    "type": "object",
+    "required": [
+     "type"
+    ],
+    "title": "WebChatMediaOut",
+    "description": "Un medio de un mensaje en la transcripcion publica del chat web."
+   },
    "WebChatMessageIn": {
     "properties": {
      "text": {
@@ -43082,6 +43496,14 @@
        }
       ],
       "title": "At"
+     },
+     "media": {
+      "items": {
+       "$ref": "#/components/schemas/WebChatMediaOut"
+      },
+      "type": "array",
+      "title": "Media",
+      "description": "Imagenes y videos que devolvio una herramienta en ese mensaje del agente"
      }
     },
     "type": "object",
