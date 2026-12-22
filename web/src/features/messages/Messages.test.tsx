@@ -273,8 +273,24 @@ const DETAIL: MessageDetail = {
   reply_conversation_id: null,
 };
 
-function renderDetail(d: MessageDetail, me = CLIENT_USER) {
-  mockApi({ '/api/v1/messages/m-1': () => jsonResponse(d) });
+const ACCOUNT = { id: 'wa-1', display_phone_number: '+54 9 351 000-0001' };
+const TPL = {
+  id: 't1',
+  name: 'aviso_derivacion',
+  language: 'es_AR',
+  components: [{ type: 'BODY', text: 'Hola, {{1}} escribió: {{2}}' }],
+};
+
+function renderDetail(
+  d: MessageDetail,
+  me = CLIENT_USER,
+  templates: () => Response = () => jsonResponse([TPL]),
+) {
+  mockApi({
+    '/api/v1/messages/m-1': () => jsonResponse(d),
+    '/api/v1/whatsapp/accounts': () => jsonResponse([ACCOUNT]),
+    '/api/v1/whatsapp/accounts/wa-1/templates': templates,
+  });
   return renderWithProviders(<div />, {
     me,
     path: '/mensajes/m-1',
@@ -298,6 +314,20 @@ describe('detalle de un mensaje', () => {
       '/calls/cv-9?from=mensajes',
     );
     expect(screen.getByRole('link', { name: /Mensajes/ })).toHaveAttribute('href', '/mensajes');
+  });
+
+  it('con la plantilla de Meta la burbuja lleva el texto que llegó, con el aviso y los valores', async () => {
+    renderDetail(DETAIL);
+    expect(await screen.findByText('Hola, Laura escribió: Quiere un turno')).toBeInTheDocument();
+    expect(screen.getByText(/Texto actual de la plantilla en Meta/)).toBeInTheDocument();
+    expect(screen.getByText(/Plantilla aviso_derivacion \(es_AR\)/)).toBeInTheDocument();
+  });
+
+  it('si el endpoint de plantillas falla, se ve lo guardado y sin error', async () => {
+    renderDetail(DETAIL, CLIENT_USER, () => jsonResponse({ detail: 'sin Meta' }, 502));
+    expect(await screen.findByText(/cliente: Laura/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText(/Texto actual de la plantilla/)).not.toBeInTheDocument());
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('not_sent: el motivo en español y sin burbuja vacía', async () => {

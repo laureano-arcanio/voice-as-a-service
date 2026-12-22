@@ -192,13 +192,13 @@ export function useRefreshWaAccount() {
 }
 
 /** Plantillas de la WABA de la cuenta, en vivo desde Meta (no hay copia local). */
-export function useWaTemplates(accountId: string | undefined) {
+export function useWaTemplates(accountId: string | undefined, staleTime = 30_000) {
   return useQuery({
     queryKey: waKeys.templates(accountId ?? ''),
     queryFn: () =>
       unwrap(api.GET('/api/v1/whatsapp/accounts/{account_id}/templates', accountPath(accountId ?? ''))),
     enabled: !!accountId,
-    staleTime: 30_000,
+    staleTime,
     retry: false,
   });
 }
