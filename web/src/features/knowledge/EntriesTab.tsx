@@ -131,6 +131,7 @@ export function EntriesTab({ clientId }: { clientId: string }) {
       {dialog?.kind === 'base' && (
         <BaseModal
           clientId={clientId}
+          existingSlugs={list.map((b) => b.slug)}
           onClose={() => setDialog(null)}
           onCreated={(newSlug) => setPicked(newSlug)}
         />

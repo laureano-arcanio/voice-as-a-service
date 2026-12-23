@@ -18,7 +18,7 @@ import { Dash } from '@/components/Badges';
 import { ModalMultiSelect } from '@/components/ModalDropdown';
 import { errorMessage } from '@/api/errors';
 import { CsvFileInput } from '@/features/contacts/ContactModals';
-import { formatNumber } from '@/lib/format';
+import { formatNumber, slugify } from '@/lib/format';
 import { notifyError, notifySuccess } from '@/lib/notify';
 import {
   type KnowledgeBase,
@@ -43,31 +43,54 @@ import {
 } from './media';
 
 const SLUG_RE = /^[a-z][a-z0-9_]{1,63}$/;
+const MAX_SLUG = 64;
 const MAX_TITLE = 300;
 const MAX_CONTENT = 4000;
+
+/** Identificador de una base a partir del nombre: cumple SLUG_RE y evita colisiones con los slugs del cliente. */
+function baseSlug(name: string, existing: string[] = []): string {
+  const raw = slugify(name).replace(/_+$/, '');
+  let base = raw || 'base';
+  if (/^[0-9]/.test(base)) base = `b_${base}`;
+  if (base.length > MAX_SLUG) base = base.slice(0, MAX_SLUG).replace(/_+$/, '');
+  if (base.length < 2) base = `${base}_`;
+  const taken = new Set(existing);
+  if (!taken.has(base)) return base;
+  for (let n = 2; ; n += 1) {
+    const suffix = `_${n}`;
+    const head = base.slice(0, MAX_SLUG - suffix.length).replace(/_+$/, '') || 'base';
+    const candidate = `${head}${suffix}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+}
 
 /** Alta de una base de conocimiento (solo Admin del cliente). */
 export function BaseModal({
   clientId,
+  existingSlugs = [],
   onClose,
   onCreated,
 }: {
   clientId: string;
+  existingSlugs?: string[];
   onClose: () => void;
   onCreated: (slug: string) => void;
 }) {
   const create = useCreateKnowledgeBase(clientId);
   const [slug, setSlug] = useState('');
+  const [slugEdited, setSlugEdited] = useState(false);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const effectiveSlug = slugEdited ? slug : name.trim() ? baseSlug(name, existingSlugs) : '';
   const slugError =
-    slug && !SLUG_RE.test(slug)
-      ? 'Minúsculas, números y _, sin espacios: de 2 a 64 caracteres (ej. precios).'
+    effectiveSlug && !SLUG_RE.test(effectiveSlug)
+      ? 'Minúsculas, números y _, empezando con letra: de 2 a 64 caracteres (ej. precios).'
       : undefined;
 
   const submit = () => {
+    if (!name.trim() || !effectiveSlug || slugError) return;
     create.mutate(
-      { slug, name: name.trim(), description: description.trim() },
+      { slug: effectiveSlug, name: name.trim(), description: description.trim() },
       {
         onSuccess: (base) => {
           notifySuccess('Base creada.');
@@ -83,22 +106,25 @@ export function BaseModal({
     <Modal opened onClose={onClose} title="Nueva base" size="md">
       <Stack gap="sm">
         <TextInput
-          label="Identificador"
-          description="Minúsculas, números y _ (ej. precios). No se cambia después."
-          placeholder="precios"
-          value={slug}
-          onChange={(e) => setSlug(e.currentTarget.value)}
-          error={slugError}
-          maxLength={64}
+          label="Nombre"
+          placeholder="Preguntas frecuentes"
+          value={name}
+          onChange={(e) => setName(e.currentTarget.value)}
+          maxLength={100}
           withAsterisk
           data-autofocus
         />
         <TextInput
-          label="Nombre"
-          placeholder="Precios"
-          value={name}
-          onChange={(e) => setName(e.currentTarget.value)}
-          maxLength={100}
+          label="Identificador"
+          description="Se genera desde el nombre; podés cambiarlo. No se cambia después."
+          placeholder="preguntas_frecuentes"
+          value={effectiveSlug}
+          onChange={(e) => {
+            setSlug(e.currentTarget.value);
+            setSlugEdited(true);
+          }}
+          error={slugError}
+          maxLength={MAX_SLUG}
           withAsterisk
         />
         <Textarea
@@ -117,7 +143,7 @@ export function BaseModal({
             Cancelar
           </Button>
           <Button
-            disabled={!slug || !name.trim() || !!slugError}
+            disabled={!effectiveSlug || !name.trim() || !!slugError}
             loading={create.isPending}
             onClick={submit}
           >

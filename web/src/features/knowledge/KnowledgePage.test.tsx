@@ -147,6 +147,23 @@ function mockApi(
 
 const pageOf = (items: KnowledgeEntry[]) => ({ items, total: items.length });
 
+function mockBaseApi(getBases: () => KnowledgeBase[]) {
+  return mockApi(({ method, path, body }) => {
+    if (method === 'GET' && path === '/api/v1/plan/features') return jsonResponse(plan());
+    if (method === 'GET' && path === '/api/v1/clients/c-1/knowledge-bases') {
+      return jsonResponse(getBases());
+    }
+    if (method === 'GET' && path === '/api/v1/clients/c-1/knowledge-gaps') {
+      return jsonResponse({ items: [], total: 0, pending: 0 });
+    }
+    if (method === 'GET' && path.endsWith('/entries')) return jsonResponse(pageOf([ENTRY_CORTE]));
+    if (method === 'POST' && path === '/api/v1/clients/c-1/knowledge-bases') {
+      const b = body as { slug: string; name: string; description: string };
+      return jsonResponse({ ...BASE_HORARIOS, id: 'kb-nueva', ...b }, 201);
+    }
+  });
+}
+
 afterEach(() => vi.unstubAllGlobals());
 
 /** jsdom 30 no arma bien el multipart con su FormData: usa el FormData de Node para la subida. */
@@ -734,8 +751,11 @@ describe('Conocimiento: entradas', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Nueva base' }));
     const dialog = await screen.findByRole('dialog', { name: 'Nueva base' });
-    await userEvent.type(within(dialog).getByRole('textbox', { name: /Identificador/ }), 'envios');
-    await userEvent.type(within(dialog).getByRole('textbox', { name: /^Nombre/ }), 'Envíos');
+    const nombre = within(dialog).getByRole('textbox', { name: /^Nombre/ });
+    expect(nombre).toHaveAttribute('data-autofocus');
+    expect(within(dialog).getAllByRole('textbox')[0]).toBe(nombre);
+    await userEvent.type(nombre, 'Envíos');
+    expect(within(dialog).getByRole('textbox', { name: /Identificador/ })).toHaveValue('envios');
     await userEvent.type(within(dialog).getByRole('textbox', { name: 'Descripción' }), 'Zonas de entrega');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Crear base' }));
     await waitFor(() =>
@@ -842,6 +862,111 @@ describe('Conocimiento: entradas', () => {
             c.path === '/api/v1/clients/c-1/knowledge-bases/precios/entries',
         ),
       ).toBe(true),
+    );
+  });
+
+  it('crea una base autogenerando el identificador desde el nombre, con sufijo si ya existe', async () => {
+    const calls = mockBaseApi(() => [BASE_PRECIOS]);
+    renderWithProviders(<KnowledgePage />, { me: CLIENT_USER, path: '/knowledge' });
+    await screen.findByText('¿Cuánto sale el corte?');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Nueva base' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Nueva base' });
+    const inputs = within(dialog).getAllByRole('textbox');
+    expect(inputs[0]).toHaveAccessibleName(/^Nombre/);
+    expect(inputs[1]).toHaveAccessibleName(/Identificador/);
+    expect(inputs[2]).toHaveAccessibleName('Descripción');
+    const nombre = within(dialog).getByRole('textbox', { name: /^Nombre/ });
+    const identificador = within(dialog).getByRole('textbox', { name: /Identificador/ });
+    const crear = within(dialog).getByRole('button', { name: 'Crear base' });
+
+    // Nombre vacío: sin identificador y no se puede crear.
+    expect(identificador).toHaveValue('');
+    expect(crear).toBeDisabled();
+
+    // Tildes y espacios.
+    fireEvent.change(nombre, { target: { value: 'Preguntas frecuentes' } });
+    expect(identificador).toHaveValue('preguntas_frecuentes');
+    fireEvent.change(nombre, { target: { value: 'Envíos y devoluciones' } });
+    expect(identificador).toHaveValue('envios_y_devoluciones');
+
+    // Colisión con una base existente: sufijo _2.
+    fireEvent.change(nombre, { target: { value: 'Precios' } });
+    expect(identificador).toHaveValue('precios_2');
+
+    // Empieza con dígito, queda de 1 caracter o no tiene caracteres válidos.
+    fireEvent.change(nombre, { target: { value: '3 Sucursales' } });
+    expect(identificador).toHaveValue('b_3_sucursales');
+    fireEvent.change(nombre, { target: { value: 'A' } });
+    expect(identificador).toHaveValue('a_');
+    fireEvent.change(nombre, { target: { value: '¡¡¡' } });
+    expect(identificador).toHaveValue('base');
+    expect((identificador as HTMLInputElement).value).toMatch(/^[a-z][a-z0-9_]{1,63}$/);
+
+    // Límite de 64, sin guion bajo al final.
+    fireEvent.change(nombre, { target: { value: `${'x'.repeat(63)} y` } });
+    expect(identificador).toHaveValue('x'.repeat(63));
+    expect((identificador as HTMLInputElement).value).toMatch(/^[a-z][a-z0-9_]{1,63}$/);
+
+    // Vaciar el nombre vuelve a dejar el identificador vacío y deshabilita crear.
+    fireEvent.change(nombre, { target: { value: '' } });
+    expect(identificador).toHaveValue('');
+    expect(crear).toBeDisabled();
+
+    // Crear con el identificador autogenerado.
+    fireEvent.change(nombre, { target: { value: 'Preguntas frecuentes' } });
+    await userEvent.click(crear);
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === 'POST' && c.path.endsWith('/knowledge-bases'))?.body).toEqual({
+        slug: 'preguntas_frecuentes',
+        name: 'Preguntas frecuentes',
+        description: '',
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('respeta el identificador editado a mano y valida el formato', async () => {
+    const calls = mockBaseApi(() => [BASE_PRECIOS]);
+    renderWithProviders(<KnowledgePage />, { me: CLIENT_USER, path: '/knowledge' });
+    await screen.findByText('¿Cuánto sale el corte?');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Nueva base' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Nueva base' });
+    const nombre = within(dialog).getByRole('textbox', { name: /^Nombre/ });
+    const identificador = within(dialog).getByRole('textbox', { name: /Identificador/ });
+    const crear = within(dialog).getByRole('button', { name: 'Crear base' });
+
+    fireEvent.change(nombre, { target: { value: 'Horarios' } });
+    expect(identificador).toHaveValue('horarios');
+    fireEvent.change(identificador, { target: { value: 'mi_base' } });
+    fireEvent.change(nombre, { target: { value: 'Otra cosa' } });
+    expect(identificador).toHaveValue('mi_base');
+
+    // Identificador inválido: muestra el error y deshabilita crear.
+    fireEvent.change(identificador, { target: { value: 'Mal Slug' } });
+    expect(
+      within(dialog).getByText(/Minúsculas, números y _, empezando con letra/),
+    ).toBeInTheDocument();
+    expect(crear).toBeDisabled();
+    fireEvent.change(identificador, { target: { value: '' } });
+    expect(crear).toBeDisabled();
+
+    // Válido editado a mano: se respeta aunque cambie el nombre.
+    fireEvent.change(identificador, { target: { value: 'mi_base' } });
+    fireEvent.change(nombre, { target: { value: 'Otra cosa distinta' } });
+    expect(identificador).toHaveValue('mi_base');
+    expect(crear).toBeEnabled();
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Descripción' }), {
+      target: { value: 'Lo que sea' },
+    });
+    await userEvent.click(crear);
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === 'POST' && c.path.endsWith('/knowledge-bases'))?.body).toEqual({
+        slug: 'mi_base',
+        name: 'Otra cosa distinta',
+        description: 'Lo que sea',
+      }),
     );
   });
 
