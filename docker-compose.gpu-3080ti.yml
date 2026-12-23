@@ -56,3 +56,12 @@ services:
             - driver: nvidia
               device_ids: ["${GPU_LLM_ID:-1}"]
               capabilities: [gpu]
+
+  vllm-embed:
+    deploy:
+      resources:
+        reservations:
+          devices: !override
+            - driver: nvidia
+              device_ids: ["${GPU_LLM_ID:-1}"]
+              capabilities: [gpu]

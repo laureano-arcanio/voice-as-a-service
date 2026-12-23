@@ -132,7 +132,7 @@ celulares quedan mostrando el dispositivo vinculado sin servicio. El VPS no se m
 
 | GPU | Servicios | Memoria |
 |---|---|---|
-| 3090 (`GPU_LLM_ID`: 0 en server2, 1 en .99) | `vllm-llm` (en .99, + escritorio) | 0.90, 128 secuencias, contexto 32768; 11,4 GB de pesos y 9,4 GiB de KV cache, 21,0 GB la placa (EXP-013) |
+| 3090 (`GPU_LLM_ID`: 0 en server2, 1 en .99) | `vllm-llm` (en .99, + escritorio) + `vllm-embed` | LLM 0.82, 128 secuencias, contexto 32768; 11,4 GB de pesos, KV de ~215k tokens (con 0.90 eran ~276k, EXP-013). Embed 0.10 (Qwen3-Embedding-0.6B, 2,4 GB reales). Placa en 21,6 de 24,6 GB (LLM 18,9 + embed 2,4) |
 | 3080 Ti (`GPU_TTS_ID`: 1 en server2, 0 en .99) | `vllm-tts` + `stt-parakeet` | talker 0.40 (6,0 GB reales, KV de 6.096 tokens, largo 2048, batches de 512) + Code2Wav 0.28 (3,5 GB), 128 por etapa; STT 1,6 GB; 11,1 de 12,3 GB (31-oct-2026) |
 
 - **Reparto vigente sin medir con carga.** server2 atiende solo, sin test de capacidad por decisión del usuario
@@ -140,6 +140,12 @@ celulares quedan mostrando el dispositivo vinculado sin servicio. El VPS no se m
   (~3.700 con 96 llamadas); queda ~1,1 GB libre en la 3080 Ti para el STT bajo carga. Las fracciones del TTS
   van escritas en `docker-compose.gpu-3080ti.yml`; `VLLM_TTS_GPU_MEMORY_UTILIZATION` no rige.
 
+- **`vllm-embed`** (embeddings de la base de conocimiento): sin puerto de host, alcanzable en `http://vllm-embed:8000/v1`
+  y dado de alta en Administración > Modelos como servidor "Embeddings propio" (`inference_internal_hosts` lo admite).
+  Depende de `vllm-llm` sano: los que comparten GPU no arrancan a la vez. `make up-embed` lo recrea sin cortar
+  llamadas. Mide 17-20 ms por consulta. Con `VLLM_EMBED_GPU_MEMORY_UTILIZATION` menor a 0.10 no arranca (KV de
+  8.192 tokens). **El test de capacidad del LLM con 0.82 está pendiente.** El override de Gemma fija 0.90 y con
+  él no entra `vllm-embed` en la misma GPU.
 - Capacidad del LLM: `VLLM_LLM_MAX_NUM_SEQS` y `VLLM_LLM_GPU_MEMORY_UTILIZATION`. El override de Gemma
   fija los suyos (`--gpu-memory-utilization=0.90`, `--max-num-seqs=32`, `--max-cudagraph-capture-size=32`,
   `--max-model-len=16384`) y con él esas dos variables no rigen.

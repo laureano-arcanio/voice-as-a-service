@@ -128,7 +128,7 @@ class Settings(BaseSettings):
     # Atentina" en docs/features/LLM_CONEXIONES.md). Ademas de los de la lista, siempre vale el host de
     # VLLM_LLM_BASE_URL. Un servidor con otro host queda restringido (sus modelos, solo para los clientes
     # habilitados).
-    inference_internal_hosts: str = "vllm-llm,llm-lb"
+    inference_internal_hosts: str = "vllm-llm,llm-lb,vllm-embed"
     # Configuracion del modelo propio (la de cada modelo va en su override o en el .env, no en el codigo):
     # razonamiento (chat_template_kwargs.enable_thinking) con su tope de tokens, y muestreo. Sin definir, rige
     # el del servidor (vLLM toma el generation_config del modelo).
