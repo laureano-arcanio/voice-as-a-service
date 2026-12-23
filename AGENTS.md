@@ -116,23 +116,23 @@ pertenece. Una línea de configuración o una pantalla dentro de un plan de nive
 ### Claude Code y OpenCode
 
 Los agentes son los mismos en los dos harnesses y su texto vive en `.claude/agents/<nombre>.md`. Claude Code lo lee con su cabecera
-(`tools`, `model`, `hooks`); OpenCode, desde [`opencode.json`](opencode.json), que carga el mismo texto con `{file:...}` y fija el modelo y
-los permisos de cada agente; las skills de `.claude/skills/` las toma por `skills.paths`. Al cambiar las herramientas o el modelo de un
-agente, se cambian los dos lugares.
+(`tools`, `model`, `hooks`); OpenCode, desde [`opencode.json`](opencode.json), que carga el mismo texto con `{file:...}` y fija los
+permisos de cada agente; las skills de `.claude/skills/` las toma por `skills.paths`. Al cambiar las herramientas de un agente, se
+cambian los dos lugares.
 
-| Modelo | Claude Code | OpenCode (plan Go) |
-|---|---|---|
-| Alto | `opus` | `opencode-go/deepseek-v4-pro` (`technical-leader`, `desarrollador-n3`) |
-| Medio | `sonnet` | `opencode-go/deepseek-v4.1-flash` |
-| Chico | `haiku` | `opencode-go/deepseek-v4.1-flash` (`qa`: `opencode-go/glm-5.3-flash`) |
+| Modelo | Claude Code |
+|---|---|
+| Alto | `opus` |
+| Medio | `sonnet` |
+| Chico | `haiku` |
 
-En OpenCode, la sesión principal va con `opencode-go/glm-5.3`; los resúmenes internos (`small_model`) y los agentes que en Claude
-Code heredan el modelo de la sesión (`deploy`, `server2`, `documentos`, `videos`, `tts-finetune`, `ventas`), con
-`opencode-go/deepseek-v4.1-flash`.
+En OpenCode ningún agente fija modelo: todos corren con el de la sesión que los lanza (`model` de `opencode.json`,
+`opencode-go/glm-5.3`, o el que se elija en la sesión); `small_model` (`opencode-go/deepseek-v4.1-flash`) es para los resúmenes
+internos. `desarrollador-n1`, `-n2` y `-n3` quedan como el mismo agente con el nivel en el nombre.
 
 | Paso | Claude Code | OpenCode |
 |---|---|---|
-| Desarrollador del nivel N | `desarrollador`, con `model` en el lanzamiento | `desarrollador-n1`, `-n2` o `-n3`: el modelo es fijo por agente |
+| Desarrollador del nivel N | `desarrollador`, con `model` en el lanzamiento | `desarrollador-n1`, `-n2` o `-n3`, con el modelo de la sesión |
 | Corrección al mismo agente | `SendMessage` | `task` con el `task_id` que devolvió |
 | Solo lectura del `technical-leader` | Hook `.claude/hooks/solo-lectura.py` | Permisos `edit` y `bash` de `opencode.json` |
 | Herramientas de cada agente | `tools` de la cabecera | `permission` de `opencode.json`; el MCP `atentina` (producción) está negado a todos los subagentes |
@@ -210,6 +210,10 @@ Medido el 5-nov-2026 sobre las primeras 36 corridas del ciclo: la implementació
   o con cambios locales. Puede haber otras
   sesiones de agente en el repo y en los contenedores: mirar `git status` y `docker ps` antes de cambiar algo, y no revertir
   cambios ajenos.
+- Un script que prueba un agente contra producción (`engine.new_conversation` en el contenedor `app`) borra al
+  terminar lo que creó, con `delete_conversations` de `app/services/calls.py` en un `finally`: si no, suma en
+  Reportes y, con canal `whatsapp` y sin hilo, no se ve ni en Conversaciones ni en Mensajes. Para probar sin
+  script: el chat de prueba del panel o los casos de prueba.
 - No reiniciar servicios ni lanzar pruebas que nadie pidió. Antes de recrear algo que corta llamadas:
   `make calls-active` (falla si hay alguna). Ej.: `make calls-active && make up-agent`.
 - **Comandos para el usuario, siempre con `make`.** Si un paso no tiene target, se agrega al `Makefile` con
