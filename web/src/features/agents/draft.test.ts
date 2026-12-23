@@ -719,3 +719,72 @@ describe('textos sugeridos de la definición (null = ausente)', () => {
     expect(pathLabel(d, 'channels.whatsapp.instructions')).toBe('Canales › WhatsApp › instrucciones');
   });
 });
+
+describe('base de conocimiento (knowledge)', () => {
+  const knowledge = {
+    bases: ['precios', 'horarios'],
+    when: 'Cuando pregunten algo de la empresa.',
+    media_when: 'Cuando pidan fotos o videos.',
+    max_results: 5,
+    gaps: { enabled: true, base: 'horarios', instructions: 'Anotá los huecos.' },
+  };
+
+  it('sin knowledge el borrador arranca vacío y no agrega el bloque', () => {
+    const d = toDraft(def);
+    expect(d.knowledge).toEqual({
+      bases: [],
+      when: null,
+      mediaWhen: null,
+      maxResults: 3,
+      gaps: { enabled: false, base: null, instructions: null },
+    });
+    expect(fromDraft(d)).not.toHaveProperty('knowledge');
+  });
+
+  it('ida y vuelta con el bloque completo; lo ausente no viaja', () => {
+    expect(fromDraft(toDraft({ ...def, knowledge }))).toMatchObject({ knowledge });
+    const d = toDraft({ ...def, knowledge: { bases: ['precios'] } });
+    expect(d.knowledge).toEqual({
+      bases: ['precios'],
+      when: null,
+      mediaWhen: null,
+      maxResults: 3,
+      gaps: { enabled: false, base: null, instructions: null },
+    });
+    const out = fromDraft(d) as { knowledge: Record<string, unknown> & { gaps: Record<string, unknown> } };
+    expect(out.knowledge).toMatchObject({
+      bases: ['precios'],
+      max_results: 3,
+      gaps: { enabled: false },
+    });
+    expect(out.knowledge).not.toHaveProperty('when');
+    expect(out.knowledge).not.toHaveProperty('media_when');
+    expect(out.knowledge.gaps).not.toHaveProperty('base');
+    expect(out.knowledge.gaps).not.toHaveProperty('instructions');
+  });
+
+  it('sin bases no va y con tu propio agente tampoco', () => {
+    const d = toDraft({ ...def, knowledge });
+    expect(fromDraft({ ...d, knowledge: { ...d.knowledge, bases: [] } })).not.toHaveProperty('knowledge');
+    expect(fromDraft({ ...d, external: { ...EXTERNAL_DEFAULTS } as never })).not.toHaveProperty(
+      'knowledge',
+    );
+  });
+
+  it('los errores de knowledge llevan a Conocimiento con su nombre', () => {
+    const d = toDraft({ ...def, knowledge });
+    expect(errorTarget(d, 'knowledge.bases.0')).toEqual({ section: 'conocimiento' });
+    expect(errorTarget(d, 'knowledge.gaps.instructions')).toEqual({ section: 'conocimiento' });
+    expect(pathLabel(d, 'knowledge.bases.0')).toBe('Conocimiento › bases › precios');
+    expect(pathLabel(d, 'knowledge.bases.1')).toBe('Conocimiento › bases › horarios');
+    expect(pathLabel(d, 'knowledge.when')).toBe('Conocimiento › cuándo buscar');
+    expect(pathLabel(d, 'knowledge.media_when')).toBe(
+      'Conocimiento › cuándo mandar fotos y videos',
+    );
+    expect(pathLabel(d, 'knowledge.max_results')).toBe('Conocimiento › resultados por búsqueda');
+    expect(pathLabel(d, 'knowledge.gaps.base')).toBe('Conocimiento › Huecos › base sugerida');
+    expect(pathLabel(d, 'knowledge.gaps.instructions')).toBe(
+      'Conocimiento › Huecos › instrucciones de los huecos',
+    );
+  });
+});

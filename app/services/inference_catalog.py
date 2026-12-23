@@ -10,35 +10,71 @@ del .env. Nunca se devuelve: solo `last4`.
 """
 import asyncio
 import re
+import time
 from urllib.parse import urlparse
 
 import anthropic
+import httpx
 import openai
 from pydantic import ValidationError
-from sqlalchemy import select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from ..db import utcnow
 from ..llm import checks
+from ..llm import embeddings
+from ..llm import openrouter
 from ..llm import params as llm_params
-from ..llm.catalog import internal_hosts, restricted, server_spec
+from ..llm.catalog import internal_hosts, restricted, server_key, server_spec
 from ..llm.client import LLMClient
 from ..llm.openrouter import OpenRouterProvider, provider_body
-from ..llm.spec import NONE, OPENROUTER_URL
-from ..models import Agent, Client, InferenceModel, InferenceServer, InferenceServerClient
+from ..llm.spec import NONE, OPENROUTER_HEADERS, OPENROUTER_URL
+from ..models import (
+    Agent,
+    Client,
+    InferenceModel,
+    InferenceServer,
+    InferenceServerClient,
+    KnowledgeEntry,
+    KnowledgeGap,
+)
 from ..whatsapp import crypto
 from .errors import Conflict, Invalid, NotFound
 from .llm_connections import check_base_url
 
 KINDS = ("openai_compatible", "openrouter")
+TASKS = ("chat", "embedding")
 REASONING = ("template", "effort", "none")
 SLUG = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+MAX_QUERY_PREFIX = 500
 
 
 def _check_kind(kind: str) -> str:
     if kind not in KINDS:
         raise Invalid(f"kind: {', '.join(KINDS)}", "invalid_kind")
     return kind
+
+
+def _check_task(task: str) -> str:
+    if task not in TASKS:
+        raise Invalid(f"task: {', '.join(TASKS)}", "invalid_task")
+    return task
+
+
+def _check_query_prefix(query_prefix: str | None) -> str:
+    value = query_prefix or ""
+    if len(value) > MAX_QUERY_PREFIX:
+        raise Invalid(f"query_prefix: hasta {MAX_QUERY_PREFIX} caracteres", "invalid_query_prefix")
+    return value
+
+
+def _check_embedding_fields(task: str, *, params, defaults, thinking_defaults, provider, reasoning) -> None:
+    """Un modelo de embeddings no lleva parametros de chat, defaults, razonamiento ni enrutado de proveedores."""
+    if task != "embedding":
+        return
+    if params or defaults or thinking_defaults or provider is not None or (reasoning or "none") != "none":
+        raise Invalid("Un modelo de embeddings no lleva params, defaults, thinking_defaults, provider ni "
+                      "razonamiento", "invalid_embedding")
 
 
 def check_server_url(kind: str, base_url: str | None) -> str:
@@ -157,8 +193,9 @@ def create_server(s: Session, *, name: str, kind: str, base_url: str | None, api
     return row
 
 
-def _default_of_server(s: Session, server_id: str) -> InferenceModel | None:
+def _default_of_server(s: Session, server_id: str, task: str = "chat") -> InferenceModel | None:
     return s.scalar(select(InferenceModel).where(InferenceModel.server_id == server_id,
+                                                 InferenceModel.task == task,
                                                  InferenceModel.is_default.is_(True)))
 
 
@@ -178,9 +215,10 @@ def update_server(s: Session, row: InferenceServer, changes: dict) -> InferenceS
     for field in ("affinity", "retries", "timeout", "enabled"):
         if field in changes and changes[field] is not None:
             setattr(row, field, changes[field])
-    if (row.kind == "openrouter" or restricted(row)) and _default_of_server(s, row.id) is not None:
+    if (row.kind == "openrouter" or restricted(row)) and _default_of_server(s, row.id, "chat") is not None:
         raise Invalid("El modelo default no puede quedar en un servidor restringido", "default_restricted")
-    if not row.enabled and _default_of_server(s, row.id) is not None:
+    if not row.enabled and (_default_of_server(s, row.id, "chat") is not None
+                            or _default_of_server(s, row.id, "embedding") is not None):
         raise Invalid("El servidor del modelo default no se puede deshabilitar", "default_server_disabled")
     s.flush()
     return row
@@ -280,34 +318,42 @@ def used_by(s: Session) -> dict[str, int]:
     return count
 
 
-def _validate_default(server: InferenceServer, enabled: bool) -> None:
+def _validate_default(server: InferenceServer, enabled: bool, task: str = "chat") -> None:
     if not enabled:
         raise Invalid("El modelo default no se puede deshabilitar", "default_disabled")
     if not server.enabled:
         raise Invalid("El servidor del modelo default tiene que estar habilitado", "default_disabled")
-    if server.kind != "openai_compatible":
-        raise Invalid("El modelo default tiene que estar en un servidor openai_compatible",
-                      "default_restricted")
-    if restricted(server):
-        raise Invalid("El modelo default tiene que estar en un servidor no restringido", "default_restricted")
+    if task == "chat":
+        # El default de chat va en un servidor propio; el de embeddings puede estar en OpenRouter (restringido).
+        if server.kind != "openai_compatible":
+            raise Invalid("El modelo default tiene que estar en un servidor openai_compatible",
+                          "default_restricted")
+        if restricted(server):
+            raise Invalid("El modelo default tiene que estar en un servidor no restringido", "default_restricted")
 
 
-def _set_default(s: Session, model_id: str) -> None:
+def _set_default(s: Session, task: str, model_id: str) -> None:
     s.execute(update(InferenceModel).where(InferenceModel.is_default.is_(True),
+                                           InferenceModel.task == task,
                                            InferenceModel.id != model_id).values(is_default=False))
 
 
 def create_model(s: Session, *, slug: str, label: str, description: str, server_id: str, model: str,
                  provider: dict | None, reasoning: str, params: list[str], defaults: dict,
-                 thinking_defaults: dict, is_default: bool, enabled: bool) -> InferenceModel:
+                 thinking_defaults: dict, is_default: bool, enabled: bool, task: str = "chat",
+                 query_prefix: str = "") -> InferenceModel:
     if not SLUG.fullmatch(slug):
         raise Invalid("slug: minusculas, numeros, punto, guion y guion bajo; hasta 64, empieza con "
                       "letra o numero", "invalid_slug")
     if s.scalar(select(InferenceModel.id).where(InferenceModel.slug == slug)) is not None:
         raise Conflict(f"Ya hay un modelo con el slug {slug!r}", "slug_taken")
+    task = _check_task(task)
+    query_prefix = _check_query_prefix(query_prefix)
     host = _model_server(s, server_id)
     if not model.strip():
         raise Invalid("model: no puede estar vacio")
+    _check_embedding_fields(task, params=params, defaults=defaults, thinking_defaults=thinking_defaults,
+                            provider=provider, reasoning=reasoning)
     if reasoning not in REASONING:
         raise Invalid(f"reasoning: {', '.join(REASONING)}", "invalid_reasoning")
     params = _validate_params_names(params, host.kind)
@@ -317,12 +363,12 @@ def create_model(s: Session, *, slug: str, label: str, description: str, server_
     if provider is not None and host.kind != "openrouter":
         raise Invalid("provider: solo en un servidor OpenRouter", "provider_not_supported")
     if is_default:
-        _validate_default(host, enabled)
-        _set_default(s, "")
+        _validate_default(host, enabled, task)
+        _set_default(s, task, "")
     row = InferenceModel(slug=slug, label=_check_label(label), description=description or "",
-                         server_id=host.id, model=model.strip(), provider=provider, reasoning=reasoning,
-                         params=params, defaults=defaults, thinking_defaults=thinking_defaults,
-                         is_default=is_default, enabled=enabled)
+                         server_id=host.id, model=model.strip(), task=task, query_prefix=query_prefix,
+                         provider=provider, reasoning=reasoning, params=params, defaults=defaults,
+                         thinking_defaults=thinking_defaults, is_default=is_default, enabled=enabled)
     s.add(row)
     s.flush()
     return row
@@ -331,6 +377,8 @@ def create_model(s: Session, *, slug: str, label: str, description: str, server_
 def update_model(s: Session, row: InferenceModel, changes: dict) -> InferenceModel:
     if "slug" in changes:
         raise Invalid("El slug de un modelo no se puede cambiar", "slug_immutable")
+    if "task" in changes:
+        raise Invalid("El tipo de un modelo no se puede cambiar", "task_immutable")
     values = {
         "label": changes.get("label") if changes.get("label") is not None else row.label,
         "description": (changes["description"] or "") if "description" in changes else row.description,
@@ -342,11 +390,16 @@ def update_model(s: Session, row: InferenceModel, changes: dict) -> InferenceMod
         "defaults": changes["defaults"] if "defaults" in changes else dict(row.defaults or {}),
         "thinking_defaults": (changes["thinking_defaults"] if "thinking_defaults" in changes
                               else dict(row.thinking_defaults or {})),
+        "query_prefix": (changes["query_prefix"] if "query_prefix" in changes else row.query_prefix),
         "is_default": (bool(changes["is_default"]) if changes.get("is_default") is not None
                        else row.is_default),
         "enabled": (bool(changes["enabled"]) if changes.get("enabled") is not None else row.enabled),
     }
     host = _model_server(s, values["server_id"])
+    values["query_prefix"] = _check_query_prefix(values["query_prefix"])
+    _check_embedding_fields(row.task, params=values["params"], defaults=values["defaults"],
+                            thinking_defaults=values["thinking_defaults"], provider=values["provider"],
+                            reasoning=values["reasoning"])
     if values["reasoning"] not in REASONING:
         raise Invalid(f"reasoning: {', '.join(REASONING)}", "invalid_reasoning")
     params = _validate_params_names(values["params"], host.kind)
@@ -356,14 +409,14 @@ def update_model(s: Session, row: InferenceModel, changes: dict) -> InferenceMod
     if provider is not None and host.kind != "openrouter":
         raise Invalid("provider: solo en un servidor OpenRouter", "provider_not_supported")
     if values["is_default"]:
-        _validate_default(host, bool(values["enabled"]))
+        _validate_default(host, bool(values["enabled"]), row.task)
     if row.is_default and "is_default" in changes and not values["is_default"]:
         raise Invalid("El modelo default no se des-marca: marcá otro modelo como default",
                       "default_unset")
     if row.is_default and not values["enabled"]:
         raise Invalid("El modelo default no se puede deshabilitar", "default_disabled")
     if values["is_default"] and not row.is_default:
-        _set_default(s, row.id)
+        _set_default(s, row.task, row.id)
     if {"model", "server_id", "provider", "params", "reasoning"} & set(changes):
         row.last_test_at = row.last_test_ok = None
         row.last_test_detail = ""
@@ -371,19 +424,83 @@ def update_model(s: Session, row: InferenceModel, changes: dict) -> InferenceMod
     row.server_id, row.model, row.provider = host.id, values["model"], provider
     row.reasoning, row.params = values["reasoning"], params
     row.defaults, row.thinking_defaults = defaults, thinking_defaults
+    row.query_prefix = values["query_prefix"]
     row.is_default, row.enabled = values["is_default"], values["enabled"]
     s.flush()
     return row
 
 
+def _embedding_fingerprint(row: InferenceModel, model: str | None = None) -> str:
+    return f"atentina:{row.slug}:{model if model is not None else row.model}"
+
+
+def embedding_index(s: Session, row: InferenceModel) -> dict[str, int]:
+    """Avance del reindexado de un default de embeddings: entradas y huecos con su huella sobre el total."""
+    fingerprint = _embedding_fingerprint(row)
+    total_entries = s.scalar(select(func.count()).select_from(KnowledgeEntry)) or 0
+    total_gaps = s.scalar(select(func.count()).select_from(KnowledgeGap)) or 0
+    done_entries = s.scalar(select(func.count()).select_from(KnowledgeEntry).where(
+        KnowledgeEntry.embedding.isnot(None), KnowledgeEntry.embedding_model == fingerprint)) or 0
+    done_gaps = s.scalar(select(func.count()).select_from(KnowledgeGap).where(
+        KnowledgeGap.embedding.isnot(None), KnowledgeGap.embedding_model == fingerprint)) or 0
+    return {"done": done_entries + done_gaps, "total": total_entries + total_gaps}
+
+
+async def reindex_preview(s: Session, row: InferenceModel, model: str) -> dict:
+    """Lo que se reindexaría si el modelo `model` quedara con la huella de `row`: filas (entradas y huecos) que
+    quedarían con otra huella, tokens estimados (caracteres / 4) y costo con el precio de OpenRouter si el
+    servidor del modelo es OpenRouter y trae precio; si no, `cost_usd` es None."""
+    fingerprint = _embedding_fingerprint(row, model)
+    cond_entries = or_(KnowledgeEntry.embedding.is_(None), KnowledgeEntry.embedding_model.is_(None),
+                       KnowledgeEntry.embedding_model != fingerprint)
+    cond_gaps = or_(KnowledgeGap.embedding.is_(None), KnowledgeGap.embedding_model.is_(None),
+                    KnowledgeGap.embedding_model != fingerprint)
+    entries = s.execute(select(KnowledgeEntry.title, KnowledgeEntry.content, KnowledgeEntry.media_text)
+                        .where(cond_entries)).all()
+    gaps = list(s.scalars(select(KnowledgeGap.question).where(cond_gaps)))
+    chars = sum(len(f"{title}\n{content}\n{media}".strip()) for title, content, media in entries)
+    chars += sum(len(question or "") for question in gaps)
+    tokens = chars // 4
+    host = server(s, row.server_id)
+    price = await openrouter.model_price(model) if host.kind == llm_params.OPENROUTER else None
+    return {"entries": len(entries), "gaps": len(gaps), "tokens": tokens,
+            "cost_usd": tokens * price if price is not None else None}
+
+
+def _probe_embedding(host: InferenceServer, row: InferenceModel) -> tuple[bool, str]:
+    """La prueba de un modelo de embeddings: embebe dos textos y mide dimensión y tiempo."""
+    emb = embeddings.Embedder(
+        url=host.base_url.rstrip("/"), key=server_key(host), model=row.model, slug=row.slug,
+        query_prefix=row.query_prefix or "",
+        headers=OPENROUTER_HEADERS if host.kind == llm_params.OPENROUTER else None)
+    started = time.perf_counter()
+    try:
+        vecs = embeddings.embed_sync(emb, ["prueba 1", "prueba 2"], timeout=host.timeout or 30)
+    except embeddings.EmbedError as e:
+        return False, str(e)[:255]
+    except httpx.HTTPError as e:
+        return False, f"sin conexión con el proveedor: {type(e).__name__}"
+    except Exception as e:                      # noqa: BLE001  respuesta que no es JSON, etc.
+        return False, f"error del proveedor: {type(e).__name__}"
+    if len(vecs) != 2:
+        return False, f"el proveedor devolvió {len(vecs)} vectores para 2 textos"
+    dims = {len(v) for v in vecs}
+    if len(dims) != 1:
+        return False, "el proveedor devolvió dimensiones distintas"
+    return True, f"{dims.pop()} dimensiones · {round((time.perf_counter() - started) * 1000)} ms"
+
+
 def test_model(s: Session, row: InferenceModel) -> InferenceModel:
-    """La prueba de salida JSON guiada (la de las BYOK) con el modelo del catalogo."""
+    """La prueba del modelo: chat, salida JSON guiada (la de las BYOK); embeddings, dos textos embebidos."""
     host = server(s, row.server_id)
     try:
-        client = LLMClient(server_spec(host, row))
+        if row.task == "embedding":
+            ok, detail = _probe_embedding(host, row)
+        else:
+            client = LLMClient(server_spec(host, row))
+            ok, detail = asyncio.run(checks.probe(client))
     except crypto.TokenKeyMissing as e:
         raise Invalid(e.message, "wa_token_key_missing") from None
-    ok, detail = asyncio.run(checks.probe(client))
     row.last_test_at, row.last_test_ok, row.last_test_detail = utcnow(), ok, detail[:255]
     s.flush()
     return row

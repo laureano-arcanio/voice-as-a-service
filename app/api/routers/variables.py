@@ -22,4 +22,7 @@ def variable_catalog(_: CurrentPrincipal):
         "summary_instructions": suggested.SUMMARY_INSTRUCTIONS,
         "handoff_summary_prompt": suggested.HANDOFF_SUMMARY_PROMPT,
         "repeat_when": suggested.REPEAT_WHEN,
+        "knowledge_when": suggested.KNOWLEDGE_WHEN,
+        "knowledge_media_when": suggested.KNOWLEDGE_MEDIA_WHEN,
+        "gaps_instructions": suggested.GAPS_INSTRUCTIONS,
     }, "protocol": protocol.entries()}

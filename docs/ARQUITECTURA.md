@@ -157,6 +157,8 @@ tiers 1───* clients 1───* agents 1───* agent_versions
                 ├───* user_presence, events
                 ├───* tools 1───* tool_versions; tool_runs
                 ├───* client_secrets, credentials, llm_connections
+                ├───* knowledge_bases 1───* knowledge_entries 1───* knowledge_media
+                │               └───* knowledge_gaps 1───* knowledge_gap_conversations
                 ├───* wa_accounts 1───* wa_routes, wa_threads, wa_account_status_log
                 └───* conversations 1───1 call_logs        (voz y web)
                          │          1───1 wa_threads       (WhatsApp)
@@ -173,7 +175,7 @@ incluido.
 
 | Tabla | Claves y reglas |
 |---|---|
-| `tiers` | Límites de llamadas: `max_concurrent_calls`, `max_calls_per_hour`/`_day`/`_month`, `call_minutes` (bolsa unificada, `unified_minutes=true`) o `inbound_minutes`/`outbound_minutes` (`unified_minutes=false`), `max_phone_numbers`. Campañas y agenda: `campaign_channels` (`[]`, `whatsapp`, `voice`), `max_campaigns_per_month`, `max_campaign_contacts`, `max_campaign_concurrency`, `max_contacts`, `campaign_followup`. Inferencia: `api_llm_input_tokens`, `api_llm_output_tokens`, `api_tts_minutes`, `api_stt_minutes`, `api_rate_limit`. Funciones: `max_call_links`, `max_team_members`, `max_tools`, `media_storage_mb` (MB para imágenes y videos que devuelven las herramientas; 0 = no incluido, NULL = sin tope, default 200), `code_tools`, `whatsapp`, `max_wa_qr_accounts` (0 = no incluido, NULL = sin tope), `external_agent`, `white_label`, `advanced_reports`, `direct_calls`. Chat web: `max_web_widgets`, `web_chat_conversations_month`, `web_chat_max_concurrent`, `web_chat_turns_month`. Venta: `price_ars` (NULL = no se vende por el dashboard, 0 = el gratis del registro), `public` (se ofrece en el registro y en Plan), `sort`. `internal`: el tier de Atentina, no se ofrece ni cuenta en las estadísticas. Ver "Funciones por plan". |
+| `tiers` | Límites de llamadas: `max_concurrent_calls`, `max_calls_per_hour`/`_day`/`_month`, `call_minutes` (bolsa unificada, `unified_minutes=true`) o `inbound_minutes`/`outbound_minutes` (`unified_minutes=false`), `max_phone_numbers`. Campañas y agenda: `campaign_channels` (`[]`, `whatsapp`, `voice`), `max_campaigns_per_month`, `max_campaign_contacts`, `max_campaign_concurrency`, `max_contacts`, `campaign_followup`. Inferencia: `api_llm_input_tokens`, `api_llm_output_tokens`, `api_tts_minutes`, `api_stt_minutes`, `api_rate_limit`. Funciones: `max_call_links`, `max_team_members`, `max_tools`, `max_knowledge_entries` (entradas de la base de conocimiento; 0 = no incluido, NULL = sin tope, default 0), `media_storage_mb` (MB para imágenes y videos de las herramientas y de la base de conocimiento, cuota compartida por `sha256`; 0 = no incluido, NULL = sin tope, default 200), `code_tools`, `whatsapp`, `max_wa_qr_accounts` (0 = no incluido, NULL = sin tope), `external_agent`, `white_label`, `advanced_reports`, `direct_calls`. Chat web: `max_web_widgets`, `web_chat_conversations_month`, `web_chat_max_concurrent`, `web_chat_turns_month`. Venta: `price_ars` (NULL = no se vende por el dashboard, 0 = el gratis del registro), `public` (se ofrece en el registro y en Plan), `sort`. `internal`: el tier de Atentina, no se ofrece ni cuenta en las estadísticas. Ver "Funciones por plan". |
 | `clients` | `slug` único, `tier_id` (RESTRICT), `active`, `created_via`, datos fiscales (`legal_name`, `tax_id`, `tax_condition`), `call_emails` y `call_emails_to` (sin uso desde 0064), `direct_recording_notice`, `industry` y `website` (asistente de primera vez, [`features/PRIMERA_VEZ.md`](features/PRIMERA_VEZ.md)), contenido de la API (`store_api_content`, `true`; `api_content_retention_days`, 30, NULL = indefinido). |
 | `client_limit_adjustments` | Ajuste de un límite numérico del tier para un cliente: `field`, `mode` (`add`/`set`), `value`, `starts_on`/`ends_on` (inclusive, `BILLING_TIMEZONE`), `note`, `created_by`. Ver "Límites por tier". |
 | `client_branding` | 1:1 con el cliente (PK `client_id`): `enabled`, `logo`, `logo_ratio`, `color_primary`, `color_header`, `color_accent`, `powered_by`, `updated_by`. Ver "Marca blanca". |
@@ -194,7 +196,8 @@ incluido.
 | `agent_test_cases` | Caso de eval: copia de la conversación (`snapshot` con mensajes, turno del usuario y variables sin las `tool:*`), resultados de herramienta grabados (`tool_results`), `checks`, `known_failure`, origen (`source_conversation_id`, SET NULL al borrar la llamada) y versión de origen. Por cliente y agente ([`features/CASOS_DE_PRUEBA.md`](features/CASOS_DE_PRUEBA.md)). |
 | `agent_test_runs` | Corrida: `status` (queued/running/done/failed/cancelled), `repetitions`, `variants` (publicada y, con cambios, borrador), copia de nombre y chequeos de cada caso, `results`, `summary` (el `pasa X/N` y los `models` por variante, para lista e historial sin bajar `results`), `done/total`, tokens, `tool_revisions`, error, fechas y `cancel_requested_at` (pedido de cancelación de una en curso). Índice único parcial: una sola queued/running por agente. |
 | `conversations` | Estado del motor (`fields`, `messages`, `progress`; un mensaje con `dtmf` son teclas marcadas, texto `Marcó 123`: [EQUIPO_TELEFONIA](features/EQUIPO_TELEFONIA.md#teclas-marcadas)), `client_id`, `agent_id` + `agent_version` (RESTRICT; `agent_id` nulo en las directas), `channel` (`voice`, `whatsapp` o `webchat`, fijo al crearla), `status`. Al terminar: `outcome` (solo plataforma: `fuera_de_tema`; `goal`, congelada con sus valores históricos, ya no se escribe), `conversion` (`complete`, `partial`, `empty`), `llm_input_tokens`/`llm_output_tokens`. Post-call del agente: `post_call_status` (`armed`, `pending`, `running`, `done`, `failed`), `post_call_attempts`, `post_call_next_at` y `post_call_note` (solo el mensaje para el operador). Extracción final de una llamada de voz en la cola de la app: `analysis_status` (`armed`, `pending`, `running`, `done`, `failed`; NULL si no corresponde: WhatsApp, texto, sin `analysis`, tu propio agente o anterior), `analysis_attempts` y `analysis_next_at`; con `armed`, `pending` o `running` el post-call espera. `legacy_workflow_id` para las anteriores a los agentes. |
-| `conversation_media` | Un medio (imagen o video) que devolvió una herramienta en un turno, rechazados incluidos (sin archivo): `client_id` y `conversation_id` (CASCADE), `turn`, `tool_slug`, `tool_revision`, `sha256`, `mime`, `bytes`, `width`, `height`, `duration_ms`, `caption`, `status` (`ok`, `rechazado`, `enviado`, `fallido`), `reason`, `source_host`, `created_at` y `expires_at`. Índices por `(client_id, sha256)`, `expires_at` y `conversation_id`. |
+| `conversation_media` | Un medio (imagen o video) que devolvió una herramienta o `send_media` en un turno, rechazados incluidos (sin archivo): `client_id` y `conversation_id` (CASCADE), `turn`, `tool_slug` (el de la herramienta o `knowledge:<base>`), `tool_revision` (el de la herramienta o de la base), `sha256`, `mime`, `bytes`, `width`, `height`, `duration_ms`, `caption`, `status` (`ok`, `rechazado`, `enviado`, `fallido`), `reason`, `source_host`, `created_at` y `expires_at`. Índices por `(client_id, sha256)`, `expires_at` y `conversation_id`. |
+| `knowledge_bases`, `knowledge_entries`, `knowledge_media`, `knowledge_gaps`, `knowledge_gap_conversations`, `knowledge_search_minutes` | Base de conocimiento ([`features/CONOCIMIENTO.md`](features/CONOCIMIENTO.md)): bases por cliente (`slug` único, `description`, `revision`), entradas (`title`, `content`, `enabled`, `source`, `media_text`, `embedding` bytea float32, `embedding_model` hasta 255, `updated_by`; `tsv` generada en PostgreSQL con `unaccent` e índice GIN), medios por entrada (hasta 5; `sha256`, `mime`, `bytes`, medidas, `description`, `position`; índice `(client_id, sha256)`; archivo en `RECORDINGS_DIR/knowledge/<client_id>/<sha256>.<ext>`, que va al espejo de R2 sin cifrar y cuenta en la cuota `media_storage_mb` compartida por `sha256` con `conversation_media` de las herramientas), huecos (`question`, `question_norm`, `team_answer`, `occurrences`, `status`, `answered_at`, `entry_id`/`similar_entry_id` SET NULL) y sus conversaciones (`excerpt`); búsquedas por minuto y origen (`atentina` o `cliente`: `ok`, `failed`; PK `minute, source`) para la métrica de la alerta. |
 | `call_logs` | Una por conversación de voz: `mode` (`saliente`, `entrante`, `prueba`, `web`, `loadtest`, `directa`, `celular`: de prueba al celular verificado, sin minutos), `status` (`pendiente`, `sonando`, `en_curso`, `finalizada`, `fallida`, `rechazada`, `cancelada`), `phone`, `phone_number_id`, inicio, fin, `duration_seconds`, `latency`, `ended_reason`, `sip_status`, `room` (para cortar), `campaign_contact_id`, `call_link_id`, `from_landing` (prueba de la demo de la landing, no del panel), `summary_email`, `user_id` y `answered_by` (`agent`/`team`), `opted_out_confirmed`, `line_id` (entrante: `UNIQUEID` del canal de Asterisk, nombre de su grabación completa), `split_arm`/`split_reason`/`split_percent`/`split_experiment` (reparto agente/equipo de la entrante: brazo, motivo, porcentaje y experimento; NULL sin reparto). Base del consumo. |
 | `phone_numbers` | `e164` único; `client_id` NULL = libre; `agent_id` solo con cliente (CHECK); `label`, `provider`, `assigned_at`, `suspended_at`. Quién atiende: `answer_mode` (`agent`, el default, o `team`), `strategy` (`sequential`/`round_robin`, con `last_member_id`: la última que atendió en su celular), `ring_first`, `ring_seconds`, `schedule`, `team_fallback` (`agent`, `member`, `voicemail`, `hangup`), `team_fallback_member_id` (la persona de `member`; SET NULL), `team_fallback_message`, `team_connect_on_answer` (conecta apenas atiende el teléfono), `team_hold_music`, `team_retry_seconds`/`team_retry_interval_seconds`/`team_retry_message` (reintentos antes del respaldo), `team_busy_message`/`team_no_answer_message` (aviso apenas una persona da ocupado o no atiende, una vez por motivo), `record_full_call` (graba la llamada completa; marcador del spool en `app/services/line_spool.py`), y el reparto agente/equipo ([EQUIPO_TELEFONIA](features/EQUIPO_TELEFONIA.md#reparto-agenteequipo-ab)): `agent_percent` (0-100, con `team`), `split_experiment`/`split_started_at` y `split_max_agent_calls` (tope de activas del brazo agente); personas en `phone_number_members`. |
 | `call_links` | Un link por agente: `token`, textos de la página, `image`, `max_call_seconds`, `max_concurrent`, `daily_minutes`, `paused`, `revoked_at` ([`features/LINK_LLAMADA.md`](features/LINK_LLAMADA.md)). |
@@ -218,7 +221,7 @@ incluido.
 | `client_secrets`, `agent_secrets`, `credentials` | Secretos del cliente con valor propio opcional por agente (cifrados, `last4`) y credenciales de autenticación de una API. | ídem |
 | `llm_connections` | Conexión de LLM del cliente: `kind` (`openai_compatible`, `openrouter`, `anthropic`), `base_url`, `api_key_enc`, `default_model`, `json_mode`, última prueba. | [`LLM_CONEXIONES.md`](features/LLM_CONEXIONES.md) |
 | `inference_servers` | Servidor del catálogo de Atentina: `kind` (`openai_compatible`, `openrouter`), `base_url`, `api_key_enc` (NULL = clave interna), `last4`, afinidad, reintentos, timeout, `enabled`. | ídem, "Modelos de Atentina" |
-| `inference_models` | Modelo del catálogo: `slug` inmutable, `server_id`, `model`, `provider` (solo OpenRouter), `reasoning`, `params`, `defaults`, `thinking_defaults`, `is_default` único, `enabled`, última prueba. | ídem |
+| `inference_models` | Modelo del catálogo: `slug` inmutable, `server_id`, `model`, `task` (`chat` o `embedding`, inmutable), `provider` (solo OpenRouter), `reasoning`, `params`, `defaults`, `thinking_defaults`, `query_prefix` (embeddings, hasta 500), `is_default` único parcial por `task`, `enabled`, última prueba. | ídem |
 | `inference_server_clients` | Cliente habilitado en un servidor restringido (PK `server_id` + `client_id`): `api_key_enc` (NULL = la key global del servidor, cifrada como las demás), `last4`, `created_by`. Sin fila, el cliente no usa los modelos de ese servidor. | ídem |
 
 ### WhatsApp
@@ -294,10 +297,12 @@ La definición es un JSON (`app/conversation/models.py`, clase `Workflow`; JSON 
   editor y los textos sugeridos (`channel_instructions`, `summary_instructions`, `handoff_summary_prompt`,
   `repeat_when`), y `protocol` (`[{key, label, text, channels}]`): los textos fijos que recibe el modelo además de la
   definición y las herramientas (marca de las notas de voz, teclas, arranque con Anthropic, nota y error de las
-  herramientas del cliente, recorte, resultado de `transfer_call`, formato del resumen de derivación y estructura del
-  pedido del análisis). Los arma `app/llm/protocol.py` desde las constantes que usa el motor, sin copiar textos.
+  herramientas del cliente, recorte, resultado de `transfer_call`, formato del resumen de derivación, línea y
+  resultado omitido de una herramienta en el análisis, y estructura del pedido del análisis). Los arma
+  `app/llm/protocol.py` desde las constantes que usa el motor, sin copiar textos.
 - **Textos de comportamiento** (`app/conversation/suggested.py`): `channels.{voice,whatsapp,webchat}.instructions`,
-  `analysis.summary_instructions`, `handoff.summary_prompt` y `turn_attention.repeat_when`. Ausentes o `null` (también
+  `analysis.summary_instructions`, `handoff.summary_prompt`, `turn_attention.repeat_when`, `knowledge.when`,
+  `knowledge.media_when` y `knowledge.gaps.instructions`. Ausentes o `null` (también
   `channels: {}` o un canal `{}`) toman el texto sugerido; `""` no agrega nada. Al guardar quedan escritos (el sugerido,
   si no venían): un `PUT` de una definición vieja sin tocar crea una versión nueva. Son literales, sin `{{variables}}`.
   Los sugeridos están congelados (`tests/test_suggested.py`): cambiarlos cambiaría los agentes guardados sin el campo,
@@ -332,6 +337,12 @@ La definición es un JSON (`app/conversation/models.py`, clase `Workflow`; JSON 
   (`connection`, `model`, `system`, `first_token_timeout_ms`, `error_message`, `max_errors`, `on_errors`
   `hang_up` o `transfer:<area_id>`), sin el prompt de la definición ni extracción; no va con `tools`.
   `AgentOut.own_agent` lo marca ([`features/LLM_CONEXIONES.md`](features/LLM_CONEXIONES.md)).
+- **`knowledge`** (opcional, no con `external`): la base de conocimiento del agente
+  ([`features/CONOCIMIENTO.md`](features/CONOCIMIENTO.md)). `bases` (1 a 10 slugs de bases del cliente), `when`
+  (hasta 300, sugerido), `media_when` (hasta 300, sugerido) y `max_results` (1 a 5, default 3) alimentan las
+  herramientas de plataforma `search_knowledge`, que sí se ejecuta, y `send_media` cuando el canal muestra medios y
+  alguna base tiene medios; `gaps` (T6) activa los huecos del análisis. Al guardar se valida el plan, que cada base
+  sea del cliente y que ninguna herramienta del cliente use los slugs `search_knowledge` o `send_media`.
 - **`handoff`:** áreas (`area_id` y `when`, hasta 10), música de espera (`hold_music`: `enabled`, `track` de
   `GET /hold-music`, `volume`) y `summary_prompt` (hasta 2.000; el pedido del resumen para la persona del equipo, sin
   bloque el sugerido). Al guardar se valida que cada área sea del cliente. El modelo deriva con
@@ -407,7 +418,11 @@ Uno solo (`app/conversation/engine.py`, `ConversationEngine`), igual para voz, W
   conversación tiene áreas: las del agente en una llamada, y por WhatsApp de texto las que tienen plantilla;
   `repeat_last_reply` sin parámetros, solo en voz con `turn_attention` activo: repite la última respuesta y
   el motor pone el texto, sin otra vuelta al LLM ni extracción; su descripción empieza con `turn_attention.repeat_when`;
-  `app/llm/platform_tools.py`). La lista sale de `platform_tools.offered` (la plataforma primero), la misma en los
+  `search_knowledge`, solo con `knowledge` en la definición y sus bases resueltas: sí se ejecuta y vuelve al modelo
+  con el resultado, con `max_results` de la definición; `send_media` con `ids` (hasta 5), solo con `knowledge` y
+  cuando la conversación decidió ofrecerlo: no se ejecuta, `apply` junta los ids y el motor adjunta los medios en
+  `process_turn`; `app/llm/platform_tools.py`). La lista sale de
+  `platform_tools.offered` (la plataforma primero), la misma en los
   clientes OpenAI y Anthropic, tu propio agente y la vista previa; cada turno deja en `progress.model_tools` las del
   último turno (`{name, origin, description, parameters}`; el origen sale de la posición, no del nombre). La
   plataforma ejecuta, dice una frase de voz mientras tanto y le devuelve el resultado; tope de rondas por turno en
@@ -425,16 +440,38 @@ Uno solo (`app/conversation/engine.py`, `ConversationEngine`), igual para voz, W
   firmada en el chat web (`GET /public/web-widgets/{token}/media/{media_id}?e=&s=`) y por
   `GET /calls/{id}/media/{media_id}` con sesión en el panel; la lista `media` va en el detalle de llamadas y de chat
   web (`app/services/media_serve.py`, [`features/CHAT_WEB.md`](features/CHAT_WEB.md), "Medios").
+- **Medios de la base (`send_media`):** `send_media` se decide en el primer turno (canal que muestra medios y alguna
+  base del agente con medios; `Progress.knowledge_send_media`) y queda fijo en la lista de herramientas (prefix
+  cache); `search_knowledge` suma los ids que muestra en `Progress.knowledge_media_offered` (últimos 200). En
+  `process_turn`, antes de `_merge_media`, cada id se valida en un hilo (salió de una búsqueda de esta conversación y
+  es de una entrada habilitada de una base actual del agente, del cliente, con archivo), se arma un `MediaItem` y va
+  por el `StoreSink` del turno con origen `knowledge:<base>` y la revisión de la base (`media_store.MediaOrigin`): el
+  tope de 5 es el mismo del turno y la copia en `media/` no suma cuota. `Message.knowledge_media` (`[{id, estado}]`)
+  reconstruye la llamada y su resultado en `classic_history` y en `render_analysis_conversation`; la traza deja
+  entradas `kind: control` con `origen: knowledge`, `entrada` y `base`
+  ([`features/CONOCIMIENTO.md`](features/CONOCIMIENTO.md), "Medios").
 - **Qué LLM:** `app/llm/resolver.py` elige por turno entre el modelo de la plataforma (default y respaldo) y una
   conexión del cliente según `Workflow.llm`. Los modelos de la plataforma salen del catálogo (`app/llm/catalog.py`,
   `ModelCatalog`: `default()`, `get(slug)` y `stamp`, que invalida los clientes cacheados); `EnvCatalog` tiene uno,
   `atentina-conversational-v1`, armado del `.env` (`env_spec`). Lo leen también la API de inferencia (modelo, URL,
   key y `chat_template_kwargs`), `GET /llm/params` (`local_model`, `local_defaults`) y el worker.
 - **Análisis (extracción):** con `analysis`, una llamada guiada aparte con esquema `{"fields": {...}, "summary"}`
-  (`summary` si se pide), un system message con el `analysis.prompt` (o el default) y, si se pide resumen,
+  (`summary` si se pide; con `knowledge.gaps.enabled` suma `knowledge_gaps` requerido con `question`, `kind` y
+  `team_answer`, hasta 5, ver [`features/CONOCIMIENTO.md`](features/CONOCIMIENTO.md#huecos)), un system message con
+  el `analysis.prompt` (o el default) y, si se pide resumen,
   `analysis.summary_instructions`, y un user message con el nombre
-  del agente, los campos, las variables visibles y la conversación completa; una vez, al terminar (`end_call`) o al
-  cortar (`ConversationEngine.finish`). El modelo sale de `analysis.llm` o, sin él, de la etapa del turno
+  del agente, los campos, las variables visibles y la conversación completa en texto plano, un mensaje o una
+  herramienta por línea (`prompt.render_analysis_conversation`). En cada respuesta del agente van, en orden, sus
+  herramientas (`Message.tools`), la repetición (`repeat_last_reply`), el texto, la derivación (`transfer_call`
+  con el resultado de `handoff_result`), `send_media` (`Message.knowledge_media`) y el cierre (`end_call` con
+  `Message.end_call`: `terminada` o `fuera_de_tema`, que pone `process_turn`; tu propio agente no lo llena). Cada herramienta es
+  `herramienta {name}({arguments}) → {result}` (sin resultado, sin la flecha), en una línea; los argumentos se
+  recortan a 500 caracteres y el resultado a 1.500, y el total de las líneas de herramienta se reparte de la más
+  nueva a la más vieja con 20.000 caracteres; las que no entran van con `[resultado omitido por tamaño]`. El
+  resumen para la persona del equipo (`prompt.render_conversation`) no ve las herramientas ni sus resultados. Las
+  conversaciones viejas (sin `end_call`, con argumentos o resultados que no son texto) se renderizan con lo que
+  haya. Una vez, al terminar (`end_call`) o al cortar (`ConversationEngine.finish`). El modelo sale de
+  `analysis.llm` o, sin él, de la etapa del turno
   (`LLMResolver.for_analysis`). En voz la corre `app`, fuera del proceso de la llamada
   (`app/conversation/analysis.py`): el worker la arma al conectar (`analysis_status` en `armed`, con vencimiento) y
   `finalize` la deja en `pending`; el loop de la app (cada `ANALYSIS_TICK_SECONDS`, 2 s) reclama la fila y corre
@@ -626,6 +663,7 @@ Uno solo (`app/conversation/engine.py`, `ConversationEngine`), igual para voz, W
 | Números | `phone_numbers.assign`, cambio de tier o de tope | Números asignados; asignar toma el lock del cliente y el del número. |
 | Campañas | `limits.check_campaign_*` | Canal en `campaign_channels`, campañas iniciadas en el mes, contactos por campaña, `concurrency` de voz, seguimiento. Al perder un canal, sus campañas pasan a `paused`. |
 | Agenda, equipo, links, herramientas | `contacts.py`, `handoff.py`, `call_links.py`, `tools.py` | `max_contacts` (activos), `max_team_members`, `max_call_links`, `max_tools` y `code_tools`. |
+| Base de conocimiento | `features.py` (`knowledge`); el servicio de entradas lo corta | `max_knowledge_entries`: entradas por cliente (0 = no incluido, NULL = sin tope; techo de 2.000). |
 | WhatsApp por QR (no oficial) | `limits.check_wa_qr` (`app/whatsapp/qr.py`, reactivación en `whatsapp.py`) | `max_wa_qr_accounts` (cuentas QR activas del cliente; 0 = no incluido, NULL = sin tope) y tope global `WA_QR_MAX_SESSIONS` de cuentas QR activas de todos: 429 `whatsapp_not_in_plan` (alta y reactivación: exige WhatsApp en el plan), `whatsapp_qr_not_in_plan`, `whatsapp_qr_limit` y `wa_qr_capacity`; al reactivar, 409 `client_inactive` si el cliente está inactivo. |
 | Funciones sí/no | `limits.check_*`, `features.py` | Ver "Funciones por plan". |
 | API de inferencia | `deps.inference_access` + `InferenceGateway` | Tokens de entrada y salida, minutos de TTS y STT por mes y pedidos por minuto (`api_limiter`, en memoria); solo el uso por API key ([`API_INFERENCIA.md`](API_INFERENCIA.md)). |
@@ -647,7 +685,7 @@ Qué incluye un plan sale de los campos del tier, nunca del nombre.
 
 - **`TIER_HAS`** (`app/services/features.py`): una clave por función (`outbound_calls`, `campaigns_voice`,
   `campaigns_whatsapp`, `whatsapp`, `contacts`, `team`, `call_links`, `external_agent`, `custom_tools`,
-  `code_tools`, `white_label`, `advanced_reports`, `direct_calls`, `web_chat`, `whatsapp_qr`) con la condición
+  `code_tools`, `knowledge`, `white_label`, `advanced_reports`, `direct_calls`, `web_chat`, `whatsapp_qr`) con la condición
   sobre el tier. `plan_features` aplica lo mismo a los límites efectivos del cliente; `outbound_calls` pide además
   un número asignado.
 - **`GET /api/v1/plan/features`:** `{tier_name, free, features: {clave: {enabled, reason}}}`; `reason` dice en qué
@@ -680,6 +718,7 @@ Qué incluye un plan sale de los campos del tier, nunca del nombre.
 | Contactos / equipo / links | 0 / 0 / 1 | 500 / 2 / sin tope | 5.000 / 2 / sin tope | sin tope |
 | Chat web (widgets / conversaciones por mes / a la vez / turnos por mes) | 1 / 30 / 1 / 150 | sin tope / 300 / 2 / 3.000 | sin tope / 1.200 / 5 / 12.000 | sin tope |
 | Herramientas (código) | 0 | 3 (sí) | 10 (sí) | sin tope (sí) |
+| Entradas de conocimiento | 0 | 10 | 50 | sin tope |
 | Agente propio | No | No | Sí | Sí |
 | Marca blanca | No | No | Sí | Sí |
 | Reportes completos, llamadas directas | No | Sí | Sí | Sí |
@@ -743,7 +782,8 @@ esta sección es lo que lo protege. Código en `app/api/http.py` y `app/api/deps
 - **Otros topes por hora:** conversaciones de texto y turnos
   (`RATE_CONVERSATIONS_PER_HOUR`, `RATE_TURNS_PER_HOUR`), altas, plantillas, envíos por API y vinculación por QR de WhatsApp
   (`WA_SIGNUP_PER_HOUR`, `WA_TEMPLATES_PER_HOUR`, `WA_API_SENDS_PER_HOUR`, `WA_QR_LINKS_PER_HOUR`). Cuerpo de `/api`
-  hasta `API_MAX_BODY_BYTES` (1 MiB, 413), salvo subidas de imagen y STT.
+  hasta `API_MAX_BODY_BYTES` (1 MiB, 413), salvo subidas de imagen, STT y medios de la base de conocimiento
+  (hasta 16 MiB, ~21,4 MiB en base64).
 - **Loadtest:** `POST /calls {"loadtest": true}` solo para admin o `LOADTEST_CLIENT` (`atentina`); si no, 403
   `loadtest_forbidden`.
 - **Permisos:** un recurso de otro cliente responde 404, no 403.
@@ -754,6 +794,8 @@ esta sección es lo que lo protege. Código en `app/api/http.py` y `app/api/deps
 | Números: cargar, asignar, liberar, borrar | Sí | No | No | No |
 | Conversaciones: borrar (una o en bulk) | Sí | No | No | No |
 | Agentes, herramientas, secretos, conexiones de LLM, WhatsApp, campañas, contactos en lote y bajas, equipo y áreas, links | Entrando como el cliente | Sí | Lee y usa (valida agentes, prueba herramientas guardadas, contactos de a uno) | Sí |
+| Base de conocimiento: bases | Entrando como el cliente | Sí | No (403 `client_admin_required`) | Sí |
+| Base de conocimiento: entradas, import, medios y prueba de búsqueda | Entrando como el cliente | Sí | Sí | Sí |
 | WhatsApp por QR (no oficial): ver QR, renovar, código | Sí, en soporte; el alta da 403 `support_read_only` y fuera de soporte 403 `wa_qr_client_user_required` (la aceptación la hace un Admin del cliente) | Sí, con sesión del panel | No (403 `client_admin_required`) | No (403; pide sesión del panel) |
 | Números: agente, etiqueta, quién atiende | Entrando como el cliente | Sí | No (403 `client_admin_required`) | Sí |
 | Llamadas, conversaciones, reportes, consumo, voces, Estudio | Todo (vistas de todos en `/admin`) | Lo suyo | Lo suyo | Lo suyo |
@@ -869,6 +911,7 @@ configura el admin en la ficha del cliente, pestaña "Marca blanca" (`app/servic
 | `contacts.py`, `campaigns.py`, `wa_campaigns.py` | `/contacts` (y `optouts`, `import`, `archive`), `/campaigns` (y `plan`, `contacts`, `stats`, `report.csv`, `start|resume|pause|cancel`); `/whatsapp/campaigns` y `/whatsapp/optouts` son alias de lo mismo | [`CAMPANAS.md`](features/CAMPANAS.md) |
 | `whatsapp.py` | `/whatsapp`: `config`, `accounts` (alta, `own-app`, `routes`, `register`, `refresh`, `deactivate`, `archive`, `templates`, `messages`: envío de una plantilla por API), `signup`, `threads/{id}/close` (también corta el reenvío al operador) | [`WHATSAPP.md`](features/WHATSAPP.md) |
 | `tools.py` | `/tools/schema`, `/tools/code-template`, `/clients/{id}/tools*` (prueba, versiones), `/clients/{id}/secrets`, `/clients/{id}/credentials`, `/agents/{id}/secrets` | [`HERRAMIENTAS.md`](features/HERRAMIENTAS.md) |
+| `knowledge.py` | `/clients/{id}/knowledge-bases*` (bases, entradas, import CSV, medios de una entrada), `/clients/{id}/knowledge-media*` (`{id}/file`), `/clients/{id}/knowledge/search`, `/clients/{id}/knowledge-gaps*` | [`CONOCIMIENTO.md`](features/CONOCIMIENTO.md) |
 | `llm_connections.py` | `/clients/{id}/llm-connections` (prueba, modelos) | [`LLM_CONEXIONES.md`](features/LLM_CONEXIONES.md) |
 | `admin_llm.py` | `/admin/llm-servers` (y `/clients`: clientes habilitados y su key), `/admin/llm-models` (alta, edición, prueba, `used_by`) | ídem, "Modelos de Atentina" |
 | `reports.py` | `/reports/summary|calls|outcomes|messages|transfers|campaigns|technical|platform` | [`REPORTES.md`](features/REPORTES.md) |
@@ -950,3 +993,9 @@ Todo por `.env`, leído con `app/config.py` (ver `.env.example`):
 - **Teléfono del equipo:** `PHONE_APP_BASE_URL`.
 - **Seguridad del dashboard público:** `AUTH_COOKIE_SECURE`, `TRUSTED_PROXY_CIDRS`, `APP_ORIGINS`, `API_DOCS`,
   `CSP_REPORT_ONLY`, `LOGIN_FAIL_*`, `API_MAX_BODY_BYTES`, `RATE_*`, `LOADTEST_CLIENT`. No relajarlas sin medir.
+- **Base de conocimiento:** `EMBEDDINGS_URL`, `EMBEDDINGS_API_KEY`, `EMBEDDINGS_MODEL` (default
+  `qwen/qwen3-embedding-8b`), `EMBEDDINGS_QUERY_PREFIX` (prefijo de la consulta, formato de Qwen3-Embedding; el seed
+  crea con estas variables el default de embeddings del catálogo; sin key no hay default de embeddings y la búsqueda
+  da error, sin respaldo léxico), `KNOWLEDGE_EMBED_TIMEOUT_MS`, `KNOWLEDGE_MIN_SIMILARITY`, `KNOWLEDGE_GAP_SIMILARITY`,
+  `KNOWLEDGE_ENTRY_SIMILARITY`, `KNOWLEDGE_CACHE_MB`, `KNOWLEDGE_EMBED_TICK_SECONDS` y
+  `KNOWLEDGE_EMBED_PACE_SECONDS` ([`features/CONOCIMIENTO.md`](features/CONOCIMIENTO.md)).

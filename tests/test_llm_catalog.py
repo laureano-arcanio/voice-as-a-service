@@ -2,10 +2,17 @@
 from app.agents.templates import reference_data
 from app.config import settings
 from app.conversation.models import Workflow
-from app.llm.catalog import DEFAULT_SLUG, EnvCatalog, ModelCatalog
+from app.llm.catalog import (
+    DEFAULT_EMBEDDING_SLUG,
+    DEFAULT_SLUG,
+    EmbeddingSpec,
+    EnvCatalog,
+    ModelCatalog,
+    env_embedding_spec,
+)
 from app.llm.client import LLMClient
 from app.llm.resolver import LLMResolver
-from app.llm.spec import LOCAL, ModelSpec, Server
+from app.llm.spec import LOCAL, OPENROUTER_HEADERS, ModelSpec, Server
 
 
 class TwoModels(ModelCatalog):
@@ -73,3 +80,30 @@ def test_derive_and_of_build_the_same_request():
     b = LLMClient.of(spec, thinking=True, thinking_budget=20)
     assert a.options == b.options == {"extra_body": {"chat_template_kwargs": {"enable_thinking": True},
                                                      "thinking_token_budget": 20}}
+
+
+def test_env_catalog_embeddings_default(monkeypatch):
+    monkeypatch.setattr(settings, "embeddings_url", "https://openrouter.ai/api/v1")
+    monkeypatch.setattr(settings, "embeddings_api_key", "sk-or-v1-emb-1234")
+    monkeypatch.setattr(settings, "embeddings_model", "qwen/qwen3-embedding-8b")
+    monkeypatch.setattr(settings, "embeddings_query_prefix", "Instruct: x\nQuery: ")
+    catalog = EnvCatalog()
+    spec = catalog.embedding_default()
+    assert isinstance(spec, EmbeddingSpec)
+    assert (spec.slug, spec.model, spec.url, spec.query_prefix, spec.key) == (
+        DEFAULT_EMBEDDING_SLUG, "qwen/qwen3-embedding-8b", "https://openrouter.ai/api/v1",
+        "Instruct: x\nQuery: ", "sk-or-v1-emb-1234")
+    assert spec.headers == OPENROUTER_HEADERS and "sk-or-v1-emb-1234" not in repr(spec)
+    assert DEFAULT_EMBEDDING_SLUG in catalog.embedding_entries()
+    assert catalog.embedding_access("cualquiera").allowed is True
+    assert catalog.embedding_access("cualquiera").key is None          # la global
+    # El chat no lo ve: default/entries/get son solo chat.
+    assert DEFAULT_EMBEDDING_SLUG not in catalog.entries() and catalog.get(DEFAULT_EMBEDDING_SLUG) is None
+    stamp = catalog.embedding_stamp
+    monkeypatch.setattr(settings, "embeddings_model", "otro/modelo")
+    assert catalog.embedding_stamp != stamp and catalog.embedding_default().model == "otro/modelo"
+    # Sin key no hay default de embeddings.
+    monkeypatch.setattr(settings, "embeddings_api_key", "")
+    assert env_embedding_spec() is None and catalog.embedding_default() is None
+    assert catalog.embedding_access("cualquiera").allowed is False
+    assert catalog.embedding_entries() == {}

@@ -24,6 +24,7 @@ TOOLSETS = {
     "contacts": "Agenda de contactos y bajas",
     "campaigns": "Campañas de WhatsApp y de llamadas",
     "team": "Equipo, áreas de derivación y eventos",
+    "knowledge": "Base de conocimiento: bases, entradas, medios, huecos y búsqueda",
     "inference": "Motores sueltos: transcribir y sintetizar voz (con API key)",
     "admin": "Administración de la plataforma (solo un admin que autorizó Toda la plataforma)",
 }
@@ -455,6 +456,34 @@ _READ: tuple[Tool, ...] = (
                  "until": _s("Hasta este momento (ISO 8601).", format="date-time"),
                  "after_id": _i("Solo los posteriores a este ID."),
                  "limit": _i("Cuántos devolver como máximo.", minimum=1, maximum=500)}),
+
+    # ---------- knowledge ----------
+    Tool("list_knowledge_bases", "knowledge", "Bases de conocimiento",
+         "Las bases de conocimiento del cliente: qué hay en cada una (la descripción es lo que lee el modelo "
+         "para elegir) y los agentes que la usan.", path="/clients/{client_id}/knowledge-bases",
+         features=("knowledge",)),
+    Tool("list_knowledge_entries", "knowledge", "Entradas de una base",
+         "Las entradas (pregunta/respuesta) de una base, paginadas, con `q` para buscarlas por texto. Cada una "
+         "con si está activa y si tiene embedding.", path="/clients/{client_id}/knowledge-bases/{slug}/entries",
+         params={"slug": _s("Slug de la base (list_knowledge_bases)."),
+                 "q": _s("Busca en pregunta, respuesta y medios."), **_PAGE},
+         required=("slug",), features=("knowledge",)),
+    Tool("list_knowledge_gaps", "knowledge", "Huecos de conocimiento",
+         "Las preguntas que el agente no supo responder o derivó (y las que contestó el equipo), agrupadas por "
+         "parecido y ordenadas por ocurrencias, con las conversaciones de origen (la más nueva primero), el "
+         "borrador del equipo y la entrada parecida. Si un hueco volvió a quedar pendiente trae `answered_at` "
+         "(cuándo se respondió) y `answered_entry` (la entrada que lo respondía: id, título, base, si está activa "
+         "y si la base está en el agente; null si se borró). Devuelve `pending`, el total de pendientes del "
+         "cliente.", features=("knowledge",),
+         path="/clients/{client_id}/knowledge-gaps",
+         params={"status": _s("pending (default), answered, dismissed o all.",
+                              enum=["pending", "answered", "dismissed", "all"])}),
+    Tool("list_knowledge_media", "knowledge", "Medios de una entrada",
+         "Las fotos y videos de una entrada de la base, con su descripción, orden y medidas.",
+         path="/clients/{client_id}/knowledge-bases/{slug}/entries/{entry_id}/media",
+         params={"slug": _s("Slug de la base (list_knowledge_bases)."),
+                 "entry_id": _s("ID de la entrada (list_knowledge_entries).")},
+         required=("slug", "entry_id"), features=("knowledge",)),
 )
 
 _CAMPAIGNS = ("campaigns_voice", "campaigns_whatsapp")
@@ -920,6 +949,89 @@ _WRITE: tuple[Tool, ...] = (
     Tool("delete_handoff_area", "team", "Borrar un área de derivación", "Borra un área de derivación.",
          method="DELETE", path="/handoff-areas/{area_id}", params={"area_id": _s("ID del área.")},
          required=("area_id",), features=("team",), destructive=True),
+
+    # ---------- knowledge ----------
+    Tool("create_knowledge_base", "knowledge", "Crear una base de conocimiento",
+         "Crea una base: `slug` (minúsculas, números y _), `name` y `description` (lo que lee el modelo para "
+         "elegirla). Solo un Admin del cliente.", method="POST",
+         path="/clients/{client_id}/knowledge-bases", body="KnowledgeBaseIn", features=("knowledge",),
+         admin_only=True),
+    Tool("update_knowledge_base", "knowledge", "Editar una base de conocimiento",
+         "Cambia el nombre o la descripción de una base (el slug no se cambia). Solo un Admin del cliente.",
+         method="PATCH", path="/clients/{client_id}/knowledge-bases/{slug}",
+         params={"slug": _s("Slug de la base (list_knowledge_bases).")}, required=("slug",),
+         body="KnowledgeBaseUpdate", features=("knowledge",), admin_only=True),
+    Tool("delete_knowledge_base", "knowledge", "Borrar una base de conocimiento",
+         "Borra una base (con sus entradas) que ningún agente use. Solo un Admin del cliente.",
+         method="DELETE", path="/clients/{client_id}/knowledge-bases/{slug}",
+         params={"slug": _s("Slug de la base.")}, required=("slug",), features=("knowledge",),
+         destructive=True, admin_only=True),
+    Tool("create_knowledge_entry", "knowledge", "Crear una entrada",
+         "Suma una entrada a una base: `title` (la pregunta) y `content` (la respuesta, hasta 4.000 caracteres; "
+         "vacío si la entrada va a tener fotos o videos).", method="POST",
+         path="/clients/{client_id}/knowledge-bases/{slug}/entries",
+         params={"slug": _s("Slug de la base.")}, required=("slug",), body="KnowledgeEntryIn",
+         features=("knowledge",)),
+    Tool("update_knowledge_entry", "knowledge", "Editar una entrada",
+         "Cambia la pregunta, la respuesta o la activa/desactiva (`enabled`).", method="PATCH",
+         path="/clients/{client_id}/knowledge-bases/{slug}/entries/{entry_id}",
+         params={"slug": _s("Slug de la base."), "entry_id": _s("ID de la entrada (list_knowledge_entries).")},
+         required=("slug", "entry_id"), body="KnowledgeEntryUpdate", features=("knowledge",)),
+    Tool("delete_knowledge_entry", "knowledge", "Borrar una entrada",
+         "Borra una entrada de una base.", method="DELETE",
+         path="/clients/{client_id}/knowledge-bases/{slug}/entries/{entry_id}",
+         params={"slug": _s("Slug de la base."), "entry_id": _s("ID de la entrada.")},
+         required=("slug", "entry_id"), features=("knowledge",), destructive=True),
+    Tool("import_knowledge_entries", "knowledge", "Importar entradas en CSV",
+         "Carga entradas desde un CSV (UTF-8, coma o punto y coma, encabezado opcional): columnas "
+         "`base,pregunta,respuesta` o `pregunta,respuesta` (la base puede venir por columna o tomarla la ruta). "
+         "Devuelve cuántas se crearon y las filas inválidas con el motivo.", method="POST",
+         path="/clients/{client_id}/knowledge-bases/{slug}/entries/import",
+         params={"slug": _s("Slug de la base donde caen las filas sin columna `base`.")}, required=("slug",),
+         body="KnowledgeImportIn", features=("knowledge",)),
+    Tool("search_knowledge", "knowledge", "Probar la búsqueda",
+         "La misma búsqueda que usa el agente con la base de conocimiento: semántica (por significado) y léxica "
+         "(por palabras), combinadas, con los puntajes de cada una. `bases` limita a esas bases; sin `bases`, "
+         "todas las del cliente. `channel` voice, whatsapp o webchat (para los medios). No cambia nada.",
+         method="POST",
+         path="/clients/{client_id}/knowledge/search", body="KnowledgeSearchIn", features=("knowledge",),
+         read_only=True),
+    Tool("answer_knowledge_gap", "knowledge", "Responder un hueco",
+         "Crea una entrada con la respuesta a un hueco pendiente (source=gap) en la base indicada y lo marca "
+         "respondido. `title` y `content` se pueden editar; si faltan, se usa la pregunta del hueco y una "
+         "respuesta vacía (para agregarle fotos o videos después).", method="POST",
+         path="/clients/{client_id}/knowledge-gaps/{gap_id}/answer",
+         params={"gap_id": _s("ID del hueco (list_knowledge_gaps).")}, required=("gap_id",),
+         body="KnowledgeGapAnswerIn", features=("knowledge",)),
+    Tool("merge_knowledge_gap", "knowledge", "Fusionar un hueco con una entrada",
+         "Marca el hueco respondido y lo vincula a una entrada existente; si viene `content`, reemplaza la "
+         "respuesta de la entrada (y la reembebe).", method="POST",
+         path="/clients/{client_id}/knowledge-gaps/{gap_id}/merge",
+         params={"gap_id": _s("ID del hueco (list_knowledge_gaps).")}, required=("gap_id",),
+         body="KnowledgeGapMergeIn", features=("knowledge",)),
+    Tool("dismiss_knowledge_gap", "knowledge", "Descartar un hueco",
+         "Descarta un hueco pendiente: no se borra la conversación de origen y una pregunta parecida no lo "
+         "reabre.", method="POST", path="/clients/{client_id}/knowledge-gaps/{gap_id}/dismiss",
+         params={"gap_id": _s("ID del hueco (list_knowledge_gaps).")}, required=("gap_id",),
+         features=("knowledge",)),
+    Tool("upload_knowledge_media", "knowledge", "Subir una foto o un video a una entrada",
+         "Sube una foto o un video a una entrada de la base (hasta 5 por entrada, hasta 16 MB). El archivo va en "
+         "`data_base64` (base64) o en `url` (https pública; se baja y valida). La `description` es obligatoria "
+         "(hasta 200 caracteres): es lo que la búsqueda usa para encontrarlo. Un video tiene que ser H.264 + AAC.",
+         method="POST", path="/clients/{client_id}/knowledge-bases/{slug}/entries/{entry_id}/media",
+         params={"slug": _s("Slug de la base (list_knowledge_bases)."),
+                 "entry_id": _s("ID de la entrada (list_knowledge_entries).")},
+         required=("slug", "entry_id"), body="KnowledgeMediaUploadIn", features=("knowledge",)),
+    Tool("update_knowledge_media", "knowledge", "Editar un medio de la base",
+         "Cambia la descripción o el orden (`position`) de un medio de una entrada.", method="PATCH",
+         path="/clients/{client_id}/knowledge-media/{media_id}",
+         params={"media_id": _s("ID del medio (list_knowledge_media).")}, required=("media_id",),
+         body="KnowledgeMediaUpdate", features=("knowledge",)),
+    Tool("delete_knowledge_media", "knowledge", "Borrar un medio de la base",
+         "Borra una foto o un video de una entrada.", method="DELETE",
+         path="/clients/{client_id}/knowledge-media/{media_id}",
+         params={"media_id": _s("ID del medio.")}, required=("media_id",), features=("knowledge",),
+         destructive=True),
 )
 
 # Fase 5: los motores sueltos (la API de inferencia solo acepta API keys) y la administración.

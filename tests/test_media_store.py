@@ -307,7 +307,7 @@ def test_sweep_removes_expired_orphans_and_empty_folders(sessions):
 
     def add_row(client, conv, data, *, expires_at, mtime_hours, status="ok"):
         sha = hashlib.sha256(data).hexdigest()
-        path = media_store._write_file(client, sha, "jpg", data)
+        path = media_store._write_file(media_store.media_root(), client, sha, "jpg", data)
         os.utime(path, (old_epoch(mtime_hours), old_epoch(mtime_hours)))
         with sessions() as s:
             s.add(ConversationMedia(id=str(uuid.uuid4()), client_id=client, conversation_id=conv, turn=1,
@@ -322,13 +322,13 @@ def test_sweep_removes_expired_orphans_and_empty_folders(sessions):
                           mtime_hours=2)
     expired_fresh = add_row(client_id, conv_id, b"vencida-nueva", expires_at=now - datetime.timedelta(minutes=1),
                             mtime_hours=0.1)       # gracia de 1 h: el archivo queda hasta el proximo barrido
-    orphan_old = media_store._write_file(client_id, hashlib.sha256(b"huerfano-viejo").hexdigest(), "jpg",
+    orphan_old = media_store._write_file(media_store.media_root(), client_id, hashlib.sha256(b"huerfano-viejo").hexdigest(), "jpg",
                                          b"huerfano-viejo")
     os.utime(orphan_old, (old_epoch(2), old_epoch(2)))
-    orphan_fresh = media_store._write_file(client_id, hashlib.sha256(b"huerfano-nuevo").hexdigest(), "jpg",
+    orphan_fresh = media_store._write_file(media_store.media_root(), client_id, hashlib.sha256(b"huerfano-nuevo").hexdigest(), "jpg",
                                            b"huerfano-nuevo")
     os.utime(orphan_fresh, (old_epoch(0.1), old_epoch(0.1)))
-    gone_path = media_store._write_file(gone_id, hashlib.sha256(b"sin-filas").hexdigest(), "jpg", b"sin-filas")
+    gone_path = media_store._write_file(media_store.media_root(), gone_id, hashlib.sha256(b"sin-filas").hexdigest(), "jpg", b"sin-filas")
     os.utime(gone_path, (old_epoch(2), old_epoch(2)))
 
     expired, uploads, files = media_store.sweep(sessions, now=now)
@@ -348,7 +348,7 @@ def test_sweep_does_not_delete_a_file_saved_during_the_race(sessions, monkeypatc
     now = utcnow()
     data = b"nuevo" * 100
     sha = hashlib.sha256(data).hexdigest()
-    target = media_store._write_file(client_id, sha, "jpg", b"viejo-huerfano")
+    target = media_store._write_file(media_store.media_root(), client_id, sha, "jpg", b"viejo-huerfano")
     old_epoch = (now - datetime.timedelta(hours=2)).replace(tzinfo=datetime.UTC).timestamp()
     os.utime(target, (old_epoch, old_epoch))
 
@@ -438,7 +438,7 @@ def test_write_file_retries_once_when_the_directory_disappears(sessions, monkeyp
 
     monkeypatch.setattr(Path, "mkdir", mkdir)
     sha = hashlib.sha256(b"foto").hexdigest()
-    path = media_store._write_file(client_id, sha, "jpg", b"foto")
+    path = media_store._write_file(media_store.media_root(), client_id, sha, "jpg", b"foto")
     assert path.read_bytes() == b"foto" and path.parent.is_dir()
 
 

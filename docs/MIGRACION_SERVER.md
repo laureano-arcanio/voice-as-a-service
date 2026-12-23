@@ -42,7 +42,7 @@ Clonar el repo no alcanza. Lo que está fuera de git:
 | Base PostgreSQL (clientes, tiers, agentes y sus versiones, números y su ruteo, cuentas de WhatsApp, usuarios, conversaciones) | volumen `voice-as-a-service_postgres_data` | MB | sí: `~/atentina-backups/db/db-AAAAMMDD-HHMM.sql.gz` | paso 4.2 |
 | Base `registros` (fichas de personas, con datos sensibles: [`features/REGISTROS.md`](features/REGISTROS.md)) | misma instancia de Postgres, volumen `voice-as-a-service_postgres_data` | MB | sí, con `BACKUP_EXTRA_DBS=registros` en el `.env`: `~/atentina-backups/db/registros-AAAAMMDD-HHMM.sql.gz` | paso 4.2 (`make registros-restore`) |
 | Checkpoint del TTS servido (41 voces; **perderlo es reentrenar**) | `tts/finetune/work/runs/multi41/lr2e-6/checkpoint-epoch-2` (`TTS_FT_CKPT`) | 4,3 GB | sí: `~/atentina-backups/tts/multi41/lr2e-6/checkpoint-epoch-2` y en R2 `tts/…` sin cifrar | paso 4.1 |
-| Audios: grabaciones por conversación, Estudio y contenido de la API de inferencia | `RECORDINGS_DIR` (`/mnt/storage-server-region-2/audios`) | 254 MB y crece (~27 MB/día) | sí: espejo incremental en R2 `audios/`, sin cifrar (sin `line-spool/`) | `make backup-fetch AUDIOS=1` |
+| Audios: grabaciones por conversación, Estudio, contenido de la API de inferencia y medios de la base de conocimiento (`knowledge/`) | `RECORDINGS_DIR` (`/mnt/storage-server-region-2/audios`) | 254 MB y crece (~27 MB/día) | sí: espejo incremental en R2 `audios/`, sin cifrar (sin `line-spool/` ni `media/`) | `make backup-fetch AUDIOS=1` |
 | Embeddings de voces del TTS | volumen `voice-as-a-service_vllm_tts_speakers_ft` | KB | sí: `speakers/speakers-*.tar.gz` | restaurar el tar en el volumen |
 | Datos y runs de fine-tuning | `tts/finetune/work/` | 41 GB | no | solo para reentrenar: `rsync` del viejo, o regenerar ([`TTS_FINETUNE.md`](TTS_FINETUNE.md)) |
 | Certificado de `sip.atentina.com.ar` (llamadas de WhatsApp) | `asterisk/letsencrypt/` (de root) | KB | sí: `letsencrypt/letsencrypt-*.tar.gz` | restaurar el tar, o regenerar con `make sip-cert` (paso 4.3) |
@@ -64,7 +64,8 @@ git -C ~/voice-as-a-service log origin/main..HEAD --oneline   # vacío: todo pus
 **Copia externa a Cloudflare R2** (implementada; bucket `atentina-backups`, token y `BACKUP_R2_*` ya configurados; falta deployar la rama y correr `make cron-install`):
 `backup.sh` corre a las 00:00 y 12:00 y sube a `r2://$BACKUP_R2_BUCKET/daily/<STAMP>/` la base, `crm` y las
 extra, `.env`, agentes en JSON, `storage/`, `secrets/`, certificado SIP y embeddings, cifrados con la llave pública
-`deploy/backup-key.asc`; espeja `audios/` (grabaciones, Estudio y `api/`, sin `line-spool/`) y el checkpoint
+`deploy/backup-key.asc`; espeja `audios/` (grabaciones, Estudio, `api/` y los medios de la base en `knowledge/`, sin
+`line-spool/` ni `media/`) y el checkpoint
 en `tts/`, sin cifrar, solo lo que cambió; `latest` apunta al último backup completo. El lifecycle del bucket
 borra `daily/` a los 30 días. Alta, una vez:
 1. `make backup-key` → commitear `deploy/backup-key.asc`; la privada (`scratch/backup-key/`) va al
@@ -82,7 +83,8 @@ mismo equipo: si el server se pierde, no hay de dónde restaurar base, `.env`, c
 **Restaurar desde R2** en el server nuevo (sin acceso al viejo): poner en un `.env` mínimo las
 `BACKUP_R2_*`, importar la llave privada (`gpg --import`), `make backup-fetch TTS=1 AUDIOS=1` (baja y
 descifra en `scratch/restore/<STAMP>/`, el checkpoint a `TTS_FT_CKPT` y los audios a `RECORDINGS_DIR`) y
-seguir con 3.2 y 4.2 con esos archivos. Después, `gpg --delete-secret-keys` y borrar `scratch/restore/`.
+seguir con 3.2 y 4.2 con esos archivos. Hacen falta `AUDIOS=1`: sin ellos no bajan los archivos de `knowledge/`
+y las filas de `knowledge_media` quedan sin archivo. Después, `gpg --delete-secret-keys` y borrar `scratch/restore/`.
 
 ## 2. Preparar el host
 
@@ -200,6 +202,7 @@ Sin backup (`.env` desde cero, `make setup`): completar cada secreto según esta
 | `WA_CONFIG_ID`, `WA_PHONE_NUMBER_ID`, `WA_REGISTRATION_PIN` | [`features/WHATSAPP.md`](features/WHATSAPP.md) | conservar |
 | `WA_SIP_PASSWORD` | `make wa-sip-password` (la trae de Meta) | regenerable |
 | `HF_TOKEN` | opcional | — |
+| `EMBEDDINGS_URL`, `EMBEDDINGS_API_KEY`, `EMBEDDINGS_MODEL`, `EMBEDDINGS_QUERY_PREFIX` | OpenRouter ([`features/CONOCIMIENTO.md`](features/CONOCIMIENTO.md), [`features/LLM_CONEXIONES.md`](features/LLM_CONEXIONES.md)): key propia con tope de gasto (recomendado), modelo `qwen/qwen3-embedding-8b` y prefijo de la consulta de Qwen3-Embedding; el seed crea con estas variables el default de embeddings del catálogo | conservar (o crear una key nueva con tope); sin `EMBEDDINGS_API_KEY` no hay default de embeddings |
 | `BACKUP_R2_ACCOUNT_ID/BUCKET/ACCESS_KEY_ID/SECRET_ACCESS_KEY` | `make backup-r2-setup` (sección 1) | conservar: el nuevo sigue subiendo al mismo bucket |
 | `ALERT_NTFY_TOPIC` | `make alert-ntfy-setup` (activo: alertas del chequeo y de Alertmanager) | conservar: el celular ya está suscripto al tema |
 | `HEALTHCHECKS_PING_URL` | healthchecks.io, pendiente | — |

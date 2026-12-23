@@ -133,8 +133,12 @@ def test_confirm_deprecado_que_pasa_el_tope_dice_que_hacer():
 
 
 def test_slug_rules():
+    from app.llm import platform_tools
     assert S.check_slug("consultar_turnos")
-    for bad in ("Consultar", "end_call", "a", "con-guion"):
+    # Los nombres de las herramientas de la plataforma: el cliente no los puede usar.
+    assert S.RESERVED == set(platform_tools.NAMES) | {platform_tools.SEARCH_KNOWLEDGE}
+    assert {"end_call", "transfer_call", "repeat_last_reply", "send_media", "search_knowledge"} <= S.RESERVED
+    for bad in ("Consultar", "a", "con-guion", *sorted(S.RESERVED)):
         with pytest.raises(ValueError):
             S.check_slug(bad)
 

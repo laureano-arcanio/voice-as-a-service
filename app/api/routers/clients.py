@@ -24,6 +24,7 @@ from ...models import (
 )
 from ...db import utcnow
 from ...services import api_content, api_usage, branding, handoff, ip_phones, limits, phone_numbers, quota, web_chat_usage
+from ...services import knowledge_media
 from ...services.errors import Conflict, Invalid, NotFound
 from ...services.security import unusable_password_hash
 from ..deps import DB, AdminPrincipal, CurrentPrincipal, SessionPrincipal, require_client_admin
@@ -169,6 +170,7 @@ def delete_client(client_id: str, p: AdminPrincipal, db: DB):
     ip_phones.sync_accounts(db)
     branding.drop_files(client_id)
     api_content.drop_client(client_id)
+    knowledge_media.drop_client(client_id)
 
 
 # ---------- contenido de la API de inferencia (services/api_content.py) ----------

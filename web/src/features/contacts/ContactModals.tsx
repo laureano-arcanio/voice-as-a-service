@@ -22,7 +22,7 @@ import { previewCsv, ROLE_LABEL } from './csv';
 const MAX_CSV_BYTES = 900_000;
 const PREVIEW_ROWS = 5;
 
-/** Lee un archivo .csv y entrega el texto (hasta ~900 KB). */
+/** Lee un archivo .csv y entrega el texto (hasta ~900 KB). UTF-8 y, si no decodifica, cp1252 (Excel en español). */
 export function CsvFileInput({ onText }: { onText: (text: string) => void }) {
   return (
     <FileInput
@@ -37,7 +37,13 @@ export function CsvFileInput({ onText }: { onText: (text: string) => void }) {
           notifyError(new Error('El archivo pasa de 900 KB: dividilo en partes.'));
           return;
         }
-        void file.text().then(onText);
+        void file.arrayBuffer().then((buf) => {
+          try {
+            onText(new TextDecoder('utf-8', { fatal: true }).decode(buf));
+          } catch {
+            onText(new TextDecoder('windows-1252').decode(buf));
+          }
+        });
       }}
     />
   );

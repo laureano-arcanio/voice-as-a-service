@@ -59,3 +59,13 @@ def test_cobranzas_names_its_variables():
 def test_eval_agents_load(name):
     wf = load_reference(name)
     assert wf.external is None and wf.analysis_fields
+
+
+def test_templates_mention_the_knowledge_search_bullet():
+    """Todas las plantillas dicen cuándo buscar en la base de conocimiento, en "# Cómo conversar"."""
+    for tid in template_ids():
+        prompt = template_data(tid)["prompt"]
+        assert "Si tenés la búsqueda en la base de conocimiento" in prompt
+        assert "buscalo antes de contestar" in prompt
+    # asistente ya no llama "base de conocimiento" a la información estática (sección Información).
+    assert "sección Información" in template_data("asistente")["prompt"]

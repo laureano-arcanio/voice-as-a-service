@@ -16,6 +16,14 @@ from .contact import ContactRequest
 from .conversations import ConversationRow
 from .handoff import Event, HandoffArea, HandoffAreaMember, HandoffLeg, PhoneNumberMember, TeamMember
 from .inference import InferenceModel, InferenceServer, InferenceServerClient
+from .knowledge import (
+    KnowledgeBase,
+    KnowledgeEntry,
+    KnowledgeGap,
+    KnowledgeGapConversation,
+    KnowledgeMedia,
+    KnowledgeSearchMinute,
+)
 from .legal import ConsumerRequest, LegalAcceptance
 from .llm import LlmConnection
 from .media import ConversationMedia, WaMediaUpload
@@ -84,6 +92,12 @@ __all__ = [
     "InferenceModel",
     "InferenceServer",
     "InferenceServerClient",
+    "KnowledgeBase",
+    "KnowledgeEntry",
+    "KnowledgeGap",
+    "KnowledgeGapConversation",
+    "KnowledgeMedia",
+    "KnowledgeSearchMinute",
     "LegalAcceptance",
     "LlmConnection",
     "OAuthClient",

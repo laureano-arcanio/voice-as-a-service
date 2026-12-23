@@ -13,6 +13,7 @@ export const LIMIT_META: Record<LimitField, { label: string; unit: string; group
   max_call_links: { label: 'Links para llamar', unit: '', group: 'Minutos y números' },
   max_team_members: { label: 'Personas del equipo', unit: '', group: 'Minutos y números' },
   max_tools: { label: 'Herramientas de los agentes', unit: '', group: 'Minutos y números' },
+  max_knowledge_entries: { label: 'Entradas de conocimiento', unit: '', group: 'Minutos y números' },
   media_storage_mb: {
     label: 'Espacio para imágenes y videos',
     unit: ' MB',

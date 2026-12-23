@@ -38,7 +38,9 @@ LATER_TIER_COLUMNS = ("'price_ars'", "'public'", "'sort'", "ck_tiers_price", "'s
                       "'max_web_widgets'", "'web_chat_conversations_month'", "'web_chat_max_concurrent'",
                       "'web_chat_turns_month'", "ck_tiers_web_",
                       # 0076 (WhatsApp por QR) y 0078 (espacio para medios en herramientas).
-                      "'max_wa_qr_accounts'", "ck_tiers_wa_qr", "'media_storage_mb'", "ck_tiers_media_storage")
+                      "'max_wa_qr_accounts'", "ck_tiers_wa_qr", "'media_storage_mb'", "ck_tiers_media_storage",
+                      # 0079 (base de conocimiento).
+                      "'max_knowledge_entries'", "ck_tiers_knowledge_entries")
 
 
 def test_0010_upgrade_downgrade_upgrade(tmp_path):

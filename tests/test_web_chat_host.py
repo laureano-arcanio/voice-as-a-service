@@ -180,7 +180,7 @@ def test_chat_host_serves_signed_media_and_keeps_the_csp(chat):
             duration_ms=None, caption="Foto", status="ok", reason=None, source_host="cdn.example.com",
             created_at=now, expires_at=now + datetime.timedelta(days=1)))
         s.commit()
-    media_store._write_file(chat.acme["id"], sha, "jpg", data)
+    media_store._write_file(media_store.media_root(), chat.acme["id"], sha, "jpg", data)
 
     host = TestClient(chat.app, base_url=f"https://{HOST}")
     exp = int(now.replace(tzinfo=datetime.UTC).timestamp()) + 3600

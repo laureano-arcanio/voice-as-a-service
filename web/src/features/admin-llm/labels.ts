@@ -1,4 +1,14 @@
-import type { Reasoning, ServerKind } from './api';
+import type { ModelTask, Reasoning, ServerKind } from './api';
+
+export const TASK_LABEL: Record<ModelTask, string> = {
+  chat: 'Conversación',
+  embedding: 'Embeddings',
+};
+
+export const TASK_HELP: Record<ModelTask, string> = {
+  chat: 'Contesta los agentes y la extracción de datos.',
+  embedding: 'Lo usa la búsqueda de la base de conocimiento para buscar por significado; es uno solo para todos los clientes.',
+};
 
 export const SERVER_KIND_LABEL: Record<ServerKind, string> = {
   openai_compatible: 'OpenAI compatible',

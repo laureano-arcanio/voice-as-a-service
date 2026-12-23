@@ -107,6 +107,7 @@ export const SECTION_PART: Record<string, Part> = {
   analisis: 'datos',
   dato: 'datos',
   herramientas: 'herramientas',
+  conocimiento: 'herramientas',
   derivacion: 'herramientas',
   automaticas: 'herramientas',
   voz: 'voz',
@@ -201,6 +202,8 @@ export interface Draft {
   maxToolCallsPerTurn: number | null;
   /** Lo que dice el agente al llegar al tope; '' = el default del servidor. */
   toolLimitMessage: string;
+  /** Base de conocimiento y huecos (docs/features/CONOCIMIENTO.md). Sin bases no va el bloque. */
+  knowledge: KnowledgeDraft;
   /** Parametros de generacion por defecto del agente (todo el flujo). */
   generation: ParamDraft[];
   /** LLM por etapa de la conversacion (conexiones BYOK, docs/features/LLM_CONEXIONES.md). null = siempre el
@@ -380,6 +383,66 @@ function fromTurnAttentionDraft(t: TurnAttentionDraft): Record<string, unknown> 
     end_text: t.endText,
     on_end: t.onEnd,
     on_end_area_id: t.onEndAreaId,
+  };
+}
+
+/** Base de conocimiento del agente (docs/features/CONOCIMIENTO.md): las bases del cliente y los huecos. */
+export interface KnowledgeGapsDraft {
+  enabled: boolean;
+  /** Slug de la base sugerida para responder un hueco; null = la primera de las bases del agente. */
+  base: string | null;
+  /** `knowledge.gaps.instructions`: null = ausente (se muestra el sugerido, no se manda); '' = nada. */
+  instructions: string | null;
+}
+
+export interface KnowledgeDraft {
+  /** Slugs de las bases del cliente; sin ninguna no va el bloque `knowledge`. */
+  bases: string[];
+  /** `knowledge.when`: null = ausente (se muestra el sugerido, no se manda); '' = nada. */
+  when: string | null;
+  /** `knowledge.media_when`: null = ausente (se muestra el sugerido, no se manda); '' = nada. */
+  mediaWhen: string | null;
+  maxResults: number;
+  gaps: KnowledgeGapsDraft;
+}
+
+/** Límites de KnowledgeSettings (app/conversation/models.py). */
+export const KNOWLEDGE_DEFAULTS = { maxResults: 3 };
+export const KNOWLEDGE_MAX_RESULTS = 5;
+export const MAX_KNOWLEDGE_BASES = 10;
+export const MAX_KNOWLEDGE_WHEN = 300;
+export const MAX_KNOWLEDGE_MEDIA_WHEN = 300;
+
+function toKnowledgeDraft(raw: unknown): KnowledgeDraft {
+  const k = obj(raw);
+  const gaps = obj(k.gaps);
+  return {
+    bases: Array.isArray(k.bases) ? k.bases.map(str).filter(Boolean) : [],
+    when: optStr(k.when),
+    mediaWhen: optStr(k.media_when),
+    maxResults: typeof k.max_results === 'number' ? k.max_results : KNOWLEDGE_DEFAULTS.maxResults,
+    gaps: {
+      enabled: gaps.enabled === true,
+      base: typeof gaps.base === 'string' && gaps.base ? gaps.base : null,
+      instructions: optStr(gaps.instructions),
+    },
+  };
+}
+
+/** Sin bases no hay bloque: la definición se guarda sin `knowledge`. */
+function fromKnowledgeDraft(k: KnowledgeDraft): Record<string, unknown> | undefined {
+  const bases = k.bases.map((b) => b.trim()).filter(Boolean);
+  if (!bases.length) return undefined;
+  return {
+    bases,
+    ...(k.when !== null ? { when: k.when } : {}),
+    ...(k.mediaWhen !== null ? { media_when: k.mediaWhen } : {}),
+    max_results: k.maxResults,
+    gaps: {
+      enabled: k.gaps.enabled,
+      ...(k.gaps.base ? { base: k.gaps.base } : {}),
+      ...(k.gaps.instructions !== null ? { instructions: k.gaps.instructions } : {}),
+    },
   };
 }
 
@@ -665,6 +728,7 @@ export function toDraft(d: Definition): Draft {
         ? (obj(d.tool_settings).max_calls_per_turn as number)
         : null,
     toolLimitMessage: str(obj(d.tool_settings).limit_message),
+    knowledge: toKnowledgeDraft(d.knowledge),
     generation: toParams(d.generation),
     llm: toLlmDraft(d.llm),
     channels: toChannelsDraft(d.channels),
@@ -701,6 +765,7 @@ function fromVariables(variables: VariableDraft[]): Record<string, unknown>[] {
 
 export function fromDraft(draft: Draft): Definition {
   const handoff = fromHandoffDraft(draft.handoff);
+  const knowledge = fromKnowledgeDraft(draft.knowledge);
   const channels = draft.external ? undefined : fromChannelsDraft(draft.channels);
   const turnAttention = fromTurnAttentionDraft(draft.turnAttention);
   const workflows = fromWorkflowsDraft(draft.workflows);
@@ -751,6 +816,8 @@ export function fromDraft(draft: Draft): Definition {
     // Con tu propio agente, las herramientas son las suyas (el servidor rechaza tools con external).
     ...(!external && draft.clientTools.length ? { tools: toolEntries(draft).map((e) => e.value) } : {}),
     ...(!external && Object.keys(toolSettings).length ? { tool_settings: toolSettings } : {}),
+    // Con tu propio agente no hay base de conocimiento (el servidor lo rechaza).
+    ...(!external && knowledge ? { knowledge } : {}),
     ...(channels ? { channels } : {}),
     ...(handoff ? { handoff } : {}),
     ...(turnAttention ? { turn_attention: turnAttention } : {}),
@@ -900,6 +967,7 @@ export type ErrorTarget =
         | 'variables'
         | 'analisis'
         | 'herramientas'
+        | 'conocimiento'
         | 'derivacion'
         | 'automaticas'
         | 'externo';
@@ -932,6 +1000,7 @@ export function errorTarget(draft: Draft, path: string): ErrorTarget | null {
     return v ? { section: 'variable', key: v.key } : { section: 'variables' };
   }
   if (head === 'tools' || head === 'tool_settings') return { section: 'herramientas' };
+  if (head === 'knowledge') return { section: 'conocimiento' };
   if (head === 'llm' || head === 'generation') return { section: 'modelo' };
   if (head === 'handoff') return { section: 'derivacion' };
   if (head === 'turn_attention') return { section: 'sin_respuesta' };
@@ -982,6 +1051,11 @@ const PATH_WORDS: Record<string, string> = {
   tool_settings: 'Herramientas',
   max_calls_per_turn: 'vueltas con herramientas por turno',
   limit_message: 'mensaje al llegar al tope',
+  knowledge: 'Conocimiento',
+  bases: 'bases',
+  max_results: 'resultados por búsqueda',
+  gaps: 'Huecos',
+  base: 'base sugerida',
   llm: 'Modelo de lenguaje',
   stages: '',
   from_turn: 'turno',
@@ -1042,6 +1116,11 @@ export function pathLabel(draft: Draft, path: string): string {
     else if (prev === 'areas' && /^\d+$/.test(p)) out.push(`área ${Number(p) + 1}`);
     else if (prev === 'tools' && /^\d+$/.test(p))
       out.push(toolEntries(draft)[Number(p)]?.name || `herramienta ${Number(p) + 1}`);
+    else if (prev === 'bases' && /^\d+$/.test(p))
+      out.push(draft.knowledge.bases[Number(p)] || `base ${Number(p) + 1}`);
+    else if (prev === 'knowledge' && p === 'when') out.push('cuándo buscar');
+    else if (prev === 'knowledge' && p === 'media_when') out.push('cuándo mandar fotos y videos');
+    else if (prev === 'gaps' && p === 'instructions') out.push('instrucciones de los huecos');
     else if (PATH_WORDS[p] !== '') out.push(PATH_WORDS[p] ?? p);
   });
   return out.join(' › ');

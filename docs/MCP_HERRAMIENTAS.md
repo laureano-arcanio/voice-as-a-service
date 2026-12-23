@@ -34,6 +34,7 @@ Generado desde `app/mcp/catalog.py` con `make mcp-docs`: no editar a mano. Dise�
 | `direct_calls` | Llamadas directas: tu equipo llama y atiende desde el panel, sin el agente | Mostrador, Sucursal y Red |
 | `web_chat` | Chat web en tu sitio | Free (1 sitio, 30 conversaciones), Mostrador (300 conversaciones), Sucursal (1.200 conversaciones) y Red (a medida) |
 | `whatsapp_qr` | WhatsApp por QR (no oficial) | no incluido por defecto |
+| `knowledge` | Base de conocimiento | Mostrador (10 entradas), Sucursal (50 entradas) y Red (sin tope) |
 
 ## `account`: Cuenta, plan y uso
 
@@ -222,6 +223,29 @@ Generado desde `app/mcp/catalog.py` con `make mcp-docs`: no editar a mano. Dise�
 | `create_handoff_area` | Crea un área de derivación: a quién se llama, en qué orden y horario, qué dice el agente, a qué área pasa fuera de horario o si nadie acepta (otra área o una persona), y si solo avisa por WhatsApp (`delivery`). El agente deriva a las áreas activas según su descripción. Con una cuenta de WhatsApp de Meta, cada momento de `whatsapp` es una plantilla (`name`, `language` y `params`) aprobada en la cuenta y con un valor por cada {{n}} del cuerpo. Con una cuenta de WhatsApp por QR (no oficial), cada momento lleva un `text` (1 a 1000 caracteres) con las variables de los mensajes del área (`{{area}}`, `{{cliente}}`, `{{resumen}}`...). | escritura | `team` | `POST /handoff-areas` |
 | `update_handoff_area` | Cambia un área. `schedule: null` la deja atendiendo siempre; `member_ids` reemplaza la lista; `after_hours_area_id`, `no_answer_area_id`, `no_answer_member_id` y `whatsapp` en null quitan la ruta, la persona de «si nadie atiende» o las plantillas. `no_answer_area_id` y `no_answer_member_id` son excluyentes. `connect_on_answer` conecta al atender, para una centralita o IVR (sin whisper ni tecla 1); no va con `delivery: whatsapp`. Con una cuenta de WhatsApp de Meta, las plantillas de `whatsapp` nuevas o cambiadas tienen que estar aprobadas en la cuenta y llevar un valor por cada {{n}} del cuerpo. Con una cuenta de WhatsApp por QR, cada momento lleva un `text` con las variables de los mensajes del área. | escritura | `team` | `PATCH /handoff-areas/{area_id}` |
 | `delete_handoff_area` | Borra un área de derivación. | **confirmar** | `team` | `DELETE /handoff-areas/{area_id}` |
+
+## `knowledge`: Base de conocimiento: bases, entradas, medios, huecos y búsqueda
+
+| Herramienta | Qué hace | Tipo | Plan | API |
+|---|---|---|---|---|
+| `list_knowledge_bases` | Las bases de conocimiento del cliente: qué hay en cada una (la descripción es lo que lee el modelo para elegir) y los agentes que la usan. | lectura | `knowledge` | `GET /clients/{client_id}/knowledge-bases` |
+| `list_knowledge_entries` | Las entradas (pregunta/respuesta) de una base, paginadas, con `q` para buscarlas por texto. Cada una con si está activa y si tiene embedding. | lectura | `knowledge` | `GET /clients/{client_id}/knowledge-bases/{slug}/entries` |
+| `list_knowledge_gaps` | Las preguntas que el agente no supo responder o derivó (y las que contestó el equipo), agrupadas por parecido y ordenadas por ocurrencias, con las conversaciones de origen (la más nueva primero), el borrador del equipo y la entrada parecida. Si un hueco volvió a quedar pendiente trae `answered_at` (cuándo se respondió) y `answered_entry` (la entrada que lo respondía: id, título, base, si está activa y si la base está en el agente; null si se borró). Devuelve `pending`, el total de pendientes del cliente. | lectura | `knowledge` | `GET /clients/{client_id}/knowledge-gaps` |
+| `list_knowledge_media` | Las fotos y videos de una entrada de la base, con su descripción, orden y medidas. | lectura | `knowledge` | `GET /clients/{client_id}/knowledge-bases/{slug}/entries/{entry_id}/media` |
+| `create_knowledge_base` | Crea una base: `slug` (minúsculas, números y _), `name` y `description` (lo que lee el modelo para elegirla). Solo un Admin del cliente. | escritura | `knowledge` | `POST /clients/{client_id}/knowledge-bases` |
+| `update_knowledge_base` | Cambia el nombre o la descripción de una base (el slug no se cambia). Solo un Admin del cliente. | escritura | `knowledge` | `PATCH /clients/{client_id}/knowledge-bases/{slug}` |
+| `delete_knowledge_base` | Borra una base (con sus entradas) que ningún agente use. Solo un Admin del cliente. | **confirmar** | `knowledge` | `DELETE /clients/{client_id}/knowledge-bases/{slug}` |
+| `create_knowledge_entry` | Suma una entrada a una base: `title` (la pregunta) y `content` (la respuesta, hasta 4.000 caracteres; vacío si la entrada va a tener fotos o videos). | escritura | `knowledge` | `POST /clients/{client_id}/knowledge-bases/{slug}/entries` |
+| `update_knowledge_entry` | Cambia la pregunta, la respuesta o la activa/desactiva (`enabled`). | escritura | `knowledge` | `PATCH /clients/{client_id}/knowledge-bases/{slug}/entries/{entry_id}` |
+| `delete_knowledge_entry` | Borra una entrada de una base. | **confirmar** | `knowledge` | `DELETE /clients/{client_id}/knowledge-bases/{slug}/entries/{entry_id}` |
+| `import_knowledge_entries` | Carga entradas desde un CSV (UTF-8, coma o punto y coma, encabezado opcional): columnas `base,pregunta,respuesta` o `pregunta,respuesta` (la base puede venir por columna o tomarla la ruta). Devuelve cuántas se crearon y las filas inválidas con el motivo. | escritura | `knowledge` | `POST /clients/{client_id}/knowledge-bases/{slug}/entries/import` |
+| `search_knowledge` | La misma búsqueda que usa el agente con la base de conocimiento: semántica (por significado) y léxica (por palabras), combinadas, con los puntajes de cada una. `bases` limita a esas bases; sin `bases`, todas las del cliente. `channel` voice, whatsapp o webchat (para los medios). No cambia nada. | lectura | `knowledge` | `POST /clients/{client_id}/knowledge/search` |
+| `answer_knowledge_gap` | Crea una entrada con la respuesta a un hueco pendiente (source=gap) en la base indicada y lo marca respondido. `title` y `content` se pueden editar; si faltan, se usa la pregunta del hueco y una respuesta vacía (para agregarle fotos o videos después). | escritura | `knowledge` | `POST /clients/{client_id}/knowledge-gaps/{gap_id}/answer` |
+| `merge_knowledge_gap` | Marca el hueco respondido y lo vincula a una entrada existente; si viene `content`, reemplaza la respuesta de la entrada (y la reembebe). | escritura | `knowledge` | `POST /clients/{client_id}/knowledge-gaps/{gap_id}/merge` |
+| `dismiss_knowledge_gap` | Descarta un hueco pendiente: no se borra la conversación de origen y una pregunta parecida no lo reabre. | escritura | `knowledge` | `POST /clients/{client_id}/knowledge-gaps/{gap_id}/dismiss` |
+| `upload_knowledge_media` | Sube una foto o un video a una entrada de la base (hasta 5 por entrada, hasta 16 MB). El archivo va en `data_base64` (base64) o en `url` (https pública; se baja y valida). La `description` es obligatoria (hasta 200 caracteres): es lo que la búsqueda usa para encontrarlo. Un video tiene que ser H.264 + AAC. | escritura | `knowledge` | `POST /clients/{client_id}/knowledge-bases/{slug}/entries/{entry_id}/media` |
+| `update_knowledge_media` | Cambia la descripción o el orden (`position`) de un medio de una entrada. | escritura | `knowledge` | `PATCH /clients/{client_id}/knowledge-media/{media_id}` |
+| `delete_knowledge_media` | Borra una foto o un video de una entrada. | **confirmar** | `knowledge` | `DELETE /clients/{client_id}/knowledge-media/{media_id}` |
 
 ## `inference`: Motores sueltos: transcribir y sintetizar voz (con API key)
 

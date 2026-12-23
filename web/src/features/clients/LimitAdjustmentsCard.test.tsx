@@ -95,6 +95,19 @@ describe('LimitAdjustmentsCard', () => {
     expect(posted[0]).toMatchObject({ field: 'max_wa_qr_accounts', mode: 'set', value: 2 });
   });
 
+  it('permite ajustar las entradas de conocimiento del plan', async () => {
+    const { posted } = mockApi();
+    renderWithProviders(<LimitAdjustmentsCard clientId="c-1" />, { me: ADMIN });
+    await userEvent.click(await screen.findByRole('button', { name: /Nuevo ajuste/ }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('textbox', { name: 'Límite' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Entradas de conocimiento', hidden: true }));
+    await userEvent.type(within(dialog).getByLabelText(/Cantidad a sumar/), '20');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cargar ajuste' }));
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toMatchObject({ field: 'max_knowledge_entries', mode: 'add', value: 20 });
+  });
+
   it('sin ajustes dice que rige el tier', async () => {
     mockApi({ ...LIMITS, adjustments: [] });
     renderWithProviders(<LimitAdjustmentsCard clientId="c-1" />, { me: ADMIN });

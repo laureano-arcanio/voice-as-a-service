@@ -98,45 +98,67 @@ planes; "Tu propio agente", con `tiers.external_agent` (clave `external_agent` d
 
 ## Modelos de Atentina
 
-El admin da de alta los servidores de inferencia y sus modelos; uno es el default de la plataforma (contesta sin plan
-y es el respaldo de todos). El catálogo vive en la base y lo leen el motor, la API de inferencia, el editor y el
-worker a través de `get_catalog()` (`app/llm/catalog.py`). El cliente elige un modelo del catálogo en una etapa
-(`model` sin `connection`) y en `analysis.llm`; los ve en `GET /llm/models`. Las conexiones BYOK del cliente no
-cambian.
+El admin da de alta los servidores de inferencia y sus modelos; hay un default de **chat** (contesta sin plan y es el
+respaldo de todos) y uno de **embeddings** (lo usan todos los clientes en la base de conocimiento, sin respaldo: ver
+[CONOCIMIENTO.md](CONOCIMIENTO.md)). El catálogo vive en la base y lo leen el motor, la API de inferencia, el editor,
+el worker y el embedder a través de `get_catalog()` (`app/llm/catalog.py`). El cliente elige un modelo de chat del
+catálogo en una etapa (`model` sin `connection`) y en `analysis.llm`; los ve en `GET /llm/models`, que nunca lista los
+de embeddings. Las conexiones BYOK del cliente no cambian.
 
 ### Modelo de datos
 
 - `inference_servers` (migración 0069): `name`, `kind` (`openai_compatible` | `openrouter`), `base_url`,
   `api_key_enc` (Fernet con `WA_TOKEN_KEY`; NULL = clave interna `VLLM_API_KEY`), `last4`, `affinity`, `retries`,
   `timeout`, `enabled`.
-- `inference_models` (0069): `slug` inmutable, `label`, `description`, `server_id`, `model` (el id en el servidor),
-  `provider` (solo OpenRouter), `reasoning` (`template` | `effort` | `none`), `params` (los parámetros que acepta),
-  `defaults` y `thinking_defaults`, `is_default` (índice único parcial: uno solo), `enabled` y la última prueba.
+- `inference_models` (0069, 0080): `slug` inmutable, `label`, `description`, `server_id`, `model` (el id en el
+  servidor), `task` (`chat` | `embedding`, inmutable), `provider` (solo OpenRouter), `reasoning`
+  (`template` | `effort` | `none`), `params` (los parámetros que acepta), `defaults` y `thinking_defaults`,
+  `query_prefix` (hasta 500 caracteres; prefijo que se antepone solo a la consulta de embeddings, no a las entradas),
+  `is_default` (índice único parcial por `task`: uno de chat y uno de embeddings), `enabled` y la última prueba.
+  Un modelo `embedding` no lleva `params`, `defaults`, `thinking_defaults`, `provider` ni razonamiento.
 - `inference_server_clients` (0070): un cliente habilitado en un servidor restringido, PK `server_id` + `client_id`,
   `api_key_enc` (NULL = la key global del servidor), `last4`, `created_by`.
 - Un servidor es **restringido** si es `openrouter` o si su host no está en `INFERENCE_INTERNAL_HOSTS` (más el host
-  de `VLLM_LLM_BASE_URL`). El default tiene que estar en un servidor `openai_compatible` no restringido; no se puede
-  deshabilitar ni des-marcar sin marcar otro.
+  de `VLLM_LLM_BASE_URL`). El default de chat tiene que estar en un servidor `openai_compatible` no restringido; el de
+  embeddings puede estar en OpenRouter (restringido) y lo usan todos los clientes. Ningún default se puede deshabilitar
+  ni des-marcar sin marcar otro, y el servidor de un default no se deshabilita; rotar la key de un servidor restringido
+  con el default de embeddings está permitido (solo restringe el default de chat).
 
 ### Catálogo
 
-- `DbCatalog` carga las tres tablas en un hilo al arrancar y las refresca cada 30 s, fuera del turno: el turno lee lo
-  último cargado, en memoria. Si el refresco falla (base caída), sigue lo anterior; mientras no cargó, o si no hay
+- `DbCatalog` carga las tres tablas una vez en forma sincrónica al crear el catálogo (antes de la primera
+  lectura: un CLI o los primeros pedidos ya ven el default de la base, no el del `.env`) y después las refresca
+  cada 30 s en un hilo, fuera del turno: el turno lee lo último cargado. Si la carga falla al arrancar, o si no hay
   default, responde el `EnvCatalog` del `.env`.
-- Cada fila se traduce a `ModelSpec` (`app/llm/spec.py`): `Server` con la key (cifrada o interna) y los headers de
-  OpenRouter; `Dialect` con `params`, `reasoning`, `affinity`, `retries`, `provider` y `tokens_field`
+- **Chat y embeddings por separado:** `default()`, `get(slug)`, `entries()`, `access(slug, client_id)` y `stamp` son
+  solo de chat (los leen el resolver, `_check_llm` de `services/agents.py`, `GET /llm/models` y el editor). Los
+  embeddings tienen `embedding_default()` (`EmbeddingSpec`: URL, key global, headers de OpenRouter, modelo,
+  `query_prefix` y slug; la key no se imprime), `embedding_entries()`, `embedding_access(client_id)` y
+  `embedding_stamp`. Si la base no tiene default de embeddings (o no cargó), rige el del `.env` con slug fijo
+  `atentina-embeddings-v1` (el mismo que siembra el seed: sembrar no cambia la huella); sin `EMBEDDINGS_API_KEY` no
+  hay default de embeddings.
+- **Keys por cliente en el default de embeddings:** si el cliente tiene fila en el servidor del default, sus textos
+  usan su key propia (o la global si la fila no tiene key); si no tiene fila, la global. Una fila con key ilegible no
+  cae a la global (la búsqueda de ese cliente vuelve con error). Es el mismo modelo, así que los vectores se comparan
+  igual.
+- Cada fila de chat se traduce a `ModelSpec` (`app/llm/spec.py`): `Server` con la key (cifrada o interna) y los
+  headers de OpenRouter; `Dialect` con `params`, `reasoning`, `affinity`, `retries`, `provider` y `tokens_field`
   (`max_completion_tokens` en `api.openai.com`); los defaults del modelo. La generación del agente y la etapa se
-  suman como en las BYOK.
-- `entries()` da los metadatos de cada modelo (slug, label, description, enabled, is_default, server_id);
+  suman como en las BYOK. Una fila de embeddings se traduce a `EmbeddingSpec` (sin dialecto ni defaults).
+- `entries()` da los metadatos de cada modelo de chat (slug, label, description, enabled, is_default, server_id);
   `access(slug, client_id)` dice si el cliente lo puede usar y con qué key, y `available(slug, client_id)` es su
   `allowed`. Los modelos de un servidor restringido, solo para los clientes con fila; los de un servidor propio,
   para todos. El admin de la plataforma (`client_id=None`) no se restringe.
 - Las keys por cliente se descifran en el mismo refresco, en el hilo: el turno lee la key de memoria, como el resto
   del catálogo. Una fila sin `WA_TOKEN_KEY` o con una key que no descifra **no sirve**: sus agentes pasan al default
   con el motivo en la traza, sin caer a la key global del servidor (ver "Disponibilidad y keys por cliente").
-- El seed (`app/cli.py`, corre en `make migrate`) crea, si no hay modelos, el servidor `vLLM propio`
+- El seed (`app/cli.py`, corre en `make migrate`) crea, si no hay modelos de chat, el servidor `vLLM propio`
   (`http://vllm-llm:8000/v1`, clave interna, afinidad, 2 reintentos) y `atentina-conversational-v1` (el modelo de
-  `env_spec()`, `template`, sus defaults) como default. Es idempotente.
+  `env_spec()`, `template`, sus defaults) como default de chat. Con `EMBEDDINGS_API_KEY` y si no hay ningún modelo
+  `embedding`, crea el servidor `Embeddings` (`openrouter` si `EMBEDDINGS_URL` es la de OpenRouter; si no,
+  `openai_compatible` con `check_server_url`) con la key cifrada y el modelo `atentina-embeddings-v1` default
+  (`EMBEDDINGS_MODEL`, default `qwen/qwen3-embedding-8b`, y `EMBEDDINGS_QUERY_PREFIX`). Sin key o sin `WA_TOKEN_KEY`
+  no crea nada (lo loguea). Todo es idempotente.
 
 ### Disponibilidad y keys por cliente
 
@@ -155,7 +177,8 @@ efecto: sus modelos son de todos y se usa la key del servidor.
   `atentina:<slug>|<cliente o global>`: la key de un cliente que llega a su límite no corta el modelo a los demás, y
   los que comparten la global comparten el circuito.
 - Deshabilitar a un cliente deja sus agentes con el default en el turno siguiente al refresco (≤ 30 s).
-- El default no puede quedar en un servidor restringido, ni al marcarlo ni al editar la URL del servidor.
+- El default de chat no puede quedar en un servidor restringido, ni al marcarlo ni al editar la URL del servidor; el
+  de embeddings sí puede (OpenRouter). El servidor de cualquiera de los dos no se deshabilita.
 
 ### API del admin
 
@@ -171,17 +194,23 @@ en "ver como cliente" reciben 403. La key no se devuelve nunca: solo `last4` y `
 | `GET /llm-servers/{id}/clients` | clientes habilitados: `client_id`, `name`, `last4`, `has_own_key` |
 | `PUT /llm-servers/{id}/clients/{client_id}` | habilita al cliente: `api_key` opcional (sin ella, la global del servidor; rotar es otro PUT) |
 | `DELETE /llm-servers/{id}/clients/{client_id}` | le quita el cliente al servidor |
-| `GET /llm-models` | modelos, con `used_by` (agentes vigentes que usan el slug) |
-| `POST /llm-models` | alta: `slug`, `label`, `server_id`, `model`, `provider`, `reasoning`, `params`, `defaults`, `thinking_defaults`, `is_default`, `enabled` |
-| `PATCH /llm-models/{id}` | edita; el `slug` no cambia |
-| `POST /llm-models/{id}/test` | la prueba de salida JSON guiada de las BYOK (`json_schema`) con este modelo; guarda el resultado |
+| `GET /llm-models` | modelos, con `used_by` (agentes vigentes que usan el slug; 0 en los de embeddings) y, en el default de embeddings, `index: {done, total}` (entradas y huecos con la huella actual sobre el total) |
+| `POST /llm-models` | alta: `slug`, `label`, `server_id`, `model`, `task` (`chat` o `embedding`), `provider`, `reasoning`, `params`, `defaults`, `thinking_defaults`, `query_prefix`, `is_default`, `enabled` |
+| `PATCH /llm-models/{id}` | edita; el `slug` y el `task` no cambian (`slug_immutable`, `task_immutable`) |
+| `POST /llm-models/{id}/test` | la prueba del modelo y guarda el resultado: en chat, salida JSON guiada (`json_schema`); en embeddings, embebe dos textos y devuelve «N dimensiones · M ms» |
+| `GET /llm-models/{id}/reindex-preview?model=` | para un modelo de embeddings: `{entries, gaps, tokens, cost_usd}` que quedarían con otra huella si se pone `model` (sin él, el actual); tokens estimados (caracteres / 4); `cost_usd` con el precio por token de la API pública de OpenRouter (caché de 5 min; `null` si el servidor no es OpenRouter o no trae precio) |
 
 - Reglas: `base_url` con host en `INFERENCE_INTERNAL_HOSTS` (o el de `VLLM_LLM_BASE_URL`) o `check_base_url`
   (https y host público); `params` solo los del protocolo del servidor; `defaults` y `thinking_defaults` con
-  `params.validate_params` y dentro de `params`; `provider` solo en OpenRouter; un solo default (marcar otro
-  des-marca el anterior).
-- `POST /llm-models/{id}/test` es la misma prueba que `POST /llm-connections/{id}/test` (`mode: llm`): tope 2048 y
-  `json_schema` obligatorio; un modelo que no lo soporta no sirve para extraer.
+  `params.validate_params` y dentro de `params`; `provider` solo en OpenRouter; un solo default por `task` (marcar otro
+  des-marca el anterior de ese tipo); un `embedding` no lleva `params`, `defaults`, `thinking_defaults`, `provider` ni
+  razonamiento (`invalid_embedding`), y `query_prefix` admite hasta 500 caracteres.
+- **Cambiar el default de embeddings:** al crear un `embedding` default o editar uno que deja otro default, otro
+  `model` u otro servidor del default, la ruta refresca el catálogo en el acto (sin esperar los 30 s) y llama a
+  `knowledge.kick()` después del commit para que el barredor recalcule todo sin esperar el tick; ver
+  [CONOCIMIENTO.md](CONOCIMIENTO.md), "Búsqueda".
+- `POST /llm-models/{id}/test` en chat es la misma prueba que `POST /llm-connections/{id}/test` (`mode: llm`): tope
+  2048 y `json_schema` obligatorio; un modelo que no lo soporta no sirve para extraer.
 
 ## Avisos al validar y guardar
 

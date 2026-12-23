@@ -178,9 +178,24 @@ qué parte de los datos (`data`) son medios descargables:
   `TurnTools` por el canal).
 - **Sumidero por canal (`ToolContext.media`):** con `None` (voz y workflows) no se descarga nada y cada medio queda con
   el estado de canal. Si hay sumidero con `shows` y `admit(n) -> (cuántos, motivo | None)` que admite menos que los
-  extraídos, los no admitidos quedan con ese motivo sin descargarse. `save(spec, item)` devuelve el estado final. La
-  prueba de herramienta usa `TrialSink` sea cual sea el canal del ejemplo: descarga y valida, pero no guarda ni cuenta
-  cuota. `ToolResult.media` (traza y prueba) lleva `{tipo, descripcion, host, bytes, estado}`, sin URL.
+  extraídos, los no admitidos quedan con ese motivo sin descargarse. `save(origin, item)` devuelve el estado final;
+  `origin` tiene `slug` y `revision` (un `ToolSpec`, o `media_store.MediaOrigin` con `knowledge:<base>` para los medios
+  de la base de conocimiento). La prueba de herramienta usa `TrialSink` sea cual sea el canal del ejemplo: descarga y
+  valida, pero no guarda ni cuenta cuota. `ToolResult.media` (traza y prueba) lleva
+  `{tipo, descripcion, host, bytes, estado}`, sin URL.
+
+**¿Fotos en la base de conocimiento o herramienta con `media`?** No compiten; para el contenido fijo de la pyme
+(menú, precios en imagen, mapa, fotos del salón) se usa la base de conocimiento, donde el agente elige foto por
+foto con `send_media` ([CONOCIMIENTO.md](CONOCIMIENTO.md), "Medios"); la herramienta con `media` queda para lo que
+cambia y vive en el sistema del cliente:
+
+| | Fotos en la base | Herramienta con `media` |
+|---|---|---|
+| Contenido | Fijo, lo sube el cliente | Dinámico, sale de su sistema |
+| Cómo lo encuentra | `search_knowledge` por texto y descripción | Parámetros de la herramienta |
+| Quién decide enviar | El modelo, foto por foto (`send_media`) | Se envía todo lo que trae |
+| Guardado | Permanente, con backup | 30 días, se puede volver a bajar |
+| Cliente | Sube el archivo y escribe la descripción | Programa o configura una API |
 
 ## Herramienta `code`
 
@@ -255,14 +270,21 @@ qué parte de los datos (`data`) son medios descargables:
 
 ## Herramientas de plataforma
 
-`app/llm/platform_tools.py`. Las ve el modelo junto con las del cliente; no se ejecutan: cambian el estado del turno
-y el worker corta o deriva después de decir el texto de ese mensaje. Sus nombres (`end_call`, `transfer_call`) están
-reservados para los slugs del cliente.
+`app/llm/platform_tools.py`. Las ve el modelo junto con las del cliente. `end_call`, `transfer_call`,
+`repeat_last_reply` y `send_media` no se ejecutan: cambian el estado del turno y el worker corta o deriva después de
+decir el texto de ese mensaje. `search_knowledge` (la base de conocimiento, ver
+[CONOCIMIENTO.md](CONOCIMIENTO.md)) sí se ejecuta y vuelve al modelo con el resultado, como una herramienta del
+cliente pero sin `tool_runs`. Sus nombres están reservados para los slugs del cliente (`schema.RESERVED` =
+`platform_tools.NAMES` + `SEARCH_KNOWLEDGE`: `end_call`, `transfer_call`, `repeat_last_reply`, `send_media` y
+`search_knowledge`): una herramienta del cliente con esos slugs da 422 al crearse o guardarse. Las guardadas antes con
+esos nombres se leen, pero no se vuelven a guardar.
 
 | Herramienta | Cuándo | Parámetros | Efecto |
 |---|---|---|---|
 | `end_call` | siempre | `motivo`: `terminada` \| `fuera_de_tema` | `status = completed`; `fuera_de_tema` → `ended_reason=off_topic` y resultado "Fuera de tema" |
 | `transfer_call` | llamada de voz con áreas de derivación (`progress.handoff_areas`), o WhatsApp de texto con áreas con plantilla | `area` (enum de las áreas; la descripción dice cuándo pasar a cada una y si atiende ahora) | `AgentTurn.handoff`; si también vino `end_call`, gana cortar |
+| `search_knowledge` | el agente tiene `knowledge`, el plan del cliente incluye la base (`max_knowledge_entries != 0`, se mira en la conversación) y sus bases del cliente se resuelven por `(client_id, slug)` en cada turno | `query` (obligatorio) y, con más de una base, `base` (enum de slugs); `max_results` (1 a 5) es de la definición | busca solo en las bases del agente y devuelve `{"results": [{"base", "title", "content"}]}` (más `media` en WhatsApp y chat web) o `{"results": [], "error": "base desconocida" \| "no se pudo buscar"}`; `Message.tools` lo guarda y el turno siguiente lo ve (prefix cache) |
+| `send_media` | agente con `knowledge` y plan, canal que muestra medios (WhatsApp o chat web) y alguna base con medios: decidido en el primer turno (`progress.knowledge_send_media`) | `ids`: lista de 1 a 5 ids de `knowledge_media` que devolvió `search_knowledge`; la descripción empieza con `knowledge.media_when` | `AgentTurn.knowledge_media`; el motor valida cada id contra lo ofrecido en la conversación, la base del agente, la entrada habilitada y el archivo, y guarda los medios por el `StoreSink` con origen `knowledge:<base>`; `Message.knowledge_media` (`[{id, estado}]`) reconstruye la llamada y su resultado en el historial y en el análisis |
 
 ## Workflows: antes y después de la conversación
 
@@ -411,7 +433,14 @@ worker puede morir con la llamada. Corre **una sola vez por conversación**.
    el turno siguiente las ve en el historial: el `assistant` con sus llamadas (los ids del proveedor, guardados; no
    se regeneran), un `tool` por resultado y después el texto de esa respuesta (`prompt.classic_history`; con un LLM
    de Anthropic, bloques `tool_use`/`tool_result`). Así el modelo no repite una consulta que ya hizo ni inventa el
-   dato. `end_call` y `transfer_call` no van ahí: la derivación va por `Message.handoff`. Los argumentos
+   dato. `end_call` y `transfer_call` no van ahí: la derivación va por `Message.handoff` y el cierre por
+   `Message.end_call`; `send_media` va por `Message.knowledge_media` (llamada con `ids` y resultado
+   `{"enviados": [...], "no_enviados": [{"id", "motivo"}]}`). El análisis sí ve cada herramienta con su resultado
+   (`prompt.render_analysis_conversation`): una línea `herramienta {name}({arguments}) → {result}`, con los
+   argumentos a 500 caracteres y el resultado a 1.500, 20.000 en total de la más nueva a la más vieja (las que no
+   entran, `[resultado omitido por tamaño]`), más la repetición, la derivación, `send_media` y el cierre. El resumen
+   para la persona del equipo no las ve
+   (`prompt.render_conversation`). Los argumentos
    se guardan hasta 2.000 caracteres y el resultado hasta 4.000, con el mismo texto de recorte: el historial sale
    igual en cada turno, que es lo que mantiene el prefix cache de vLLM. Si el turno se deshace
    (`retract_last_turn`, interrupción), sus herramientas pasan a `progress.carry_tools` y el turno siguiente las
@@ -430,15 +459,18 @@ worker puede morir con la llamada. Corre **una sola vez por conversación**.
 
 - **Sumidero por canal:** `ConversationTools.turn` arma un `StoreSink` (`app/services/media_store.py`) solo en
   `whatsapp` y `webchat` con cliente; en voz, workflows y casos de prueba no hay sumidero y no se descarga nada.
-  El tope es de 5 medios por turno entre todas las llamadas (corren en paralelo), reservado sin `await` entre
-  chequeo y suma; los que no entran quedan rechazados con "tope de 5 por respuesta".
+  El tope es de 5 medios por turno entre todas las llamadas y los medios de la base que pide `send_media` (corren en
+  el mismo turno), reservado sin `await` entre chequeo y suma; los que no entran quedan rechazados con "tope de 5
+  por respuesta". Cada fila guarda `tool_slug`/`tool_revision` del origen: el slug de la herramienta o
+  `knowledge:<base>` y la revisión de la base para `send_media`.
 - **Guardado:** un archivo por `(cliente, sha256)` en `RECORDINGS_DIR/media/<client_id>/<sha256>.<ext>`
   (`client_id` UUID y `sha256` hex validados al armar la ruta), siempre por temporal + `os.replace` (renueva el
   mtime; dos escritores del mismo sha no se pisan a medias). Una fila de `conversation_media` por medio y llamada
   (`turn` = 1 + mensajes de usuario del turno), con `expires_at = created_at + 30 días`; los rechazados también
   dejan fila, sin archivo, con el motivo fijo en `reason`.
-- **Cuota y disco:** suma de `bytes` por `sha256` distinto de las filas vivas no rechazadas del cliente contra
-  `media_storage_mb` efectivo (ajustes por cliente incluidos; `NULL` sin tope, `0` no incluido). El mismo
+- **Cuota y disco:** suma de `bytes` por `sha256` distinto de las filas vivas no rechazadas del cliente y de los
+  medios de la base de conocimiento (`knowledge_media`, que no vencen; el mismo `sha256` en las dos tablas cuenta
+  una vez) contra `media_storage_mb` efectivo (ajustes por cliente incluidos; `NULL` sin tope, `0` no incluido). El mismo
   contenido pedido dos veces no suma. La cuota se serializa por cliente con `pg_advisory_xact_lock` (el mismo lock
   del barrido). Antes de descargar se mira el plan, `api_content.has_room()`, los lugares del tope de 5 del turno
   y, con la cuota llena y sin `carry_media`, se corta con "sin espacio". Con `carry_media` se admite para poder

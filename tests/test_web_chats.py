@@ -174,7 +174,7 @@ def _media(chat, conversation_id, data=b"\xff\xd8\xff\xe0foto", *, caption="La f
         duration_ms=None, caption=caption, status=status, reason=None, source_host="cdn.example.com",
         created_at=now, expires_at=expires_at or now + datetime.timedelta(days=1))
     if status != "rechazado":
-        media_store._write_file(chat.acme["id"], sha, media_store.EXT_BY_MIME[mime], data)
+        media_store._write_file(media_store.media_root(), chat.acme["id"], sha, media_store.EXT_BY_MIME[mime], data)
     with chat.sessions() as s:
         s.add(row)
         s.commit()

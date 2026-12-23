@@ -170,7 +170,10 @@ def test_catalog_same_for_everyone(api, admin):  # noqa: F811
                             "channel_instructions": suggested.CHANNEL_INSTRUCTIONS,
                             "summary_instructions": suggested.SUMMARY_INSTRUCTIONS,
                             "handoff_summary_prompt": suggested.HANDOFF_SUMMARY_PROMPT,
-                            "repeat_when": suggested.REPEAT_WHEN}
+                            "repeat_when": suggested.REPEAT_WHEN,
+                            "knowledge_when": suggested.KNOWLEDGE_WHEN,
+                            "knowledge_media_when": suggested.KNOWLEDGE_MEDIA_WHEN,
+                            "gaps_instructions": suggested.GAPS_INSTRUCTIONS}
     expected["protocol"] = protocol.entries()
     user = client_user(api, admin, acme)
     for get in (admin.get, user.get,

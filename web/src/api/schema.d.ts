@@ -3298,9 +3298,30 @@ export interface paths {
         put?: never;
         /**
          * Test Model
-         * @description La prueba de salida JSON guiada de las BYOK, con este modelo; guarda el resultado.
+         * @description La prueba del modelo y guarda el resultado: en chat, la salida JSON guiada de las BYOK (`json_schema`);
+         *     en embeddings, dos textos embebidos («N dimensiones · M ms»).
          */
         post: operations["test_model_api_v1_admin_llm_models__model_id__test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/llm-models/{model_id}/reindex-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Reindex Preview
+         * @description Lo que se reindexaría al cambiar el modelo de un modelo de embeddings: filas, tokens estimados y costo.
+         */
+        get: operations["reindex_preview_api_v1_admin_llm_models__model_id__reindex_preview_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5055,6 +5076,272 @@ export interface paths {
         get: operations["get_web_chat_api_v1_web_chats__conversation_id__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/clients/{client_id}/knowledge-bases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Bases */
+        get: operations["list_bases_api_v1_clients__client_id__knowledge_bases_get"];
+        put?: never;
+        /** Create Base */
+        post: operations["create_base_api_v1_clients__client_id__knowledge_bases_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/clients/{client_id}/knowledge-bases/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Base
+         * @description 409 `knowledge_base_in_use` si un agente vigente la usa.
+         */
+        delete: operations["delete_base_api_v1_clients__client_id__knowledge_bases__slug__delete"];
+        options?: never;
+        head?: never;
+        /** Update Base */
+        patch: operations["update_base_api_v1_clients__client_id__knowledge_bases__slug__patch"];
+        trace?: never;
+    };
+    "/api/v1/clients/{client_id}/knowledge-bases/{slug}/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Entries */
+        get: operations["list_entries_api_v1_clients__client_id__knowledge_bases__slug__entries_get"];
+        put?: never;
+        /** Create Entry */
+        post: operations["create_entry_api_v1_clients__client_id__knowledge_bases__slug__entries_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/clients/{client_id}/knowledge-bases/{slug}/entries/{entry_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Entry */
+        delete: operations["delete_entry_api_v1_clients__client_id__knowledge_bases__slug__entries__entry_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Entry */
+        patch: operations["update_entry_api_v1_clients__client_id__knowledge_bases__slug__entries__entry_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/clients/{client_id}/knowledge-bases/{slug}/entries/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Entries
+         * @description CSV todo o nada (una transacción): `base,pregunta,respuesta` o `pregunta,respuesta`; la base puede
+         *     venir por columna o tomarla la ruta. Acepta el texto en el cuerpo (MCP y API) o un archivo `file`
+         *     (UTF-8 con o sin BOM, o cp1252 como lo guarda Excel). Las filas inválidas vuelven en `errors` con su
+         *     número de línea; el parseo, la inserción y el commit corren en un hilo con su propia sesión y los
+         *     embeddings después de responder.
+         */
+        post: operations["import_entries_api_v1_clients__client_id__knowledge_bases__slug__entries_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/clients/{client_id}/knowledge/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search Knowledge
+         * @description Lo mismo que usa el agente (`search_knowledge`), con los puntajes de la fusión semántica + léxica.
+         *     Sin `bases`, busca en todas las del cliente (explícitas: `search` exige la lista). Si no se pudo
+         *     embeber la consulta, `ok` es false, `results` vacío y `reason` el motivo.
+         */
+        post: operations["search_knowledge_api_v1_clients__client_id__knowledge_search_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/clients/{client_id}/knowledge-bases/{slug}/entries/{entry_id}/media": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Media */
+        get: operations["list_media_api_v1_clients__client_id__knowledge_bases__slug__entries__entry_id__media_get"];
+        put?: never;
+        /**
+         * Upload Media
+         * @description Sube una foto o un video (hasta 5 por entrada; `media_storage_mb == 0`: 403). El archivo se normaliza
+         *     en un hilo (`tool_media._normalize`); un video no H.264 + AAC da 422 con el motivo. El embedding de la
+         *     entrada queda para después de responder (fuera del lock de medios).
+         */
+        post: operations["upload_media_api_v1_clients__client_id__knowledge_bases__slug__entries__entry_id__media_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/clients/{client_id}/knowledge-media/{media_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Media */
+        delete: operations["delete_media_api_v1_clients__client_id__knowledge_media__media_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Media
+         * @description Edita la descripción o el orden (`position`) de un medio de la base; el embedding se recalcula después
+         *     de responder.
+         */
+        patch: operations["update_media_api_v1_clients__client_id__knowledge_media__media_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/clients/{client_id}/knowledge-media/{media_id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Media File
+         * @description La foto o el video de la base para el panel (como `routers/calls.py`). 404 de otro cliente o sin archivo.
+         */
+        get: operations["get_media_file_api_v1_clients__client_id__knowledge_media__media_id__file_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/clients/{client_id}/knowledge-gaps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Knowledge Gaps
+         * @description Los huecos del cliente, por ocurrencias descendente. `pending` es el total pendiente (contador).
+         */
+        get: operations["list_knowledge_gaps_api_v1_clients__client_id__knowledge_gaps_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/clients/{client_id}/knowledge-gaps/{gap_id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer Knowledge Gap
+         * @description Crea la entrada en la base (source=gap) y marca el hueco respondido.
+         */
+        post: operations["answer_knowledge_gap_api_v1_clients__client_id__knowledge_gaps__gap_id__answer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/clients/{client_id}/knowledge-gaps/{gap_id}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Merge Knowledge Gap
+         * @description Fusiona el hueco con una entrada existente; si viene `content`, actualiza su respuesta.
+         */
+        post: operations["merge_knowledge_gap_api_v1_clients__client_id__knowledge_gaps__gap_id__merge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/clients/{client_id}/knowledge-gaps/{gap_id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss Knowledge Gap
+         * @description Descarta el hueco: una pregunta parecida no lo reabre.
+         */
+        post: operations["dismiss_knowledge_gap_api_v1_clients__client_id__knowledge_gaps__gap_id__dismiss_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8421,6 +8708,13 @@ export interface components {
              * @description El id del modelo en el servidor
              */
             model: string;
+            /**
+             * Task
+             * @description chat (conversación) o embedding (base de conocimiento); inmutable
+             * @default chat
+             * @enum {string}
+             */
+            task?: "chat" | "embedding";
             /** @description Enrutado a proveedores de OpenRouter (solo en un servidor openrouter) */
             provider?: components["schemas"]["OpenRouterProvider"] | null;
             /**
@@ -8442,6 +8736,12 @@ export interface components {
             thinking_defaults?: {
                 [key: string]: unknown;
             };
+            /**
+             * Query Prefix
+             * @description Prefijo que se antepone solo a la consulta (embeddings; Qwen3-Embedding lo pide)
+             * @default
+             */
+            query_prefix?: string;
             /**
              * Is Default
              * @default false
@@ -8467,6 +8767,11 @@ export interface components {
             server_id: string;
             /** Model */
             model: string;
+            /**
+             * Task
+             * @enum {string}
+             */
+            task: "chat" | "embedding";
             /** Provider */
             provider: {
                 [key: string]: unknown;
@@ -8486,6 +8791,8 @@ export interface components {
             thinking_defaults: {
                 [key: string]: unknown;
             };
+            /** Query Prefix */
+            query_prefix: string;
             /** Is Default */
             is_default: boolean;
             /** Enabled */
@@ -8502,6 +8809,8 @@ export interface components {
              * @default 0
              */
             used_by?: number;
+            /** @description Avance del reindexado; solo en el default de embeddings */
+            index?: components["schemas"]["InferenceIndexOut"] | null;
             /**
              * Created At
              * Format: date-time
@@ -8528,6 +8837,11 @@ export interface components {
             server_id?: string | null;
             /** Model */
             model?: string | null;
+            /**
+             * Task
+             * @description Inmutable: no se puede cambiar
+             */
+            task?: ("chat" | "embedding") | null;
             provider?: components["schemas"]["OpenRouterProvider"] | null;
             /** Reasoning */
             reasoning?: ("template" | "effort" | "none") | null;
@@ -8541,10 +8855,25 @@ export interface components {
             thinking_defaults?: {
                 [key: string]: unknown;
             } | null;
+            /** Query Prefix */
+            query_prefix?: string | null;
             /** Is Default */
             is_default?: boolean | null;
             /** Enabled */
             enabled?: boolean | null;
+        };
+        /** InferenceIndexOut */
+        InferenceIndexOut: {
+            /**
+             * Done
+             * @description Entradas y huecos con la huella actual
+             */
+            done: number;
+            /**
+             * Total
+             * @description Total de entradas y huecos
+             */
+            total: number;
         };
         /** InferenceKeyUsageOut */
         InferenceKeyUsageOut: {
@@ -8594,6 +8923,29 @@ export interface components {
             object?: string;
             /** Data */
             data: components["schemas"]["InferenceModelOut"][];
+        };
+        /** InferenceReindexPreviewOut */
+        InferenceReindexPreviewOut: {
+            /**
+             * Entries
+             * @description Entradas que quedarían con otra huella
+             */
+            entries: number;
+            /**
+             * Gaps
+             * @description Huecos que quedarían con otra huella
+             */
+            gaps: number;
+            /**
+             * Tokens
+             * @description Tokens estimados (caracteres / 4)
+             */
+            tokens: number;
+            /**
+             * Cost Usd
+             * @description Costo estimado con el precio público de OpenRouter; null si no es OpenRouter o no trae precio
+             */
+            cost_usd: number | null;
         };
         /** InferenceRequestsOut */
         InferenceRequestsOut: {
@@ -8877,6 +9229,481 @@ export interface components {
              */
             status: "online" | "offline" | "unknown";
         };
+        /** KnowledgeAgentRef */
+        KnowledgeAgentRef: {
+            /** Id */
+            id: string;
+            /** Slug */
+            slug: string;
+            /** Name */
+            name: string;
+        };
+        /**
+         * KnowledgeBaseIn
+         * @description Crear una base de conocimiento del cliente (Admin).
+         */
+        KnowledgeBaseIn: {
+            /**
+             * Slug
+             * @description Minusculas, numeros y _ (ej. precios), de 2 a 64
+             */
+            slug: string;
+            /** Name */
+            name: string;
+            /**
+             * Description
+             * @description Que hay en la base: la lee el modelo para elegirla
+             * @default
+             */
+            description?: string;
+        };
+        /** KnowledgeBaseOut */
+        KnowledgeBaseOut: {
+            /** Id */
+            id: string;
+            /** Slug */
+            slug: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /**
+             * Revision
+             * @description Sube con cada cambio de entradas
+             */
+            revision: number;
+            /**
+             * Used By
+             * @description Agentes vigentes que la usan
+             */
+            used_by: components["schemas"]["KnowledgeAgentRef"][];
+            /**
+             * Has Media
+             * @description Tiene fotos o videos en entradas habilitadas: el agente ofrece send_media
+             */
+            has_media: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * KnowledgeBaseUpdate
+         * @description PATCH: solo los campos enviados reemplazan a los anteriores; el slug no se cambia.
+         */
+        KnowledgeBaseUpdate: {
+            /** Name */
+            name?: string | null;
+            /** Description */
+            description?: string | null;
+        };
+        /**
+         * KnowledgeEntryIn
+         * @description Crear una entrada (pregunta/respuesta). El contenido puede quedar vacio si la entrada tiene medios.
+         */
+        KnowledgeEntryIn: {
+            /**
+             * Title
+             * @description La pregunta (lo que la persona podria preguntar)
+             */
+            title: string;
+            /**
+             * Content
+             * @description La respuesta; vacio si la entrada tiene medios
+             * @default
+             */
+            content?: string;
+        };
+        /** KnowledgeEntryOut */
+        KnowledgeEntryOut: {
+            /** Id */
+            id: string;
+            /**
+             * Base
+             * @description Slug de la base
+             */
+            base: string;
+            /** Title */
+            title: string;
+            /** Content */
+            content: string;
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "manual" | "gap" | "import";
+            /**
+             * Media Text
+             * @description Texto de las descripciones de los medios, para la busqueda
+             */
+            media_text: string;
+            /**
+             * Embedded
+             * @description Tiene embedding; false: pendiente, lo completa el barrido
+             */
+            embedded: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** KnowledgeEntryPage */
+        KnowledgeEntryPage: {
+            /** Items */
+            items: components["schemas"]["KnowledgeEntryOut"][];
+            /** Total */
+            total: number;
+        };
+        /**
+         * KnowledgeEntryUpdate
+         * @description PATCH: solo los campos enviados; `enabled` la activa o desactiva.
+         */
+        KnowledgeEntryUpdate: {
+            /** Title */
+            title?: string | null;
+            /** Content */
+            content?: string | null;
+            /** Enabled */
+            enabled?: boolean | null;
+        };
+        /** KnowledgeGapActionOut */
+        KnowledgeGapActionOut: {
+            /** Gap Id */
+            gap_id: string;
+            /** Entry Id */
+            entry_id: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "answered" | "dismissed";
+        };
+        /**
+         * KnowledgeGapAnswerIn
+         * @description Responder un hueco con una entrada nueva (source=gap).
+         */
+        KnowledgeGapAnswerIn: {
+            /**
+             * Base
+             * @description Slug de la base donde crear la entrada
+             */
+            base: string;
+            /**
+             * Title
+             * @description Pregunta de la entrada; si falta, la del hueco
+             */
+            title?: string | null;
+            /**
+             * Content
+             * @description Respuesta; puede quedar vacia si se le agregan medios despues
+             */
+            content?: string | null;
+        };
+        /** KnowledgeGapAnsweredEntry */
+        KnowledgeGapAnsweredEntry: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /**
+             * Base
+             * @description Slug de la base
+             */
+            base: string;
+            /**
+             * Enabled
+             * @description Si la entrada esta activa
+             */
+            enabled: boolean;
+            /**
+             * In Agent
+             * @description Si la base de la entrada esta en la version vigente del agente del hueco
+             */
+            in_agent: boolean;
+        };
+        /** KnowledgeGapConversationOut */
+        KnowledgeGapConversationOut: {
+            /** Conversation Id */
+            conversation_id: string;
+            /**
+             * Excerpt
+             * @description La pregunta de esa conversacion
+             */
+            excerpt: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** KnowledgeGapEntryRef */
+        KnowledgeGapEntryRef: {
+            /** Id */
+            id: string;
+            /**
+             * Base
+             * @description Slug de la base
+             */
+            base: string;
+            /** Title */
+            title: string;
+        };
+        /**
+         * KnowledgeGapMergeIn
+         * @description Fusionar un hueco con una entrada existente del cliente.
+         */
+        KnowledgeGapMergeIn: {
+            /**
+             * Entry Id
+             * @description La entrada con la que fusionar
+             */
+            entry_id: string;
+            /**
+             * Content
+             * @description Si viene, reemplaza el contenido de la entrada
+             */
+            content?: string | null;
+        };
+        /** KnowledgeGapOut */
+        KnowledgeGapOut: {
+            /** Id */
+            id: string;
+            /** Question */
+            question: string;
+            /** Occurrences */
+            occurrences: number;
+            /**
+             * Last Seen At
+             * Format: date-time
+             */
+            last_seen_at: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "answered" | "dismissed";
+            /**
+             * Team Answer
+             * @description Lo que contesto una persona del equipo, como borrador
+             */
+            team_answer: string | null;
+            /** Agent Id */
+            agent_id: string | null;
+            /**
+             * Base
+             * @description Slug de la base sugerida para la respuesta
+             */
+            base: string | null;
+            /**
+             * Entry Id
+             * @description La entrada creada o fusionada al responder
+             */
+            entry_id: string | null;
+            /**
+             * Answered At
+             * @description Cuando se respondio o fusiono; en un pending reabierto, la respuesta anterior
+             */
+            answered_at?: string | null;
+            /** @description La entrada que lo respondia (null si se borro) */
+            answered_entry?: components["schemas"]["KnowledgeGapAnsweredEntry"] | null;
+            /** @description Entrada parecida de las bases del agente */
+            similar_entry: components["schemas"]["KnowledgeGapEntryRef"] | null;
+            /** Conversations */
+            conversations: components["schemas"]["KnowledgeGapConversationOut"][];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** KnowledgeGapPage */
+        KnowledgeGapPage: {
+            /** Items */
+            items: components["schemas"]["KnowledgeGapOut"][];
+            /**
+             * Total
+             * @description Huecos del filtro pedido
+             */
+            total: number;
+            /**
+             * Pending
+             * @description Total de huecos pendientes del cliente (para el contador)
+             */
+            pending: number;
+        };
+        /** KnowledgeImportError */
+        KnowledgeImportError: {
+            /**
+             * Row
+             * @description Numero de linea original (1 = primer registro)
+             */
+            row: number;
+            /** Message */
+            message: string;
+        };
+        /** KnowledgeImportOut */
+        KnowledgeImportOut: {
+            /**
+             * Created
+             * @description Entradas creadas (las filas validas)
+             */
+            created: number;
+            /**
+             * Errors
+             * @description Las filas que no entraron, con el motivo
+             */
+            errors: components["schemas"]["KnowledgeImportError"][];
+        };
+        /** KnowledgeMediaOut */
+        KnowledgeMediaOut: {
+            /** Id */
+            id: string;
+            /**
+             * Entry Id
+             * @description Entrada a la que pertenece
+             */
+            entry_id: string;
+            /**
+             * Tipo
+             * @description imagen o video
+             */
+            tipo: string;
+            /** Mime */
+            mime: string;
+            /**
+             * Description
+             * @description Que muestra; es lo que la busqueda ve
+             */
+            description: string;
+            /**
+             * Position
+             * @description Orden dentro de la entrada (0 primero)
+             */
+            position: number;
+            /** Width */
+            width: number | null;
+            /** Height */
+            height: number | null;
+            /** Duration Ms */
+            duration_ms: number | null;
+            /** Bytes */
+            bytes: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * KnowledgeMediaUpdate
+         * @description PATCH: solo los campos enviados reemplazan.
+         */
+        KnowledgeMediaUpdate: {
+            /** Description */
+            description?: string | null;
+            /** Position */
+            position?: number | null;
+        };
+        /**
+         * KnowledgeSearchIn
+         * @description Probar la busqueda que usa el agente (docs/features/CONOCIMIENTO.md): la misma consulta, con puntajes.
+         */
+        KnowledgeSearchIn: {
+            /** Query */
+            query: string;
+            /**
+             * Bases
+             * @description Solo estas bases (slugs); vacio: todas las del cliente
+             */
+            bases?: string[] | null;
+            /**
+             * Max Results
+             * @default 3
+             */
+            max_results?: number;
+            /**
+             * Channel
+             * @description voice, whatsapp o webchat (para los medios)
+             */
+            channel?: string | null;
+        };
+        /** KnowledgeSearchMedia */
+        KnowledgeSearchMedia: {
+            /** Id */
+            id: string;
+            /**
+             * Tipo
+             * @description imagen o video
+             */
+            tipo: string;
+            /** Descripcion */
+            descripcion: string;
+            /**
+             * Url
+             * @description Ruta del panel para la miniatura
+             */
+            url?: string | null;
+        };
+        /** KnowledgeSearchOut */
+        KnowledgeSearchOut: {
+            /** Results */
+            results: components["schemas"]["KnowledgeSearchResult"][];
+            /**
+             * Ok
+             * @description Si hubo embedding de la consulta; si es false no hay resultados
+             */
+            ok: boolean;
+            /**
+             * Reason
+             * @description Por que fallo la busqueda (sin modelo, key ilegible, circuito abierto, timeout o error)
+             */
+            reason: string | null;
+        };
+        /** KnowledgeSearchResult */
+        KnowledgeSearchResult: {
+            /** Entry Id */
+            entry_id: string;
+            /** Base */
+            base: string;
+            /** Title */
+            title: string;
+            /** Content */
+            content: string;
+            /**
+             * Semantic Score
+             * @description Coseno contra la consulta; null si entro solo por la lexica
+             */
+            semantic_score: number | null;
+            /**
+             * Lexical Score
+             * @description Ranking de la busqueda lexica; null si entro solo por la semantica
+             */
+            lexical_score: number | null;
+            /**
+             * Score
+             * @description La fusion RRF (semantica + lexica)
+             */
+            score: number;
+            /**
+             * Media
+             * @description Fotos y videos de la entrada; solo si el canal los muestra
+             */
+            media?: components["schemas"]["KnowledgeSearchMedia"][] | null;
+        };
         /**
          * LegalAcceptIn
          * @description Las versiones de `legal_pending`; la de un documento ya aceptado puede ir vacia.
@@ -9003,7 +9830,7 @@ export interface components {
              * Field
              * @enum {string}
              */
-            field: "max_concurrent_calls" | "max_calls_per_hour" | "max_calls_per_day" | "max_calls_per_month" | "call_minutes" | "inbound_minutes" | "outbound_minutes" | "max_phone_numbers" | "api_llm_input_tokens" | "api_llm_output_tokens" | "api_tts_minutes" | "api_stt_minutes" | "api_rate_limit" | "max_campaigns_per_month" | "max_campaign_contacts" | "max_campaign_concurrency" | "max_contacts" | "max_call_links" | "max_team_members" | "max_tools" | "media_storage_mb" | "max_web_widgets" | "web_chat_conversations_month" | "web_chat_max_concurrent" | "web_chat_turns_month" | "max_wa_qr_accounts";
+            field: "max_concurrent_calls" | "max_calls_per_hour" | "max_calls_per_day" | "max_calls_per_month" | "call_minutes" | "inbound_minutes" | "outbound_minutes" | "max_phone_numbers" | "api_llm_input_tokens" | "api_llm_output_tokens" | "api_tts_minutes" | "api_stt_minutes" | "api_rate_limit" | "max_campaigns_per_month" | "max_campaign_contacts" | "max_campaign_concurrency" | "max_contacts" | "max_call_links" | "max_team_members" | "max_tools" | "max_knowledge_entries" | "media_storage_mb" | "max_web_widgets" | "web_chat_conversations_month" | "web_chat_max_concurrent" | "web_chat_turns_month" | "max_wa_qr_accounts";
             /**
              * Mode
              * @enum {string}
@@ -9033,7 +9860,7 @@ export interface components {
              * Field
              * @enum {string}
              */
-            field: "max_concurrent_calls" | "max_calls_per_hour" | "max_calls_per_day" | "max_calls_per_month" | "call_minutes" | "inbound_minutes" | "outbound_minutes" | "max_phone_numbers" | "api_llm_input_tokens" | "api_llm_output_tokens" | "api_tts_minutes" | "api_stt_minutes" | "api_rate_limit" | "max_campaigns_per_month" | "max_campaign_contacts" | "max_campaign_concurrency" | "max_contacts" | "max_call_links" | "max_team_members" | "max_tools" | "media_storage_mb" | "max_web_widgets" | "web_chat_conversations_month" | "web_chat_max_concurrent" | "web_chat_turns_month" | "max_wa_qr_accounts";
+            field: "max_concurrent_calls" | "max_calls_per_hour" | "max_calls_per_day" | "max_calls_per_month" | "call_minutes" | "inbound_minutes" | "outbound_minutes" | "max_phone_numbers" | "api_llm_input_tokens" | "api_llm_output_tokens" | "api_tts_minutes" | "api_stt_minutes" | "api_rate_limit" | "max_campaigns_per_month" | "max_campaign_contacts" | "max_campaign_concurrency" | "max_contacts" | "max_call_links" | "max_team_members" | "max_tools" | "max_knowledge_entries" | "media_storage_mb" | "max_web_widgets" | "web_chat_conversations_month" | "web_chat_max_concurrent" | "web_chat_turns_month" | "max_wa_qr_accounts";
             /**
              * Mode
              * @enum {string}
@@ -9066,7 +9893,7 @@ export interface components {
              * Field
              * @enum {string}
              */
-            field: "max_concurrent_calls" | "max_calls_per_hour" | "max_calls_per_day" | "max_calls_per_month" | "call_minutes" | "inbound_minutes" | "outbound_minutes" | "max_phone_numbers" | "api_llm_input_tokens" | "api_llm_output_tokens" | "api_tts_minutes" | "api_stt_minutes" | "api_rate_limit" | "max_campaigns_per_month" | "max_campaign_contacts" | "max_campaign_concurrency" | "max_contacts" | "max_call_links" | "max_team_members" | "max_tools" | "media_storage_mb" | "max_web_widgets" | "web_chat_conversations_month" | "web_chat_max_concurrent" | "web_chat_turns_month" | "max_wa_qr_accounts";
+            field: "max_concurrent_calls" | "max_calls_per_hour" | "max_calls_per_day" | "max_calls_per_month" | "call_minutes" | "inbound_minutes" | "outbound_minutes" | "max_phone_numbers" | "api_llm_input_tokens" | "api_llm_output_tokens" | "api_tts_minutes" | "api_stt_minutes" | "api_rate_limit" | "max_campaigns_per_month" | "max_campaign_contacts" | "max_campaign_concurrency" | "max_contacts" | "max_call_links" | "max_team_members" | "max_tools" | "max_knowledge_entries" | "media_storage_mb" | "max_web_widgets" | "web_chat_conversations_month" | "web_chat_max_concurrent" | "web_chat_turns_month" | "max_wa_qr_accounts";
             /**
              * Tier
              * @description Valor del tier (null = ilimitado)
@@ -9109,6 +9936,12 @@ export interface components {
             tool?: {
                 [key: string]: unknown;
             } | null;
+            /** Origen */
+            origen?: string | null;
+            /** Entrada */
+            entrada?: string | null;
+            /** Base */
+            base?: string | null;
         };
         /**
          * LlmConnectionIn
@@ -12816,6 +13649,12 @@ export interface components {
              */
             max_tools?: number | null;
             /**
+             * Max Knowledge Entries
+             * @description Entradas de la base de conocimiento por cliente. null: sin tope; 0: no incluido
+             * @default 0
+             */
+            max_knowledge_entries?: number | null;
+            /**
              * Media Storage Mb
              * @description Espacio para imagenes y videos que devuelven las herramientas (MB). null: sin tope; 0: no incluido
              * @default 200
@@ -12950,6 +13789,8 @@ export interface components {
             external_agent: boolean;
             /** Max Tools */
             max_tools: number | null;
+            /** Max Knowledge Entries */
+            max_knowledge_entries: number | null;
             /** Media Storage Mb */
             media_storage_mb: number | null;
             /** Code Tools */
@@ -13045,6 +13886,8 @@ export interface components {
             external_agent?: boolean | null;
             /** Max Tools */
             max_tools?: number | null;
+            /** Max Knowledge Entries */
+            max_knowledge_entries?: number | null;
             /** Media Storage Mb */
             media_storage_mb?: number | null;
             /** Code Tools */
@@ -13607,6 +14450,21 @@ export interface components {
              * @example Cuando la persona pide que repitas, dice que no escuchó o contesta con una duda
              */
             repeat_when: string;
+            /**
+             * Knowledge When
+             * @example Cuando te pregunten por algo de la empresa que no está en tus instrucciones…
+             */
+            knowledge_when: string;
+            /**
+             * Knowledge Media When
+             * @example Cuando la persona pida ver algo, o una foto o un video ayude a responder
+             */
+            knowledge_media_when: string;
+            /**
+             * Gaps Instructions
+             * @example En knowledge_gaps, las preguntas de la persona sobre la empresa…
+             */
+            gaps_instructions: string;
         };
         /** VariableLimitsOut */
         VariableLimitsOut: {
@@ -14910,6 +15768,36 @@ export interface components {
             last_error: {
                 [key: string]: unknown;
             } | null;
+        };
+        /**
+         * KnowledgeImportIn
+         * @description CSV (coma o punto y coma, encabezado opcional; como archivo, UTF-8 con o sin BOM o cp1252):
+         *     `base,pregunta,respuesta` o `pregunta,respuesta` (la base puede venir por columna o tomarla la ruta).
+         */
+        KnowledgeImportIn: {
+            /** Csv */
+            csv: string;
+        };
+        /**
+         * KnowledgeMediaUploadIn
+         * @description Subir una foto o un video a una entrada. Por JSON (`data_base64` o `url` https publica, lo usa el
+         *     MCP) o por multipart con el archivo `file` (el panel). La descripcion es obligatoria.
+         */
+        KnowledgeMediaUploadIn: {
+            /** Description */
+            description: string;
+            /**
+             * Data Base64
+             * @description El archivo en base64 (hasta 16 MB)
+             * @default null
+             */
+            data_base64?: string | null;
+            /**
+             * Url
+             * @description URL https publica del archivo (hasta 16 MB)
+             * @default null
+             */
+            url?: string | null;
         };
     };
     responses: never;
@@ -21571,6 +22459,40 @@ export interface operations {
             };
         };
     };
+    reindex_preview_api_v1_admin_llm_models__model_id__reindex_preview_get: {
+        parameters: {
+            query?: {
+                /** @description El modelo que se va a poner; sin él, el actual */
+                model?: string | null;
+            };
+            header?: never;
+            path: {
+                model_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InferenceReindexPreviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     read_link_api_v1_agents__agent_id__call_link_get: {
         parameters: {
             query?: never;
@@ -25605,6 +26527,665 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WebChatDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_bases_api_v1_clients__client_id__knowledge_bases_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                client_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeBaseOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_base_api_v1_clients__client_id__knowledge_bases_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                client_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KnowledgeBaseIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeBaseOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_base_api_v1_clients__client_id__knowledge_bases__slug__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                client_id: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_base_api_v1_clients__client_id__knowledge_bases__slug__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                client_id: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KnowledgeBaseUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeBaseOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_entries_api_v1_clients__client_id__knowledge_bases__slug__entries_get: {
+        parameters: {
+            query?: {
+                /** @description Busca en pregunta, respuesta y medios */
+                q?: string | null;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                client_id: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeEntryPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_entry_api_v1_clients__client_id__knowledge_bases__slug__entries_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                client_id: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KnowledgeEntryIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeEntryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_entry_api_v1_clients__client_id__knowledge_bases__slug__entries__entry_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                client_id: string;
+                slug: string;
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_entry_api_v1_clients__client_id__knowledge_bases__slug__entries__entry_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                client_id: string;
+                slug: string;
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KnowledgeEntryUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeEntryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_entries_api_v1_clients__client_id__knowledge_bases__slug__entries_import_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                client_id: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["KnowledgeImportIn"];
+                "multipart/form-data": {
+                    /** Format: binary */
+                    file: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeImportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_knowledge_api_v1_clients__client_id__knowledge_search_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                client_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KnowledgeSearchIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeSearchOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_media_api_v1_clients__client_id__knowledge_bases__slug__entries__entry_id__media_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                client_id: string;
+                slug: string;
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeMediaOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_media_api_v1_clients__client_id__knowledge_bases__slug__entries__entry_id__media_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                client_id: string;
+                slug: string;
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["KnowledgeMediaUploadIn"];
+                "multipart/form-data": {
+                    /** Format: binary */
+                    file: string;
+                    description: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeMediaOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_media_api_v1_clients__client_id__knowledge_media__media_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                client_id: string;
+                media_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_media_api_v1_clients__client_id__knowledge_media__media_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                client_id: string;
+                media_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KnowledgeMediaUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeMediaOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_media_file_api_v1_clients__client_id__knowledge_media__media_id__file_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                client_id: string;
+                media_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_knowledge_gaps_api_v1_clients__client_id__knowledge_gaps_get: {
+        parameters: {
+            query?: {
+                /** @description pending (default), answered, dismissed o all */
+                status?: string;
+            };
+            header?: never;
+            path: {
+                client_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeGapPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    answer_knowledge_gap_api_v1_clients__client_id__knowledge_gaps__gap_id__answer_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                client_id: string;
+                gap_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KnowledgeGapAnswerIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeGapActionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    merge_knowledge_gap_api_v1_clients__client_id__knowledge_gaps__gap_id__merge_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                client_id: string;
+                gap_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KnowledgeGapMergeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeGapActionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dismiss_knowledge_gap_api_v1_clients__client_id__knowledge_gaps__gap_id__dismiss_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                client_id: string;
+                gap_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeGapActionOut"];
                 };
             };
             /** @description Validation Error */

@@ -28,6 +28,7 @@ const TIER = {
   max_campaign_concurrency: null,
   max_contacts: 1000,
   max_wa_qr_accounts: 0,
+  max_knowledge_entries: 0,
   media_storage_mb: 200,
   campaign_followup: true,
   created_at: '2026-10-01T00:00:00Z',
@@ -161,6 +162,27 @@ describe('TiersPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Guardar' }));
     await waitFor(() => expect(created).toHaveLength(1));
     expect(created[0]).toMatchObject({ max_wa_qr_accounts: 2 });
+  });
+
+  it('entradas de conocimiento: 0 en un tier nuevo, se guarda y vacío es sin tope', async () => {
+    const created = mockApi();
+    renderWithProviders(<TiersPage />, { me: ADMIN });
+    await userEvent.click(await screen.findByRole('button', { name: /Nuevo tier/ }));
+    await userEvent.type(screen.getByLabelText(/Nombre/), 'Pro');
+    const input = screen.getByLabelText('Entradas de conocimiento');
+    expect(input).toHaveValue('0');
+    await userEvent.clear(input);
+    await userEvent.type(input, '25');
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+    await waitFor(() => expect(created).toHaveLength(1));
+    expect(created[0]).toMatchObject({ max_knowledge_entries: 25 });
+
+    await userEvent.click(await screen.findByRole('button', { name: /Nuevo tier/ }));
+    await userEvent.type(screen.getByLabelText(/Nombre/), 'Sin tope');
+    await userEvent.clear(screen.getByLabelText('Entradas de conocimiento'));
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+    await waitFor(() => expect(created).toHaveLength(2));
+    expect(created[1]).toMatchObject({ max_knowledge_entries: null });
   });
 
   it('chat web: apagado en un tier nuevo y se guardan sus límites', async () => {

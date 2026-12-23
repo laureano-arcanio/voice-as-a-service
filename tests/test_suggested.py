@@ -26,6 +26,14 @@ SUMMARY = "En summary, un resumen breve de la conversación: qué quería la per
 HANDOFF = ("Resumí la llamada para la persona del equipo que la va a atender, en una sola frase de hasta 15 palabras: "
            "quién llama (si dijo su nombre) y qué necesita.")
 REPEAT = "Cuando la persona pide que repitas, dice que no escuchó o contesta con una duda"
+KNOWLEDGE = ("Cuando te pregunten por algo de la empresa que no está en tus instrucciones, como precios, "
+             "horarios, sucursales o requisitos")
+KNOWLEDGE_MEDIA = "Cuando la persona pida ver algo, o una foto o un video ayude a responder"
+GAPS = ("En knowledge_gaps, las preguntas de la persona sobre la empresa que el agente no pudo responder con sus "
+        "instrucciones ni con la base de conocimiento (sin_respuesta), las que pasó a una persona del equipo por no "
+        "saberlas (derivada) y las que contestó una persona del equipo en la conversación, con esa respuesta en "
+        "team_answer (respondida_por_equipo). Cada pregunta escrita en general, sin datos personales. Si no hubo, "
+        "una lista vacía.")
 
 OLD = {"id": "a", "version": 1, "agent": {"name": "Ana", "language": "es-AR"}, "prompt": "# Identidad\nSos Ana.",
        "analysis": {"summary": True}, "handoff": {"areas": []}, "turn_attention": {"enabled": True}}
@@ -44,6 +52,9 @@ def test_suggested_texts_are_frozen():
     assert suggested.SUMMARY_INSTRUCTIONS == SUMMARY, FROZEN
     assert suggested.HANDOFF_SUMMARY_PROMPT == HANDOFF, FROZEN
     assert suggested.REPEAT_WHEN == REPEAT, FROZEN
+    assert suggested.KNOWLEDGE_WHEN == KNOWLEDGE, FROZEN
+    assert suggested.KNOWLEDGE_MEDIA_WHEN == KNOWLEDGE_MEDIA, FROZEN
+    assert suggested.GAPS_INSTRUCTIONS == GAPS, FROZEN
 
 
 def test_old_definition_sends_todays_system_prompt():
@@ -74,6 +85,10 @@ def test_null_or_empty_block_gives_the_suggested(channels):
     ({"analysis": {"summary_instructions": None}}, lambda w: w.analysis.summary_instructions == SUMMARY),
     ({"handoff": {"summary_prompt": None}}, lambda w: w.handoff.summary_prompt == HANDOFF),
     ({"turn_attention": {"repeat_when": None}}, lambda w: w.turn_attention.repeat_when == REPEAT),
+    ({"knowledge": {"bases": ["precios"], "when": None, "media_when": None,
+                    "gaps": {"enabled": True, "instructions": None}}},
+     lambda w: w.knowledge.when == KNOWLEDGE and w.knowledge.media_when == KNOWLEDGE_MEDIA
+     and w.knowledge.gaps.instructions == GAPS),
 ])
 def test_null_gives_the_suggested(extra, read):
     assert read(wf(**extra))
@@ -127,6 +142,17 @@ def test_limits(path, value):
     node[path[-1]] = value
     with pytest.raises(ValueError, match=".".join(path)):
         Workflow.model_validate(data)
+
+
+def test_knowledge_limits():
+    """knowledge.when (300) y knowledge.gaps.instructions (2000), max_results 1..5 y bases sin repetir."""
+    for extra, path in (({"bases": ["precios"], "when": "x" * 301}, "knowledge.when"),
+                        ({"bases": ["precios"], "media_when": "x" * 301}, "knowledge.media_when"),
+                        ({"bases": ["precios"], "gaps": {"instructions": "x" * 2001}}, "knowledge.gaps.instructions"),
+                        ({"bases": ["precios"], "max_results": 9}, "knowledge.max_results"),
+                        ({"bases": ["a", "a"]}, "knowledge.bases")):
+        with pytest.raises(ValueError, match=path):
+            Workflow.model_validate({**OLD, "knowledge": extra})
 
 
 def test_saving_writes_the_texts():

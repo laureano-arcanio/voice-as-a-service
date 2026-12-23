@@ -24,3 +24,17 @@ HANDOFF_SUMMARY_PROMPT = ("Resumí la llamada para la persona del equipo que la 
 
 # turn_attention.repeat_when: cuando usar repeat_last_reply (descripcion de la herramienta).
 REPEAT_WHEN = "Cuando la persona pide que repitas, dice que no escuchó o contesta con una duda"
+
+# knowledge.when: cuando buscar en la base de conocimiento (descripcion de la herramienta search_knowledge).
+KNOWLEDGE_WHEN = ("Cuando te pregunten por algo de la empresa que no está en tus instrucciones, como precios, "
+                  "horarios, sucursales o requisitos")
+
+# knowledge.media_when: cuando mandar fotos o videos de la base (descripcion de send_media).
+KNOWLEDGE_MEDIA_WHEN = "Cuando la persona pida ver algo, o una foto o un video ayude a responder"
+
+# knowledge.gaps.instructions: se suma al system del extractor con los huecos (T6).
+GAPS_INSTRUCTIONS = ("En knowledge_gaps, las preguntas de la persona sobre la empresa que el agente no pudo responder "
+                     "con sus instrucciones ni con la base de conocimiento (sin_respuesta), las que pasó a una persona "
+                     "del equipo por no saberlas (derivada) y las que contestó una persona del equipo en la "
+                     "conversación, con esa respuesta en team_answer (respondida_por_equipo). Cada pregunta escrita en "
+                     "general, sin datos personales. Si no hubo, una lista vacía.")

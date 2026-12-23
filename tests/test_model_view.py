@@ -9,7 +9,14 @@ from app.conversation.models import AgentTurn, ConversationState
 from app.conversation.suggested import CHANNEL_INSTRUCTIONS
 from app.llm import platform_tools, protocol
 from app.llm.anthropic_client import OPENING
-from app.llm.prompt import TRUNCATED, VOICE_NOTE_TAG, handoff_result
+from app.llm.prompt import (
+    ANALYSIS_RESULT_OMITTED,
+    ANALYSIS_TOOL_LINE,
+    TRUNCATED,
+    VOICE_NOTE_TAG,
+    handoff_result,
+    send_media_result,
+)
 from app.services.handoff import SUMMARY_FORMAT
 from app.tools import media as tool_media
 from app.tools.conversation import not_found
@@ -20,6 +27,7 @@ from .test_api import (  # noqa: F401  (admin: fixture)
     V1,
     admin,
     client_user,
+    make_agent,
     make_client,
 )
 
@@ -119,6 +127,23 @@ def test_preview_without_the_agent_has_only_platform_tools(api, admin):  # noqa:
     assert out["tools"][0]["parameters"]["properties"]["motivo"]["enum"] == ["terminada", "fuera_de_tema"]
 
 
+def test_preview_shows_search_knowledge_with_the_agent_bases(api, admin):  # noqa: F811
+    """Con knowledge y bases del agente, search_knowledge aparece (origen plataforma); sin knowledge, no."""
+    from app.models import KnowledgeBase
+    c = make_client(admin, max_knowledge_entries=10)
+    with api.sessions() as s:
+        s.add(KnowledgeBase(client_id=c["id"], slug="precios", name="Precios", description="Precios y horarios"))
+        s.commit()
+    agent = make_agent(admin, c)
+    definition = {**agent["definition"], "knowledge": {"bases": ["precios"]}}
+    out = preview(admin, definition, agent_id=agent["id"])
+    assert names(out) == [("end_call", "platform"), ("search_knowledge", "platform")]
+    assert "buscá en la base de conocimiento" in out["tools"][1]["description"]
+    assert "Precios (Precios y horarios)" in out["tools"][1]["description"]
+    # Sin knowledge (o sin bases): lo de siempre.
+    assert names(preview(admin, agent["definition"], agent_id=agent["id"])) == [("end_call", "platform")]
+
+
 def test_preview_with_another_clients_agent_is_404(api, admin):  # noqa: F811
     _, agent = setup_agent(admin)
     other = make_client(admin, "otro")
@@ -138,8 +163,8 @@ def test_preview_of_your_own_agent_has_only_platform_tools(api, admin):  # noqa:
 
 
 def test_the_origin_comes_from_the_position_not_the_name():
-    """Un cliente puede tener una herramienta que se llame como una de la plataforma (repeat_last_reply no esta
-    reservado): sigue siendo del cliente."""
+    """El origen sale de la posicion: una herramienta del cliente con el nombre de una de plataforma (ej. una
+    guardada antes de que `repeat_last_reply` fuera reservado) sigue siendo del cliente."""
     state = ConversationState(conversation_id="c", agent_id="a", channel="whatsapp", fields={})
     own = {"type": "function", "function": {"name": "repeat_last_reply", "description": "Mia.", "parameters": {}}}
     out = platform_tools.model_tools(state, None, [own])
@@ -160,9 +185,21 @@ def test_each_protocol_entry_comes_from_its_constant():
     assert entries["tool_not_found"]["text"] == not_found("<nombre>")
     assert entries["truncated"]["text"] == TRUNCATED
     assert entries["handoff_result"]["text"] == handoff_result("<área>")
+    assert entries["send_media_result"]["text"] == send_media_result(
+        [{"id": "<id>", "estado": "enviado"}, {"id": "<id>", "estado": "<motivo>"}])
+    assert entries["knowledge_media_not_offered"]["text"] == "no salió de una búsqueda de esta conversación"
+    assert entries["knowledge_media_not_available"]["text"] == "no disponible"
+    assert entries["knowledge_base_unknown"]["text"] == platform_tools.knowledge_error(
+        platform_tools.KNOWLEDGE_BASE_UNKNOWN)
+    assert entries["knowledge_search_failed"]["text"] == platform_tools.knowledge_error(
+        platform_tools.KNOWLEDGE_SEARCH_FAILED)
     assert entries["handoff_summary_format"]["text"] == SUMMARY_FORMAT
+    assert entries["analysis_tool_line"]["text"] == ANALYSIS_TOOL_LINE.format(
+        name="<herramienta>", arguments="<argumentos en JSON>", result="<resultado>")
+    assert entries["analysis_tool_omitted"]["text"] == ANALYSIS_RESULT_OMITTED
     request = entries["analysis_request"]["text"]
     assert request.startswith("AGENTE: <nombre del agente>.") and "\n\nKNOWN FIELDS:\n" in request
+    assert "<la conversación: un mensaje o una herramienta por línea>" in request
     for e in entries.values():
         assert e["label"] and set(e["channels"]) <= {"voice", "whatsapp", "webchat"}
 

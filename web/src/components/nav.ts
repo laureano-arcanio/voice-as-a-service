@@ -1,4 +1,5 @@
 import {
+  IconBook2,
   IconBroadcast,
   IconKey,
   IconLockPassword,
@@ -73,6 +74,7 @@ export const CLIENT_NAV: NavEntry[] = [
       { to: '/agents', label: 'Mis agentes', icon: IconList },
       // Lo que un agente usa va junto a los agentes (como Vapi y ElevenLabs), no en un grupo aparte.
       { to: '/tools', label: 'Herramientas', icon: IconTool, feature: 'custom_tools' },
+      { to: '/knowledge', label: 'Conocimiento', icon: IconBook2, feature: 'knowledge' },
       { to: '/secrets', label: 'Secretos', icon: IconLockPassword, feature: 'custom_tools', adminOnly: true },
       { to: '/models', label: 'Modelos', icon: IconCpu, adminOnly: true },
       { to: '/voices', label: 'Voces', icon: IconMicrophone },

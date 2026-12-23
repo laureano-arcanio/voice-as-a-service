@@ -225,3 +225,23 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "Prometheus no lee {{ $labels.job }} ({{ $labels.instance }})"
+      # 5 fallas en 15 min para que 2 o 3 timeouts sueltos no avisen; el 20 % del total es contra los timeouts
+      # que mide E1, que no se pudieron medir (la key de dev dio 401 «User not found»): si al medir pasan el 5 %, ajustar.
+      # `source="cliente"` no alerta: es la key propia del cliente; solo mira la key de Atentina (`atentina`).
+      - alert: BusquedaEnBaseFalla
+        expr: >-
+          (
+            atentina_knowledge_searches_15m{source="atentina",result="failed"}
+            / ignoring(result)
+            (
+              atentina_knowledge_searches_15m{source="atentina",result="failed"}
+              + ignoring(result)
+              atentina_knowledge_searches_15m{source="atentina",result="ok"}
+            )
+          ) > 0.2
+          and ignoring(result)
+          atentina_knowledge_searches_15m{source="atentina",result="failed"} >= 5
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "La búsqueda en la base de conocimiento falla: {{ $value | humanizePercentage }} en 15 min"

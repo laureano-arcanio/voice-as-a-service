@@ -78,13 +78,50 @@ const CONN = {
   used_by: 0,
 };
 
-function mockApi() {
+const KNOWLEDGE_BASES = [
+  {
+    id: 'kb-precios',
+    slug: 'precios',
+    name: 'Precios',
+    description: 'Lista de precios',
+    revision: 1,
+    used_by: [],
+    has_media: false,
+    created_at: '2026-12-22T10:00:00Z',
+    updated_at: '2026-12-22T10:00:00Z',
+  },
+  {
+    id: 'kb-horarios',
+    slug: 'horarios',
+    name: 'Horarios',
+    description: 'Atención',
+    revision: 1,
+    used_by: [],
+    has_media: false,
+    created_at: '2026-12-22T10:00:00Z',
+    updated_at: '2026-12-22T10:00:00Z',
+  },
+];
+
+function mockApi(opts: { knowledgeLocked?: boolean } = {}) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL((input instanceof Request ? input : new Request(input)).url);
       if (url.pathname === '/api/v1/variables/catalog') return jsonResponse(CATALOG);
       if (url.pathname.endsWith('/tools')) return jsonResponse([]);
+      if (url.pathname.endsWith('/knowledge-bases')) return jsonResponse(KNOWLEDGE_BASES);
+      if (url.pathname === '/api/v1/plan/features')
+        return jsonResponse({
+          client_id: 'c-1',
+          tier_name: 'Free',
+          free: true,
+          features: {
+            knowledge: opts.knowledgeLocked
+              ? { enabled: false, reason: 'Disponible en el plan Mostrador.' }
+              : { enabled: true, reason: null },
+          },
+        });
       if (url.pathname === '/api/v1/voices') return jsonResponse([]);
       if (url.pathname === '/api/v1/handoff-areas') return jsonResponse(AREAS);
       if (url.pathname === '/api/v1/llm/models') return jsonResponse(MODELS);
@@ -555,5 +592,86 @@ describe('DefinitionForm: textos sugeridos', () => {
     expect(fromDraft(latest.current!)).not.toHaveProperty('turn_attention');
     await userEvent.click(screen.getByRole('switch', { name: /Repetir cuando pide/ }));
     expect(screen.queryByRole('textbox', { name: 'Cuándo repetir' })).toBeNull();
+  });
+});
+
+describe('DefinitionForm: Conocimiento', () => {
+  it('en Herramientas elige bases y guarda knowledge; sin bases no lo manda', async () => {
+    mockApi();
+    renderWithProviders(<FormHarness part="herramientas" initial={toDraft(DEF)} />, {
+      me: CLIENT_USER,
+    });
+    expect(await screen.findByText('Conocimiento')).toBeInTheDocument();
+    const input = await screen.findByRole('textbox', { name: 'Bases de conocimiento' });
+    expect(fromDraft(latest.current!)).not.toHaveProperty('knowledge');
+
+    await userEvent.click(input);
+    await userEvent.click(
+      await optionsOf(/Bases de conocimiento/).findByRole('option', {
+        name: 'Precios (precios)',
+        hidden: true,
+      }),
+    );
+    await userEvent.click(input);
+    await userEvent.click(
+      await optionsOf(/Bases de conocimiento/).findByRole('option', {
+        name: 'Horarios (horarios)',
+        hidden: true,
+      }),
+    );
+    expect(fromDraft(latest.current!)).toMatchObject({
+      knowledge: { bases: ['precios', 'horarios'], max_results: 3, gaps: { enabled: false } },
+    });
+
+    await userEvent.click(
+      screen.getByRole('switch', { name: /Registrar las preguntas sin respuesta/ }),
+    );
+    expect(fromDraft(latest.current!).knowledge).toMatchObject({ gaps: { enabled: true } });
+  });
+
+  it('con tu propio agente no aparece la sección', async () => {
+    mockApi();
+    renderWithProviders(
+      <FormHarness
+        part="herramientas"
+        initial={toDraft({ ...DEF, external: { connection: 'k-1', on_errors: 'hang_up' } })}
+      />,
+      { me: CLIENT_USER },
+    );
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    expect(screen.queryByText('Conocimiento')).toBeNull();
+  });
+
+  it('sin la función en el plan muestra el aviso y deshabilita los controles', async () => {
+    mockApi({ knowledgeLocked: true });
+    renderWithProviders(<FormHarness part="herramientas" initial={toDraft(DEF)} />, {
+      me: CLIENT_USER,
+    });
+    expect(
+      await screen.findByText(/no incluye la base de conocimiento/),
+    ).toBeInTheDocument();
+    expect(await screen.findByRole('textbox', { name: 'Bases de conocimiento' })).toBeDisabled();
+  });
+
+  it('muestra el error de guardado de knowledge.when en su campo', async () => {
+    mockApi();
+    const initial = toDraft({
+      ...DEF,
+      knowledge: {
+        bases: ['precios'],
+        when: 'x'.repeat(301),
+        max_results: 3,
+        gaps: { enabled: false },
+      },
+    });
+    renderWithProviders(
+      <FormHarness
+        part="herramientas"
+        initial={initial}
+        errors={[{ path: 'knowledge.when', message: 'Muy largo' }]}
+      />,
+      { me: CLIENT_USER },
+    );
+    expect(await screen.findByText('Muy largo')).toBeInTheDocument();
   });
 });

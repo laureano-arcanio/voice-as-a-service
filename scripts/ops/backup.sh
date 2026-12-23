@@ -138,7 +138,8 @@ if [[ -n "$(env_get BACKUP_R2_BUCKET)" ]]; then
     # Instantánea cifrada: base, .env, agentes, storage/, secrets/, certificado y embeddings.
     r2 "$tmp" s3 cp --quiet --recursive --exclude latest . "$base/daily/$STAMP/"
 
-    # Audios (grabaciones, Estudio, contenido de la API) y checkpoint: espejo incremental, sin cifrar.
+    # Audios (grabaciones, Estudio, contenido de la API y los medios de la base de conocimiento, en
+    # knowledge/) y checkpoint: espejo incremental, sin cifrar. Solo se excluyen line-spool/ y media/.
     rec_dir="$(env_get RECORDINGS_DIR)"; rec_dir="${rec_dir:-$PWD/storage/recordings}"
     if [[ -d "$rec_dir" ]]; then
         r2 "$rec_dir" s3 sync --quiet --exclude 'line-spool/*' --exclude 'media/*' . "$base/audios/"

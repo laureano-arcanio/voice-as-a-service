@@ -91,6 +91,26 @@ describe('ExternalSection', () => {
     expect(fromDraft(latest.current)).not.toHaveProperty('external');
   });
 
+  it('con tu propio agente no se guarda knowledge; al apagarlo vuelve', async () => {
+    mockApi([conn('k-ep', 'openai_compatible', 'Mi agente')]);
+    renderWithProviders(
+      <Harness
+        initial={toDraft({
+          ...DEF,
+          knowledge: { bases: ['precios'], when: null, max_results: 3 },
+        })}
+      />,
+      { me: ADMIN },
+    );
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    expect(fromDraft(latest.current)).toMatchObject({ knowledge: { bases: ['precios'] } });
+    await userEvent.click(screen.getByRole('switch', { name: /^Que conteste tu propio agente/ }));
+    await waitFor(() => expect(latest.current.external).not.toBeNull());
+    expect(fromDraft(latest.current)).not.toHaveProperty('knowledge');
+    await userEvent.click(screen.getByRole('switch', { name: /^Que conteste tu propio agente/ }));
+    expect(fromDraft(latest.current)).toMatchObject({ knowledge: { bases: ['precios'] } });
+  });
+
   it('sin endpoint cargado pide cargar uno', async () => {
     mockApi([conn('k-anthropic', 'anthropic', 'Claude')]);
     renderWithProviders(<Harness initial={toDraft({ ...DEF, external: { connection: '' } })} />, {

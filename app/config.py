@@ -407,6 +407,30 @@ class Settings(BaseSettings):
     wa_team_notice_hours: int = 24
     wa_team_reply: str = "Este número solo envía avisos. Respondele a la persona desde tu WhatsApp."
 
+    # --- Base de conocimiento (docs/features/CONOCIMIENTO.md) ---
+    # Embeddings (POST {EMBEDDINGS_URL}/embeddings, compatible con OpenAI). El default de embeddings del
+    # catálogo de Atentina lo siembra `seed` desde estas variables; si el catálogo no tiene default, rige el
+    # del .env (slug fijo atentina-embeddings-v1). Sin EMBEDDINGS_API_KEY no hay default de embeddings.
+    embeddings_url: str = "https://openrouter.ai/api/v1"
+    embeddings_api_key: str = ""
+    embeddings_model: str = "qwen/qwen3-embedding-8b"
+    # Prefijo que se antepone solo a la consulta (no a las entradas): el formato que pide Qwen3-Embedding.
+    embeddings_query_prefix: str = ("Instruct: Given a customer question, retrieve the knowledge base entries "
+                                    "that answer it\nQuery: ")
+    # Espera del embedding de la consulta en la búsqueda (ms). La de guardar usa 10 s fijos.
+    knowledge_embed_timeout_ms: int = 800
+    # Coseno mínimo para que una entrada cuente como semánticamente parecida a la consulta.
+    knowledge_min_similarity: float = 0.5
+    # Coseno para agrupar una pregunta de hueco con un `pending` (T6) y con una entrada parecida.
+    knowledge_gap_similarity: float = 0.85
+    knowledge_entry_similarity: float = 0.75
+    # Tope del caché de matrices de embeddings por proceso (LRU por bytes).
+    knowledge_cache_mb: int = 128
+    # Cada cuanto el barrido despierta si no hay `kick()` ni pendientes que siguen (y limpia contadores viejos).
+    knowledge_embed_tick_seconds: float = 300
+    # Ritmo del barredor: espera entre tandas (100 textos por tanda, unos 6.000 por minuto).
+    knowledge_embed_pace_seconds: float = 1.0
+
     # --- Frontend ---
     # Build de la SPA (web/, `npm run build`). Si no existe, la API funciona sin UI.
     web_dist_dir: Path = Field(default=BASE_DIR / "web" / "dist")

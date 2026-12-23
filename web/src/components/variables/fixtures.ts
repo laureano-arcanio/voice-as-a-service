@@ -16,6 +16,11 @@ export const CATALOG: VariableCatalog = {
     summary_instructions: 'En summary, un resumen breve de la conversación: qué quería la persona y cómo terminó.',
     handoff_summary_prompt: 'Resumí la llamada para la persona del equipo que la va a atender, …',
     repeat_when: 'Cuando la persona pide que repitas, dice que no escuchó o contesta con una duda',
+    knowledge_when:
+      'Cuando te pregunten por algo de la empresa que no está en tus instrucciones, como precios, horarios o sucursales',
+    knowledge_media_when: 'Cuando la persona pida ver algo, o una foto o un video ayude a responder',
+    gaps_instructions:
+      'En knowledge_gaps, las preguntas de la persona sobre la empresa que el agente no pudo responder.',
   },
   system: [
     {

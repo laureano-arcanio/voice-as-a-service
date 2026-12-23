@@ -46,6 +46,7 @@ from .api.routers import (
     messages,
     handoff,
     inference,
+    knowledge,
     legal_versions,
     llm_connections,
     llm_params,
@@ -79,6 +80,7 @@ from .services.demo import allowed_origins
 from .services.line_recordings import line_recordings_loop
 from .services.line_spool import line_spool_loop
 from .services.media_store import media_sweep_loop
+from .services.knowledge import knowledge_embed_loop
 from .services.web_chats import web_chat_loop
 from .agent_tests.runs import agent_tests_loop
 from .services.studio import studio_loop
@@ -91,8 +93,8 @@ API_PREFIX = "/api/v1"
 
 @contextlib.asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Catalogo de inferencia (DbCatalog): arranca el hilo que lo carga y lo refresca cada 30 s, fuera del
-    # event loop (app/llm/catalog.py). Mientras no cargo, responde el del .env.
+    # Catalogo de inferencia (DbCatalog): carga una vez en forma sincronica al arrancar y despues lo refresca
+    # cada 30 s un hilo, fuera del event loop (app/llm/catalog.py). Si la base falla o no tiene default, usa el .env.
     from .llm.catalog import get_catalog
     get_catalog()
     # Fin de los chats de WhatsApp vencidos, como el corte de una llamada (app/whatsapp/service.py).
@@ -121,6 +123,8 @@ async def lifespan(app: FastAPI):
     web_chats_sweep = asyncio.create_task(web_chat_loop())
     # Medios de las herramientas vencidos y archivos huerfanos (app/services/media_store.py).
     media_sweep = asyncio.create_task(media_sweep_loop())
+    # Embeddings de la base de conocimiento que quedaron en NULL (app/services/knowledge.py).
+    knowledge_embed = asyncio.create_task(knowledge_embed_loop())
     yield
     sweep.cancel()
     sending.cancel()
@@ -135,6 +139,7 @@ async def lifespan(app: FastAPI):
     line_recordings.cancel()
     web_chats_sweep.cancel()
     media_sweep.cancel()
+    knowledge_embed.cancel()
 
 
 def create_app() -> FastAPI:
@@ -143,6 +148,18 @@ def create_app() -> FastAPI:
     # Docs y OpenAPI propios (abajo), no los publicos de FastAPI. `make openapi` usa app.openapi().
     app = FastAPI(title="Voice as a Service", version="1.0.0", docs_url=None, openapi_url=None, redoc_url=None,
                   lifespan=lifespan)
+    # El import CSV y la subida de medios de conocimiento dejan el body documentado a mano
+    # (`openapi_extra`), así que FastAPI no registra sus esquemas en components; los suma el router.
+    _base_openapi = app.openapi
+
+    def _openapi() -> dict:
+        schema = _base_openapi()
+        schemas = schema.setdefault("components", {}).setdefault("schemas", {})
+        for name, extra in knowledge.EXTRA_SCHEMAS.items():
+            schemas.setdefault(name, extra)
+        return schema
+
+    app.openapi = _openapi
     errors.install(app)
     wa_webhook.install_logging()
     mp_webhook.install_logging()
@@ -165,7 +182,7 @@ def create_app() -> FastAPI:
                    whatsapp, whatsapp_qr, wa_campaigns, campaigns, contacts, inference, demo, billing, llm_connections,
                    llm_params, admin_llm, call_links, blocked_numbers, api_requests, handoff, plan, mcp_usage,
                    consumer_requests, legal_versions, tools, branding, reports, direct_calls, system, onboarding,
-                   variables, web_widgets, web_chats):
+                   variables, web_widgets, web_chats, knowledge):
         api.include_router(module.router)
     api.include_router(oauth_routes.api_router)
     app.include_router(api)

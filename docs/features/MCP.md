@@ -32,16 +32,16 @@ de `services/features.TIER_HAS` que corresponda. Catálogo generado: [`MCP_HERRA
 | `GET/DELETE /api/v1/oauth/grants[/{id}]` | "Agentes conectados" (exige sesión del panel) |
 | `GET /api/v1/mcp/usage` | uso por herramienta (el cliente, el suyo; el admin, uno o todos) |
 
-**Catálogo** (`app/mcp/catalog.py`): 170 herramientas (91 de lectura, 37 destructivas).
+**Catálogo** (`app/mcp/catalog.py`): 188 herramientas (96 de lectura, 40 destructivas).
 
 | Grupo | Herramientas | Por defecto |
 |---|---|---|
 | `account`, `agents`, `calls` (`core`) | 8 + 52 + 11 | sí |
-| `reports`, `call_links`, `web_chat`, `whatsapp`, `contacts`, `campaigns`, `team` | 7 + 5 + 7 + 10 + 11 + 14 + 13 | sí |
+| `reports`, `call_links`, `web_chat`, `whatsapp`, `contacts`, `campaigns`, `team`, `knowledge` | 7 + 5 + 7 + 10 + 11 + 14 + 13 + 18 | sí |
 | `inference` | 3 (`transcribe_audio`, `synthesize_speech`, `get_inference_usage`) | no |
 | `admin` | 29 (`admin_*`, `get_report_technical`, `get_report_platform`) | solo token "Toda la plataforma" |
 
-Sin parámetro: 138 herramientas (~18k tokens de contexto); `core`: 71. Resources: `atentina://agents/schema`
+Sin parámetro: 156 herramientas; `core`: 71. Resources: `atentina://agents/schema`
 (JSON Schema de la definición: `prompt`, `first_message`, `variables`, `llm` por etapa —modelo de Atentina por slug
 o conexión— y `analysis` con listas de `name` y su `llm`) y tres guías
 (`agentes`, `campanas`, `derivaciones`); prompts: `crear_agente`, `revisar_llamadas`, `lanzar_campana`

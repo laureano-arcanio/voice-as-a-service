@@ -40,11 +40,12 @@ function complete(
   text: string,
   media?: ChatMedia[],
 ): ThreadMessageLike {
+  // Respuesta solo con medios: sin texto vacio, solo las imagenes o videos.
   const content: ThreadMessageLike['content'] =
     role === 'assistant' && media && media.length
       ? [
-          { type: 'text', text },
-          { type: 'data-media', data: media },
+          ...(text ? [{ type: 'text' as const, text }] : []),
+          { type: 'data-media' as const, data: media },
         ]
       : [{ type: 'text', text }];
   const message: ThreadMessageLike = { id, role, content };

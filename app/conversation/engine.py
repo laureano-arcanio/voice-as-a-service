@@ -10,6 +10,8 @@ from ..llm.resolver import LLMResolver
 from ..tools.conversation import ConversationTools
 from . import variables
 from .models import (
+    KNOWLEDGE_MEDIA_NOT_AVAILABLE,
+    KNOWLEDGE_MEDIA_SENT,
     AgentTurn,
     Channel,
     ConversationState,
@@ -17,6 +19,7 @@ from .models import (
     Message,
     TurnMedia,
     Workflow,
+    add_knowledge_media_offered,
 )
 from .store import ConversationStore
 from .workflow import (
@@ -221,6 +224,40 @@ class ConversationEngine:
         self.store.save(state)
         return text
 
+    async def _resolve_knowledge_media(self, state: ConversationState, turn_tools, ids: list[str],
+                                       trace: list[dict]) -> list[dict]:
+        """send_media (docs/features/CONOCIMIENTO.md, Medios): valida cada id en un hilo (salio de una busqueda
+        de esta conversacion y es de una entrada habilitada de una base actual del agente, del cliente, con
+        archivo), arma el MediaItem y lo guarda por el StoreSink del turno. Devuelve [{id, estado}] y deja la
+        traza control con origen knowledge, entrada y base."""
+        from ..services import knowledge_media as knowledge_media_service
+        from ..services.media_store import MediaOrigin
+        from ..tools import media as tool_media
+        bases = [b["slug"] for b in (turn_tools.knowledge or [])] if turn_tools else []
+        resolved = await asyncio.to_thread(
+            knowledge_media_service.resolve_for_send, self.store.sessions, state.client_id, bases,
+            state.progress.knowledge_media_offered, ids)
+        sink = getattr(turn_tools.ctx, "media", None) if turn_tools else None
+        entries: list[dict] = []
+        for source in resolved:
+            started = time.perf_counter()
+            if source.item is not None and sink is not None:
+                origin = MediaOrigin(slug=f"knowledge:{source.base}", revision=source.base_revision)
+                if not getattr(sink, "has_carried", False) and turn_tools.reserve_media(1) == 0:
+                    source.item.reason = tool_media.REASON_LIMIT
+                result = await sink.save(origin, source.item)
+                if result == tool_media.STATE_SENT:
+                    estado = KNOWLEDGE_MEDIA_SENT
+                else:
+                    estado = result.removeprefix("no se pudo obtener: ")
+            else:
+                estado = source.estado or KNOWLEDGE_MEDIA_NOT_AVAILABLE
+            entries.append({"id": source.id, "estado": estado})
+            trace.append({"kind": "control", "input": f"send_media {source.id}",
+                          "ms": round((time.perf_counter() - started) * 1000), "output": estado,
+                          "origen": "knowledge", "entrada": source.entry_id, "base": source.base})
+        return entries
+
     async def process_turn(self, conversation_id: str, user_message: str,
                            on_message: Callable[[str], None] | None = None, *,
                            media: TurnMedia | None = None, actor: str | None = None, dtmf: str | None = None,
@@ -247,14 +284,17 @@ class ConversationEngine:
         llm = self.llms.for_turn(workflow, 1 + sum(m.role == "user" for m in state.messages), state.client_id)
         if state.progress.system_prompt is None:
             # Una vez, en el primer turno (ya corrio el pre-call): lo que asigne una herramienta despues no lo
-            # cambia, y el prompt queda igual en todos los turnos (prefix cache de vLLM).
+            # cambia, y el prompt queda igual en todos los turnos (prefix cache de vLLM). send_media tambien se
+            # decide aca: canal que muestra medios y alguna base del agente con medios.
             from ..llm.prompt import build_system_prompt
             state.progress.system_prompt = build_system_prompt(workflow, state.channel, state)
+            state.progress.knowledge_send_media = self.tools.decide_send_media(workflow, state)
             self.store.save(state)
 
         turn_tools = self.tools.turn(workflow, state, actor)
         # Las herramientas del turno, como las arma el cliente LLM con este mismo estado (Progress.model_tools).
-        offered = platform_tools.model_tools(state, workflow, turn_tools.openai_tools() if turn_tools else None)
+        offered = platform_tools.model_tools(state, workflow, turn_tools.openai_tools() if turn_tools else None,
+                                             turn_tools.knowledge if turn_tools else None)
         started = time.perf_counter()
         extra = {"tools": turn_tools} if turn_tools else {}
         result = await llm.converse(workflow, state, user_message, on_message=on_message, **extra)
@@ -267,6 +307,13 @@ class ConversationEngine:
         # Una extraccion atrasada pudo guardar mientras el LLM respondia: se
         # relee el estado y el turno solo agrega lo suyo.
         state = self.store.get(conversation_id)
+        # Los ids que mostro search_knowledge en este turno se suman a los ofrecidos antes de validar send_media.
+        if turn_tools and turn_tools.knowledge_media_offered:
+            state.progress.knowledge_media_offered = add_knowledge_media_offered(
+                state.progress.knowledge_media_offered, turn_tools.knowledge_media_offered)
+        knowledge_entries: list[dict] = []
+        if result.knowledge_media:
+            knowledge_entries = await self._resolve_knowledge_media(state, turn_tools, result.knowledge_media, trace)
         # Las herramientas del turno que se deshizo van en esta respuesta y se limpian aca: si este tambien se
         # deshace, vuelven con las suyas (retract_last_turn). Los medios, igual.
         tool_calls = state.progress.carry_tools + (result.tools or [])
@@ -289,10 +336,13 @@ class ConversationEngine:
         # La repeticion (repeat_last_reply): sin texto del modelo, la ultima respuesta; un turno repetido no
         # completa ni dispara la extraccion (repeat no toca status).
         _use_last_reply(result, state)
+        end_call = (platform_tools.OFF_TOPIC_REASON if result.end_reason == OFF_TOPIC_REASON
+                    else platform_tools.FINISHED) if result.status == "completed" else None
         state.messages += [Message(role="user", text=user_message, voice_note=media.user_voice_note, dtmf=dtmf),
                            Message(role="assistant", text=result.assistant_message, llm=trace,
                                    handoff=result.handoff, tools=tool_calls or None, media=media_ids or None,
-                                   repeat=result.repeat)]
+                                   knowledge_media=knowledge_entries or None, repeat=result.repeat,
+                                   end_call=end_call)]
         self.store.save(state)
 
         # Igual en todos los canales: se extrae al terminar (end_call) o al cortar la conversacion
@@ -505,6 +555,17 @@ class ConversationEngine:
                                               "reasoning": result.reasoning, "output": result.raw,
                                               **_usage(result), **_llm_info(llm)}]
         self.store.save(state)
+        # Huecos de conocimiento (CONOCIMIENTO.md): después de guardar el análisis, para que una falla no lo
+        # deje en failed ni lo reintente. El loadtest no registra. Re-analizar reemplaza los de esta conversación.
+        if (workflow.knowledge is not None and workflow.knowledge.gaps.enabled
+                and result.knowledge_gaps is not None
+                and state.progress.call.get("mode") != "loadtest"):
+            try:
+                from ..services import knowledge_gaps
+                await knowledge_gaps.record(self.store.sessions, state, workflow, result.knowledge_gaps)
+            except Exception:  # noqa: BLE001
+                logger.warning("knowledge_gaps: no se pudieron registrar los huecos de %s",
+                               state.conversation_id, exc_info=True)
 
     def retract_last_turn(self, conversation_id: str) -> bool:
         """Deshace el ultimo turno. Para cuando el cliente siguio hablando y la

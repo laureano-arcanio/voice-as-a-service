@@ -151,6 +151,29 @@ def test_whatsapp_qr_by_plan(api, admin):
     assert features(admin, client_id=c["id"])["features"]["whatsapp_qr"]["enabled"]
 
 
+def test_knowledge_by_plan(api, admin):
+    """Base de conocimiento (docs/features/CONOCIMIENTO.md): sin entradas no se incluye; con `!= 0`, si."""
+    c = make_client(admin, tier=make_tier(admin, **FREE))
+    free = admin.get(f"{V1}/tiers/{c['tier']['id']}").json()
+    assert free["max_knowledge_entries"] == 0
+    assert features(admin, client_id=c["id"])["features"]["knowledge"] == {
+        "enabled": False, "reason": "Escribinos y la sumamos a tu plan."}
+    make_tier(admin, name="Mostrador", price_ars=29000, public=True, sort=1, max_knowledge_entries=10)
+    assert features(admin, client_id=c["id"])["features"]["knowledge"] == {
+        "enabled": False, "reason": "Disponible en el plan Mostrador."}
+    paid = make_tier(admin, name="Sucursal", price_ars=99000, max_knowledge_entries=None)
+    assert paid["max_knowledge_entries"] is None
+    c2 = make_client(admin, slug="pago", tier=paid)
+    assert features(admin, client_id=c2["id"])["features"]["knowledge"]["enabled"]
+    r = admin.patch(f"{V1}/tiers/{paid['id']}", json={"max_knowledge_entries": 0})
+    assert r.status_code == 200 and r.json()["max_knowledge_entries"] == 0
+    assert not features(admin, client_id=c2["id"])["features"]["knowledge"]["enabled"]
+    r = admin.post(f"{V1}/clients/{c['id']}/limit-adjustments",
+                   json={"field": "max_knowledge_entries", "mode": "set", "value": 5})
+    assert r.status_code == 201, r.text
+    assert features(admin, client_id=c["id"])["features"]["knowledge"]["enabled"]
+
+
 def test_whatsapp_qr_needs_whatsapp_in_plan(api, admin):
     """Sin WhatsApp en el plan no hay QR aunque tenga cupo (2 o NULL)."""
     make_tier(admin, name="Con QR", price_ars=29000, public=True, sort=1, max_wa_qr_accounts=1)

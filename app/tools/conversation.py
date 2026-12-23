@@ -15,7 +15,7 @@ from typing import Any
 from sqlalchemy import select
 
 from ..config import settings
-from ..conversation.models import ConversationState, ToolSettings, Workflow
+from ..conversation.models import ConversationState, ToolSettings, Workflow, add_knowledge_media_offered
 from ..db import utcnow
 from ..llm import platform_tools
 from . import schema as S
@@ -142,6 +142,37 @@ class ConversationTools:
         with self.sessions() as s:
             return tools_service.agent_tool_specs(s, state.client_id, workflow)
 
+    def _agent_knowledge(self, workflow: Workflow, client_id: str | None) -> tuple[list[dict] | None, int]:
+        """Las bases del agente ({slug, name, description}) en el orden de la definicion, por (client_id, slug),
+        y su max_results. None si no tiene conocimiento, sin cliente, sin sesion o si el plan del cliente no
+        incluye la base (`max_knowledge_entries == 0`, por tier o ajuste): sin plan no se ofrecen
+        search_knowledge ni send_media. Las bases borradas o de otro cliente no entran: una base que quede sola
+        sin resolverse no se ofrece. Es una consulta de limites por turno."""
+        if workflow.knowledge is None or client_id is None or self.sessions is None:
+            return None, 3
+        from ..models import Client
+        from ..services import knowledge as knowledge_service
+        from ..services import limits as limits_service
+        with self.sessions() as s:
+            client = s.get(Client, client_id)
+            lim = limits_service.effective_limits(s, client) if client else None
+            if lim is not None and lim.max_knowledge_entries == 0:
+                return None, 3
+            bases = knowledge_service.agent_bases(s, client_id, workflow.knowledge.bases)
+        return bases or None, workflow.knowledge.max_results
+
+    def decide_send_media(self, workflow: Workflow, state: ConversationState) -> bool:
+        """send_media se decide una vez, en el primer turno: canal que muestra medios y alguna base del agente
+        con medios (en entradas habilitadas). Queda en progress.knowledge_send_media (prefix cache)."""
+        if workflow.knowledge is None or not S.channel_shows_media(state.channel) or state.client_id is None:
+            return False
+        bases, _ = self._agent_knowledge(workflow, state.client_id)
+        if not bases or self.sessions is None:
+            return False
+        from ..services import knowledge as knowledge_service
+        with self.sessions() as s:
+            return knowledge_service.bases_have_media(s, state.client_id, [b["slug"] for b in bases])
+
     def _secret_values(self, agent_id: str) -> dict[str, str]:
         now = time.monotonic()
         with self._lock:
@@ -173,12 +204,14 @@ class ConversationTools:
 
     def turn(self, workflow: Workflow, state: ConversationState, actor: str | None) -> "TurnTools | None":
         specs = self.specs(workflow, state)
-        if not specs:
+        knowledge, knowledge_max_results = self._agent_knowledge(workflow, state.client_id)
+        if not specs and not knowledge:
             return None
         tools = TurnTools(specs=specs, ctx=self.context(workflow, state, actor),
                           settings=workflow.tool_settings or ToolSettings(), voice=state.channel == "voice",
                           sessions=self.sessions, client_id=state.client_id, agent_id=state.agent_id,
-                          _media_reserved=len(state.progress.carry_media))
+                          _media_reserved=len(state.progress.carry_media),
+                          knowledge=knowledge, knowledge_max_results=knowledge_max_results)
         # Sumidero solo en los canales que muestran imagenes y videos (voz y workflows: None, no descargan).
         if S.channel_shows_media(state.channel) and state.client_id:
             from ..services.media_store import StoreSink, carried_shas
@@ -271,6 +304,13 @@ class TurnTools:
     sessions: object = None
     client_id: str | None = None
     agent_id: str | None = None
+    # Base de conocimiento del agente (docs/features/CONOCIMIENTO.md): [{slug, name, description}] ya resueltas y
+    # el max_results de la definicion. None = sin base (search_knowledge no se ofrece ni se ejecuta).
+    knowledge: list[dict] | None = None
+    knowledge_max_results: int = 3
+    # Ids de knowledge_media que mostro search_knowledge en este turno: process_turn los suma a
+    # progress.knowledge_media_offered antes de validar send_media.
+    knowledge_media_offered: list[str] = field(default_factory=list)
 
     @property
     def by_name(self) -> dict[str, ToolSpec]:
@@ -296,6 +336,9 @@ class TurnTools:
             return take
 
     async def _one(self, call_id: str, name: str, raw_args: str, on_message: Callable[[str], None] | None) -> str:
+        # search_knowledge solo existe si el turno tiene bases del agente; si no, es una herramienta desconocida.
+        if name == platform_tools.SEARCH_KNOWLEDGE and self.knowledge:
+            return await self._search(raw_args)
         spec = self.by_name.get(name)
         started = time.perf_counter()
         if spec is None:
@@ -322,6 +365,64 @@ class TurnTools:
     def _record(self, spec: ToolSpec, result: ToolResult, ms: int) -> None:
         record_run(self.sessions, spec, result, ms, client_id=self.client_id, agent_id=self.agent_id,
                    conversation_id=self.ctx.conversation_id)
+
+    async def _search(self, raw_args: str) -> str:
+        """search_knowledge (docs/features/CONOCIMIENTO.md): la base de conocimiento del agente. Se ejecuta aca,
+        como una herramienta de plataforma: no hay spec, no deja tool_runs y su traza es `type: knowledge`.
+        Busca siempre en las bases del agente (`self.knowledge`); con `base`, tiene que ser una de ellas. Una
+        falla no tira el turno: el modelo recibe `{"results": [], "error": ...}` y queda en la traza con ok false."""
+        from ..services import knowledge as knowledge_service
+        started = time.perf_counter()
+        try:
+            args = json.loads(raw_args or "{}")
+        except ValueError:
+            args = {}
+        if not isinstance(args, dict):
+            args = {}
+        raw_query, raw_base = args.get("query"), args.get("base")
+        query = raw_query.strip() if isinstance(raw_query, str) else ""
+        base = raw_base.strip() if isinstance(raw_base, str) else None
+        agent_bases = [b["slug"] for b in (self.knowledge or [])]
+        if not query:
+            return json.dumps({"results": []}, ensure_ascii=False)
+        if base and base not in agent_bases:
+            return self._trace_search_error(args, started, platform_tools.KNOWLEDGE_BASE_UNKNOWN)
+        try:
+            outcome = await knowledge_service.search(self.sessions, self.client_id, query,
+                                                     bases=[base] if base else agent_bases,
+                                                     max_results=self.knowledge_max_results,
+                                                     channel=self.ctx.channel)
+        except Exception:
+            logger.exception("knowledge: fallo la busqueda en la conversacion %s", self.ctx.conversation_id)
+            return self._trace_search_error(args, started, platform_tools.KNOWLEDGE_SEARCH_FAILED)
+        if not outcome.ok:
+            return self._trace_search_error(args, started, platform_tools.KNOWLEDGE_SEARCH_FAILED,
+                                            detail=outcome.reason)
+        ms = round((time.perf_counter() - started) * 1000)
+        results = [{"base": r["base"], "title": r["title"], "content": r["content"],
+                    **({"media": r["media"]} if "media" in r else {})} for r in outcome.results]
+        output = json.dumps({"results": results}, ensure_ascii=False)
+        media_ids = [m["id"] for r in results for m in (r.get("media") or [])]
+        if media_ids:
+            self.knowledge_media_offered = add_knowledge_media_offered(self.knowledge_media_offered, media_ids)
+        tool = {"slug": platform_tools.SEARCH_KNOWLEDGE, "type": "knowledge", "results": results,
+                "ok": True, "ms": ms}
+        self.trace.append({"kind": "herramienta", "input": f"search_knowledge {json.dumps(args, ensure_ascii=False)}",
+                           "ms": ms, "output": output, "tool": tool})
+        return output
+
+    def _trace_search_error(self, args: dict, started: float, reason: str, detail: str | None = None) -> str:
+        """El error de search_knowledge (base que no es del agente o búsqueda que falla): vuelve al modelo como
+        JSON fijo y queda en la traza con `ok: false`; `detail` es el motivo concreto de la falla."""
+        ms = round((time.perf_counter() - started) * 1000)
+        output = platform_tools.knowledge_error(reason)
+        tool = {"slug": platform_tools.SEARCH_KNOWLEDGE, "type": "knowledge", "results": [],
+                "ok": False, "error": reason, "ms": ms}
+        if detail:
+            tool["reason"] = detail
+        self.trace.append({"kind": "herramienta", "input": f"search_knowledge {json.dumps(args, ensure_ascii=False)}",
+                           "ms": ms, "output": output, "tool": tool})
+        return output
 
     async def execute(self, calls: list[dict], on_message: Callable[[str], None] | None,
                       spoke: bool) -> list[tuple[str, str]]:

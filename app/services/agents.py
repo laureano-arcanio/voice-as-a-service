@@ -15,6 +15,7 @@ from ..models import (
     AgentVersion,
     Client,
     ConversationRow,
+    KnowledgeBase,
     LlmConnection,
     WaAccount,
     WaRoute,
@@ -57,6 +58,27 @@ def normalize_definition(raw: dict, slug: str, version: int) -> dict:
 def _check_tools(s: Session, client_id: str, normalized: dict, agent_id: str | None = None) -> None:
     """Las herramientas del cliente existen, el plan las incluye y el agente tiene sus secretos (services/tools.py)."""
     tools_service.check_agent_tools(s, client_id, agent_id, normalized)
+
+
+def _check_knowledge(s: Session, client_id: str, normalized: dict) -> None:
+    """workflow.knowledge: el plan incluye la base de conocimiento y cada base es del cliente. Errores por ruta
+    (knowledge.bases.<i>). Los slugs de las herramientas de plataforma los rechaza schema.RESERVED al crear o
+    guardar una herramienta del cliente."""
+    knowledge = normalized.get("knowledge")
+    if not knowledge:
+        return
+    client = s.get(Client, client_id)
+    lim = limits_service.effective_limits(s, client) if client else None
+    errors = []
+    if lim is not None and lim.max_knowledge_entries == 0:
+        errors.append({"path": "knowledge.bases.0", "message": "Tu plan no incluye la base de conocimiento."})
+    have = set(s.scalars(select(KnowledgeBase.slug).where(KnowledgeBase.client_id == client_id)))
+    for i, slug in enumerate(knowledge.get("bases") or []):
+        if slug not in have:
+            errors.append({"path": f"knowledge.bases.{i}",
+                           "message": f"El cliente no tiene la base {slug!r}"})
+    if errors:
+        raise Invalid("La definicion del agente no es valida", "invalid_definition", errors)
 
 
 def _check_llm(s: Session, client_id: str, normalized: dict) -> None:
@@ -141,6 +163,7 @@ def create_agent(s: Session, client: Client, name: str, slug: str | None, descri
     _check_llm(s, client.id, normalized)
     _check_external(s, client.id, normalized)
     _check_handoff(s, client.id, normalized)
+    _check_knowledge(s, client.id, normalized)
     agent = Agent(client_id=client.id, name=name, slug=slug, description=description,
                   version=1, definition=normalized)
     s.add(agent)
@@ -159,6 +182,7 @@ def update_definition(s: Session, agent: Agent, definition: dict, user_id: str |
     _check_llm(s, agent.client_id, normalized)
     _check_external(s, agent.client_id, normalized)
     _check_handoff(s, agent.client_id, normalized)
+    _check_knowledge(s, agent.client_id, normalized)
     if {k: v for k, v in normalized.items() if k != "version"} == current:
         return agent
     agent.version += 1
