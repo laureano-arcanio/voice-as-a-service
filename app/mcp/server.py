@@ -336,7 +336,9 @@ async def _call(ctx: Ctx, tool: Tool, args: dict, openapi: dict) -> dict:
     elif tool.body_arg:
         kwargs = {"json": rest.get(tool.body_arg)}
     else:
-        kwargs = {"json": rest} if tool.body else {}
+        # POST sin cuerpo: lo que no es de la ruta va como query
+        kwargs = {"json": rest} if tool.body else ({"params": {k: v for k, v in rest.items() if v is not None}}
+                                                   if rest else {})
     r = await ctx.api(tool.method, path, **kwargs)
     if r.status_code >= 400:
         return _api_fail(r)

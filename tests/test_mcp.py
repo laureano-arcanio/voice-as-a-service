@@ -714,3 +714,17 @@ def test_handoff_area_template_rejected_by_mcp(api, full, monkeypatch):
     out = mcp.call("create_handoff_area", name="Wa", whatsapp={
         "account_id": account_id, "template": {"name": "equipo", "language": "es_AR"}})
     assert out.get("isError") and "no está aprobada" in str(out), out
+
+
+def test_reanalyze_call_tool_sends_version_as_query(api, full):
+    """`reanalyze_call` es de Admin y destructiva; `version` (no es de la ruta) llega como query del POST."""
+    _, _, mcp = full
+    t = catalog.BY_NAME["reanalyze_call"]
+    assert t.admin_only and t.destructive and t.method == "POST"
+    assert t.name in mcp.tools() and mcp.tools()[t.name]["annotations"]["destructiveHint"] is True
+    assert t.name not in {x.name for x in catalog.select("all", client_admin=False)}
+    # Un valor fuera del enum solo lo rechaza la API (422) si el query llegó; si se perdiera, daría 404.
+    bad = mcp.call("reanalyze_call", conversation_id="no-existe", version="otra")
+    assert bad["isError"] and bad["structuredContent"]["http_status"] == 422
+    good = mcp.call("reanalyze_call", conversation_id="no-existe", version="latest")
+    assert good["isError"] and good["structuredContent"]["http_status"] == 404
