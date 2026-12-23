@@ -925,7 +925,8 @@ respuestas, y las preguntas que el agente no supo contestar. El menú lo muestra
 de pendientes al lado si hay alguno; sin la función en el plan lleva el candado y la pantalla muestra el aviso de
 plan. En soporte se edita igual.
 
-- **Entradas:** elegí la **Base** arriba (el Admin también puede **Nueva base**, con identificador, nombre y
+- **Entradas:** elegí la **Base** arriba (el Admin también puede **Nueva base**, con nombre, identificador que se
+  autogenera desde el nombre y se puede editar —sin tildes, minúsculas, números y `_`, con sufijo si ya existe—, y
   descripción, y **Borrar base** con confirmación; no se borra una base que usa un agente vigente). Un Usuario ve
   las bases y edita sus entradas, pero no crea ni borra bases. La tabla lista las entradas con **Pregunta**,
   **Respuesta**, **Estado** (el switch **Activa** / **Inactiva** la prende o apaga), **Origen** (Manual, Hueco o
