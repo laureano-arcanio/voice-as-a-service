@@ -28,7 +28,7 @@ export UID := $(shell id -u)
 export GID := $(shell id -g)
 
 AGENT_SERVICES := db migrate app agent
-INFERENCE_SERVICES := vllm-llm stt-parakeet vllm-tts
+INFERENCE_SERVICES := vllm-llm vllm-embed stt-parakeet vllm-tts
 
 .DEFAULT_GOAL := help
 
@@ -97,6 +97,9 @@ up-app: solo-principal ## Solo app (API + UI): build, migraciones y recreate, si
 	$(COMPOSE) build app
 	@$(MAKE) --no-print-directory migrate
 	$(COMPOSE) up -d --no-deps app
+
+up-embed: solo-principal ## Solo vllm-embed (embeddings de la base de conocimiento): recrea y espera healthy, sin tocar vllm-llm ni cortar llamadas
+	$(COMPOSE) up -d --no-deps --wait vllm-embed
 
 up-inference: ## Solo la inferencia: vllm-llm + stt-parakeet + vllm-tts (espera a que esten healthy)
 	$(COMPOSE) up -d --build --wait $(INFERENCE_SERVICES)

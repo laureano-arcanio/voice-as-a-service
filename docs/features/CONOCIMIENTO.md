@@ -8,8 +8,7 @@ transcodificar video.
 
 Decisiones tomadas el 22-dic-2026:
 
-- **Privacidad:** los embeddings se activan con OpenRouter desde el deploy sin cambiar la política vigente (ver
-  Pendientes).
+- **Privacidad:** el default corre en `vllm-embed`, en nuestra GPU: el texto de las bases no sale del server.
 - **Soporte:** el admin entrando como el cliente edita bases, entradas, huecos y medios, como agentes y
   herramientas; `support_read_only` sigue solo en cuenta, plan y cobros.
 - **Planes:** `tiers.max_knowledge_entries` editable en Tiers; Free 0, Mostrador 10, Sucursal 50, Central 100,
@@ -311,11 +310,8 @@ búsqueda** y los huecos del agente.
 
 ## Pendientes
 
-- **Privacidad:** los embeddings salen a OpenRouter (entradas con las descripciones de sus medios, la consulta del
-  modelo y las preguntas de los huecos) sin cambiar la política de privacidad vigente; queda revisarla.
-- **Medición de `qwen/qwen3-embedding-8b` (paso 0 de E1): bloqueada por la key.** Con la `EMBEDDINGS_API_KEY` de dev,
-  `POST https://openrouter.ai/api/v1/embeddings` devolvió **401 «User not found»** (key inválida): no se pudieron
-  medir p50/p95 en frío (cliente por pedido) ni en caliente (keep-alive), ni confirmar la dimensión (4.096 esperadas,
-  16 KB por vector). El tope de `KNOWLEDGE_EMBED_TIMEOUT_MS` (800) y el default (`qwen/qwen3-embedding-8b`) no se
-  cambiaron sin medir.
+- **Test de capacidad con `vllm-llm` en 0.82** (antes 0.90): la caché KV baja de ~276k a ~215k tokens para dejar
+  lugar a `vllm-embed`. Lo corre el usuario ([`capacity/README.md`](../capacity/README.md)).
+- **Privacidad:** si un modelo de embeddings pasa a un servidor externo (p. ej. OpenRouter), salen las entradas con las
+  descripciones de sus medios, la consulta y las preguntas de los huecos; revisar la política antes.
 - **pgvector** si un cliente supera el tope de la fase 1: 2.000 entradas por cliente.

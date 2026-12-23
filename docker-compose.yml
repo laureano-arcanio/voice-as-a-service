@@ -270,8 +270,10 @@ services:
   # NVIDIA Container Toolkit en el host (scripts/install-nvidia-toolkit.sh).
   #
   # Reparto en las 2x RTX 3090 (24GB c/u) de este host (EXP-013):
-  #   GPU 0: vllm-llm solo (0.90, sin escritorio): el KV cache se duplica
-  #          (9,4 GiB) y con 64 llamadas no hay preemptions.
+  #   GPU 0: vllm-llm (0.82) + vllm-embed (0.10, embeddings de la base de
+  #          conocimiento). Con 0.90 el KV cache se duplicaba (9,4 GiB) y con
+  #          64 llamadas no habia preemptions (EXP-013); con 0.82 baja a ~7,4 GiB
+  #          (~215k tokens): test de capacidad pendiente.
   #   GPU 1: vllm-tts (0.4) + stt-parakeet (~1.6GB) + escritorio (~1.4GB).
   #          Con Parakeet el STT no se resiente hasta ~48 llamadas; TTS no
   #          comparte con el LLM ni con otra replica (EXP-001 a 004).
@@ -310,9 +312,11 @@ services:
       # Solo en la GPU 0. Los pesos pesan 11.4GB aunque sean 4 bits (embeddings,
       # lm_head y el encoder de vision quedan en bf16): 0.90 deja 9.4GiB de KV
       # cache (~276k tokens), el doble que con 0.70 compartiendo con el STT
-      # (EXP-013). Medido: la GPU 0 queda en 21.0GB usados.
+      # (EXP-013). Con 0.82, para dejar lugar a vllm-embed: la caché KV baja a
+      # ~215k tokens; GPU 0 en 21,6 de 24,6 GB (LLM 18,9 + embed 2,4). El test de
+      # capacidad con 0.82 esta pendiente.
       # Configurable en .env (VLLM_LLM_GPU_MEMORY_UTILIZATION).
-      - "--gpu-memory-utilization=${VLLM_LLM_GPU_MEMORY_UTILIZATION:-0.90}"
+      - "--gpu-memory-utilization=${VLLM_LLM_GPU_MEMORY_UTILIZATION:-0.82}"
       # Qwen3.5 es arquitectura hibrida Mamba+Attention: con menos memoria hay
       # menos "bloques de cache Mamba" disponibles, y el max_num_seqs default
       # (256) no entra -- CUDA graph capture falla ("max_num_seqs exceeds
@@ -352,6 +356,53 @@ services:
       timeout: 5s
       retries: 10
       # Descarga de pesos + carga en GPU puede tardar varios minutos la primera vez.
+      start_period: 300s
+
+  vllm-embed:
+    # Embeddings de la base de conocimiento (docs/features/CONOCIMIENTO.md):
+    # Qwen3-Embedding-0.6B, en la GPU del LLM. La busqueda en voz no tiene respaldo
+    # y espera 800 ms el vector de la consulta: OpenRouter tardaba 800-1.300 ms
+    # (p95 4-6 s) y fallaban 2 de 3; este contesta en 17-20 ms (p95 18 ms con la
+    # conexion reusada, 35 ms con 8 a la vez, ~530 entradas/s en tandas de 64).
+    # Sin puerto de host: app lo alcanza por la red (http://vllm-embed:8000/v1),
+    # dado de alta como servidor del catalogo (inference_internal_hosts).
+    image: vllm/vllm-openai:latest
+    restart: unless-stopped
+    ipc: host
+    # Comparte la GPU 0 con vllm-llm: arranca despues, porque vLLM chequea la
+    # memoria libre al arrancar y falla si el otro todavia la esta reservando.
+    depends_on:
+      vllm-llm:
+        condition: service_healthy
+    environment:
+      HUGGING_FACE_HUB_TOKEN: ${HF_TOKEN:-}
+    command:
+      - "--model=Qwen/Qwen3-Embedding-0.6B"
+      - "--served-model-name=qwen3-embedding-0.6b"
+      - "--runner=pooling"
+      - "--host=0.0.0.0"
+      - "--port=8000"
+      - "--api-key=${VLLM_API_KEY:-not-needed}"
+      # Con 0.08 no arranca: pide 0,88 GiB de KV cache para 8.192 tokens. Con 0.10:
+      # 2,4 GB reales.
+      - "--gpu-memory-utilization=${VLLM_EMBED_GPU_MEMORY_UTILIZATION:-0.10}"
+      - "--max-model-len=8192"
+      # Sin CUDA graphs: el modelo es chico y ahorra memoria fija.
+      - "--enforce-eager"
+    volumes:
+      - hf_cache:/root/.cache/huggingface
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["0"]
+              capabilities: ["gpu"]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
       start_period: 300s
 
   stt-parakeet:
