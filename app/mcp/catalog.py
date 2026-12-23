@@ -2,7 +2,8 @@
 `get_plan_tools` y docs/MCP_HERRAMIENTAS.md (`make mcp-docs`).
 
 Cada herramienta es un pedido a la API `/api/v1` (`method` + `path`) con los argumentos como
-parámetros de la ruta y del query (GET y DELETE) o como cuerpo JSON (el resto). `{client_id}` en la ruta
+parámetros de la ruta y del query (GET y DELETE) o como cuerpo JSON (el resto; un POST sin cuerpo manda
+lo que no es de la ruta como query). `{client_id}` en la ruta
 lo pone el servidor con el cliente del token: ninguna herramienta lo recibe. `features`: el plan tiene
 que incluir alguna (claves de services/features.TIER_HAS); vacío = todos los planes.
 
@@ -288,7 +289,7 @@ _READ: tuple[Tool, ...] = (
          "Una conversación con su transcripción, los datos que tomó el agente y la grabación "
          "por mensaje si la hay. `analysis_status` de una llamada de voz: pending o running, la extracción final "
          "sigue corriendo y los datos todavía no están; failed, se puede volver a correr con "
-         "POST /calls/{conversation_id}/analyze." + _UNTRUSTED, path="/calls/{conversation_id}",
+         "reanalyze_call." + _UNTRUSTED, path="/calls/{conversation_id}",
          params={"conversation_id": _s("ID de la conversación.")}, required=("conversation_id",)),
     Tool("get_recording", "calls", "Grabación de un mensaje",
          "El audio (WAV) de un mensaje de la conversación, si el agente graba (`record_audio`). `n` es el "
@@ -706,6 +707,16 @@ _WRITE: tuple[Tool, ...] = (
          "Corta una llamada en curso (termina con `hangup_by_user`).", method="POST",
          path="/calls/{conversation_id}/hangup", params=_CONVERSATION, required=("conversation_id",),
          destructive=True),
+    Tool("reanalyze_call", "calls", "Volver a analizar una conversación",
+         "Vuelve a correr el análisis de una conversación: pisa los datos extraídos y el resumen (lo que no "
+         "extraiga queda en null), así que confirmalo con el usuario antes. `version`: `conversation` (default) "
+         "usa la versión de la conversación; `latest`, el análisis de la última versión del agente (la "
+         "conversación conserva su versión). Si responde `pending: true`, sigue en el fondo: se ve con get_call. "
+         "Errores 409: `no_analysis`, `call_in_progress`, `analysis_in_progress`. Tope por hora por cliente.",
+         method="POST", path="/calls/{conversation_id}/analyze",
+         params={**_CONVERSATION, "version": _s("Versión del agente con la que se extrae.",
+                                                enum=["conversation", "latest"])},
+         required=("conversation_id",), admin_only=True, destructive=True),
     Tool("route_phone_number", "calls", "Rutear un número",
          "Elige quién atiende las llamadas entrantes de un número del cliente y cómo, o le cambia la etiqueta. "
          "`answer_mode`: `agent` (lo atiende el agente `agent_id`, que puede derivar con sus áreas) o `team` (suena "
