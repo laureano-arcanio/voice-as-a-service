@@ -6,11 +6,18 @@ analisis (`analysis.summary_instructions`). Aca queda el protocolo: marcas, form
 analisis (AGENTS.md, "Reglas de desarrollo"). El texto para la voz lo normaliza la plataforma antes del TTS
 (app/voice/speech_text.py); terminar y derivar son herramientas (app/llm/platform_tools.py)."""
 import json
+from typing import Any
 
 import yaml
 
 from app.conversation import variables
-from app.conversation.models import WEB_CHAT_CHANNEL, ConversationState, Message, Workflow
+from app.conversation.models import (
+    KNOWLEDGE_MEDIA_SENT,
+    WEB_CHAT_CHANNEL,
+    ConversationState,
+    Message,
+    Workflow,
+)
 
 DEFAULT_ANALYSIS_PROMPT = """Sos el extractor de datos de {where}. No hablás con nadie: leés la conversación entre el agente y el usuario y devolvés, para cada campo, el valor que dio el usuario, o null si no lo dio. Cada campo con su tipo y su descripción. KNOWN FIELDS son los datos ya guardados."""
 # Marca de los mensajes del usuario que llegaron como audio (WhatsApp): son una transcripcion.
@@ -39,6 +46,9 @@ def analysis_system_prompt(workflow: Workflow, state: ConversationState) -> str:
     prompt = variables.render(prompt, state, workflow).replace("{where}", where_text(state.channel))
     if analysis is not None and analysis.summary and analysis.summary_instructions.strip():
         prompt += " " + analysis.summary_instructions.strip()
+    if (workflow.knowledge is not None and workflow.knowledge.gaps.enabled
+            and workflow.knowledge.gaps.instructions.strip()):
+        prompt += " " + workflow.knowledge.gaps.instructions.strip()
     return prompt
 
 
@@ -93,7 +103,7 @@ def build_extraction_prompt(workflow: Workflow, state: ConversationState) -> str
     context = variables.visible(state)
     context = EXTRACTION_VARIABLES.format(variables=json.dumps(context, ensure_ascii=False)) if context else ""
     return EXTRACTION_REQUEST.format(agent=workflow.agent.name, fields=render_fields(workflow, state),
-                                     variables=context, conversation=render_conversation(state),
+                                     variables=context, conversation=render_analysis_conversation(state),
                                      known=json.dumps(known, ensure_ascii=False))
 
 
@@ -116,6 +126,88 @@ def tool_history(calls: list[dict], results: dict[str, str]) -> list[dict]:
     return [{"id": c["id"], "name": c["name"],
              "arguments": _clip(c.get("arguments") or "", MAX_TOOL_ARGUMENTS),
              "result": _clip(results.get(c["id"]) or "", MAX_TOOL_RESULT)} for c in calls]
+
+
+# ---------- análisis: la conversación con las herramientas ----------
+
+# Tope de recursos (protocolo) de las líneas de herramienta en el pedido del análisis: argumentos y resultado por
+# línea, y el total de las líneas de la más nueva a la más vieja (~6k tokens como máximo, contra 32.768 de
+# contexto y el RUN_TIMEOUT de 120 s). Las que no entran en el total van sin resultado.
+ANALYSIS_TOOL_LINE = "herramienta {name}({arguments}) → {result}"
+ANALYSIS_TOOL_CALL = "herramienta {name}({arguments})"
+ANALYSIS_RESULT_OMITTED = "[resultado omitido por tamaño]"
+ANALYSIS_TOOL_ARGUMENTS = 500
+ANALYSIS_TOOL_RESULT = 1500
+ANALYSIS_TOOLS_BUDGET = 20_000
+
+
+def _json_text(value: Any) -> str:
+    """El texto de un argumento o resultado guardado: los de conversaciones viejas pueden ser dict."""
+    if value is None:
+        return ""
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+
+
+def _tools_of(message: Message) -> list[dict]:
+    """Message.tools como lista de dicts; tolera una conversación vieja guardada con un solo dict."""
+    tools = message.tools
+    if not tools:
+        return []
+    if isinstance(tools, dict):
+        tools = [tools]
+    return [t for t in tools if isinstance(t, dict)]
+
+
+def _analysis_tool_line(name: str, arguments: Any, result: Any, *, omitted: bool = False) -> str:
+    args = _one_line(_clip(_json_text(arguments), ANALYSIS_TOOL_ARGUMENTS))
+    name = _one_line(str(name or ""))
+    if result is None or result == "":
+        return ANALYSIS_TOOL_CALL.format(name=name, arguments=args)
+    text = ANALYSIS_RESULT_OMITTED if omitted else _one_line(_clip(_json_text(result), ANALYSIS_TOOL_RESULT))
+    return ANALYSIS_TOOL_LINE.format(name=name, arguments=args, result=text)
+
+
+def render_analysis_conversation(state: ConversationState) -> str:
+    """La conversación para el extractor: un mensaje o una herramienta por línea. El formato de
+    `render_conversation` y, en cada respuesta del agente, las líneas de lo que hizo en orden: las herramientas del
+    cliente (`Message.tools`), la repetición, el texto, la derivación (`Message.handoff`) y el cierre
+    (`Message.end_call`). `render_conversation` no cambia: el resumen para la persona del equipo no tiene que ver
+    los resultados de las APIs del cliente."""
+    whatsapp = state.channel == "whatsapp"
+    # Cada entrada: ("text", línea) o ("tool", nombre, argumentos, resultado); resultado None si no tuvo.
+    items: list[tuple] = []
+    for m in state.messages:
+        agent = m.role == "assistant" and not m.person and not m.owner
+        if agent:
+            for t in _tools_of(m):
+                items.append(("tool", t.get("name"), t.get("arguments"), t.get("result")))
+            if m.repeat:
+                items.append(("tool", "repeat_last_reply", {}, None))
+        items.append(("text", f"{_speaker(m, whatsapp)}: {_one_line(m.text)}"))
+        if agent:
+            if m.handoff:
+                items.append(("tool", "transfer_call", {"area": m.handoff}, handoff_result(m.handoff)))
+            if m.knowledge_media:
+                items.append(("tool", "send_media", {"ids": [x["id"] for x in m.knowledge_media]},
+                              send_media_result(m.knowledge_media)))
+            if m.end_call:
+                items.append(("tool", "end_call", {"motivo": m.end_call}, None))
+    # Presupuesto: de la herramienta más nueva a la más vieja; las que no entran, sin resultado.
+    rendered = [""] * len(items)
+    remaining = ANALYSIS_TOOLS_BUDGET
+    for i in range(len(items) - 1, -1, -1):
+        item = items[i]
+        if item[0] == "text":
+            rendered[i] = item[1]
+            continue
+        _, name, arguments, result = item
+        line = _analysis_tool_line(name, arguments, result)
+        has_result = result is not None and result != ""
+        if has_result and len(line) > remaining:
+            line = _analysis_tool_line(name, arguments, result, omitted=True)
+        rendered[i] = line
+        remaining -= len(line)
+    return "\n".join(line for line in rendered if line)
 
 
 def handoff_enabled(state: ConversationState | None) -> bool:
@@ -157,22 +249,30 @@ def classic_history(messages: list[Message], whatsapp: bool) -> list[dict]:
     La respuesta que derivo (Message.handoff) va con su llamada a transfer_call y el resultado: sin eso el modelo
     ve que "te paso con X" solo alcanza y en la siguiente derivacion no llama a la herramienta.
     Las herramientas del cliente del turno (Message.tools) van igual: el assistant con sus llamadas (los ids que se
-    guardaron), un tool por resultado y despues el texto de esa respuesta. Con eso el modelo no repite una consulta
-    que ya hizo, y el historial sale igual en cada turno (prefix cache)."""
+    guardaron), un tool por resultado y despues el texto de esa respuesta. Los medios de la base que pidio
+    send_media (Message.knowledge_media) van con su llamada y el resultado enviados/no_enviados. Con eso el modelo
+    no repite una consulta que ya hizo, y el historial sale igual en cada turno (prefix cache)."""
     out: list[dict] = []
     for i, m in enumerate(messages):
         item = {"role": m.role, "content": _turn_text(m.text, whatsapp and m.role == "user" and m.voice_note)}
         if m.person:
             item["name"] = "".join(c if c.isalnum() else "_" for c in m.person)[:64]
-        if m.role == "assistant" and m.tools:
+        if m.role == "assistant" and (m.tools or m.knowledge_media):
             calls = [{"id": t["id"], "type": "function", "function": {"name": t["name"], "arguments": t["arguments"]}}
-                     for t in m.tools]
-            results = [{"role": "tool", "tool_call_id": t["id"], "content": t["result"]} for t in m.tools]
+                     for t in m.tools or []]
+            results = [{"role": "tool", "tool_call_id": t["id"], "content": t["result"]} for t in m.tools or []]
             if m.handoff:
                 call_id = f"call_handoff_{i}"
                 calls.append({"id": call_id, "type": "function", "function": {
                     "name": "transfer_call", "arguments": json.dumps({"area": m.handoff}, ensure_ascii=False)}})
                 results.append({"role": "tool", "tool_call_id": call_id, "content": handoff_result(m.handoff)})
+            if m.knowledge_media:
+                call_id = f"call_send_media_{i}"
+                calls.append({"id": call_id, "type": "function", "function": {
+                    "name": "send_media", "arguments": json.dumps(
+                        {"ids": [x["id"] for x in m.knowledge_media]}, ensure_ascii=False)}})
+                results.append({"role": "tool", "tool_call_id": call_id,
+                                "content": send_media_result(m.knowledge_media)})
             out.append({**item, "content": None, "tool_calls": calls})
             out += results
             if item["content"]:
@@ -192,6 +292,15 @@ def classic_history(messages: list[Message], whatsapp: bool) -> list[dict]:
 def handoff_result(area: str) -> str:
     """Resultado de transfer_call en el historial (protocolo, app/llm/protocol.py)."""
     return f"Derivacion a {area} ejecutada; lo que paso despues sigue en la conversacion."
+
+
+def send_media_result(items: list[dict]) -> str:
+    """Resultado de send_media en el historial: los ids de knowledge_media que se enviaron y los rechazados con su
+    motivo fijo (protocolo, app/llm/protocol.py). `items`: [{id, estado}]."""
+    enviados = [x["id"] for x in items if x.get("estado") == KNOWLEDGE_MEDIA_SENT]
+    no_enviados = [{"id": x["id"], "motivo": x.get("estado")} for x in items
+                   if x.get("estado") != KNOWLEDGE_MEDIA_SENT]
+    return json.dumps({"enviados": enviados, "no_enviados": no_enviados}, ensure_ascii=False)
 
 
 def _turn_text(text: str, voice_note: bool) -> str:

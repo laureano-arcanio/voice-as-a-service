@@ -18,6 +18,7 @@ from ...models import Agent, AgentVersion, PhoneNumber, User, WaAccount
 from ...services import agents as service
 from ...services import call_links, field_filters, web_widgets
 from ...services import handoff as handoff_service
+from ...services import knowledge as knowledge_service
 from ...services import tools as tools_service
 from ...services.errors import Invalid, NotFound
 from ...services.llm_warnings import llm_warnings
@@ -131,6 +132,7 @@ def preview_prompt(body: PromptIn, p: CurrentPrincipal, db: DB):
     state = ConversationState(conversation_id="vista-previa", agent_id=w.id, channel=body.channel, fields={},
                               client_id=agent.client_id if agent else None)
     client_tools = None
+    knowledge = None
     if agent is not None:
         if body.channel != WEB_CHAT_CHANNEL:
             state.progress.handoff_areas = handoff_service.call_areas(db, agent.client_id, w.handoff, body.channel)
@@ -138,7 +140,12 @@ def preview_prompt(body: PromptIn, p: CurrentPrincipal, db: DB):
             shows_media = channel_shows_media(body.channel)
             client_tools = [openai_tool(spec.slug, spec.tool, shows_media=shows_media)
                             for spec in tools_service.agent_tool_specs(db, agent.client_id, w)]
-    tools = platform_tools.model_tools(state, w, client_tools)
+        if w.knowledge is not None:
+            knowledge = knowledge_service.agent_bases(db, agent.client_id, w.knowledge.bases)
+            if channel_shows_media(body.channel) and knowledge:
+                state.progress.knowledge_send_media = knowledge_service.bases_have_media(
+                    db, agent.client_id, [b["slug"] for b in knowledge])
+    tools = platform_tools.model_tools(state, w, client_tools, knowledge)
     if w.external is not None:
         return PromptOut(system=w.external.system or "", tools=tools)
     return PromptOut(system=build_system_prompt(w, body.channel), tools=tools)

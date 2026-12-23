@@ -13,7 +13,7 @@ from app.config import settings
 from app.conversation.engine import ConversationEngine
 from app.conversation.models import WEB_CHAT_CHANNEL, AgentTurn, Workflow
 from app.llm.resolver import LLMResolver
-from app.models import AgentTestCase, AgentTestRun, HandoffArea, ToolRun
+from app.models import AgentTestCase, AgentTestRun, HandoffArea, KnowledgeBase, ToolRun
 from app.llm.prompt import TRUNCATED  # noqa: F401  (documenta el recorte que se corrige con la traza)
 from app.services import handoff
 from app.services.handoff import DAYS
@@ -29,13 +29,15 @@ def token_key(monkeypatch):
     monkeypatch.setattr(settings, "wa_token_key", Fernet.generate_key().decode())
 
 
-def definition(*, prompt="Atendé consultas.", tools=(), handoff_cfg=None, llm=None):
+def definition(*, prompt="Atendé consultas.", tools=(), handoff_cfg=None, llm=None, knowledge=None):
     data = {"id": "demo", "version": 1, "agent": {"name": "Demo", "language": "es"}, "prompt": prompt,
             "tools": [{"tool": t} for t in tools]}
     if handoff_cfg:
         data["handoff"] = handoff_cfg
     if llm:
         data["llm"] = llm
+    if knowledge:
+        data["knowledge"] = knowledge
     return Workflow.model_validate(data).model_dump(mode="json")
 
 
@@ -130,6 +132,28 @@ async def test_no_ejecuta_la_herramienta_ni_deja_tool_runs(api, admin, monkeypat
     assert executed == []
     with api.sessions() as s:
         assert s.query(ToolRun).count() == 0
+
+
+async def test_search_knowledge_devuelve_lo_grabado(api, admin):
+    """search_knowledge en un caso: se ofrece (bases del agente) y devuelve lo grabado, sin ejecutar nada."""
+    c = make_client(admin, max_knowledge_entries=10)
+    with api.sessions() as s:
+        s.add(KnowledgeBase(client_id=c["id"], slug="precios", name="Precios", description="Precios"))
+        s.commit()
+    script = Script(("", [("search_knowledge", {"query": "menu"})]), ("El menu sale 18000 pesos.", []))
+    recorded = '{"results": [{"base": "precios", "title": "Menu", "content": "El menu sale 18000 pesos."}]}'
+    caso = case_data(checks=[{"type": "usa_herramienta", "tool": "search_knowledge"}],
+                     tool_results=[{"name": "search_knowledge", "arguments": '{"query": "menu"}',
+                                    "result": recorded}])
+    out = await run_cases(api, agent_data(c, definition(knowledge={"bases": ["precios"]})), caso,
+                          llm=llm_with(script))
+    rep = out["results"][0]["variants"][0]["repetitions"][0]
+    assert rep["passed"] is True and rep["error"] is None
+    assert rep["tools"] == [{"name": "search_knowledge", "arguments": json.dumps({"query": "menu"}),
+                             "result": recorded, "recorded": True}]
+    assert "search_knowledge" in [t["function"]["name"] for t in script.requests[0]["tools"]]
+    assert json.loads(script.requests[1]["messages"][-1]["content"])["results"][0]["content"] == \
+        "El menu sale 18000 pesos."
 
 
 # ---------- areas y prompt grabados ----------

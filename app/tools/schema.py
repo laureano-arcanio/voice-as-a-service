@@ -19,6 +19,8 @@ from urllib.parse import urlparse
 import jsonschema
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError, field_validator, model_validator
 
+from ..llm import platform_tools
+
 SLUG_RE = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
 SECRET_RE = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
 HEADER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9\-_]{0,63}$")
@@ -28,8 +30,9 @@ TEMPLATE_RE = re.compile(r"\{\{\s*([a-z][a-z0-9_]*)(?:\.([A-Za-z0-9_]+))?\s*\}\}
 PATH_VAR_RE = re.compile(r"(?<!\{)\{([A-Za-z_][A-Za-z0-9_]*)\}(?!\})")
 HOST_RE = re.compile(r"^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+(:\d{1,5})?$")
 
-# Los nombres de las herramientas de la plataforma: el cliente no los puede usar.
-RESERVED = {"end_call", "transfer_call"}
+# Los nombres de las herramientas de la plataforma (las que no se ejecutan y search_knowledge): el cliente no
+# los puede usar. Sale de platform_tools para no copiar la lista.
+RESERVED = set(platform_tools.NAMES) | {platform_tools.SEARCH_KNOWLEDGE}
 CALL_KEYS = {"id", "channel", "mode", "direction", "from", "to", "phone", "summary", "messages"}
 MESSAGES_TEMPLATE_RE = re.compile(r"\{\{\s*call\.messages\s*\}\}")
 MESSAGES_SOLO = "{{call.messages}} va sola, como valor completo de un campo del body JSON"

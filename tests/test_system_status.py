@@ -203,6 +203,37 @@ def test_internal_metrics_needs_token_and_no_tunnel(api, admin, monkeypatch):
     assert "atentina_anura_channels_busy 2" in lines
     assert f"atentina_anura_channels_total {settings.anura_channels}" in lines
     assert "atentina_turn_latency_p95_seconds 3.850" in lines
+    # Sin filas en knowledge_search_minutes, las cuatro series en 0
+    for source in ("atentina", "cliente"):
+        for result in ("ok", "failed"):
+            assert (f'atentina_knowledge_searches_15m{{source="{source}",result="{result}"}} '
+                    "0") in lines
+
+
+def test_internal_metrics_knowledge_searches_by_source_result_and_window(sessions):
+    from app.models import KnowledgeSearchMinute
+    from app.services import platform_metrics
+
+    now = utcnow().replace(second=0, microsecond=0)
+    with sessions() as s:
+        s.add_all([
+            KnowledgeSearchMinute(minute=now, source="atentina", ok=7, failed=2),
+            KnowledgeSearchMinute(minute=now - datetime.timedelta(minutes=10), source="atentina",
+                                  ok=3, failed=1),
+            KnowledgeSearchMinute(minute=now - datetime.timedelta(minutes=14), source="cliente",
+                                  ok=4, failed=5),
+            KnowledgeSearchMinute(minute=now - datetime.timedelta(minutes=16), source="atentina",
+                                  ok=100, failed=50),
+            KnowledgeSearchMinute(minute=now - datetime.timedelta(minutes=20), source="cliente",
+                                  ok=9, failed=9),
+        ])
+        s.commit()
+        lines = platform_metrics.render(s).splitlines()
+    assert "# TYPE atentina_knowledge_searches_15m gauge" in lines
+    assert 'atentina_knowledge_searches_15m{source="atentina",result="ok"} 10' in lines
+    assert 'atentina_knowledge_searches_15m{source="atentina",result="failed"} 3' in lines
+    assert 'atentina_knowledge_searches_15m{source="cliente",result="ok"} 4' in lines
+    assert 'atentina_knowledge_searches_15m{source="cliente",result="failed"} 5' in lines
 
 
 # --- Colector del host -----------------------------------------------------------------------------

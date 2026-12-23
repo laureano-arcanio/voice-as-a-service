@@ -69,7 +69,8 @@ Server nuevo (host desde cero, restaurar base y checkpoint, router, corte):
 
 `make up` y `make up-agent` corren antes `make migrate`: migraciones y un seed idempotente (tier Interno sin
 límites, cliente `atentina` con sus agentes, `ANURA_DID` atendido por `WORKFLOW_ID`, el admin `ADMIN_EMAIL` y, si el
-catálogo de inferencia está vacío, el servidor y el modelo del `.env` como default).
+catálogo de inferencia no tiene, el servidor y el modelo de chat del `.env` como default y, con `EMBEDDINGS_API_KEY`,
+el servidor y el modelo por defecto de embeddings del `.env`).
 Otro admin: `make create-admin EMAIL=...`; API key de un cliente: `make api-key CLIENT=<slug> NAME=<nombre>`.
 
 | Target | Servicios |
@@ -99,7 +100,10 @@ Tests: `make test` (LLM falso, sin servicios reales; en paralelo con pytest-xdis
    ([`docs/TELEFONIA_ANURA.md`](docs/TELEFONIA_ANURA.md)). `LIVEKIT_SIP_TRUNK_ID` vacío: el agente busca el trunk
    saliente por nombre.
 3. `VLLM_API_KEY` (clave real siempre) y `PUBLIC_HOST`; `INFERENCE_INTERNAL_HOSTS` (opcional) es la lista de hosts
-   internos que puede tener un servidor del catálogo de inferencia.
+   internos que puede tener un servidor del catálogo de inferencia. Embeddings de la base de conocimiento:
+   `EMBEDDINGS_URL`, `EMBEDDINGS_API_KEY`, `EMBEDDINGS_MODEL` (default `qwen/qwen3-embedding-8b`) y
+   `EMBEDDINGS_QUERY_PREFIX` (prefijo de la consulta, formato de Qwen3-Embedding); el seed crea con ellas el
+   default de embeddings del catálogo y sin `EMBEDDINGS_API_KEY` no hay default de embeddings.
 4. Telefonía (`ANURA_*`, `LIVEKIT_SIP_*`, `PHONES_SIP_PORT` de los teléfonos IP), demo, WhatsApp (`WA_*`; WhatsApp por QR agrega `WA_QR_ENABLED`, `WA_QR_TOKEN`, `WA_QR_DB_PASSWORD`, `WA_QR_WG_PRIVATE_KEY`, `WA_QR_VPS_WG_PUBLIC_KEY`, `WA_QR_VPS_ENDPOINT`, `WA_QR_VPS_SSH`, `WA_QR_VPS_SSH_KEY`, `WA_QR_MAX_SESSIONS`, `WA_QR_LINKS_PER_HOUR`, `WA_QR_CAMPAIGN_PER_HOUR` y `WA_QR_CAMPAIGN_PER_DAY`; `WA_QR_STORE_KEY` vive en el `.env` del VPS y no se regenera sin volver a vincular, apagado por defecto; la derivación al equipo suma `WA_HANDOFF_*`,
    `WA_TEAM_*`, `WORKFLOW_TICK_SECONDS`, `POST_CALL_WAIT_SECONDS` y `AGENT_TESTS_CONCURRENCY`, opcionales), Registros (`REGISTROS_*` y
    `BACKUP_EXTRA_DBS`, opcionales), túnel, correo (Resend), Mercado Pago, backup y monitoreo: tabla completa (de dónde sale cada una y cuál no se puede regenerar, como `WA_TOKEN_KEY`) en

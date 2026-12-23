@@ -3,15 +3,19 @@ Atentina"): servidores y modelos, sus pruebas, los defaults de generacion y los 
 servidor restringido con su key propia. En "ver como cliente" el principal es del cliente y da 403
 (`AdminPrincipal`). Las keys nunca se devuelven: solo `last4`.
 """
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Query, Response
 
-from ...llm.catalog import restricted
+from ...llm.catalog import get_catalog, restricted
 from ...services import inference_catalog as svc
+from ...services import knowledge
+from ...services.errors import Invalid
 from ..deps import DB, AdminPrincipal
 from ..schemas import (
     InferenceCatalogModelIn,
     InferenceCatalogModelOut,
     InferenceCatalogModelPatch,
+    InferenceIndexOut,
+    InferenceReindexPreviewOut,
     InferenceServerClientIn,
     InferenceServerClientOut,
     InferenceServerIn,
@@ -34,8 +38,23 @@ def _server_client_out(pair) -> InferenceServerClientOut:
                                     updated_at=row.updated_at)
 
 
-def _model_out(row, used: dict[str, int]) -> InferenceCatalogModelOut:
-    return InferenceCatalogModelOut.model_validate(row).model_copy(update={"used_by": used.get(row.slug, 0)})
+def _model_out(db, row, used: dict[str, int] | None = None) -> InferenceCatalogModelOut:
+    if used is None:
+        used = svc.used_by(db)
+    index = svc.embedding_index(db, row) if row.task == "embedding" and row.is_default else None
+    return InferenceCatalogModelOut.model_validate(row).model_copy(
+        update={"used_by": used.get(row.slug, 0) if row.task == "chat" else 0,
+                "index": InferenceIndexOut(**index) if index is not None else None})
+
+
+def _refresh_catalog_and_kick_embeddings() -> None:
+    """Después de cambiar el default/model/servidor de un modelo de embeddings: el catálogo ve la huella nueva
+    sin esperar los 30 s del refresco y el barredor arranca una ronda ya."""
+    catalog = get_catalog()
+    refresh = getattr(catalog, "refresh", None)
+    if callable(refresh):
+        refresh()
+    knowledge.kick()
 
 
 # ---------- servidores ----------
@@ -102,7 +121,7 @@ def delete_server_client(server_id: str, client_id: str, _: AdminPrincipal, db: 
 @router.get("/llm-models", response_model=list[InferenceCatalogModelOut])
 def list_models(_: AdminPrincipal, db: DB):
     used = svc.used_by(db)
-    return [_model_out(row, used) for row in svc.models(db)]
+    return [_model_out(db, row, used) for row in svc.models(db)]
 
 
 @router.post("/llm-models", response_model=InferenceCatalogModelOut, status_code=201)
@@ -111,21 +130,45 @@ def create_model(body: InferenceCatalogModelIn, _: AdminPrincipal, db: DB):
         db, slug=body.slug, label=body.label, description=body.description, server_id=body.server_id,
         model=body.model, provider=body.provider.model_dump() if body.provider else None,
         reasoning=body.reasoning, params=body.params, defaults=body.defaults,
-        thinking_defaults=body.thinking_defaults, is_default=body.is_default, enabled=body.enabled)
+        thinking_defaults=body.thinking_defaults, is_default=body.is_default, enabled=body.enabled,
+        task=body.task, query_prefix=body.query_prefix)
     db.commit()
-    return _model_out(row, svc.used_by(db))
+    if row.task == "embedding" and row.is_default:
+        _refresh_catalog_and_kick_embeddings()
+    return _model_out(db, row, svc.used_by(db))
 
 
 @router.patch("/llm-models/{model_id}", response_model=InferenceCatalogModelOut)
 def update_model(model_id: str, body: InferenceCatalogModelPatch, _: AdminPrincipal, db: DB):
-    row = svc.update_model(db, svc.model(db, model_id), body.model_dump(exclude_unset=True))
+    row = svc.model(db, model_id)
+    was_default, old_model, old_server = row.is_default, row.model, row.server_id
+    row = svc.update_model(db, row, body.model_dump(exclude_unset=True))
     db.commit()
-    return _model_out(row, svc.used_by(db))
+    if row.task == "embedding" and (
+            (row.is_default and not was_default)
+            or (was_default and (row.model != old_model or row.server_id != old_server))):
+        _refresh_catalog_and_kick_embeddings()
+    return _model_out(db, row, svc.used_by(db))
 
 
 @router.post("/llm-models/{model_id}/test", response_model=InferenceCatalogModelOut)
 def test_model(model_id: str, _: AdminPrincipal, db: DB):
-    """La prueba de salida JSON guiada de las BYOK, con este modelo; guarda el resultado."""
+    """La prueba del modelo y guarda el resultado: en chat, la salida JSON guiada de las BYOK (`json_schema`);
+    en embeddings, dos textos embebidos («N dimensiones · M ms»)."""
     row = svc.test_model(db, svc.model(db, model_id))
     db.commit()
-    return _model_out(row, svc.used_by(db))
+    return _model_out(db, row, svc.used_by(db))
+
+
+@router.get("/llm-models/{model_id}/reindex-preview", response_model=InferenceReindexPreviewOut)
+async def reindex_preview(model_id: str, _: AdminPrincipal, db: DB,
+                          model: str | None = Query(default=None, min_length=1, max_length=128,
+                                                    description="El modelo que se va a poner; sin él, el actual")):
+    """Lo que se reindexaría al cambiar el modelo de un modelo de embeddings: filas, tokens estimados y costo."""
+    row = svc.model(db, model_id)
+    if row.task != "embedding":
+        raise Invalid("Solo un modelo de embeddings tiene reindexado", "invalid_embedding")
+    new_model = (model if model is not None else row.model).strip()
+    if not new_model:
+        raise Invalid("model: no puede estar vacio", "invalid_model")
+    return await svc.reindex_preview(db, row, new_model)

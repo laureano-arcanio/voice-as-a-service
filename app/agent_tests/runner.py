@@ -94,6 +94,16 @@ def _load_specs(sessions, client_id: str | None, workflow: Workflow) -> tuple[li
         return tools_service.load_agent_tools(s, client_id, workflow)
 
 
+def _load_knowledge(sessions, client_id: str | None, workflow: Workflow) -> tuple[list | None, int]:
+    """Las bases del agente (o None) y su max_results, para ofrecer search_knowledge en la corrida."""
+    if workflow.knowledge is None or client_id is None:
+        return None, 3
+    from ..services import knowledge as knowledge_service
+    with sessions() as s:
+        bases = knowledge_service.agent_bases(s, client_id, workflow.knowledge.bases)
+    return bases or None, workflow.knowledge.max_results
+
+
 def _load_areas(sessions, client_id: str | None, workflow: Workflow, channel: str) -> list[dict]:
     # El chat web de texto no deriva: no carga áreas aunque el caso se haya grabado con ellas.
     if channel == WEB_CHAT_CHANNEL:
@@ -142,10 +152,12 @@ async def _repetition(agent: dict, case: dict, variant: dict, prepared: dict, en
     state = _state(agent, case, variant)
     used: list[dict] = []
     tools = None
-    if prepared["specs"]:
+    if prepared["specs"] or prepared.get("knowledge"):
         tools = RecordedTools(recorded=_recorded(case), used=used, specs=prepared["specs"], ctx=ToolContext(),
                               settings=prepared["workflow"].tool_settings or ToolSettings(),
-                              voice=state.channel == "voice", sessions=None, client_id=None, agent_id=None)
+                              voice=state.channel == "voice", sessions=None, client_id=None, agent_id=None,
+                              knowledge=prepared.get("knowledge"),
+                              knowledge_max_results=prepared.get("knowledge_max_results", 3))
     turn_no = 1 + sum(m.role == "user" for m in state.messages)
     out = {"text": "", "tool_calls": [], "handoff": None, "status": None, "failures": [], "error": None,
            "ms": 0, "input_tokens": 0, "output_tokens": 0, "llm": {}, "tools": []}
@@ -212,6 +224,10 @@ async def execute(run: dict, agent: dict, cases: dict[str, dict], engine, sessio
                     specs, load_errors = await asyncio.to_thread(_load_specs, sessions, agent["client_id"], workflow)
                     prepared["specs"] = specs
                     prepared["load_errors"] = [f"la herramienta no se cargó: {e}" for e in load_errors]
+                    knowledge, knowledge_max_results = await asyncio.to_thread(
+                        _load_knowledge, sessions, agent["client_id"], workflow)
+                    prepared["knowledge"] = knowledge
+                    prepared["knowledge_max_results"] = knowledge_max_results
                     areas = await asyncio.to_thread(_load_areas, sessions, agent["client_id"], workflow,
                                                     (case.get("snapshot") or {}).get("channel") or "voice")
                     case = {**case, "areas": areas}

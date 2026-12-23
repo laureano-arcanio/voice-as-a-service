@@ -14,8 +14,10 @@ from app.conversation.engine import ConversationEngine
 from app.conversation.store import ConversationStore
 from app.llm.client import LLMClient
 from app.llm.spec import env_spec
+from app.models import KnowledgeBase, KnowledgeEntry
 from app.tools import schema as S
 from scripts.tools import mock_api
+from sqlalchemy import select
 
 from .test_api import V1, admin, make_client  # noqa: F401  (admin: fixture)
 from .test_llm_anthropic import client_with
@@ -505,6 +507,23 @@ def exchange(messages: list[dict]) -> tuple[list[tuple[str, str]], list[str]]:
     return calls, results
 
 
+async def test_the_extraction_sees_the_tool_call_and_its_result(api, admin, mock_api_url):
+    """El pedido de la extracción trae las líneas de las herramientas ejecutadas, con el resultado guardado."""
+    script = Script(("", [("consultar_turnos", {"sucursal": "centro", "fecha": "2026-11-05"})]),
+                    ("Tengo libre a las 10.", [("end_call", {"motivo": "terminada"})]),
+                    ("{}", []))
+    engine, cid = setup(api, admin, mock_api_url, script)
+    state, _ = await engine.process_turn(cid, "¿Turnos?", on_message=lambda t: None)
+    await engine.wait_extraction(cid)
+    state = engine.store.get(cid)
+    [tool] = state.messages[-1].tools
+    assert state.messages[-1].end_call == "terminada"
+    extraction = [r for r in script.requests if "response_format" in r][0]
+    prompt = extraction["messages"][1]["content"]
+    assert f"herramienta consultar_turnos({tool['arguments']}) → {tool['result']}" in prompt
+    assert 'herramienta end_call({"motivo": "terminada"})' in prompt
+
+
 @pytest.mark.parametrize("make_llm", [openai_llm, anthropic_llm], ids=["openai", "anthropic"])
 async def test_the_next_turn_sees_the_tool_call_and_its_result(api, admin, mock_api_url, make_llm):
     """El turno 2 manda la llamada del turno 1 con su id y el resultado que trajo: el modelo no repite la consulta
@@ -597,3 +616,560 @@ async def test_unknown_tool_name_gets_an_error_and_counts_as_a_round(api, admin,
     control = [t for t in state.messages[-1].llm if t["kind"] == "control"]
     assert [t["input"] for t in control] == ["consultar_hotel", "consultar_hotel", "consultar_hotel"]
     assert "no disponible" in control[0]["output"] and "2 vueltas" in control[-1]["output"]
+
+
+# ---------- base de conocimiento (search_knowledge) ----------
+
+def knowledge_client(api, admin, *, slug="acme", entries=True):
+    """Un cliente con plan que incluye la base y, salvo `entries=False`, una base `precios` con una entrada."""
+    c = make_client(admin, slug, max_knowledge_entries=10)
+    if entries:
+        with api.sessions() as s:
+            base = KnowledgeBase(client_id=c["id"], slug="precios", name="Precios",
+                                 description="Precios y horarios")
+            s.add(base)
+            s.flush()
+            s.add(KnowledgeEntry(base_id=base.id, client_id=c["id"], title="Menu ejecutivo",
+                                 content="El menu ejecutivo sale 18000 pesos por persona.", source="manual"))
+            s.commit()
+    return c
+
+
+def make_knowledge_engine(api, admin, script, *, definition_extra=None, slug="acme", entries=True):
+    c = knowledge_client(api, admin, slug=slug, entries=entries)
+    definition = {**reference_data("demo_booking"), "knowledge": {"bases": ["precios"]}}
+    if definition_extra:
+        definition = {**definition, **definition_extra}
+    agent = admin.post(f"{V1}/agents", json={"client_id": c["id"], "name": "Conocimiento", "slug": "k",
+                                             "definition": definition}).json()
+    engine = ConversationEngine(llm_with(script), ConversationStore(api.sessions), DbDefinitions(api.sessions))
+    state, _ = engine.start_conversation(agent["id"], c["id"])
+    return c, engine, state.conversation_id
+
+
+async def test_search_knowledge_runs_and_is_recorded(api, admin):
+    """El modelo busca, la segunda vuelta trae el resultado, Message.tools lo guarda y la traza lo muestra."""
+    script = Script(("Dejame fijarme.", [("search_knowledge", {"query": "menu"})]),
+                    ("El menu ejecutivo sale 18000 pesos por persona.", []))
+    _, engine, cid = make_knowledge_engine(api, admin, script)
+    said = []
+    state, turn = await engine.process_turn(cid, "¿Cuánto sale el menú?", on_message=said.append)
+    assert "".join(said) == "Dejame fijarme.El menu ejecutivo sale 18000 pesos por persona."
+    # La herramienta va con las de plataforma (origen plataforma), en el mismo pedido.
+    assert [t["function"]["name"] for t in script.requests[0]["tools"]] == ["end_call", "search_knowledge"]
+    # La segunda vuelta trae el resultado.
+    payload = json.loads(script.requests[1]["messages"][-1]["content"])
+    assert payload["results"][0]["content"] == "El menu ejecutivo sale 18000 pesos por persona."
+    assert payload["results"][0]["base"] == "precios"
+    # Message.tools guarda la llamada y su resultado.
+    [tool] = state.messages[-1].tools
+    assert tool["name"] == "search_knowledge" and "18000 pesos" in tool["result"]
+    # La traza: una entrada `kind: herramienta` con type knowledge, sin tool_runs.
+    trace = [t for t in state.messages[-1].llm if t["kind"] == "herramienta"]
+    assert trace[0]["tool"]["slug"] == "search_knowledge" and trace[0]["tool"]["type"] == "knowledge"
+    assert trace[0]["tool"]["ok"] is True and "lexical_only" not in trace[0]["tool"]
+    assert "results" in trace[0]["tool"]
+    with api.sessions() as s:
+        from app.models import ToolRun
+        assert s.query(ToolRun).count() == 0
+
+
+async def test_search_knowledge_next_turn_repeats_the_history(api, admin):
+    """El turno siguiente ve la llamada y su resultado (prefix cache): no vuelve a consultar."""
+    script = Script(("Dejame fijarme.", [("search_knowledge", {"query": "menu"})]),
+                    ("El menu ejecutivo sale 18000 pesos por persona.", []),
+                    ("¿Algo más?", []))
+    _, engine, cid = make_knowledge_engine(api, admin, script)
+    state, _ = await engine.process_turn(cid, "¿Cuánto sale el menú?", on_message=lambda t: None)
+    [tool] = state.messages[-1].tools
+    await engine.process_turn(cid, "¿Y hay postre?", on_message=lambda t: None)
+    calls, results = exchange(script.requests[-1]["messages"])
+    assert (tool["id"], "search_knowledge") in calls and tool["result"] in results
+
+
+async def test_without_bases_the_agent_offers_exactly_today(api, admin):
+    """Sin knowledge en la definicion: las herramientas de plataforma de siempre, sin search_knowledge."""
+    c = make_client(admin, max_tools=None)
+    definition = reference_data("demo_booking")
+    agent = admin.post(f"{V1}/agents", json={"client_id": c["id"], "name": "K", "slug": "k",
+                                             "definition": definition}).json()
+    script = Script(("Hola.", []))
+    engine = ConversationEngine(llm_with(script), ConversationStore(api.sessions), DbDefinitions(api.sessions))
+    state, _ = engine.start_conversation(agent["id"], c["id"])
+    await engine.process_turn(state.conversation_id, "hola", on_message=lambda t: None)
+    assert [t["function"]["name"] for t in script.requests[0]["tools"]] == ["end_call"]
+
+
+def test_agent_bases_resolves_by_client_id(api, admin):
+    """Las bases del agente se resuelven por (client_id, slug): la de otro cliente no entra aunque exista."""
+    from app.services import knowledge as knowledge_service
+    c = knowledge_client(api, admin, slug="acme")       # acme tiene `precios`
+    other = make_client(admin, "otro", max_knowledge_entries=10)
+    with api.sessions() as s:
+        s.add(KnowledgeBase(client_id=other["id"], slug="sucursales", name="Sucursales", description="Otra"))
+        s.commit()
+    with api.sessions() as s:
+        assert knowledge_service.agent_bases(s, c["id"], ["precios", "sucursales"]) == [
+            {"slug": "precios", "name": "Precios", "description": "Precios y horarios"}]
+        # Un slug que no existe para el cliente queda fuera: un agente sin bases no ofrece search_knowledge.
+        assert knowledge_service.agent_bases(s, other["id"], ["precios"]) == []
+
+
+def test_knowledge_validation_plan_and_bases(api, admin):
+    """Plan 0 o base que no existe: 422 con el error por ruta; conflicto de slug con la de plataforma."""
+    free = make_client(admin, "free")        # max_knowledge_entries default 0
+    definition = {**reference_data("demo_booking"), "knowledge": {"bases": ["precios"]}}
+    r = admin.post(f"{V1}/agents", json={"client_id": free["id"], "name": "K", "slug": "k",
+                                         "definition": definition})
+    assert r.status_code == 422 and r.json()["errors"][0]["path"] == "knowledge.bases.0"
+    # Base que no existe.
+    c = make_client(admin, "con_plan", max_knowledge_entries=10)
+    r = admin.post(f"{V1}/agents", json={"client_id": c["id"], "name": "K", "slug": "k",
+                                         "definition": definition})
+    assert r.status_code == 422 and r.json()["errors"][0]["path"] == "knowledge.bases.0"
+    assert "precios" in r.json()["errors"][0]["message"]
+
+
+async def test_search_knowledge_with_anthropic(api, admin):
+    """El cliente nativo de Anthropic ofrece search_knowledge y vuelve el resultado en la segunda vuelta."""
+    llm = anthropic_llm([("Dejame fijarme.", [("search_knowledge", {"query": "menu"})]),
+                         ("El menu sale 18000 pesos.", [])])
+    c = knowledge_client(api, admin)
+    definition = {**reference_data("demo_booking"), "knowledge": {"bases": ["precios"]}}
+    agent = admin.post(f"{V1}/agents", json={"client_id": c["id"], "name": "K", "slug": "k",
+                                             "definition": definition}).json()
+    engine = ConversationEngine(llm, ConversationStore(api.sessions), DbDefinitions(api.sessions))
+    state, _ = engine.start_conversation(agent["id"], c["id"])
+    await engine.process_turn(state.conversation_id, "¿Cuánto sale el menú?", on_message=lambda t: None)
+    assert "search_knowledge" in [t["name"] for t in llm.client.messages.calls[0]["tools"]]
+    calls, results = exchange(requests_of(llm)[-1])
+    assert ("toolu_0", "search_knowledge") in calls
+    assert any("18000" in r for r in results)
+
+
+async def test_search_knowledge_only_searches_the_agents_bases(api, admin, monkeypatch):
+    """Solo busca en las bases del agente: `interno` (del cliente, de ningun agente) nunca aparece; con una
+    base que no es del agente devuelve el error fijo sin buscar."""
+    from app.llm.platform_tools import KNOWLEDGE_BASE_UNKNOWN, knowledge_error
+    from app.services import knowledge as knowledge_service
+    c = knowledge_client(api, admin, slug="acme")
+    with api.sessions() as s:
+        interno = KnowledgeBase(client_id=c["id"], slug="interno", name="Interno", description="Uso interno")
+        s.add(interno)
+        s.flush()
+        s.add(KnowledgeEntry(base_id=interno.id, client_id=c["id"], title="Codigo interno",
+                             content="El codigo interno es zeta.", source="manual"))
+        s.commit()
+    definition = {**reference_data("demo_booking"), "knowledge": {"bases": ["precios"]}}
+    agent = admin.post(f"{V1}/agents", json={"client_id": c["id"], "name": "K", "slug": "k",
+                                             "definition": definition}).json()
+    script = Script(("Dejame fijarme.", [("search_knowledge", {"query": "zeta"})]), ("No tengo.", []),
+                    ("Dejame fijarme.", [("search_knowledge", {"query": "zeta", "base": "interno"})]),
+                    ("No tengo.", []),
+                    ("Dejame fijarme.", [("search_knowledge", {"query": "zeta", "base": "inventada"})]),
+                    ("No tengo.", []))
+    engine = ConversationEngine(llm_with(script), ConversationStore(api.sessions), DbDefinitions(api.sessions))
+    state, _ = engine.start_conversation(agent["id"], c["id"])
+    calls = []
+    real_search = knowledge_service.search
+
+    async def spy(*args, **kwargs):
+        calls.append(kwargs.get("bases"))
+        return await real_search(*args, **kwargs)
+
+    monkeypatch.setattr(knowledge_service, "search", spy)
+    # Sin `base`: busca solo en `precios` (no hay resultados de `zeta`, que vive en `interno`).
+    await engine.process_turn(state.conversation_id, "zeta", on_message=lambda t: None)
+    assert json.loads(script.requests[1]["messages"][-1]["content"]) == {"results": []}
+    assert calls == [["precios"]]
+    # Con `base="interno"` (de otro agente o del cliente sin asignar): error fijo, sin buscar.
+    await engine.process_turn(state.conversation_id, "zeta", on_message=lambda t: None)
+    assert json.loads(script.requests[3]["messages"][-1]["content"]) == {
+        "results": [], "error": KNOWLEDGE_BASE_UNKNOWN}
+    # Con una base inventada: igual.
+    await engine.process_turn(state.conversation_id, "zeta", on_message=lambda t: None)
+    assert json.loads(script.requests[5]["messages"][-1]["content"]) == json.loads(
+        knowledge_error(KNOWLEDGE_BASE_UNKNOWN))
+    assert calls == [["precios"]]       # las dos con base invalida no buscaron
+    trace = [t for t in engine.store.get(state.conversation_id).messages[-1].llm if t["kind"] == "herramienta"]
+    assert trace[0]["tool"]["ok"] is False and trace[0]["tool"]["error"] == KNOWLEDGE_BASE_UNKNOWN
+    # El contenido de `interno` nunca aparecio en ningun pedido al modelo.
+    assert "El codigo interno es zeta." not in json.dumps(script.requests)
+
+
+async def test_search_knowledge_without_knowledge_does_not_search(api, admin, monkeypatch):
+    """Un agente sin `knowledge`: el nombre se trata como herramienta desconocida y no se llama a la búsqueda."""
+    from app.services import knowledge as knowledge_service
+    called = []
+
+    async def fail(*args, **kwargs):
+        called.append(1)
+        raise AssertionError("no tenia que buscar")
+
+    monkeypatch.setattr(knowledge_service, "search", fail)
+    c = make_client(admin, max_tools=None)
+    assert admin.post(f"{V1}/clients/{c['id']}/tools", json={
+        "slug": "consultar_turnos", "type": "http",
+        "definition": {"description": "Turnos.", "http": {"method": "GET",
+                                                          "url": "https://api.acme.com/turnos"}}}).status_code == 201
+    definition = {**reference_data("demo_booking"), "tools": [{"tool": "consultar_turnos"}]}
+    agent = admin.post(f"{V1}/agents", json={"client_id": c["id"], "name": "K", "slug": "k",
+                                             "definition": definition}).json()
+    script = Script(("", [("search_knowledge", {"query": "menu"})]), ("No tengo ese dato.", []))
+    engine = ConversationEngine(llm_with(script), ConversationStore(api.sessions), DbDefinitions(api.sessions))
+    state, _ = engine.start_conversation(agent["id"], c["id"])
+    state, turn = await engine.process_turn(state.conversation_id, "menu", on_message=lambda t: None)
+    assert called == []
+    assert turn.assistant_message == "No tengo ese dato."
+    result = json.loads(script.requests[1]["messages"][-1]["content"])
+    assert result == {"ok": False, "error": "No existe la herramienta search_knowledge"}
+    control = [t for t in state.messages[-1].llm if t["kind"] == "control"]
+    assert control and control[0]["input"] == "search_knowledge"
+
+
+async def test_search_knowledge_bad_arguments_end_the_turn(api, admin):
+    """Argumentos que no son un objeto, o con tipos raros: el turno termina y el modelo recibe un resultado."""
+    # El falso del LLM hace json.dumps de cada argumento: un str o una lista llegan como JSON no-objeto.
+    for i, args in enumerate(('"precios"', [], {"base": ["x"]}, {"query": 3})):
+        script = Script(("Dejame fijarme.", [("search_knowledge", args)]), ("Listo.", []))
+        _, engine, cid = make_knowledge_engine(api, admin, script, slug=f"acme{i}")
+        state, turn = await engine.process_turn(cid, "menu", on_message=lambda t: None)
+        assert turn.assistant_message.endswith("Listo.") and state.status == "active"
+        result = json.loads(script.requests[1]["messages"][-1]["content"])
+        assert isinstance(result, dict) and result.get("results") == []
+    # `base` que no es texto se ignora: busca en las bases del agente con la query.
+    script = Script(("Dejame fijarme.", [("search_knowledge", {"query": "menu", "base": ["x"]})]), ("Listo.", []))
+    _, engine, cid = make_knowledge_engine(api, admin, script, slug="acme_base")
+    state, turn = await engine.process_turn(cid, "menu", on_message=lambda t: None)
+    assert turn.assistant_message.endswith("Listo.") and state.status == "active"
+    assert json.loads(script.requests[1]["messages"][-1]["content"])["results"][0]["base"] == "precios"
+
+
+async def test_search_knowledge_failure_does_not_break_the_turn(api, admin, monkeypatch, caplog):
+    """Si la búsqueda lanza, el modelo recibe el error fijo, la traza queda con ok false y se loguea."""
+    import logging
+
+    from app.llm.platform_tools import KNOWLEDGE_SEARCH_FAILED, knowledge_error
+    from app.services import knowledge as knowledge_service
+
+    async def boom(*args, **kwargs):
+        raise RuntimeError("db caida")
+
+    monkeypatch.setattr(knowledge_service, "search", boom)
+    script = Script(("Dejame fijarme.", [("search_knowledge", {"query": "menu"})]), ("No pude.", []))
+    _, engine, cid = make_knowledge_engine(api, admin, script)
+    with caplog.at_level(logging.ERROR):
+        state, turn = await engine.process_turn(cid, "menu", on_message=lambda t: None)
+    assert turn.assistant_message.endswith("No pude.") and state.status == "active"
+    assert json.loads(script.requests[1]["messages"][-1]["content"]) == json.loads(
+        knowledge_error(KNOWLEDGE_SEARCH_FAILED))
+    trace = [t for t in state.messages[-1].llm if t["kind"] == "herramienta"]
+    assert trace[0]["tool"]["ok"] is False and trace[0]["tool"]["error"] == KNOWLEDGE_SEARCH_FAILED
+    assert cid in caplog.text
+
+
+async def test_search_knowledge_without_embedding_returns_error_and_traces_reason(api, admin, monkeypatch):
+    """Sin embedding de la consulta, la búsqueda no devuelve resultados: el modelo recibe el error fijo y la
+    traza lleva `ok: false`, el motivo concreto y ya no `lexical_only`."""
+    from app.llm.platform_tools import KNOWLEDGE_SEARCH_FAILED, knowledge_error
+
+    async def lenta(emb, batch, timeout, client):
+        raise TimeoutError
+
+    from app.services import knowledge as knowledge_service
+    monkeypatch.setattr(knowledge_service.embeddings, "_post", lenta)
+    script = Script(("Dejame fijarme.", [("search_knowledge", {"query": "menu"})]), ("No pude.", []))
+    _, engine, cid = make_knowledge_engine(api, admin, script)
+    state, turn = await engine.process_turn(cid, "menu", on_message=lambda t: None)
+    assert turn.assistant_message.endswith("No pude.") and state.status == "active"
+    assert json.loads(script.requests[1]["messages"][-1]["content"]) == json.loads(
+        knowledge_error(KNOWLEDGE_SEARCH_FAILED))
+    trace = [t for t in state.messages[-1].llm if t["kind"] == "herramienta"]
+    tool = trace[0]["tool"]
+    assert tool["ok"] is False and tool["error"] == KNOWLEDGE_SEARCH_FAILED
+    assert tool["reason"] == "embedding: timeout" and "lexical_only" not in tool and tool["results"] == []
+
+
+async def test_plan_0_hides_search_knowledge_and_send_media(api, admin):
+    """El plan se mira en la conversación: con `max_knowledge_entries = 0` (ajuste) no se ofrecen las dos."""
+    setup = media_knowledge_setup(api, admin, slug="sinplan")
+    # El ajuste deja el plan en 0 después de guardado el agente.
+    r = admin.post(f"{V1}/clients/{setup.client['id']}/limit-adjustments",
+                   json={"field": "max_knowledge_entries", "mode": "set", "value": 0, "note": "prueba"})
+    assert r.status_code == 201, r.text
+    script = Script(("Hola.", []))
+    engine, cid = media_knowledge_engine(api, setup, script)
+    state, _ = await engine.process_turn(cid, "foto", on_message=lambda t: None)
+    assert [t["function"]["name"] for t in script.requests[0]["tools"]] == ["end_call"]
+    assert [t["name"] for t in state.progress.model_tools] == ["end_call"]
+    assert state.progress.knowledge_send_media is False
+
+
+async def test_knowledge_with_external_is_rejected(api, admin):
+    """Con tu propio agente no hay base de conocimiento (igual que tools)."""
+    c = make_client(admin, max_knowledge_entries=10)
+    definition = {**reference_data("demo_booking"), "external": {"connection": "c", "system": "Sos de Acme."},
+                  "knowledge": {"bases": ["precios"]}}
+    r = admin.post(f"{V1}/agents", json={"client_id": c["id"], "name": "K", "slug": "k",
+                                         "definition": definition})
+    assert r.status_code == 422 and "knowledge" in r.text
+
+
+# ---------- send_media: fotos y videos de la base (T10) ----------
+
+def _jpeg(rgb) -> bytes:
+    import io
+
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (16, 16), rgb).save(buf, "JPEG")
+    return buf.getvalue()
+
+
+def add_knowledge_media(api, client_id, entry_id, *, description="La fachada", color=(200, 30, 30),
+                        position=0):
+    """Crea un medio de la base con su archivo (normalizado con tool_media) y devuelve (id, MediaItem)."""
+    from app.models import KnowledgeEntry, KnowledgeMedia
+    from app.services import media_store
+    from app.tools import media as tool_media
+    item = tool_media._normalize(_jpeg(color), None)
+    media_store._write_file(media_store.knowledge_root(), client_id, item.sha256, item.ext, item.data)
+    with api.sessions() as s:
+        row = KnowledgeMedia(client_id=client_id, entry_id=entry_id, sha256=item.sha256, mime=item.mime,
+                             bytes=len(item.data), width=item.width, height=item.height,
+                             duration_ms=item.duration_ms, description=description, position=position)
+        s.add(row)
+        entry = s.get(KnowledgeEntry, entry_id)
+        entry.media_text = " ".join(t for t in (entry.media_text, description) if t)
+        s.commit()
+        return row.id, item
+
+
+def media_knowledge_setup(api, admin, *, slug="acme", media_count=1, description="La fachada",
+                          entry_title="Fachada del local", extra_definition=None):
+    """Cliente con plan, una base `info`, una entrada y sus medios; el agente la usa en knowledge."""
+    c = make_client(admin, slug, max_tools=None, max_knowledge_entries=10)
+    with api.sessions() as s:
+        base = KnowledgeBase(client_id=c["id"], slug="info", name="Local", description="Fotos del local")
+        s.add(base)
+        s.flush()
+        entry = KnowledgeEntry(base_id=base.id, client_id=c["id"], title=entry_title, content="", source="manual")
+        s.add(entry)
+        s.commit()
+        entry_id = entry.id
+    media = []
+    for i in range(media_count):
+        desc = f"{description} {i + 1}" if media_count > 1 else description
+        media.append(add_knowledge_media(
+            api, c["id"], entry_id, description=desc,
+            color=((37 * i + 20) % 255, (71 * i + 40) % 255, (113 * i + 60) % 255), position=i))
+    definition = {**reference_data("demo_booking"), "knowledge": {"bases": ["info"]}, **(extra_definition or {})}
+    agent = admin.post(f"{V1}/agents", json={"client_id": c["id"], "name": "Local", "slug": "local",
+                                             "definition": definition})
+    assert agent.status_code == 201, agent.text
+    return SimpleNamespace(client=c, agent_id=agent.json()["id"], entry_id=entry_id,
+                           media_ids=[m[0] for m in media], items=[m[1] for m in media])
+
+
+def media_knowledge_engine(api, setup, script, *, channel="whatsapp"):
+    engine = ConversationEngine(llm_with(script), ConversationStore(api.sessions), DbDefinitions(api.sessions))
+    state, _ = engine.start_conversation(setup.agent_id, setup.client["id"], channel=channel, opening=False)
+    return engine, state.conversation_id
+
+
+async def test_send_media_in_whatsapp_sends_the_knowledge_photo(api, admin):
+    """En WhatsApp: busca, ve `media`, responde texto + send_media y Message.media trae la fila."""
+    from app.conversation.suggested import KNOWLEDGE_MEDIA_WHEN
+    from app.models import ConversationMedia
+    from app.services import media_store
+    setup = media_knowledge_setup(api, admin)
+    media_id = setup.media_ids[0]
+    script = Script(("Dejame fijarme.", [("search_knowledge", {"query": "fachada"})]),
+                    ("Mirá la fachada.", [("send_media", {"ids": [media_id]})]))
+    engine, cid = media_knowledge_engine(api, setup, script)
+    state, turn = await engine.process_turn(cid, "¿Tenés foto de la fachada?", on_message=lambda t: None)
+
+    assert [t["function"]["name"] for t in script.requests[0]["tools"]] == [
+        "end_call", "search_knowledge", "send_media"]
+    send = {t["function"]["name"]: t["function"] for t in script.requests[0]["tools"]}["send_media"]
+    assert send["description"] == (
+        f"{KNOWLEDGE_MEDIA_WHEN}, mandá con tu respuesta las imágenes o videos de la búsqueda (ids de media).")
+    results = json.loads(script.requests[1]["messages"][-1]["content"])["results"]
+    assert results[0]["media"] == [{"id": media_id, "tipo": "imagen", "descripcion": "La fachada"}]
+
+    msg = state.messages[-1]
+    assert msg.text == "Dejame fijarme. Mirá la fachada." and turn.assistant_message == msg.text
+    assert msg.knowledge_media == [{"id": media_id, "estado": "enviado"}]
+    assert len(msg.media) == 1 and turn.media == msg.media
+    with api.sessions() as s:
+        row = s.get(ConversationMedia, msg.media[0])
+        assert (row.client_id, row.conversation_id, row.turn) == (setup.client["id"], cid, 1)
+        assert (row.tool_slug, row.tool_revision, row.status, row.reason) == ("knowledge:info", 1, "ok", None)
+        assert (row.caption, row.sha256, row.bytes) == (
+            "La fachada", setup.items[0].sha256, len(setup.items[0].data))
+        assert media_store.path_of(row).read_bytes() == setup.items[0].data
+    control = [t for t in msg.llm if t["kind"] == "control"]
+    assert len(control) == 1
+    assert {k: control[0][k] for k in ("kind", "input", "output", "origen", "entrada", "base")} == {
+        "kind": "control", "input": f"send_media {media_id}", "output": "enviado",
+        "origen": "knowledge", "entrada": setup.entry_id, "base": "info"}
+    assert state.progress.knowledge_send_media is True
+    assert state.progress.knowledge_media_offered == [media_id]
+
+
+async def test_voice_never_sees_knowledge_media_nor_send_media(api, admin):
+    setup = media_knowledge_setup(api, admin)
+    script = Script(("Dejame fijarme.", [("search_knowledge", {"query": "fachada"})]), ("Sí, hay.", []))
+    engine, cid = media_knowledge_engine(api, setup, script, channel="voice")
+    state, _ = await engine.process_turn(cid, "¿Tenés foto?", on_message=lambda t: None)
+    assert [t["function"]["name"] for t in script.requests[0]["tools"]] == ["end_call", "search_knowledge"]
+    result = json.loads(script.requests[1]["messages"][-1]["content"])["results"][0]
+    assert "media" not in result
+    assert state.progress.knowledge_send_media is False
+    assert state.progress.knowledge_media_offered == []
+    assert state.messages[-1].media is None and state.messages[-1].knowledge_media is None
+
+
+async def test_send_media_rejects_invented_and_other_client_ids(api, admin):
+    from app.conversation.models import KNOWLEDGE_MEDIA_NOT_OFFERED
+    from app.models import ConversationMedia
+    setup = media_knowledge_setup(api, admin, slug="acme")
+    other = media_knowledge_setup(api, admin, slug="otro")
+    own_id, other_id = setup.media_ids[0], other.media_ids[0]
+    script = Script(("Dejame fijarme.", [("search_knowledge", {"query": "fachada"})]),
+                    ("Mirá.", [("send_media", {"ids": [own_id, "inventado", other_id]})]))
+    engine, cid = media_knowledge_engine(api, setup, script)
+    state, _ = await engine.process_turn(cid, "foto", on_message=lambda t: None)
+    msg = state.messages[-1]
+    assert len(msg.media) == 1
+    assert msg.knowledge_media == [
+        {"id": own_id, "estado": "enviado"},
+        {"id": "inventado", "estado": KNOWLEDGE_MEDIA_NOT_OFFERED},
+        {"id": other_id, "estado": KNOWLEDGE_MEDIA_NOT_OFFERED},
+    ]
+    control = {t["input"].removeprefix("send_media "): t for t in msg.llm if t["kind"] == "control"}
+    for rejected in ("inventado", other_id):
+        assert control[rejected]["output"] == KNOWLEDGE_MEDIA_NOT_OFFERED
+        assert (control[rejected]["origen"], control[rejected]["entrada"], control[rejected]["base"]) == (
+            "knowledge", None, None)
+    with api.sessions() as s:
+        rows = list(s.scalars(select(ConversationMedia)).all())
+        assert len(rows) == 1 and rows[0].client_id == setup.client["id"]
+
+
+async def test_send_media_with_non_text_ids_rejects_them_with_the_fixed_reason(api, admin):
+    """`ids` con valores que no son texto: el turno termina, el valido sale y los otros se rechazan."""
+    from app.conversation.models import KNOWLEDGE_MEDIA_NOT_OFFERED
+    setup = media_knowledge_setup(api, admin, slug="idsraros")
+    media_id = setup.media_ids[0]
+    script = Script(("Dejame fijarme.", [("search_knowledge", {"query": "fachada"})]),
+                    ("Mirá.", [("send_media", {"ids": [media_id, 7, ["x"]]})]))
+    engine, cid = media_knowledge_engine(api, setup, script)
+    state, turn = await engine.process_turn(cid, "foto", on_message=lambda t: None)
+    msg = state.messages[-1]
+    assert len(msg.media) == 1 and turn.assistant_message.endswith("Mirá.")
+    assert msg.knowledge_media == [
+        {"id": media_id, "estado": "enviado"},
+        {"id": "7", "estado": KNOWLEDGE_MEDIA_NOT_OFFERED},
+        {"id": "['x']", "estado": KNOWLEDGE_MEDIA_NOT_OFFERED},
+    ]
+
+
+async def test_send_media_rejects_deleted_disabled_or_missing_file(api, admin):
+    from app.conversation.models import KNOWLEDGE_MEDIA_NOT_AVAILABLE
+    from app.models import KnowledgeEntry, KnowledgeMedia
+    from app.services import knowledge_media as km_service
+    for case, slug in (("borrado", "borrado"), ("deshabilitado", "deshab"), ("sin archivo", "sinfile")):
+        setup = media_knowledge_setup(api, admin, slug=slug)
+        media_id = setup.media_ids[0]
+        script = Script(("Dejame fijarme.", [("search_knowledge", {"query": "fachada"})]), ("No.", []),
+                        ("Mirá.", [("send_media", {"ids": [media_id]})]))
+        engine, cid = media_knowledge_engine(api, setup, script)
+        state, _ = await engine.process_turn(cid, "foto", on_message=lambda t: None)
+        assert state.progress.knowledge_media_offered == [media_id]
+        with api.sessions() as s:
+            if case == "borrado":
+                s.delete(s.get(KnowledgeMedia, media_id))
+            elif case == "deshabilitado":
+                s.get(KnowledgeEntry, setup.entry_id).enabled = False
+            else:
+                km_service.path_of(s.get(KnowledgeMedia, media_id)).unlink()
+            s.commit()
+        state, turn = await engine.process_turn(cid, "mandala", on_message=lambda t: None)
+        msg = state.messages[-1]
+        assert msg.media is None and turn.media is None
+        assert msg.knowledge_media == [{"id": media_id, "estado": KNOWLEDGE_MEDIA_NOT_AVAILABLE}]
+        control = [t for t in msg.llm if t["kind"] == "control"]
+        assert len(control) == 1 and control[0]["output"] == KNOWLEDGE_MEDIA_NOT_AVAILABLE
+        assert control[0]["origen"] == "knowledge"
+        if case == "sin archivo":
+            assert (control[0]["entrada"], control[0]["base"]) == (setup.entry_id, "info")
+
+
+async def test_send_media_shares_the_five_media_turn_cap_with_tools(api, admin, mock_api_url):
+    from app.models import ConversationMedia
+    setup = media_knowledge_setup(api, admin, media_count=3, slug="cap")
+    c = setup.client
+    tool = {"slug": "fotos", "type": "http", "definition": {
+        "description": "Trae fotos.", "http": {"method": "GET", "url": mock_api_url + "/media/items?nombres=foto,alfa,foto"},
+        "media": {"items": "fotos", "url": "archivo.url", "caption": "descripcion"}}}
+    assert admin.post(f"{V1}/clients/{c['id']}/tools", json=tool).status_code == 201
+    r = admin.put(f"{V1}/agents/{setup.agent_id}/definition",
+                  json={"definition": {**reference_data("demo_booking"), "knowledge": {"bases": ["info"]},
+                                       "tools": [{"tool": "fotos"}]}})
+    assert r.status_code == 200, r.text
+    script = Script(("", [("search_knowledge", {"query": "fachada"})]),
+                    ("", [("fotos", {}), ("send_media", {"ids": setup.media_ids})]),
+                    ("Listo.", []))
+    engine, cid = media_knowledge_engine(api, setup, script)
+    state, _ = await engine.process_turn(cid, "fotos", on_message=lambda t: None)
+    msg = state.messages[-1]
+    assert len(msg.media) == 5
+    assert msg.knowledge_media == [
+        {"id": setup.media_ids[0], "estado": "enviado"},
+        {"id": setup.media_ids[1], "estado": "enviado"},
+        {"id": setup.media_ids[2], "estado": "tope de 5 por respuesta"},
+    ]
+    with api.sessions() as s:
+        rows = list(s.scalars(select(ConversationMedia)).all())
+    assert len([x for x in rows if x.status == "ok"]) == 5
+    rejected = [x for x in rows if x.status == "rechazado"]
+    assert len(rejected) == 1 and rejected[0].reason == "tope de 5 por respuesta"
+    assert rejected[0].tool_slug == "knowledge:info"
+
+
+async def test_send_media_history_and_tool_list_are_stable_across_turns(api, admin):
+    from app.models import KnowledgeMedia
+    setup = media_knowledge_setup(api, admin)
+    media_id = setup.media_ids[0]
+    script = Script(("Dejame fijarme.", [("search_knowledge", {"query": "fachada"})]),
+                    ("Mirá.", [("send_media", {"ids": [media_id]})]),
+                    ("¿Algo más?", []), ("Chau.", []))
+    engine, cid = media_knowledge_engine(api, setup, script)
+    state, _ = await engine.process_turn(cid, "foto", on_message=lambda t: None)
+    first_tools = [t["function"]["name"] for t in script.requests[0]["tools"]]
+    assert first_tools == ["end_call", "search_knowledge", "send_media"]
+    # Se borra el medio: la decision del primer turno queda fija, la lista es igual en el turno 2.
+    with api.sessions() as s:
+        s.delete(s.get(KnowledgeMedia, media_id))
+        s.commit()
+    state, _ = await engine.process_turn(cid, "nada", on_message=lambda t: None)
+    assert [t["function"]["name"] for t in script.requests[2]["tools"]] == first_tools
+    calls, results = exchange(script.requests[2]["messages"])
+    assert ("call_send_media_1", "send_media") in calls
+    assert any(r == '{"enviados": ["%s"], "no_enviados": []}' % media_id for r in results)
+    await engine.process_turn(cid, "gracias", on_message=lambda t: None)
+    second, third = script.requests[2]["messages"], script.requests[3]["messages"]
+    assert second == third[:len(second)]
+
+
+async def test_send_media_reply_without_text_still_sends_media(api, admin):
+    setup = media_knowledge_setup(api, admin)
+    media_id = setup.media_ids[0]
+    script = Script(("", [("search_knowledge", {"query": "fachada"})]),
+                    ("", [("send_media", {"ids": [media_id]})]))
+    engine, cid = media_knowledge_engine(api, setup, script)
+    state, turn = await engine.process_turn(cid, "foto", on_message=lambda t: None)
+    msg = state.messages[-1]
+    assert msg.text == "" and turn.assistant_message == ""
+    assert len(msg.media) == 1 and msg.knowledge_media == [{"id": media_id, "estado": "enviado"}]

@@ -19,6 +19,9 @@ os.environ["TRUSTED_PROXY_CIDRS"] = "127.0.0.1/32,::1/128,172.24.0.1/32"
 os.environ["CSP_REPORT_ONLY"] = "false"
 # Ni los trunks SIP del LiveKit del host (cargar numeros los sincroniza; app/services/livekit.py).
 os.environ["LIVEKIT_SIP_SYNC"] = "false"
+# Ni embeddings reales: conftest deja EMBEDDINGS_API_KEY vacía (sin default de embeddings) y el fixture
+# `hash_embeddings` pone una key de prueba y reemplaza el POST por `HashEmbeddings`; ningún test hace HTTP.
+os.environ["EMBEDDINGS_API_KEY"] = ""
 
 import shutil
 
@@ -102,6 +105,50 @@ def _catalogo_de_tests():
     set_catalog(EnvCatalog())
     yield
     set_catalog(None)
+
+
+@pytest.fixture(autouse=True)
+def _embeddings_limpios():
+    """Circuito, pool de la consulta, tareas de minutos y kick del barrido limpios entre tests (son del proceso)."""
+    from app.llm import embeddings
+    from app.services import knowledge
+
+    embeddings._breaker = embeddings.Breaker()
+    embeddings._pool.clear()
+    knowledge._minute_tasks.clear()
+    knowledge._kick_loop = None
+    knowledge._kick_event = None
+    knowledge._kick_pending = False
+    yield
+
+
+@pytest.fixture(autouse=True)
+def hash_embeddings(monkeypatch):
+    """Key de prueba en settings y solo el POST de `app/llm/embeddings.py` reemplazado por `HashEmbeddings`:
+    la búsqueda, los huecos y los embeddings funcionan sin HTTP y con vectores deterministas. Un test que
+    prueba la falta de default de embeddings pisa `settings.embeddings_api_key = ""`."""
+    from app.config import settings
+    from app.llm import embeddings
+
+    from .helpers import HashEmbeddings
+
+    h = HashEmbeddings()
+
+    async def post(emb, batch, timeout, client):
+        h.calls.append((list(batch), timeout, emb.key))
+        return h.payload(batch)
+
+    def post_sync(emb, batch, timeout):
+        h.calls.append((list(batch), timeout, emb.key))
+        return h.payload(batch)
+
+    monkeypatch.setattr(settings, "embeddings_api_key", "sk-test-embeddings")
+    monkeypatch.setattr(settings, "embeddings_url", "https://openrouter.ai/api/v1")
+    monkeypatch.setattr(settings, "embeddings_model", "test/embedding")
+    monkeypatch.setattr(settings, "embeddings_query_prefix", "")
+    monkeypatch.setattr(embeddings, "_post", post)
+    monkeypatch.setattr(embeddings, "_post_sync", post_sync)
+    return h
 
 
 @pytest.fixture(autouse=True)

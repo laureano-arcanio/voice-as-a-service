@@ -156,7 +156,7 @@ describe('navegación por área', () => {
       'Chat web',
       'Texto a voz',
       'Transcribir',
-      'Agentes: Mis agentes, Herramientas, Secretos, Modelos, Voces',
+      'Agentes: Mis agentes, Herramientas, Conocimiento, Secretos, Modelos, Voces',
       'Canales: WhatsApp, Llamadas del agente, Teléfono del equipo, Campañas',
       'Tus clientes',
       'Tu equipo',

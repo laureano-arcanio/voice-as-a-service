@@ -139,6 +139,29 @@ async def test_off_topic_records_the_platform_outcome(store):
     assert row.outcome == "fuera_de_tema" and row.conversion == "empty"
 
 
+async def test_end_call_stores_the_reason_in_the_message(store):
+    """El análisis ve el cierre: end_call queda en el mensaje con el motivo (terminada o fuera_de_tema)."""
+    llm = FakeLLM(AgentTurn(assistant_message="Chau.", status="completed"),
+                  extractions=[{}])
+    engine = ConversationEngine(llm, store)
+    cid = start_with(engine)
+    state, _ = await turn_and_extract(engine, cid, "gracias")
+    assert state.messages[-1].end_call == "terminada"
+
+    llm = FakeLLM(AgentTurn(assistant_message="Que le vaya bien.", status="completed", end_reason="off_topic"),
+                  extractions=[{}])
+    engine = ConversationEngine(llm, store)
+    cid = start_with(engine)
+    state, _ = await turn_and_extract(engine, cid, "Me equivoqué.")
+    assert state.messages[-1].end_call == "fuera_de_tema"
+
+    llm = FakeLLM(AgentTurn(assistant_message="¿Empresa?"))
+    engine = ConversationEngine(llm, store)
+    cid = start_with(engine)
+    state, _ = await turn_and_extract(engine, cid, "Hola")
+    assert state.messages[-1].end_call is None
+
+
 async def test_extracted_email_is_stored_if_valid(store):
     """Se guarda lo que extrae el modelo, validado solo por el tipo del campo: no se revisa si el usuario lo
     dijo (eso lo mide un eval, no la plataforma)."""

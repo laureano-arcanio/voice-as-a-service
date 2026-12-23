@@ -1,13 +1,27 @@
 """make agents-reference: pasa a los agentes de atentina el prompt, el primer mensaje, las variables y el analisis de la
 referencia sin tocar el resto de su version vigente."""
 import pytest
+from cryptography.fernet import Fernet
 from sqlalchemy import select
 
+from app.config import settings
 from app.conversation.variables import RESERVED
 from app.agents.templates import reference_data
-from app.cli import _client, agents_reference, reference_merge, seed
-from app.models import Agent, AgentVersion, Client
+from app.cli import _client, agents_reference, knowledge_reindex, reference_merge, seed
+from app.db import utcnow
+from app.models import (
+    Agent,
+    AgentVersion,
+    Client,
+    InferenceModel,
+    InferenceServer,
+    KnowledgeBase,
+    KnowledgeEntry,
+    KnowledgeGap,
+)
 from app.services import agents as agent_service
+from app.services import knowledge
+from app.whatsapp import crypto
 
 SLUG = "atentina_comercial"
 
@@ -125,3 +139,114 @@ def test_reference_is_written_in_the_current_form(rid):
     wf = load_reference(rid)
     assert wf.analysis_fields
     assert all("question" not in f.model_dump() for f in wf.analysis_fields.values())
+
+
+def _pending_client(sessions, slug: str):
+    with sessions() as s:
+        client = _client(s, slug)
+        base = KnowledgeBase(client_id=client.id, slug="info", name="Info")
+        s.add(base)
+        s.flush()
+        s.add(KnowledgeEntry(base_id=base.id, client_id=client.id, title="Uno", content="Texto uno", source="manual"))
+        s.add(KnowledgeEntry(base_id=base.id, client_id=client.id, title="Dos", content="Texto dos", source="manual"))
+        s.commit()
+        return client.id
+
+
+def test_knowledge_reindex_corre_rondas_hasta_vaciar(sessions, capsys, monkeypatch):
+    cid = _pending_client(sessions, "qa-reindex")
+    esperas: list[float] = []
+
+    async def sin_espera(segundos: float) -> None:
+        esperas.append(segundos)
+
+    monkeypatch.setattr(knowledge, "_sleep", sin_espera)
+    with sessions() as s:
+        knowledge_reindex(s)
+    assert "2 textos reembebidos" in capsys.readouterr().out
+    assert esperas == [pytest.approx(1.0)]
+    with sessions() as s:
+        rows = list(s.scalars(select(KnowledgeEntry).where(KnowledgeEntry.client_id == cid)))
+        assert len(rows) == 2 and all(e.embedding is not None and e.embedding_model for e in rows)
+
+
+def test_knowledge_reindex_corta_a_las_tres_rondas_sin_avance(sessions, capsys, monkeypatch):
+    cid = _pending_client(sessions, "qa-reindex-stall")
+    assert cid
+    llamadas = []
+    esperas = []
+
+    async def falso(*a, **k):
+        llamadas.append(1)
+        return 0, True
+
+    async def sin_espera(segundos: float) -> None:
+        esperas.append(segundos)
+
+    monkeypatch.setattr(knowledge, "embed_pending", falso)
+    monkeypatch.setattr(knowledge, "_sleep", sin_espera)
+    with sessions() as s:
+        knowledge_reindex(s)
+    assert len(llamadas) == 3 and len(esperas) == 2
+    assert "0 textos reembebidos" in capsys.readouterr().out
+
+
+def test_knowledge_reindex_usa_el_default_de_la_db_y_es_idempotente(sessions, capsys, monkeypatch):
+    """F1: con default de la DB distinto del .env (proceso CLI nuevo), usa el de la DB en la primera corrida
+    y a la segunda no reembebe nada aunque el catálogo se cargue en un hilo que no corre."""
+    from app.llm import catalog as catalog_module
+    from app.llm import embeddings as embeddings_module
+    from app.llm.catalog import DbCatalog, set_catalog
+
+    monkeypatch.setattr(DbCatalog, "_loop", lambda self: None)
+    monkeypatch.setattr(catalog_module, "get_sessionmaker", lambda: sessions)
+    monkeypatch.setattr(settings, "wa_token_key", Fernet.generate_key().decode())
+    monkeypatch.setattr(settings, "embeddings_model", "env-old-model")
+    monkeypatch.setattr(settings, "embeddings_api_key", "sk-env")
+    db_fp = "atentina:qa-embed-e3b:qa-embed-e3c"
+    with sessions() as s:
+        client = _client(s, "qa-f1")
+        base = KnowledgeBase(client_id=client.id, slug="info", name="Info")
+        s.add(base)
+        server = InferenceServer(name="qa-server", kind="openai_compatible",
+                                 base_url="http://emb.test/v1", api_key_enc=crypto.encrypt("sk-db-key"),
+                                 last4="key", enabled=True)
+        s.add(server)
+        s.flush()
+        s.add(InferenceModel(slug="qa-embed-e3b", label="qa", description="", server_id=server.id,
+                             model="qa-embed-e3c", task="embedding", query_prefix="", is_default=True,
+                             enabled=True))
+        for i in range(2):
+            s.add(KnowledgeEntry(base_id=base.id, client_id=client.id, title=f"Vieja {i}", content="Texto",
+                                 source="manual", embedding=b"\x00" * 16, embedding_model=db_fp))
+        s.add(KnowledgeEntry(base_id=base.id, client_id=client.id, title="Pendiente", content="Texto",
+                             source="manual"))
+        s.add(KnowledgeGap(client_id=client.id, question="¿Pendiente?", question_norm="pendiente",
+                           occurrences=1, last_seen_at=utcnow(), status="pending"))
+        s.commit()
+        cid = client.id
+    set_catalog(None)
+    modelos: list[str] = []
+    real_post = embeddings_module._post
+
+    async def spy(emb, batch, timeout, client):
+        modelos.append(emb.model)
+        return await real_post(emb, batch, timeout, client)
+
+    monkeypatch.setattr(embeddings_module, "_post", spy)
+    with sessions() as s:
+        knowledge_reindex(s)
+    out1 = capsys.readouterr().out
+    assert "2 textos reembebidos" in out1
+    assert modelos == ["qa-embed-e3c", "qa-embed-e3c"]
+    assert "env-old-model" not in modelos
+    with sessions() as s:
+        rows = list(s.scalars(select(KnowledgeEntry).where(KnowledgeEntry.client_id == cid)))
+        assert len(rows) == 3 and {e.embedding_model for e in rows} == {db_fp}
+        gap = s.scalar(select(KnowledgeGap).where(KnowledgeGap.client_id == cid))
+        assert gap.embedding_model == db_fp
+    modelos.clear()
+    with sessions() as s:
+        knowledge_reindex(s)
+    assert "0 textos reembebidos" in capsys.readouterr().out
+    assert modelos == []

@@ -44,6 +44,8 @@ def create_tier(body: TierIn, _: AdminPrincipal, db: DB):
         data["call_minutes"] = _derived_call_minutes(data["inbound_minutes"], data["outbound_minutes"])
     if data["max_wa_qr_accounts"] is None:
         data["max_wa_qr_accounts"] = null()   # sin tope explicito; el default 0 de la columna es para cuando no se envia
+    if data["max_knowledge_entries"] is None:
+        data["max_knowledge_entries"] = null()   # sin tope explicito; el default 0 de la columna es para cuando no se envia
     tier = Tier(**data)
     db.add(tier)
     try:

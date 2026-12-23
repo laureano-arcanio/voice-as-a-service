@@ -313,3 +313,30 @@ def test_media_storage_tier_field_and_adjustment_via_api(api, admin):
     assert r.status_code == 201, r.text
     rows = {row["field"]: row for row in admin.get(f"{V1}/clients/{c['id']}/limits").json()["limits"]}
     assert rows["media_storage_mb"] == {"field": "media_storage_mb", "tier": 150, "effective": 200}
+
+
+# ---------- entradas de conocimiento (0079) ----------
+
+def test_knowledge_entries_is_adjustable():
+    r = resolve({"max_knowledge_entries": 10}, adj("max_knowledge_entries", "add", 5))
+    assert r.max_knowledge_entries == 15 and r.adjusted == {"max_knowledge_entries"}
+    r = resolve({"max_knowledge_entries": 10}, adj("max_knowledge_entries", "set", None))
+    assert r.max_knowledge_entries is None and r.adjusted == {"max_knowledge_entries"}
+    assert resolve({"max_knowledge_entries": 0}, adj("max_knowledge_entries", "add", 5)).max_knowledge_entries == 5
+
+
+def test_knowledge_entries_tier_field_and_adjustment_via_api(api, admin):
+    assert make_tier(admin, name="por-defecto")["max_knowledge_entries"] == 0
+    tier = make_tier(admin, name="conocimiento", max_knowledge_entries=10)
+    assert tier["max_knowledge_entries"] == 10
+    for value in (0, None, 10):
+        r = admin.patch(f"{V1}/tiers/{tier['id']}", json={"max_knowledge_entries": value})
+        assert r.status_code == 200 and r.json()["max_knowledge_entries"] == value
+    assert next(t for t in admin.get(f"{V1}/tiers").json() if t["id"] == tier["id"])["max_knowledge_entries"] == 10
+
+    c = make_client(admin, "conocimiento_cliente", tier=tier)
+    r = admin.post(f"{V1}/clients/{c['id']}/limit-adjustments",
+                   json={"field": "max_knowledge_entries", "mode": "add", "value": 5})
+    assert r.status_code == 201, r.text
+    rows = {row["field"]: row for row in admin.get(f"{V1}/clients/{c['id']}/limits").json()["limits"]}
+    assert rows["max_knowledge_entries"] == {"field": "max_knowledge_entries", "tier": 10, "effective": 15}

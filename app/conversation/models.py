@@ -10,7 +10,10 @@ from ..llm.openrouter import OpenRouterProvider
 from . import legacy, variables
 from .suggested import (
     CHANNEL_INSTRUCTIONS,
+    GAPS_INSTRUCTIONS,
     HANDOFF_SUMMARY_PROMPT,
+    KNOWLEDGE_MEDIA_WHEN,
+    KNOWLEDGE_WHEN,
     REPEAT_WHEN,
     SUMMARY_INSTRUCTIONS,
 )
@@ -328,6 +331,80 @@ class AgentWorkflows(BaseModel):
     post_call: PostCallWorkflow | None = None
 
 
+# Slug de una base de conocimiento (app/services/knowledge.py, _check_slug).
+KNOWLEDGE_BASE_RE = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
+KNOWLEDGE_GAP_KINDS = ("sin_respuesta", "derivada", "respondida_por_equipo")
+# Estado y motivos fijos de send_media (docs/features/CONOCIMIENTO.md, Medios).
+KNOWLEDGE_MEDIA_SENT = "enviado"
+KNOWLEDGE_MEDIA_NOT_OFFERED = "no salió de una búsqueda de esta conversación"
+KNOWLEDGE_MEDIA_NOT_AVAILABLE = "no disponible"
+
+
+class KnowledgeGapMention(BaseModel):
+    """Una pregunta sin respuesta que el extractor devuelve con knowledge.gaps.enabled (CONOCIMIENTO.md, Huecos)."""
+    question: str
+    kind: Literal["sin_respuesta", "derivada", "respondida_por_equipo"] = "sin_respuesta"
+    team_answer: str | None = None
+
+
+class KnowledgeGaps(BaseModel):
+    """Huecos (preguntas sin respuesta) que agrupa el analisis (docs/features/CONOCIMIENTO.md, T6). Sin el
+    bloque (enabled false), nada cambia."""
+    enabled: bool = False
+    # Base sugerida para las respuestas del revisor; None = la primera base del agente.
+    base: str | None = None
+    # Se suma al system del extractor (como summary_instructions); None = el sugerido, "" = nada.
+    instructions: str = Field(default=GAPS_INSTRUCTIONS, max_length=2000)
+
+    @field_validator("instructions", mode="before")
+    @classmethod
+    def _instructions(cls, v):
+        return GAPS_INSTRUCTIONS if v is None else v
+
+    @field_validator("base", mode="before")
+    @classmethod
+    def _base_blank(cls, v):
+        return (v or "").strip() or None
+
+
+class KnowledgeSettings(BaseModel):
+    """Base de conocimiento del agente (docs/features/CONOCIMIENTO.md): las bases del cliente por slug y cuando
+    buscar (la herramienta de plataforma search_knowledge, que sí se ejecuta). Sin el bloque, nada cambia."""
+    bases: list[str] = Field(min_length=1, max_length=10)
+    when: str = Field(default=KNOWLEDGE_WHEN, max_length=300)
+    # Cuando mandar fotos o videos de la base (descripcion de send_media, T10).
+    media_when: str = Field(default=KNOWLEDGE_MEDIA_WHEN, max_length=300)
+    max_results: int = Field(default=3, ge=1, le=5)
+    gaps: KnowledgeGaps = Field(default_factory=KnowledgeGaps)
+
+    @field_validator("when", mode="before")
+    @classmethod
+    def _when(cls, v):
+        return KNOWLEDGE_WHEN if v is None else v
+
+    @field_validator("media_when", mode="before")
+    @classmethod
+    def _media_when(cls, v):
+        return KNOWLEDGE_MEDIA_WHEN if v is None else v
+
+    @field_validator("bases", mode="before")
+    @classmethod
+    def _bases_list(cls, v):
+        if isinstance(v, dict):
+            raise ValueError("debe ser una lista de slugs de base")
+        return v
+
+    @field_validator("bases")
+    @classmethod
+    def _bases(cls, v):
+        for i, slug in enumerate(v):
+            if not isinstance(slug, str) or not KNOWLEDGE_BASE_RE.fullmatch(slug):
+                raise ValueError(f"bases.{i}: un slug de base (minusculas, numeros y _)")
+        if len(set(v)) != len(v):
+            raise ValueError("bases: una base repetida")
+        return v
+
+
 class Workflow(BaseModel):
     """Definicion de un agente. Se guarda como JSON (agents.definition en la base,
     app/agents/templates/*.json las plantillas). id y version los fija la app: el
@@ -375,6 +452,8 @@ class Workflow(BaseModel):
     turn_attention: TurnAttention | None = None
     # Herramientas automaticas, ocultas al modelo (se validan al guardar: services/tools.check_agent_tools).
     workflows: AgentWorkflows | None = None
+    # Base de conocimiento: las bases del cliente por slug y la herramienta search_knowledge (T5). No con external.
+    knowledge: KnowledgeSettings | None = None
     # Tu propio agente: el endpoint del cliente contesta cada turno (sin el prompt de la definicion ni extraccion).
     external: ExternalConfig | None = None
 
@@ -405,6 +484,10 @@ class Workflow(BaseModel):
         """Lo que el motor da por sentado: las definiciones ahora se editan desde la UI."""
         if self.tools and self.external is not None:
             raise ValueError("tools: con tu propio agente, las herramientas son las de tu agente")
+        if self.knowledge is not None and self.external is not None:
+            raise ValueError("knowledge: con tu propio agente no hay base de conocimiento")
+        if self.knowledge is not None and self.knowledge.gaps.enabled and self.analysis is None:
+            raise ValueError("knowledge.gaps.enabled: los huecos necesitan analysis")
         slugs = [g.tool for g in self.tools]
         if len(set(slugs)) != len(slugs):
             raise ValueError("tools: una herramienta repetida")
@@ -503,9 +586,15 @@ class Message(BaseModel):
     # Respuesta que repitio la anterior (repeat_last_reply, docs/features/ATENCION_TURNO.md): el texto es
     # tal cual la ultima respuesta del agente. Queda en el JSON del store; el panel todavia no lo distingue.
     repeat: bool = False
+    # Respuesta que cerro con end_call: el motivo (terminada o fuera_de_tema). La usa el analisis para ver el
+    # cierre (app/llm/prompt.py); tu propio agente no lo llena.
+    end_call: str | None = None
     # Ids de los medios (conversation_media) que devolvio una herramienta en ese turno, en orden; el canal
     # los envia con la respuesta (app/services/media_store.py).
     media: list[str] | None = None
+    # Medios de la base que pidio send_media en ese turno: [{id, estado}], con el id de knowledge_media y
+    # "enviado" o el motivo fijo de rechazo. Reconstruye la llamada y su resultado en el historial (prompt.py).
+    knowledge_media: list[dict[str, str]] | None = None
     # Teclas que marco esa parte (app/voice/dtmf.py): los digitos del grupo, tal cual; text dice "Marcó <digitos>".
     dtmf: str | None = None
 
@@ -554,6 +643,25 @@ class Progress(BaseModel):
     # (app/llm/platform_tools.py, model_tools): las de la plataforma primero, origin platform o client. None antes
     # del primer turno y en las conversaciones viejas.
     model_tools: list[dict[str, Any]] | None = None
+    # Ids de knowledge_media que mostro search_knowledge en esta conversacion (ultimos 200): send_media solo
+    # acepta ids de esta lista (docs/features/CONOCIMIENTO.md, Medios).
+    knowledge_media_offered: list[str] = Field(default_factory=list)
+    # send_media se decide una vez, en el primer turno: canal que muestra medios y alguna base del agente con
+    # medios. Queda fijo toda la conversacion (prefix cache).
+    knowledge_send_media: bool = False
+
+
+KNOWLEDGE_MEDIA_OFFERED_MAX = 200
+
+
+def add_knowledge_media_offered(offered: list[str], ids: list[str]) -> list[str]:
+    """Suma ids a los ofrecidos por la busqueda: sin repetir, en orden, los ultimos 200."""
+    out = list(offered)
+    for media_id in ids:
+        if media_id in out:
+            out.remove(media_id)
+        out.append(media_id)
+    return out[-KNOWLEDGE_MEDIA_OFFERED_MAX:]
 
 
 # Por donde se conversa: cambia las reglas del prompt (app/llm/prompt.py), no el agente.
@@ -601,6 +709,8 @@ class AgentTurn(BaseModel):
     tools: list[dict[str, Any]] | None = None
     # Ids de los medios guardados en el turno (conversation_media), despues de sumar los que trae carry_media.
     media: list[str] | None = None
+    # Ids de knowledge_media que el turno pidio con send_media, sin repetir y en orden (los valida process_turn).
+    knowledge_media: list[str] | None = None
     # Entradas de control para la traza del turno cuando no hay herramientas del cliente (con ellas van en
     # TurnTools.trace); no son parte del contrato.
     trace: list[dict[str, Any]] = Field(default_factory=list, exclude=True)
@@ -616,6 +726,8 @@ class Extraction(BaseModel):
     """Salida del LLM de extraccion: valor por campo, null si no hay dato, y el resumen si se pidio."""
     fields: dict[str, Any]
     summary: str | None = None
+    # Con knowledge.gaps.enabled, las preguntas sin respuesta de esta conversacion (hasta 5, parse_extraction).
+    knowledge_gaps: list[KnowledgeGapMention] = Field(default_factory=list)
     raw: str | None = None
     reasoning: str | None = None
     # Tokens del pedido (el usage del proveedor; 0 si no lo da).

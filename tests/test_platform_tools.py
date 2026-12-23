@@ -170,6 +170,122 @@ def test_apply_repeat_marks_the_turn_without_completing():
     assert both.repeat is True and both.status == "completed"
 
 
+# ---------- search_knowledge ----------
+
+BASES = [{"slug": "precios", "name": "Precios", "description": "Precios y ofertas"},
+         {"slug": "sucursales", "name": "Sucursales", "description": ""}]
+
+
+def test_search_knowledge_with_one_base_has_no_base_parameter():
+    tool = platform_tools.search_knowledge_tool([BASES[0]], "Cuando pregunten por precios.")
+    assert tool["function"]["name"] == platform_tools.SEARCH_KNOWLEDGE
+    assert tool["function"]["parameters"]["required"] == ["query"]
+    assert set(tool["function"]["parameters"]["properties"]) == {"query"}
+    assert "Cuando pregunten por precios, buscá en la base de conocimiento" in tool["function"]["description"]
+    assert "Precios (Precios y ofertas)" in tool["function"]["description"]
+    assert platform_tools.SEARCH_KNOWLEDGE_RESULT_NOTE in tool["function"]["description"]
+
+
+def test_search_knowledge_with_more_bases_offers_a_base_enum():
+    tool = platform_tools.search_knowledge_tool(BASES, "Cuando pregunten.")
+    base = tool["function"]["parameters"]["properties"]["base"]
+    assert base["enum"] == ["precios", "sucursales"]
+    assert tool["function"]["parameters"]["required"] == ["query"]
+    assert "Sucursales" in tool["function"]["description"]
+
+
+def test_search_knowledge_when_empty_drops_the_when():
+    tool = platform_tools.search_knowledge_tool(BASES, "")
+    assert tool["function"]["description"].startswith("Buscá en la base de conocimiento de la empresa.")
+
+
+def test_tools_for_offers_search_knowledge_only_with_bases():
+    # Sin knowledge (workflow sin el bloque): lo de siempre.
+    assert names(platform_tools.tools_for(state())) == ["end_call"]
+    data = reference_data("sales_discovery")
+    data["knowledge"] = {"bases": ["precios"], "when": None}
+    wf = Workflow.model_validate(data)
+    # knowledge sin bases resueltas: no se ofrece.
+    assert names(platform_tools.tools_for(state(), wf, None)) == ["end_call"]
+    assert names(platform_tools.tools_for(state(), wf, [])) == ["end_call"]
+    # Con bases resueltas: search_knowledge despues de end_call.
+    assert names(platform_tools.tools_for(state(), wf, BASES)) == ["end_call", "search_knowledge"]
+
+
+def test_a_client_tool_named_search_knowledge_is_not_offered():
+    """Dos funciones con el mismo nombre dan 400 en el proveedor: la de plataforma gana."""
+    data = reference_data("sales_discovery")
+    data["knowledge"] = {"bases": ["precios"], "when": None}
+    wf = Workflow.model_validate(data)
+    own = {"type": "function", "function": {"name": "search_knowledge", "description": "Mia.", "parameters": {}}}
+    offered = platform_tools.offered(state(), wf, [own], BASES)
+    assert [t["function"]["name"] for t in offered] == ["end_call", "search_knowledge"]
+    # Sin knowledge, una herramienta del cliente con ese nombre sí se ofrece.
+    assert [t["function"]["name"] for t in platform_tools.offered(state(), None, [own])] == \
+        ["end_call", "search_knowledge"]
+
+
+# ---------- send_media ----------
+
+def test_send_media_tool_description_and_schema():
+    tool = platform_tools.send_media_tool()
+    fn = tool["function"]
+    assert fn["name"] == platform_tools.SEND_MEDIA
+    assert fn["description"] == (
+        "Cuando la persona pida ver algo, o una foto o un video ayude a responder, mandá con tu respuesta las "
+        "imágenes o videos de la búsqueda (ids de media).")
+    ids = fn["parameters"]["properties"]["ids"]
+    assert (ids["type"], ids["items"]["type"], ids["minItems"], ids["maxItems"]) == ("array", "string", 1, 5)
+    assert fn["parameters"]["required"] == ["ids"]
+    assert platform_tools.send_media_tool("")["function"]["description"].startswith("Mandá con tu respuesta")
+    assert platform_tools.send_media_tool("Si pide fotos.")["function"]["description"].startswith(
+        "Si pide fotos, mandá con tu respuesta")
+
+
+def test_tools_for_offers_send_media_only_with_knowledge_send_media():
+    data = reference_data("sales_discovery")
+    data["knowledge"] = {"bases": ["precios"], "media_when": None}
+    wf = Workflow.model_validate(data)
+    whatsapp = state("whatsapp")
+    assert names(platform_tools.tools_for(whatsapp, wf, BASES)) == ["end_call", "search_knowledge"]
+    whatsapp.progress.knowledge_send_media = True
+    assert names(platform_tools.tools_for(whatsapp, wf, BASES)) == ["end_call", "search_knowledge", "send_media"]
+    # Sin bases resueltas o sin knowledge no se ofrece aunque el flag este prendido.
+    assert names(platform_tools.tools_for(whatsapp, wf, None)) == ["end_call"]
+    assert names(platform_tools.tools_for(whatsapp, None)) == ["end_call"]
+    # En voz, el flag nunca se decide verdadero: busca pero no manda medios.
+    assert names(platform_tools.tools_for(state(), wf, BASES)) == ["end_call", "search_knowledge"]
+
+
+def test_a_client_tool_named_send_media_is_not_offered_when_platform_offers_it():
+    data = reference_data("sales_discovery")
+    data["knowledge"] = {"bases": ["precios"], "media_when": None}
+    wf = Workflow.model_validate(data)
+    st = state("whatsapp")
+    st.progress.knowledge_send_media = True
+    own = {"type": "function", "function": {"name": "send_media", "description": "Mia.", "parameters": {}}}
+    offered = platform_tools.offered(st, wf, [own], BASES)
+    assert [t["function"]["name"] for t in offered] == ["end_call", "search_knowledge", "send_media"]
+    assert offered[-1]["function"]["description"] != "Mia."
+    # Sin knowledge_send_media, la del cliente se ofrece (la validacion al guardar igual la rechaza).
+    st.progress.knowledge_send_media = False
+    assert [t["function"]["name"] for t in platform_tools.offered(st, wf, [own], BASES)] == [
+        "end_call", "search_knowledge", "send_media"]
+
+
+def test_apply_send_media_collects_ids_without_repeats():
+    """Un id que no es texto se descarta con el motivo fijo de hoy (no es un id de la búsqueda)."""
+    turn = AgentTurn(assistant_message="Mirá.")
+    platform_tools.apply(turn, [call("send_media", ids=["a", "b", "a", ""]),
+                                call("send_media", ids=["b", "c", 3])], state("whatsapp"))
+    assert turn.knowledge_media == ["a", "b", "c", "3"]
+    assert (turn.status, turn.handoff, turn.repeat) == ("active", None, False)
+    # `ids` que no es una lista no agrega nada.
+    turn = AgentTurn(assistant_message="Mirá.")
+    platform_tools.apply(turn, [call("send_media", ids="abc")], state("whatsapp"))
+    assert turn.knowledge_media is None
+
+
 # ---------- LLMClient.converse ----------
 
 async def test_converse_ends_with_end_call_after_saying_the_goodbye():

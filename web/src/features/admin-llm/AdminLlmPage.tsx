@@ -1,20 +1,34 @@
-import { Badge, Button, Card, Code, Group, Modal, Stack, Table, Text, Title, Tooltip } from '@mantine/core';
+import {
+  Badge,
+  Button,
+  Card,
+  Code,
+  Group,
+  Modal,
+  SegmentedControl,
+  Stack,
+  Table,
+  Text,
+  Title,
+  Tooltip,
+} from '@mantine/core';
 import { IconPlus } from '@tabler/icons-react';
 import { useState } from 'react';
 import { PageHeader } from '@/components/PageHeader';
 import { EmptyState, QueryState } from '@/components/QueryState';
-import { formatDateTime } from '@/lib/format';
+import { formatDateTime, formatNumber } from '@/lib/format';
 import { notifyError, notifySuccess } from '@/lib/notify';
 import {
   type InferenceModel,
   type InferenceServer,
   type InferenceServerTest,
+  type ModelTask,
   useInferenceModels,
   useInferenceServers,
   useTestInferenceModel,
   useTestInferenceServer,
 } from './api';
-import { REASONING_LABEL, SERVER_KIND_LABEL } from './labels';
+import { REASONING_LABEL, SERVER_KIND_LABEL, TASK_LABEL } from './labels';
 import { ModelModal } from './ModelModal';
 import { ServerClientsModal } from './ServerClientsModal';
 import { ServerModal } from './ServerModal';
@@ -175,12 +189,15 @@ function ServersCard() {
 }
 
 function ModelsCard({ servers }: { servers: InferenceServer[] }) {
-  const models = useInferenceModels();
+  const models = useInferenceModels(true);
   const test = useTestInferenceModel();
-  const [modal, setModal] = useState<{ model: InferenceModel | null } | null>(null);
+  const [view, setView] = useState<ModelTask>('chat');
+  const [modal, setModal] = useState<{ model: InferenceModel | null; task?: ModelTask } | null>(null);
   const [testing, setTesting] = useState<string | null>(null);
 
   const serverName = (id: string) => servers.find((s) => s.id === id)?.name ?? '—';
+  const embedding = view === 'embedding';
+  const embeddingDefault = (models.data ?? []).find((m) => m.task === 'embedding' && m.is_default) ?? null;
 
   const runTest = (m: InferenceModel) => {
     setTesting(m.id);
@@ -197,115 +214,156 @@ function ModelsCard({ servers }: { servers: InferenceServer[] }) {
   return (
     <Card>
       <Group justify="space-between" mb="xs">
-        <Title order={4}>Modelos</Title>
+        <Group gap="sm">
+          <Title order={4}>Modelos</Title>
+          <SegmentedControl
+            size="xs"
+            data={[
+              { label: TASK_LABEL.chat, value: 'chat' },
+              { label: TASK_LABEL.embedding, value: 'embedding' },
+            ]}
+            value={view}
+            onChange={(v) => setView(v as ModelTask)}
+          />
+        </Group>
         <Button
           size="xs"
           leftSection={<IconPlus size={16} />}
-          onClick={() => setModal({ model: null })}
+          onClick={() => setModal({ model: null, task: view })}
           disabled={servers.length === 0}
         >
           Nuevo modelo
         </Button>
       </Group>
       <Text size="xs" c="dimmed" mb="sm">
-        Cada modelo tiene un slug inmutable: es el que guarda la definición del agente. Uno solo es el
-        predeterminado y el respaldo de todos.
+        Cada modelo tiene un slug inmutable y un tipo (conversación o embeddings) que no se cambia. Hay un solo
+        predeterminado de conversación —contesta cuando el agente no elige modelo y es el respaldo de todos— y
+        uno solo de embeddings, el que usa la base de conocimiento de todos los clientes.
       </Text>
       <QueryState query={models}>
-        {(rows) =>
-          rows.length === 0 ? (
-            <EmptyState>Sin modelos: creá uno sobre un servidor para poder elegirlo en un agente.</EmptyState>
-          ) : (
-            <Table.ScrollContainer minWidth={980}>
+        {(rows) => {
+          const shown = rows.filter((m) => m.task === view);
+          if (rows.length === 0)
+            return (
+              <EmptyState>Sin modelos: creá uno sobre un servidor para poder elegirlo en un agente.</EmptyState>
+            );
+          if (shown.length === 0)
+            return (
+              <EmptyState>
+                {embedding
+                  ? 'Sin modelos de embeddings: creá uno para que la base de conocimiento busque por significado.'
+                  : 'Sin modelos de conversación: creá uno para poder elegirlo en un agente.'}
+              </EmptyState>
+            );
+          return (
+            <Table.ScrollContainer minWidth={embedding ? 760 : 980}>
               <Table>
                 <Table.Thead>
                   <Table.Tr>
                     <Table.Th>Modelo</Table.Th>
                     <Table.Th>Servidor</Table.Th>
                     <Table.Th>Id en el servidor</Table.Th>
-                    <Table.Th>Razonamiento</Table.Th>
+                    {!embedding && <Table.Th>Razonamiento</Table.Th>}
                     <Table.Th>Estado</Table.Th>
                     <Table.Th>Prueba</Table.Th>
-                    <Table.Th ta="right">Agentes</Table.Th>
+                    {!embedding && <Table.Th ta="right">Agentes</Table.Th>}
                     <Table.Th ta="right">Acciones</Table.Th>
                   </Table.Tr>
                 </Table.Thead>
                 <Table.Tbody>
-                  {rows.map((m) => (
-                    <Table.Tr key={m.id}>
-                      <Table.Td>
-                        <Group gap={6} wrap="wrap">
-                          <Text size="sm" fw={600}>
-                            {m.label}
+                  {shown.map((m) => {
+                    const reindexing = !!m.index && m.index.done < m.index.total;
+                    return (
+                      <Table.Tr key={m.id}>
+                        <Table.Td>
+                          <Group gap={6} wrap="wrap">
+                            <Text size="sm" fw={600}>
+                              {m.label}
+                            </Text>
+                            {m.is_default && <Badge color="blue">Predeterminado</Badge>}
+                          </Group>
+                          <Text size="xs" c="dimmed" className="mono">
+                            {m.slug}
                           </Text>
-                          {m.is_default && <Badge color="blue">Predeterminado</Badge>}
-                        </Group>
-                        <Text size="xs" c="dimmed" className="mono">
-                          {m.slug}
-                        </Text>
-                      </Table.Td>
-                      <Table.Td>
-                        <Text size="sm">{serverName(m.server_id)}</Text>
-                      </Table.Td>
-                      <Table.Td className="mono" style={{ wordBreak: 'break-all' }}>
-                        {m.model}
-                      </Table.Td>
-                      <Table.Td>
-                        <Text size="xs" c="dimmed">
-                          {REASONING_LABEL[m.reasoning]}
-                        </Text>
-                      </Table.Td>
-                      <Table.Td>
-                        <Badge color={m.enabled ? 'green' : 'gray'}>{m.enabled ? 'Habilitado' : 'Deshabilitado'}</Badge>
-                      </Table.Td>
-                      <Table.Td>
-                        {m.last_test_ok == null ? (
-                          <Badge color="gray">Sin probar</Badge>
-                        ) : m.last_test_ok ? (
-                          <Badge color="green">Funciona</Badge>
-                        ) : (
-                          <Badge color="red">Falló</Badge>
+                          {embedding && m.is_default && m.index && (
+                            <Badge mt={4} size="sm" variant="light" color={reindexing ? 'yellow' : 'green'}>
+                              {reindexing
+                                ? `Recalculando ${formatNumber(m.index.done, 0)} de ${formatNumber(m.index.total, 0)}`
+                                : 'Al día'}
+                            </Badge>
+                          )}
+                        </Table.Td>
+                        <Table.Td>
+                          <Text size="sm">{serverName(m.server_id)}</Text>
+                        </Table.Td>
+                        <Table.Td className="mono" style={{ wordBreak: 'break-all' }}>
+                          {m.model}
+                        </Table.Td>
+                        {!embedding && (
+                          <Table.Td>
+                            <Text size="xs" c="dimmed">
+                              {REASONING_LABEL[m.reasoning]}
+                            </Text>
+                          </Table.Td>
                         )}
-                        {m.last_test_detail && (
-                          <Text size="xs" c="dimmed">
-                            {m.last_test_detail}
-                          </Text>
+                        <Table.Td>
+                          <Badge color={m.enabled ? 'green' : 'gray'}>
+                            {m.enabled ? 'Habilitado' : 'Deshabilitado'}
+                          </Badge>
+                        </Table.Td>
+                        <Table.Td>
+                          {m.last_test_ok == null ? (
+                            <Badge color="gray">Sin probar</Badge>
+                          ) : m.last_test_ok ? (
+                            <Badge color="green">Funciona</Badge>
+                          ) : (
+                            <Badge color="red">Falló</Badge>
+                          )}
+                          {m.last_test_detail && (
+                            <Text size="xs" c="dimmed">
+                              {m.last_test_detail}
+                            </Text>
+                          )}
+                          {m.last_test_at && (
+                            <Text size="xs" c="dimmed">
+                              {formatDateTime(m.last_test_at)}
+                            </Text>
+                          )}
+                        </Table.Td>
+                        {!embedding && (
+                          <Table.Td ta="right" className="mono">
+                            {m.used_by ?? 0}
+                          </Table.Td>
                         )}
-                        {m.last_test_at && (
-                          <Text size="xs" c="dimmed">
-                            {formatDateTime(m.last_test_at)}
-                          </Text>
-                        )}
-                      </Table.Td>
-                      <Table.Td ta="right" className="mono">
-                        {m.used_by ?? 0}
-                      </Table.Td>
-                      <Table.Td ta="right" style={{ whiteSpace: 'nowrap' }}>
-                        <Button
-                          size="compact-sm"
-                          variant="subtle"
-                          loading={testing === m.id}
-                          onClick={() => runTest(m)}
-                        >
-                          Probar
-                        </Button>
-                        <Button size="compact-sm" variant="subtle" onClick={() => setModal({ model: m })}>
-                          Editar
-                        </Button>
-                      </Table.Td>
-                    </Table.Tr>
-                  ))}
+                        <Table.Td ta="right" style={{ whiteSpace: 'nowrap' }}>
+                          <Button
+                            size="compact-sm"
+                            variant="subtle"
+                            loading={testing === m.id}
+                            onClick={() => runTest(m)}
+                          >
+                            Probar
+                          </Button>
+                          <Button size="compact-sm" variant="subtle" onClick={() => setModal({ model: m })}>
+                            Editar
+                          </Button>
+                        </Table.Td>
+                      </Table.Tr>
+                    );
+                  })}
                 </Table.Tbody>
               </Table>
             </Table.ScrollContainer>
-          )
-        }
+          );
+        }}
       </QueryState>
       {modal && (
         <ModelModal
-          key={modal.model?.id ?? 'new'}
+          key={modal.model?.id ?? `new-${modal.task ?? 'chat'}`}
           model={modal.model}
           servers={servers}
+          embeddingDefault={embeddingDefault}
+          initialTask={modal.task}
           onClose={() => setModal(null)}
         />
       )}
@@ -321,7 +379,7 @@ export function AdminLlmPage() {
     <>
       <PageHeader
         title="Modelos"
-        description="Los servidores de inferencia de la plataforma y sus modelos: el predeterminado contesta cuando el agente no elige modelo y es el respaldo de todos."
+        description="Los servidores de inferencia de la plataforma y sus modelos: el predeterminado de conversación contesta cuando el agente no elige modelo y el de embeddings es el que usa la base de conocimiento."
       />
       <Stack gap="md">
         <ServersCard />

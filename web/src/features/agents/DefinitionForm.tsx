@@ -51,6 +51,7 @@ import {
 } from './draft';
 import { ExternalSection } from './ExternalSection';
 import { HandoffEditor } from './HandoffSection';
+import { KnowledgeSection } from './KnowledgeSection';
 import { LlmSection } from './LlmSection';
 import { SuggestedText } from './SuggestedText';
 import { AnalysisLlmEditor } from './AnalysisLlmEditor';
@@ -593,6 +594,18 @@ export function DefinitionForm({
                 </Stack>
               </PlanGate>
             </Stack>
+          </Section>
+        )}
+
+        {!external && (
+          <Section
+            name="conocimiento"
+            title="Conocimiento"
+            description="Las bases de tu empresa que el agente consulta antes de responder (search_knowledge). Sin bases elegidas, el agente no busca."
+          >
+            <PlanGate feature="knowledge" what="la base de conocimiento">
+              <KnowledgeSection draft={draft} update={update} clientId={clientId} errors={errors} />
+            </PlanGate>
           </Section>
         )}
 

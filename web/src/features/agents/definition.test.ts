@@ -50,6 +50,31 @@ describe('readWorkflow', () => {
     expect(w.analysisInstructions).toBe('Extraé lo que dijo.');
   });
 
+  it('lee el bloque knowledge; sin el bloque queda null', () => {
+    const knowledge = {
+      bases: ['precios', 'horarios'],
+      when: 'Cuando pregunten.',
+      media_when: 'Cuando pidan fotos.',
+      max_results: 4,
+      gaps: { enabled: true, base: 'horarios', instructions: 'Anotá los huecos.' },
+    };
+    expect(readWorkflow({ ...def, knowledge }).knowledge).toEqual({
+      bases: ['precios', 'horarios'],
+      when: 'Cuando pregunten.',
+      mediaWhen: 'Cuando pidan fotos.',
+      maxResults: 4,
+      gaps: { enabled: true, base: 'horarios', instructions: 'Anotá los huecos.' },
+    });
+    expect(readWorkflow({ ...def, knowledge: { bases: ['precios'] } }).knowledge).toEqual({
+      bases: ['precios'],
+      when: '',
+      mediaWhen: '',
+      maxResults: 3,
+      gaps: { enabled: false, base: null, instructions: '' },
+    });
+    expect(readWorkflow(def).knowledge).toBeNull();
+  });
+
   it('tolera definiciones incompletas', () => {
     const w = readWorkflow({});
     expect(w.fields).toEqual([]);

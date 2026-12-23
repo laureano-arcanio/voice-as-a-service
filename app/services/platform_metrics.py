@@ -1,6 +1,7 @@
 """Métricas de la plataforma para Prometheus (/internal/metrics, docs/OBSERVABILIDAD.md):
-llamadas activas por modo, canales de Anura en uso y p95 por turno de las llamadas que terminaron en los
-últimos 15 min (incluye loadtest: es carga real del server). Formato de texto de Prometheus."""
+llamadas activas por modo, canales de Anura en uso, p95 por turno de las llamadas que terminaron en los
+últimos 15 min (incluye loadtest: es carga real del server) y búsquedas de la base de conocimiento en los
+últimos 15 min por origen y resultado. Formato de texto de Prometheus."""
 import datetime
 
 from sqlalchemy import func, select
@@ -8,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..db import utcnow
-from ..models import CallRow
+from ..models import CallRow, KnowledgeSearchMinute
 from ..models.calls import ACTIVE_CALL_STATUSES
 from . import quota
 from .report_stats import _percentile
@@ -41,4 +42,18 @@ def render(s: Session) -> str:
         lines += ["# HELP atentina_turn_latency_p95_seconds p95 por turno, llamadas terminadas en 15 min",
                   "# TYPE atentina_turn_latency_p95_seconds gauge",
                   f"atentina_turn_latency_p95_seconds {p95:.3f}"]
+    searches = {(src, res): 0 for src in ("atentina", "cliente") for res in ("ok", "failed")}
+    for source, ok_sum, failed_sum in s.execute(
+            select(KnowledgeSearchMinute.source, func.sum(KnowledgeSearchMinute.ok),
+                   func.sum(KnowledgeSearchMinute.failed))
+            .where(KnowledgeSearchMinute.minute >= now - LATENCY_WINDOW)
+            .group_by(KnowledgeSearchMinute.source)):
+        searches[(source, "ok")] = int(ok_sum or 0)
+        searches[(source, "failed")] = int(failed_sum or 0)
+    lines += ["# HELP atentina_knowledge_searches_15m Búsquedas de la base de conocimiento en 15 min por origen de la key y resultado",
+              "# TYPE atentina_knowledge_searches_15m gauge"]
+    for source in ("atentina", "cliente"):
+        for result in ("ok", "failed"):
+            lines.append(f'atentina_knowledge_searches_15m{{source="{source}",result="{result}"}} '
+                         f'{searches[(source, result)]}')
     return "\n".join(lines) + "\n"

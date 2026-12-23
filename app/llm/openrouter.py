@@ -33,6 +33,56 @@ CATALOG_TIMEOUT = 5.0
 _catalog: dict[str, tuple[float, list[dict]]] = {}
 # 404 por modelo, con el mismo TTL: validar pega en cada tecla y un slug mal puesto no se aprende solo.
 _missing: dict[str, float] = {}
+# Precio por token de cada modelo, con el mismo TTL (incluye None: no se vuelve a pedir en 5 min).
+_prices: dict[str, tuple[float, float | None]] = {}
+
+
+async def model_price(model: str) -> float | None:
+    """Precio de entrada por token (USD) del modelo en la API publica de OpenRouter (mismo endpoint publico del
+    catalogo de proveedores), con cache de CATALOG_TTL (5 min). None si no hay precio, el modelo es invalido,
+    no existe o la API no responde. No usa la key."""
+    slug = model.strip().lower()
+    if not MODEL_PATTERN.fullmatch(slug):
+        return None
+    hit = _prices.get(slug)
+    if hit and time.monotonic() - hit[0] < CATALOG_TTL:
+        return hit[1]
+    price: float | None = None
+    try:
+        async with httpx.AsyncClient(timeout=CATALOG_TIMEOUT) as client:
+            r = await client.get(ENDPOINTS_URL.format(model=slug))
+        if r.status_code == 200:
+            try:
+                price = _prompt_price(r.json())
+            except ValueError:
+                price = None
+    except httpx.HTTPError:
+        price = None
+    _prices[slug] = (time.monotonic(), price)
+    return price
+
+
+def _prompt_price(payload: dict) -> float | None:
+    """El `pricing.prompt` (USD por token) del modelo o de sus endpoints; None si no viene o no es numero."""
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(data, dict):
+        return None
+    candidates = []
+    if isinstance(data.get("pricing"), dict):
+        candidates.append(data["pricing"])
+    endpoints = data.get("endpoints")
+    if isinstance(endpoints, list):
+        candidates.extend(ep.get("pricing") for ep in endpoints
+                          if isinstance(ep, dict) and isinstance(ep.get("pricing"), dict))
+    for pricing in candidates:
+        raw = pricing.get("prompt")
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if value >= 0:
+            return value
+    return None
 
 
 class OpenRouterProvider(BaseModel):

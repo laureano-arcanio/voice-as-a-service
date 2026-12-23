@@ -37,6 +37,7 @@ FEATURES: dict[str, tuple[str, dict[str, str]]] = {
     "web_chat": ("Chat web en tu sitio", {"Free": "1 sitio, 30 conversaciones", "Mostrador": "300 conversaciones",
                                           "Sucursal": "1.200 conversaciones", "Red": "a medida"}),
     "whatsapp_qr": ("WhatsApp por QR (no oficial)", {}),
+    "knowledge": ("Base de conocimiento", {"Mostrador": "10 entradas", "Sucursal": "50 entradas", "Red": "sin tope"}),
 }
 
 

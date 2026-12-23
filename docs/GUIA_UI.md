@@ -12,7 +12,7 @@ Hay dos roles, y cada uno trabaja en su área ([`ARQUITECTURA.md`](ARQUITECTURA.
   Secretos, WhatsApp ni Números (esas URL lo llevan a Inicio). Su panel (`/`) tiene este menú (los grupos se
   despliegan con un click; arranca abierto el de la pantalla actual):
   - Reportes, Conversaciones, Mensajes y Chat web, sueltos. Al entrar a `/` se abre Reportes.
-  - **Agentes:** Mis agentes, Herramientas, Secretos, Modelos y Voces.
+  - **Agentes:** Mis agentes, Herramientas, Conocimiento, Secretos, Modelos y Voces.
   - **Canales:** WhatsApp, Llamadas del agente, Teléfono del equipo y Campañas.
   - **Tus clientes** y **Tu equipo**, sueltos, después de Canales.
   - **Developers:** API keys y Uso de la API.
@@ -44,7 +44,8 @@ acciones "solo admin". La pestaña **Prompt**, el slug y **Ver prompt** del agen
 5. **Inicio** (`/inicio`) es la pantalla de entrada del cliente: una tarjeta por agente con **Hablarle ahora**
    (llamada por el navegador, con subtítulos, sin salir del panel), **Llamame** (el agente llama al celular
    verificado por WhatsApp; 3 llamadas y 5 minutos de prueba en total, que no gastan minutos del plan) y
-   **Editar**; **Crear otro agente**; los próximos pasos y las últimas conversaciones.
+   **Editar**; **Crear otro agente**; los próximos pasos, las últimas conversaciones y, si el plan incluye
+   conocimiento, la tarjeta **Conocimiento** con el contador de preguntas pendientes y **Revisar pendientes**.
 6. El pop-up de bienvenida (`WelcomeModal`: qué es la plataforma y los videos de YouTube) lo ve el usuario de un
    cliente que ya tiene agentes la primera vez que entra; el asistente lo marca como visto. Al cerrarlo no vuelve
    a aparecer en ningún dispositivo (`users.welcomed_at`).
@@ -100,6 +101,7 @@ ilimitado y 0, que el plan no lo incluye. La lista de tiers muestra solo nombre,
 | WhatsApp por QR (no oficial) | Números por QR | Cuentas de WhatsApp vinculadas por QR (`max_wa_qr_accounts`). 0 (el valor de un tier nuevo): el plan no lo incluye y no se ofrece conectar por QR; vacío: sin tope. |
 | Herramientas de los agentes | Herramientas | Cuántas (0: no incluye). |
 | | Herramientas de código | Además de llamar a una API, una función en JavaScript. |
+| | Entradas de conocimiento | Entradas de la base de conocimiento (`max_knowledge_entries`). 0 (el valor de un tier nuevo): el plan no lo incluye; vacío: sin tope. |
 | | Espacio para imágenes y videos (MB) | Lo que pueden ocupar las imágenes y videos que devuelven las herramientas (`media_storage_mb`). 200 en un tier nuevo; vacío: sin tope; 0: no incluye. |
 | Venta por el dashboard | Precio por mes ($) | Vacío: no se vende por el dashboard; 0: gratis (el del registro). |
 | | Orden | Orden en la pantalla Plan (menor primero). |
@@ -211,6 +213,7 @@ y fecha, con filtros por cliente y archivados); **Abrir como el cliente** lo abr
     `end_call` (con `motivo` avisa si fue fuera de tema).
 - **Herramientas:** qué puede hacer además de hablar.
   - **Herramientas:** las herramientas del cliente (las de **Herramientas**: llamadas a una API o código), las **vueltas con herramientas por turno** (vacío: 3) con el **mensaje al llegar al tope**, y los **Secretos** que usan sus herramientas: **Del cliente** (cargados en Agentes > Secretos), **Propio** (un valor solo de este agente, que pisa al del cliente) o **Falta** (con **Cargar valor**). Para que el agente confirme con la persona antes de usar una herramienta, se escribe en su descripción (**Qué hace y cuándo usarla**); el modelo decide, la plataforma no confirma.
+  - **Conocimiento** (si el plan lo incluye; no con tu propio agente): las bases de la empresa que el agente consulta antes de responder con `search_knowledge` ([`CONOCIMIENTO.md`](features/CONOCIMIENTO.md)). Elige una o más bases del cliente (hasta 10; sin ninguna, el agente no busca y no se guarda el bloque); **Cuándo buscar** (texto sugerido editable, tope 300; vacío deja solo la descripción de la herramienta), **Cuándo mandar fotos y videos** (visible si alguna base elegida tiene medios; texto sugerido editable, tope 300; vacío deja solo la descripción de `send_media`; solo WhatsApp y chat web), **Resultados por búsqueda** (1 a 5, vacío 3) y **Registrar las preguntas sin respuesta (huecos)** (necesita el análisis al terminar: sin resumen ni datos queda deshabilitado), con **Base sugerida para los huecos** (vacío: la primera de las bases del agente) e **Instrucciones de los huecos** (texto sugerido editable, tope 2.000). Una base borrada avisa y se puede sacar antes de guardar.
   - **Derivación a personas:** las áreas del cliente (de
     **Tu equipo**, con su horario; si no tiene, un link para crearlas). **Puede pasarle llamadas** habilita cada área
     (hasta 10) y abre **Cuándo pasarla**, el criterio para el agente (vacío = la descripción del área). Un área
@@ -232,7 +235,7 @@ y fecha, con filtros por cliente y archivados); **Abrir como el cliente** lo abr
 - **Voz y canales:** cómo suena y por dónde atiende.
   - **Voz:** tarjetas con las voces (filtro por mujeres u hombres); al lado, la prueba con la voz elegida, con el primer mensaje como texto (editable). El audio pregenerado y la espera están en **Primer mensaje**. **Grabar audio**: un WAV por mensaje de cada llamada (telefónica o de WhatsApp; el cliente y el agente por separado), localmente en el servidor; con **Avisar que la llamada se graba**, el agente lo dice antes del saludo. **Ventana de contexto en WhatsApp (minutos)**: minutos sin mensaje del contacto para que la próxima conversación arranque en limpio, sin el historial anterior; vacío usa el default del servidor (1440 min = 24 hs).
 - **Modelo:** quién piensa.
-  - **Tu propio agente:** prendido, contesta el agente del cliente (su endpoint compatible con OpenAI, por una conexión de **Modelos**) y Atentina pone la voz y el teléfono; se ocultan **Herramientas**, **Modelo de lenguaje**, **Prompt**, **Variables** y los datos del análisis ([`LLM_CONEXIONES.md`](features/LLM_CONEXIONES.md)). Es una opción del agente, no un motor aparte.
+  - **Tu propio agente:** prendido, contesta el agente del cliente (su endpoint compatible con OpenAI, por una conexión de **Modelos**) y Atentina pone la voz y el teléfono; se ocultan **Herramientas**, **Conocimiento**, **Modelo de lenguaje**, **Prompt**, **Variables** y los datos del análisis ([`LLM_CONEXIONES.md`](features/LLM_CONEXIONES.md)). Es una opción del agente, no un motor aparte.
   - **Modelo de lenguaje:** el de Atentina o los proveedores del cliente por etapas, con sus parámetros; el **Análisis** puede extraer con otro modelo.
 - En las cinco pestañas de edición:
   - **Validación:** se valida mientras editás; los errores aparecen arriba y, al hacerles click, te
@@ -744,7 +747,7 @@ otro cliente.
    partida (asistente básico, una plantilla por rubro o en blanco). Te lleva a la pestaña **Prompt**.
 2. **Prompt**, **Análisis**, **Herramientas**, **Voz y canales** y **Modelo:** las cinco editan la misma
    definición (agente, prompt, primer mensaje y variables; análisis con resumen y datos;
-   herramientas, secretos y derivación; voz y grabación; modelo). Se valida mientras editás y
+   herramientas, secretos, conocimiento y derivación; voz y grabación; modelo). Se valida mientras editás y
    **Guardar** crea una versión nueva con lo de todas.
 3. **Versiones:** historial con autor; **Restaurar** guarda una anterior como versión nueva.
 4. **Probar:** **Hablar** (llamada de prueba) o conversación por texto, con un número de quien llama simulado y
@@ -842,7 +845,8 @@ de la conexión: no hay catálogo público que consultar sin pegarle a su endpoi
 
 El catálogo de la plataforma: los servidores de inferencia y sus modelos, que el cliente elige por slug en un agente
 ([`LLM_CONEXIONES.md`](features/LLM_CONEXIONES.md), "Modelos de Atentina"). Solo admin: un cliente y un admin en
-"ver como cliente" no entran (redirige y la API da 403). Las claves se guardan cifradas y solo se ven `…last4`.
+"ver como cliente" no entran (redirige y la API da 403). Las claves se guardan cifradas y solo se ven `…last4`. La
+lista se filtra con **Conversación | Embeddings** y muestra un solo **Predeterminado** por tipo.
 
 - **Servidores de inferencia > Nuevo servidor:** tipo (OpenAI compatible u OpenRouter), nombre, URL base (solo
   compatible: un host interno o una URL https pública) y API key (opcional en compatible —sin ella usa la clave
@@ -850,16 +854,26 @@ El catálogo de la plataforma: los servidores de inferencia y sus modelos, que e
   modelos solo los usan los clientes habilitados. **Editar** cambia el nombre, la URL, rota la key (dejala vacía
   para conservar la actual), la afinidad y si está habilitado. **Probar** lee la API del servidor y muestra los
   modelos que sirve (no guarda nada). En un restringido, **Clientes** abre **Clientes habilitados**.
-- **Modelos > Nuevo modelo:** slug inmutable (lo guarda la definición del agente), nombre, servidor, el id del
-  modelo (de la lista que sirve el servidor o escrito), cómo acepta el razonamiento (plantilla, esfuerzo o
-  ninguno), los parámetros aceptados, sus valores por defecto (y los de cuando el razonamiento está prendido, si
-  es por plantilla), los proveedores de OpenRouter (solo en un servidor OpenRouter) y si es el predeterminado y
-  está habilitado. **Editar** cambia todo menos el slug. **Probar** corre la salida JSON guiada de las BYOK y
-  guarda el resultado (`json_schema · N ms`).
-- **Un solo predeterminado**, en un servidor OpenAI compatible no restringido: contesta cuando el agente no elige
-  modelo y es el respaldo de todos. No se desmarca ni se deshabilita sin marcar otro, y no se puede mover a un
-  servidor restringido. *Agentes* cuenta los que usan ese slug en una etapa o en `analysis.llm`: el cambio les
-  rige en el turno siguiente al refresco del catálogo (hasta 30 s).
+- **Modelos > Nuevo modelo:** slug inmutable (lo guarda la definición del agente), nombre, **Tipo** (Conversación o
+  Embeddings; no se cambia después), servidor y el id del modelo (de la lista que sirve el servidor o escrito). En
+  Conversación, además: cómo acepta el razonamiento (plantilla, esfuerzo o ninguno), los parámetros aceptados, sus
+  valores por defecto (y los de cuando el razonamiento está prendido, si es por plantilla) y los proveedores de
+  OpenRouter (solo en un servidor OpenRouter). En Embeddings se ocultan parámetros, defaults, razonamiento y
+  proveedores, y aparece **Prefijo de la consulta** (hasta 500, multilínea: se antepone solo a la consulta, no a
+  las entradas, y cambiarlo no recalcula). Al final, si es el predeterminado y está habilitado. **Editar** cambia
+  todo menos el slug y el tipo. **Probar** en conversación corre la salida JSON guiada de las BYOK (`json_schema ·
+  N ms`); en embeddings embebe dos textos (`N dimensiones · M ms`).
+- **Un solo predeterminado por tipo.** El de conversación, en un servidor OpenAI compatible no restringido,
+  contesta cuando el agente no elige modelo y es el respaldo de todos; el de embeddings puede estar en un servidor
+  restringido (OpenRouter) y lo usa la búsqueda de la base de conocimiento de todos los clientes. Ninguno se desmarca
+  ni se deshabilita sin marcar otro del mismo tipo, y el de conversación no se puede mover a un servidor restringido.
+  *Agentes* cuenta los que usan ese slug en una etapa o en `analysis.llm`: el cambio les rige en el turno siguiente
+  al refresco del catálogo (hasta 30 s).
+- **Recálculo de embeddings:** antes de marcar otro default de embeddings o de cambiar el modelo o el servidor del
+  default, pide `reindex-preview` y confirma: «Se recalculan N entradas y M huecos de todos los clientes (~T tokens,
+  ~US$ X)». Mientras tanto, la búsqueda por significado solo ve lo recalculado; la búsqueda por palabras ve todo.
+  Sin precio disponible, el aviso muestra solo entradas, huecos y tokens. En el default de embeddings la lista
+  muestra **Recalculando 3.400 de 12.000** (refresca cada 5 s mientras falte) o **Al día**.
 - **Clientes habilitados:** el buscador elige un cliente, con **Key propia** opcional (sin ella usa la global del
   servidor). **Rotar key** la reemplaza (otra vez `…last4`), **Quitar** le saca el servidor: sus agentes con esos
   modelos pasan al predeterminado. El límite de gasto se pone en la key, en OpenRouter: la plataforma no mide ni
@@ -903,6 +917,38 @@ herramientas (`max_tools`); las de código, si incluye `code_tools`.
   solo este). Sin sus secretos el agente no se guarda. Cambiar una herramienta rige en todos los agentes
   que la usan; no se puede borrar mientras un agente la use. Al guardar una revisión nueva de una herramienta
   usada, un aviso enlaza a los evals de cada agente que la usa.
+
+### Conocimiento (`/knowledge`)
+
+Lo que los agentes saben de la empresa ([`CONOCIMIENTO.md`](features/CONOCIMIENTO.md)): bases con preguntas y
+respuestas, y las preguntas que el agente no supo contestar. El menú lo muestra en **Agentes**, con el contador
+de pendientes al lado si hay alguno; sin la función en el plan lleva el candado y la pantalla muestra el aviso de
+plan. En soporte se edita igual.
+
+- **Entradas:** elegí la **Base** arriba (el Admin también puede **Nueva base**, con identificador, nombre y
+  descripción, y **Borrar base** con confirmación; no se borra una base que usa un agente vigente). Un Usuario ve
+  las bases y edita sus entradas, pero no crea ni borra bases. La tabla lista las entradas con **Pregunta**,
+  **Respuesta**, **Estado** (el switch **Activa** / **Inactiva** la prende o apaga), **Origen** (Manual, Hueco o
+  Importada) y las acciones **Editar** y **Borrar** (con confirmación). El buscador filtra por pregunta, respuesta
+  o medios. **Nueva entrada** y **Editar** abren un modal con **Pregunta**, **Respuesta** y **Fotos y videos**
+  (hasta 5: arrastrar o elegir archivos, miniatura, **Descripción** obligatoria, subir/bajar y quitar; los
+  guardados se ven con el archivo del panel, la descripción se guarda por fila y se borran con confirmación; en
+  una entrada nueva se suben al crearla; los errores de la API se muestran en el modal). **Importar CSV** acepta
+  el texto o un archivo (`base,pregunta,respuesta` o `pregunta,respuesta`, encabezado opcional) y muestra cuántas
+  entradas se crearon y, si las hubo, las filas que no entraron con su motivo. **Probar búsqueda** corre la misma
+  búsqueda que el agente y lista los resultados con **Puntaje** (fusión), **Semántica** y **Léxica**, y las
+  miniaturas de sus fotos y videos; si no se pudo buscar, avisa **No se pudo buscar: <motivo>**.
+- **Pendientes:** las preguntas sin respuesta con más ocurrencias primero, cuántas veces aparecieron, la última
+  vez, la base sugerida, el **Borrador del equipo** (lo que contestó una persona en una conversación), la **Entrada
+  parecida** (enlaza a su base) y los enlaces a las conversaciones de origen. Acciones (solo en pendientes):
+  **Responder y agregar** (modal con **Base**, **Pregunta**, **Respuesta** y **Fotos y videos** opcionales con
+  descripción obligatoria: crea la entrada y sube cada archivo; si falla una subida avisa y deja **Subir medios**
+  para reintentar), **Fusionar con entrada** (elegí una entrada del cliente y, si querés, una **Respuesta
+  (opcional)** que reemplaza la actual) y **Descartar** (con confirmación; una pregunta parecida no vuelve a
+  aparecer). Un pendiente que volvió muestra la insignia **Volvió**, **Respondida el <fecha> con «<título>»
+  (<base>)** y el motivo probable (la entrada está desactivada, la base no está en el agente, la búsqueda no la
+  encontró: revisá la conversación, o la entrada ya no existe); **Fusionar con entrada** viene con esa entrada
+  elegida.
 
 ### Secretos
 

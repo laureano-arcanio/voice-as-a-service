@@ -187,8 +187,8 @@ def test_secrets_in_the_prompt_are_rejected_by_the_api(api, admin):  # noqa: F81
 
 def test_schema_has_variables_and_not_objective(api, admin):  # noqa: F811
     props = admin.get(f"{V1}/agents/schema").json()["properties"]
-    assert {"prompt", "first_message", "variables", "analysis"} <= set(props)
-    assert not {"objective", "conversation", "completion", "fields", "knowledge"} & set(props)
+    assert {"prompt", "first_message", "variables", "analysis", "knowledge"} <= set(props)
+    assert not {"objective", "conversation", "completion", "fields"} & set(props)
 
 
 def test_blank_definition_and_objective():

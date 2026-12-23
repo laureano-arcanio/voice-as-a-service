@@ -1,6 +1,7 @@
 import {
   Anchor,
   Avatar,
+  Badge,
   Box,
   Button,
   Card,
@@ -14,6 +15,7 @@ import {
   UnstyledButton,
 } from '@mantine/core';
 import {
+  IconBook2,
   IconCircleCheckFilled,
   IconCircleDashed,
   IconMessages,
@@ -31,7 +33,9 @@ import { EmptyState, QueryState } from '@/components/QueryState';
 import { useAgents } from '@/features/agents/api';
 import { VoiceCallModal } from '@/features/agents/VoiceCallModal';
 import { useMe } from '@/features/auth/api';
+import { usePlanFeatures } from '@/features/billing/features';
 import { useCalls } from '@/features/calls/api';
+import { useKnowledgePendingCount } from '@/features/knowledge/api';
 import { voiceName } from '@/features/voices/names';
 import { formatDateTime, formatDuration } from '@/lib/format';
 import { useOnboarding } from './api';
@@ -132,6 +136,8 @@ export function HomePage() {
   const agents = useAgents(undefined, false);
   const status = useOnboarding(!me?.support).data;
   const calls = useCalls({ limit: 5, offset: 0 });
+  const knowledgeOn = usePlanFeatures().data?.features?.knowledge?.enabled === true;
+  const pendingGaps = useKnowledgePendingCount(knowledgeOn).data ?? 0;
   const [action, setAction] = useState<Action>(null);
   const first = (me?.name || '').split(' ')[0];
   const callList = calls.data?.items ?? [];
@@ -242,6 +248,39 @@ export function HomePage() {
               </Stack>
             )}
           </Card>
+          {knowledgeOn && (
+            <Card>
+              <Group justify="space-between" mb="sm">
+                <Title order={4}>Conocimiento</Title>
+                <Anchor component={Link} to="/knowledge" size="sm">
+                  Ver
+                </Anchor>
+              </Group>
+              {pendingGaps > 0 ? (
+                <Stack gap="sm" align="flex-start">
+                  <Group gap="xs" align="center">
+                    <Badge color="yellow">{pendingGaps}</Badge>
+                    <Text size="sm">
+                      {pendingGaps === 1
+                        ? 'pregunta sin respuesta de tus agentes'
+                        : 'preguntas sin respuesta de tus agentes'}
+                      : respondela una vez y el agente la usa en todas las conversaciones.
+                    </Text>
+                  </Group>
+                  <Button component={Link} to="/knowledge?tab=pendientes" variant="light" size="xs">
+                    Revisar pendientes
+                  </Button>
+                </Stack>
+              ) : (
+                <Group gap="xs" c="dimmed">
+                  <IconBook2 size={18} />
+                  <Text size="sm">
+                    Cargá lo que tu empresa responde. Las preguntas que el agente no sepa aparecen acá.
+                  </Text>
+                </Group>
+              )}
+            </Card>
+          )}
         </SimpleGrid>
       </Stack>
       {action?.kind === 'talk' && <VoiceCallModal agent={action.agent} opened onClose={() => setAction(null)} />}

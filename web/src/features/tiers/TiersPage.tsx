@@ -93,6 +93,7 @@ function TierModal({ tier, onClose }: { tier: Tier | null; onClose: () => void }
     max_call_links: Limit;
     max_team_members: Limit;
     max_tools: Limit;
+    max_knowledge_entries: Limit;
     media_storage_mb: Limit;
     max_web_widgets: Limit;
     web_chat_conversations_month: Limit;
@@ -139,6 +140,8 @@ function TierModal({ tier, onClose }: { tier: Tier | null; onClose: () => void }
       max_team_members: tier?.max_team_members ?? '',
       // Un tier nuevo no incluye herramientas (como en la API).
       max_tools: tier ? (tier.max_tools ?? '') : 0,
+      // Un tier nuevo no incluye la base de conocimiento (como en la API).
+      max_knowledge_entries: tier ? (tier.max_knowledge_entries ?? '') : 0,
       // Un tier nuevo arranca con 200 MB de espacio para imágenes y videos (como en la API).
       media_storage_mb: tier ? (tier.media_storage_mb ?? '') : 200,
       // Un tier nuevo no incluye chat web (como en la API).
@@ -199,6 +202,7 @@ function TierModal({ tier, onClose }: { tier: Tier | null; onClose: () => void }
                 max_call_links: toLimit(v.max_call_links),
                 max_team_members: toLimit(v.max_team_members),
                 max_tools: toLimit(v.max_tools),
+                max_knowledge_entries: toLimit(v.max_knowledge_entries),
                 media_storage_mb: toLimit(v.media_storage_mb),
                 max_web_widgets: toLimit(v.max_web_widgets),
                 web_chat_conversations_month: toLimit(v.web_chat_conversations_month),
@@ -353,6 +357,11 @@ function TierModal({ tier, onClose }: { tier: Tier | null; onClose: () => void }
               label="Herramientas"
               description="APIs y funciones que llaman los agentes. 0: no incluye."
               {...form.getInputProps('max_tools')}
+            />
+            <LimitInput
+              label="Entradas de conocimiento"
+              description="Entradas de la base de conocimiento de los agentes. Vacío: sin tope. 0: no incluye."
+              {...form.getInputProps('max_knowledge_entries')}
             />
             <LimitInput
               label="Espacio para imágenes y videos (MB)"

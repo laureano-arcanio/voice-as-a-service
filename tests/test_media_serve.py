@@ -35,7 +35,7 @@ def _add_media(sessions, client_id, conversation_id, data=IMAGE, *, mime="image/
         reason="invalid" if status == "rechazado" else None, source_host="cdn.example.com", created_at=now,
         expires_at=expires_at or now + datetime.timedelta(days=1))
     if sha and write:
-        media_store._write_file(client_id, sha, ext, data)
+        media_store._write_file(media_store.media_root(), client_id, sha, ext, data)
     with sessions() as s:
         s.add(row)
         s.commit()

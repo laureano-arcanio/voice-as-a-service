@@ -1,15 +1,17 @@
 import json
 from collections.abc import Callable
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from openai import AsyncOpenAI, BadRequestError
 
 from app.conversation.models import (
+    KNOWLEDGE_GAP_KINDS,
     AgentTurn,
     ConversationState,
     Extraction,
     Generation,
+    KnowledgeGapMention,
     ToolSettings,
     Workflow,
 )
@@ -43,7 +45,8 @@ def field_schema(spec) -> dict:
 
 
 def extraction_schema(workflow: Workflow) -> dict:
-    """{"fields": {campo: valor o null}, "summary": "..."}; summary solo si el agente lo pide."""
+    """{"fields": {campo: valor o null}, "summary": "..."}; summary solo si el agente lo pide; knowledge_gaps
+    solo con knowledge.gaps.enabled (sin maxItems: parse_extraction corta a 5)."""
     specs = workflow.analysis_fields
     fields = {"type": "object", "properties": {n: field_schema(spec) for n, spec in specs.items()},
               "required": list(specs), "additionalProperties": False}
@@ -51,16 +54,57 @@ def extraction_schema(workflow: Workflow) -> dict:
     if workflow.analysis is not None and workflow.analysis.summary:
         properties["summary"] = {"type": "string"}
         required.append("summary")
+    if workflow.knowledge is not None and workflow.knowledge.gaps.enabled:
+        properties["knowledge_gaps"] = {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "question": {"type": "string"},
+                    "kind": {"type": "string", "enum": list(KNOWLEDGE_GAP_KINDS)},
+                    "team_answer": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                },
+                "required": ["question", "kind", "team_answer"],
+                "additionalProperties": False,
+            },
+        }
+        required.append("knowledge_gaps")
     return {"type": "object", "properties": properties, "required": required, "additionalProperties": False}
 
 
+MAX_GAP_MENTIONS = 5
+
+
+def parse_gaps(raw: Any) -> list[KnowledgeGapMention]:
+    """Las menciones validas de knowledge_gaps (hasta 5): question a 300 y team_answer a 2.000; un tipo que no
+    corresponde se descarta sin fallar el analisis."""
+    out: list[KnowledgeGapMention] = []
+    if not isinstance(raw, list):
+        return out
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        question = item.get("question")
+        kind = item.get("kind")
+        if not isinstance(question, str) or not question.strip() or kind not in KNOWLEDGE_GAP_KINDS:
+            continue
+        team = item.get("team_answer")
+        team = team.strip() if isinstance(team, str) else None
+        out.append(KnowledgeGapMention(question=question.strip()[:300], kind=kind,
+                                       team_answer=team[:2000] if team else None))
+        if len(out) >= MAX_GAP_MENTIONS:
+            break
+    return out
+
+
 def parse_extraction(content: str, **extra) -> Extraction:
-    """La salida guiada del analisis como Extraction (fields y summary)."""
+    """La salida guiada del analisis como Extraction (fields, summary y knowledge_gaps)."""
     data = json.loads(content)
     data = data if isinstance(data, dict) else {}
     fields = data.get("fields") if isinstance(data.get("fields"), dict) else {}
     summary = data.get("summary") if isinstance(data.get("summary"), str) else None
-    return Extraction(fields=fields, summary=(summary or "").strip() or None, raw=content, **extra)
+    return Extraction(fields=fields, summary=(summary or "").strip() or None,
+                      knowledge_gaps=parse_gaps(data.get("knowledge_gaps")), raw=content, **extra)
 
 
 # Van aparte del muestreo: el tope de salida (_limit) y el switch del razonamiento (segun el dialecto).
@@ -163,7 +207,8 @@ class LLMClient:
         herramienta del cliente que el turno no tiene: con tools, vuelve como error y cuenta como vuelta; sin
         tools, no se vuelve a preguntar (el turno sigue con lo que dijo el modelo, o limit_message)."""
         messages = build_turn_messages(workflow, state, user_message)
-        definitions = platform_tools.offered(state, workflow, tools.openai_tools() if tools else None)
+        definitions = platform_tools.offered(state, workflow, tools.openai_tools() if tools else None,
+                                             tools.knowledge if tools else None)
         turn = AgentTurn(assistant_message="")
         said, raw, reasoning = [], [], []
         rounds = 0

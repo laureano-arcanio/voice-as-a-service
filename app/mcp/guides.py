@@ -43,9 +43,14 @@ GUIDES = {
      con `end_call`).
    - Textos de comportamiento, con un texto sugerido: `channels.voice|whatsapp|webchat.instructions`
      (va antes del `prompt` según el canal), `analysis.summary_instructions`, `handoff.summary_prompt`
-     (el resumen para la persona del equipo) y `turn_attention.repeat_when` (cuándo repetir la última
-     respuesta). Si no los mandás, se guardan con el sugerido (`get_agent` los muestra); `""` no
-     agrega nada. Son texto literal, sin `{{variables}}`.
+     (el resumen para la persona del equipo), `turn_attention.repeat_when` (cuándo repetir la última
+     respuesta), `knowledge.when` (cuándo buscar en la base de conocimiento) y
+     `knowledge.gaps.instructions` (qué pregunta cuenta como sin respuesta). Si no los mandás, se guardan con
+     el sugerido (`get_agent` los muestra); `""` no agrega nada. Son texto literal, sin `{{variables}}`.
+   - `knowledge` (opcional, no con `external`): la base de conocimiento del cliente. `bases` son los slugs de
+     las bases del cliente que el agente busca con la herramienta `search_knowledge`; `when` (hasta 300) es cuándo
+     buscarla; `max_results` (1 a 5) cuántas entradas devuelve; `gaps` activa los huecos (preguntas sin respuesta
+     que el equipo revisa) con su `base` sugerida e `instructions`.
 4. `validate_agent_definition` hasta que no tenga errores, y `create_agent` (o `update_agent_definition`
    si ya existe: cada cambio es una versión nueva).
 5. Probarlo por texto: `test_agent_start` y varios `test_agent_turn` como si fueras el cliente final,

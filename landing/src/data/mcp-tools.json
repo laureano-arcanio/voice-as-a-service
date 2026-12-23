@@ -61,6 +61,12 @@
    "default": true
   },
   {
+   "id": "knowledge",
+   "title": "Base de conocimiento: bases, entradas, medios, huecos y búsqueda",
+   "core": false,
+   "default": true
+  },
+  {
    "id": "inference",
    "title": "Motores sueltos: transcribir y sintetizar voz (con API key)",
    "core": false,
@@ -199,6 +205,15 @@
    "id": "whatsapp_qr",
    "name": "WhatsApp por QR (no oficial)",
    "plans": {}
+  },
+  {
+   "id": "knowledge",
+   "name": "Base de conocimiento",
+   "plans": {
+    "Mostrador": "10 entradas",
+    "Sucursal": "50 entradas",
+    "Red": "sin tope"
+   }
   }
  ],
  "tools": [
@@ -1772,6 +1787,222 @@
    "kind": "confirmar",
    "features": [
     "team"
+   ],
+   "oauth": false,
+   "api_key": false
+  },
+  {
+   "name": "list_knowledge_bases",
+   "toolset": "knowledge",
+   "title": "Bases de conocimiento",
+   "description": "Las bases de conocimiento del cliente: qué hay en cada una (la descripción es lo que lee el modelo para elegir) y los agentes que la usan.",
+   "kind": "lectura",
+   "features": [
+    "knowledge"
+   ],
+   "oauth": false,
+   "api_key": false
+  },
+  {
+   "name": "list_knowledge_entries",
+   "toolset": "knowledge",
+   "title": "Entradas de una base",
+   "description": "Las entradas (pregunta/respuesta) de una base, paginadas, con `q` para buscarlas por texto. Cada una con si está activa y si tiene embedding.",
+   "kind": "lectura",
+   "features": [
+    "knowledge"
+   ],
+   "oauth": false,
+   "api_key": false
+  },
+  {
+   "name": "list_knowledge_gaps",
+   "toolset": "knowledge",
+   "title": "Huecos de conocimiento",
+   "description": "Las preguntas que el agente no supo responder o derivó (y las que contestó el equipo), agrupadas por parecido y ordenadas por ocurrencias, con las conversaciones de origen (la más nueva primero), el borrador del equipo y la entrada parecida. Si un hueco volvió a quedar pendiente trae `answered_at` (cuándo se respondió) y `answered_entry` (la entrada que lo respondía: id, título, base, si está activa y si la base está en el agente; null si se borró). Devuelve `pending`, el total de pendientes del cliente.",
+   "kind": "lectura",
+   "features": [
+    "knowledge"
+   ],
+   "oauth": false,
+   "api_key": false
+  },
+  {
+   "name": "list_knowledge_media",
+   "toolset": "knowledge",
+   "title": "Medios de una entrada",
+   "description": "Las fotos y videos de una entrada de la base, con su descripción, orden y medidas.",
+   "kind": "lectura",
+   "features": [
+    "knowledge"
+   ],
+   "oauth": false,
+   "api_key": false
+  },
+  {
+   "name": "create_knowledge_base",
+   "toolset": "knowledge",
+   "title": "Crear una base de conocimiento",
+   "description": "Crea una base: `slug` (minúsculas, números y _), `name` y `description` (lo que lee el modelo para elegirla). Solo un Admin del cliente.",
+   "kind": "escritura",
+   "features": [
+    "knowledge"
+   ],
+   "oauth": false,
+   "api_key": false
+  },
+  {
+   "name": "update_knowledge_base",
+   "toolset": "knowledge",
+   "title": "Editar una base de conocimiento",
+   "description": "Cambia el nombre o la descripción de una base (el slug no se cambia). Solo un Admin del cliente.",
+   "kind": "escritura",
+   "features": [
+    "knowledge"
+   ],
+   "oauth": false,
+   "api_key": false
+  },
+  {
+   "name": "delete_knowledge_base",
+   "toolset": "knowledge",
+   "title": "Borrar una base de conocimiento",
+   "description": "Borra una base (con sus entradas) que ningún agente use. Solo un Admin del cliente.",
+   "kind": "confirmar",
+   "features": [
+    "knowledge"
+   ],
+   "oauth": false,
+   "api_key": false
+  },
+  {
+   "name": "create_knowledge_entry",
+   "toolset": "knowledge",
+   "title": "Crear una entrada",
+   "description": "Suma una entrada a una base: `title` (la pregunta) y `content` (la respuesta, hasta 4.000 caracteres; vacío si la entrada va a tener fotos o videos).",
+   "kind": "escritura",
+   "features": [
+    "knowledge"
+   ],
+   "oauth": false,
+   "api_key": false
+  },
+  {
+   "name": "update_knowledge_entry",
+   "toolset": "knowledge",
+   "title": "Editar una entrada",
+   "description": "Cambia la pregunta, la respuesta o la activa/desactiva (`enabled`).",
+   "kind": "escritura",
+   "features": [
+    "knowledge"
+   ],
+   "oauth": false,
+   "api_key": false
+  },
+  {
+   "name": "delete_knowledge_entry",
+   "toolset": "knowledge",
+   "title": "Borrar una entrada",
+   "description": "Borra una entrada de una base.",
+   "kind": "confirmar",
+   "features": [
+    "knowledge"
+   ],
+   "oauth": false,
+   "api_key": false
+  },
+  {
+   "name": "import_knowledge_entries",
+   "toolset": "knowledge",
+   "title": "Importar entradas en CSV",
+   "description": "Carga entradas desde un CSV (UTF-8, coma o punto y coma, encabezado opcional): columnas `base,pregunta,respuesta` o `pregunta,respuesta` (la base puede venir por columna o tomarla la ruta). Devuelve cuántas se crearon y las filas inválidas con el motivo.",
+   "kind": "escritura",
+   "features": [
+    "knowledge"
+   ],
+   "oauth": false,
+   "api_key": false
+  },
+  {
+   "name": "search_knowledge",
+   "toolset": "knowledge",
+   "title": "Probar la búsqueda",
+   "description": "La misma búsqueda que usa el agente con la base de conocimiento: semántica (por significado) y léxica (por palabras), combinadas, con los puntajes de cada una. `bases` limita a esas bases; sin `bases`, todas las del cliente. `channel` voice, whatsapp o webchat (para los medios). No cambia nada.",
+   "kind": "lectura",
+   "features": [
+    "knowledge"
+   ],
+   "oauth": false,
+   "api_key": false
+  },
+  {
+   "name": "answer_knowledge_gap",
+   "toolset": "knowledge",
+   "title": "Responder un hueco",
+   "description": "Crea una entrada con la respuesta a un hueco pendiente (source=gap) en la base indicada y lo marca respondido. `title` y `content` se pueden editar; si faltan, se usa la pregunta del hueco y una respuesta vacía (para agregarle fotos o videos después).",
+   "kind": "escritura",
+   "features": [
+    "knowledge"
+   ],
+   "oauth": false,
+   "api_key": false
+  },
+  {
+   "name": "merge_knowledge_gap",
+   "toolset": "knowledge",
+   "title": "Fusionar un hueco con una entrada",
+   "description": "Marca el hueco respondido y lo vincula a una entrada existente; si viene `content`, reemplaza la respuesta de la entrada (y la reembebe).",
+   "kind": "escritura",
+   "features": [
+    "knowledge"
+   ],
+   "oauth": false,
+   "api_key": false
+  },
+  {
+   "name": "dismiss_knowledge_gap",
+   "toolset": "knowledge",
+   "title": "Descartar un hueco",
+   "description": "Descarta un hueco pendiente: no se borra la conversación de origen y una pregunta parecida no lo reabre.",
+   "kind": "escritura",
+   "features": [
+    "knowledge"
+   ],
+   "oauth": false,
+   "api_key": false
+  },
+  {
+   "name": "upload_knowledge_media",
+   "toolset": "knowledge",
+   "title": "Subir una foto o un video a una entrada",
+   "description": "Sube una foto o un video a una entrada de la base (hasta 5 por entrada, hasta 16 MB). El archivo va en `data_base64` (base64) o en `url` (https pública; se baja y valida). La `description` es obligatoria (hasta 200 caracteres): es lo que la búsqueda usa para encontrarlo. Un video tiene que ser H.264 + AAC.",
+   "kind": "escritura",
+   "features": [
+    "knowledge"
+   ],
+   "oauth": false,
+   "api_key": false
+  },
+  {
+   "name": "update_knowledge_media",
+   "toolset": "knowledge",
+   "title": "Editar un medio de la base",
+   "description": "Cambia la descripción o el orden (`position`) de un medio de una entrada.",
+   "kind": "escritura",
+   "features": [
+    "knowledge"
+   ],
+   "oauth": false,
+   "api_key": false
+  },
+  {
+   "name": "delete_knowledge_media",
+   "toolset": "knowledge",
+   "title": "Borrar un medio de la base",
+   "description": "Borra una foto o un video de una entrada.",
+   "kind": "confirmar",
+   "features": [
+    "knowledge"
    ],
    "oauth": false,
    "api_key": false

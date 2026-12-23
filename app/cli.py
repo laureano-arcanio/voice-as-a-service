@@ -6,6 +6,7 @@
     python -m app.cli wa-account PHONE_NUMBER_ID --waba WABA --display "+1 555 145 6632" \
         --client atentina --agent SLUG [--name ...]   # conecta un numero de WhatsApp (idempotente)
     python -m app.cli agents-reference [--slug SLUG] [--apply]  # pasa a los agentes de Atentina la version reescrita de la referencia
+    python -m app.cli knowledge-reindex                  # fuerza el recalculo de embeddings (la app lo hace sola)
 
 seed deja lo minimo para operar despues de migrar (todo idempotente: solo crea lo que falta):
 - tier "Interno" (sin limites) y cliente "atentina" (nosotros): loadtest, pruebas, la demo de la
@@ -14,7 +15,9 @@ seed deja lo minimo para operar despues de migrar (todo idempotente: solo crea l
   referencia landing_* (slug sin el prefijo), los que atiende la demo (/api/v1/demo, DEMO_AGENTS).
   Salen de app/agents/reference/; los demas de ahi (eval, tests) no se siembran;
 - el numero de Anura (ANURA_DID), atendido por el agente WORKFLOW_ID (demo_booking si no esta);
-- el admin ADMIN_EMAIL / ADMIN_PASSWORD si no existe.
+- el admin ADMIN_EMAIL / ADMIN_PASSWORD si no existe;
+- en el catalogo de inferencia, el modelo de chat del .env si no hay modelos de chat y, con
+  EMBEDDINGS_API_KEY, el default de embeddings (atentina-embeddings-v1, EMBEDDINGS_MODEL).
 """
 import argparse
 import difflib
@@ -29,8 +32,8 @@ from sqlalchemy.orm import Session
 from .agents.templates import load_reference, reference_data, reference_ids
 from .config import settings
 from .db import get_sessionmaker, utcnow
-from .llm.catalog import DEFAULT_SLUG
-from .llm.spec import env_spec
+from .llm.catalog import DEFAULT_EMBEDDING_SLUG, DEFAULT_SLUG
+from .llm.spec import OPENROUTER_URL, env_spec
 from .models import (
     Agent,
     ApiKey,
@@ -93,9 +96,9 @@ def _ensure_agents(s: Session, client: Client, agents: dict[str, str]) -> None:
 
 
 def seed_inference(s: Session) -> None:
-    """Catalogo de inferencia: si no hay modelos, el servidor y el modelo del .env como default
+    """Catalogo de inferencia: si no hay modelos de chat, el servidor y el modelo del .env como default
     (docs/features/LLM_CONEXIONES.md, "Modelos de Atentina"). Idempotente."""
-    if s.scalar(select(InferenceModel.id).limit(1)) is not None:
+    if s.scalar(select(InferenceModel.id).where(InferenceModel.task == "chat").limit(1)) is not None:
         return
     spec = env_spec()
     server = InferenceServer(name="vLLM propio", kind="openai_compatible", base_url=spec.server.base_url,
@@ -105,16 +108,53 @@ def seed_inference(s: Session) -> None:
     s.flush()
     s.add(InferenceModel(
         slug=DEFAULT_SLUG, label=spec.label, description="El modelo del .env (VLLM_LLM_MODEL)",
-        server_id=server.id, model=spec.model, provider=spec.provider, reasoning=spec.dialect.reasoning,
-        params=sorted(spec.dialect.params), defaults=spec.defaults,
+        server_id=server.id, model=spec.model, task="chat", provider=spec.provider,
+        reasoning=spec.dialect.reasoning, params=sorted(spec.dialect.params), defaults=spec.defaults,
         thinking_defaults=spec.thinking_defaults, is_default=True, enabled=True))
     _log("catalogo de inferencia: modelo default del .env creado")
+
+
+def seed_embeddings(s: Session) -> None:
+    """Modelo default de embeddings del catalogo: si no hay ninguno y EMBEDDINGS_API_KEY esta, crea el servidor
+    (openrouter si la URL es la de OpenRouter; si no, openai_compatible) con la key cifrada y el modelo
+    DEFAULT_EMBEDDING_SLUG (`EMBEDDINGS_MODEL`, `EMBEDDINGS_QUERY_PREFIX`). Idempotente. Sin key o sin
+    WA_TOKEN_KEY, log y nada (docs/features/LLM_CONEXIONES.md, "Modelos de Atentina")."""
+    if s.scalar(select(InferenceModel.id).where(InferenceModel.task == "embedding").limit(1)) is not None:
+        return
+    if not settings.embeddings_api_key:
+        _log("embeddings: sin EMBEDDINGS_API_KEY; no se crea el default de embeddings")
+        return
+    from .services.errors import ServiceError
+    from .services.inference_catalog import check_server_url
+    from .whatsapp import crypto
+    url = settings.embeddings_url.strip().rstrip("/")
+    kind = "openrouter" if url == OPENROUTER_URL else "openai_compatible"
+    try:
+        base_url = check_server_url(kind, url)
+        api_key_enc = crypto.encrypt(settings.embeddings_api_key)
+    except crypto.TokenKeyMissing:
+        _log("embeddings: falta WA_TOKEN_KEY; no se crea el default de embeddings")
+        return
+    except ServiceError as e:
+        _log(f"embeddings: no se crea el default ({e.message})")
+        return
+    server = InferenceServer(name="Embeddings", kind=kind, base_url=base_url, api_key_enc=api_key_enc,
+                             last4=settings.embeddings_api_key[-4:], enabled=True)
+    s.add(server)
+    s.flush()
+    s.add(InferenceModel(
+        slug=DEFAULT_EMBEDDING_SLUG, label="Embeddings",
+        description="El modelo de embeddings del .env (EMBEDDINGS_MODEL)", server_id=server.id,
+        model=settings.embeddings_model, task="embedding", query_prefix=settings.embeddings_query_prefix,
+        is_default=True, enabled=True))
+    _log("catalogo de inferencia: modelo default de embeddings creado")
 
 
 def seed(s: Session) -> None:
     client = _client(s, INTERNAL_CLIENT)
     _ensure_agents(s, client, {rid: rid for rid in SEED_AGENTS})
     seed_inference(s)
+    seed_embeddings(s)
 
     did = os.getenv("ANURA_DID", "").strip()
     if did:
@@ -289,6 +329,23 @@ def agents_reference(s: Session, apply: bool, slug: str | None = None, client_sl
     return changed
 
 
+def knowledge_reindex(s: Session) -> None:
+    """Fuerza el recálculo de los embeddings pendientes o de otra huella: rondas hasta vaciar (o tres sin avance).
+    Imprime cuántos textos reembebió."""
+    import asyncio
+
+    from sqlalchemy.orm import sessionmaker
+
+    from .services import knowledge
+    sessions = sessionmaker(bind=s.get_bind(), expire_on_commit=False)
+    try:
+        n = asyncio.run(knowledge.embed_until_done(sessions))
+    except Exception:
+        _log("no se pudo reindexar (ver los logs)")
+        raise
+    _log(f"{n} textos reembebidos")
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -308,6 +365,7 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("agents-reference", help="pasa a los agentes de atentina la version reescrita de la referencia")
     p.add_argument("--slug", default=None, help="solo ese agente")
     p.add_argument("--apply", action="store_true", help="sin esto solo muestra el diff")
+    p = sub.add_parser("knowledge-reindex", help="fuerza el recalculo de embeddings pendientes o de otra huella (la app lo hace sola); idempotente")
     args = parser.parse_args(argv)
     with get_sessionmaker()() as s:
         if args.cmd == "seed":
@@ -321,6 +379,8 @@ def main(argv: list[str] | None = None) -> None:
             wa_account(s, args.phone_number_id, args.waba, args.display, args.client, args.agent, args.name)
         elif args.cmd == "agents-reference":
             agents_reference(s, args.apply, args.slug)
+        elif args.cmd == "knowledge-reindex":
+            knowledge_reindex(s)
 
 
 if __name__ == "__main__":

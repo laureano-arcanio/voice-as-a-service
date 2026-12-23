@@ -24,6 +24,7 @@ import { WelcomeModal } from '@/features/auth/WelcomeModal';
 import { useOnboarding } from '@/features/onboarding/api';
 import { OnboardingWizard } from '@/features/onboarding/OnboardingWizard';
 import { usePlanFeatures } from '@/features/billing/features';
+import { useKnowledgePendingCount } from '@/features/knowledge/api';
 import { notifyError } from '@/lib/notify';
 import { CallBar } from '@/features/phone/CallBar';
 import { CallProvider } from '@/features/phone/CallProvider';
@@ -76,6 +77,7 @@ function LayoutShell() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const plan = usePlanFeatures().data;
+  const pendingGaps = useKnowledgePendingCount(plan?.features?.knowledge?.enabled === true);
   // Marca blanca (docs/ARQUITECTURA.md): logo y colores del cliente en el header; con la vista previa de un
   // admin, un aviso para salir.
   const branding = useBranding();
@@ -116,6 +118,15 @@ function LayoutShell() {
           <Tooltip label={`No incluido en tu plan ${plan?.tier_name ?? ''}`} withArrow position="right">
             <IconLock size={14} color="var(--mantine-color-dimmed)" aria-label="No incluido en tu plan" />
           </Tooltip>
+        </Group>
+      );
+    if (item.to === '/knowledge' && (pendingGaps.data ?? 0) > 0)
+      return (
+        <Group gap={6} wrap="nowrap" justify="space-between">
+          {item.label}
+          <Badge color="yellow" variant="light">
+            {pendingGaps.data}
+          </Badge>
         </Group>
       );
     return item.label;

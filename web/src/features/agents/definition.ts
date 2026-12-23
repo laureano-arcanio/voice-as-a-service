@@ -43,6 +43,14 @@ export interface WorkflowView {
   fields: FieldSpec[];
   /** Herramientas del cliente (APIs y codigo), por slug. */
   clientTools: { tool: string }[];
+  /** Base de conocimiento (docs/features/CONOCIMIENTO.md); null si no tiene bloque. */
+  knowledge: {
+    bases: string[];
+    when: string;
+    mediaWhen: string;
+    maxResults: number;
+    gaps: { enabled: boolean; base: string | null; instructions: string };
+  } | null;
 }
 
 const obj = (x: unknown): Record<string, unknown> =>
@@ -56,6 +64,8 @@ const value = (x: unknown): string =>
 export function readWorkflow(d: Definition): WorkflowView {
   const agent = obj(d.agent);
   const analysis = obj(d.analysis);
+  const knowledge = d.knowledge != null && typeof d.knowledge === 'object' ? obj(d.knowledge) : null;
+  const gaps = knowledge ? obj(knowledge.gaps) : {};
   const fields = (Array.isArray(analysis.fields) ? analysis.fields : []).map((raw): FieldSpec => {
     const f = obj(raw);
     return {
@@ -100,6 +110,19 @@ export function readWorkflow(d: Definition): WorkflowView {
     clientTools: (Array.isArray(d.tools) ? d.tools : [])
       .filter((raw) => obj(raw).tool != null)
       .map((raw) => ({ tool: str(obj(raw).tool) })),
+    knowledge: knowledge
+      ? {
+          bases: (Array.isArray(knowledge.bases) ? knowledge.bases : []).map(str),
+          when: str(knowledge.when),
+          mediaWhen: str(knowledge.media_when),
+          maxResults: typeof knowledge.max_results === 'number' ? knowledge.max_results : 3,
+          gaps: {
+            enabled: gaps.enabled === true,
+            base: typeof gaps.base === 'string' && gaps.base ? gaps.base : null,
+            instructions: str(gaps.instructions),
+          },
+        }
+      : null,
   };
 }
 

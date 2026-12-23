@@ -10906,7 +10906,7 @@
      "admin-llm"
     ],
     "summary": "Test Model",
-    "description": "La prueba de salida JSON guiada de las BYOK, con este modelo; guarda el resultado.",
+    "description": "La prueba del modelo y guarda el resultado: en chat, la salida JSON guiada de las BYOK (`json_schema`);\nen embeddings, dos textos embebidos («N dimensiones · M ms»).",
     "operationId": "test_model_api_v1_admin_llm_models__model_id__test_post",
     "security": [
      {
@@ -10931,6 +10931,74 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/InferenceCatalogModelOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/llm-models/{model_id}/reindex-preview": {
+   "get": {
+    "tags": [
+     "admin-llm"
+    ],
+    "summary": "Reindex Preview",
+    "description": "Lo que se reindexaría al cambiar el modelo de un modelo de embeddings: filas, tokens estimados y costo.",
+    "operationId": "reindex_preview_api_v1_admin_llm_models__model_id__reindex_preview_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "model_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Model Id"
+      }
+     },
+     {
+      "name": "model",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 128
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "El modelo que se va a poner; sin él, el actual",
+       "title": "Model"
+      },
+      "description": "El modelo que se va a poner; sin él, el actual"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InferenceReindexPreviewOut"
         }
        }
       }
@@ -18658,6 +18726,1237 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/WebChatDetail"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/clients/{client_id}/knowledge-bases": {
+   "get": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "List Bases",
+    "operationId": "list_bases_api_v1_clients__client_id__knowledge_bases_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "client_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Client Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/KnowledgeBaseOut"
+         },
+         "title": "Response List Bases Api V1 Clients  Client Id  Knowledge Bases Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Create Base",
+    "operationId": "create_base_api_v1_clients__client_id__knowledge_bases_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "client_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Client Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/KnowledgeBaseIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/KnowledgeBaseOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/clients/{client_id}/knowledge-bases/{slug}": {
+   "patch": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Update Base",
+    "operationId": "update_base_api_v1_clients__client_id__knowledge_bases__slug__patch",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "client_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Client Id"
+      }
+     },
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Slug"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/KnowledgeBaseUpdate"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/KnowledgeBaseOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Delete Base",
+    "description": "409 `knowledge_base_in_use` si un agente vigente la usa.",
+    "operationId": "delete_base_api_v1_clients__client_id__knowledge_bases__slug__delete",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "client_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Client Id"
+      }
+     },
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Slug"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/clients/{client_id}/knowledge-bases/{slug}/entries": {
+   "get": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "List Entries",
+    "operationId": "list_entries_api_v1_clients__client_id__knowledge_bases__slug__entries_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "client_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Client Id"
+      }
+     },
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Slug"
+      }
+     },
+     {
+      "name": "q",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "Busca en pregunta, respuesta y medios",
+       "title": "Q"
+      },
+      "description": "Busca en pregunta, respuesta y medios"
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 0,
+       "default": 0,
+       "title": "Offset"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 100,
+       "minimum": 1,
+       "default": 50,
+       "title": "Limit"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/KnowledgeEntryPage"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Create Entry",
+    "operationId": "create_entry_api_v1_clients__client_id__knowledge_bases__slug__entries_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "client_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Client Id"
+      }
+     },
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Slug"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/KnowledgeEntryIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/KnowledgeEntryOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/clients/{client_id}/knowledge-bases/{slug}/entries/{entry_id}": {
+   "patch": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Update Entry",
+    "operationId": "update_entry_api_v1_clients__client_id__knowledge_bases__slug__entries__entry_id__patch",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "client_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Client Id"
+      }
+     },
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Slug"
+      }
+     },
+     {
+      "name": "entry_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Entry Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/KnowledgeEntryUpdate"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/KnowledgeEntryOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Delete Entry",
+    "operationId": "delete_entry_api_v1_clients__client_id__knowledge_bases__slug__entries__entry_id__delete",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "client_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Client Id"
+      }
+     },
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Slug"
+      }
+     },
+     {
+      "name": "entry_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Entry Id"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/clients/{client_id}/knowledge-bases/{slug}/entries/import": {
+   "post": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Import Entries",
+    "description": "CSV todo o nada (una transacción): `base,pregunta,respuesta` o `pregunta,respuesta`; la base puede\nvenir por columna o tomarla la ruta. Acepta el texto en el cuerpo (MCP y API) o un archivo `file`\n(UTF-8 con o sin BOM, o cp1252 como lo guarda Excel). Las filas inválidas vuelven en `errors` con su\nnúmero de línea; el parseo, la inserción y el commit corren en un hilo con su propia sesión y los\nembeddings después de responder.",
+    "operationId": "import_entries_api_v1_clients__client_id__knowledge_bases__slug__entries_import_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "client_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Client Id"
+      }
+     },
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Slug"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/KnowledgeImportOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/KnowledgeImportIn"
+       }
+      },
+      "multipart/form-data": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "file": {
+          "type": "string",
+          "format": "binary"
+         }
+        },
+        "required": [
+         "file"
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/clients/{client_id}/knowledge/search": {
+   "post": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Search Knowledge",
+    "description": "Lo mismo que usa el agente (`search_knowledge`), con los puntajes de la fusión semántica + léxica.\nSin `bases`, busca en todas las del cliente (explícitas: `search` exige la lista). Si no se pudo\nembeber la consulta, `ok` es false, `results` vacío y `reason` el motivo.",
+    "operationId": "search_knowledge_api_v1_clients__client_id__knowledge_search_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "client_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Client Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/KnowledgeSearchIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/KnowledgeSearchOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/clients/{client_id}/knowledge-bases/{slug}/entries/{entry_id}/media": {
+   "get": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "List Media",
+    "operationId": "list_media_api_v1_clients__client_id__knowledge_bases__slug__entries__entry_id__media_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "client_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Client Id"
+      }
+     },
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Slug"
+      }
+     },
+     {
+      "name": "entry_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Entry Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/KnowledgeMediaOut"
+         },
+         "title": "Response List Media Api V1 Clients  Client Id  Knowledge Bases  Slug  Entries  Entry Id  Media Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Upload Media",
+    "description": "Sube una foto o un video (hasta 5 por entrada; `media_storage_mb == 0`: 403). El archivo se normaliza\nen un hilo (`tool_media._normalize`); un video no H.264 + AAC da 422 con el motivo. El embedding de la\nentrada queda para después de responder (fuera del lock de medios).",
+    "operationId": "upload_media_api_v1_clients__client_id__knowledge_bases__slug__entries__entry_id__media_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "client_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Client Id"
+      }
+     },
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Slug"
+      }
+     },
+     {
+      "name": "entry_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Entry Id"
+      }
+     }
+    ],
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/KnowledgeMediaOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/KnowledgeMediaUploadIn"
+       }
+      },
+      "multipart/form-data": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "file": {
+          "type": "string",
+          "format": "binary"
+         },
+         "description": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "file",
+         "description"
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/clients/{client_id}/knowledge-media/{media_id}": {
+   "patch": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Update Media",
+    "description": "Edita la descripción o el orden (`position`) de un medio de la base; el embedding se recalcula después\nde responder.",
+    "operationId": "update_media_api_v1_clients__client_id__knowledge_media__media_id__patch",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "client_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Client Id"
+      }
+     },
+     {
+      "name": "media_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Media Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/KnowledgeMediaUpdate"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/KnowledgeMediaOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Delete Media",
+    "operationId": "delete_media_api_v1_clients__client_id__knowledge_media__media_id__delete",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "client_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Client Id"
+      }
+     },
+     {
+      "name": "media_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Media Id"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/clients/{client_id}/knowledge-media/{media_id}/file": {
+   "get": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Get Media File",
+    "description": "La foto o el video de la base para el panel (como `routers/calls.py`). 404 de otro cliente o sin archivo.",
+    "operationId": "get_media_file_api_v1_clients__client_id__knowledge_media__media_id__file_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "client_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Client Id"
+      }
+     },
+     {
+      "name": "media_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Media Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/clients/{client_id}/knowledge-gaps": {
+   "get": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "List Knowledge Gaps",
+    "description": "Los huecos del cliente, por ocurrencias descendente. `pending` es el total pendiente (contador).",
+    "operationId": "list_knowledge_gaps_api_v1_clients__client_id__knowledge_gaps_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "client_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Client Id"
+      }
+     },
+     {
+      "name": "status",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^(pending|answered|dismissed|all)$",
+       "description": "pending (default), answered, dismissed o all",
+       "default": "pending",
+       "title": "Status"
+      },
+      "description": "pending (default), answered, dismissed o all"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/KnowledgeGapPage"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/clients/{client_id}/knowledge-gaps/{gap_id}/answer": {
+   "post": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Answer Knowledge Gap",
+    "description": "Crea la entrada en la base (source=gap) y marca el hueco respondido.",
+    "operationId": "answer_knowledge_gap_api_v1_clients__client_id__knowledge_gaps__gap_id__answer_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "client_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Client Id"
+      }
+     },
+     {
+      "name": "gap_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Gap Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/KnowledgeGapAnswerIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/KnowledgeGapActionOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/clients/{client_id}/knowledge-gaps/{gap_id}/merge": {
+   "post": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Merge Knowledge Gap",
+    "description": "Fusiona el hueco con una entrada existente; si viene `content`, actualiza su respuesta.",
+    "operationId": "merge_knowledge_gap_api_v1_clients__client_id__knowledge_gaps__gap_id__merge_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "client_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Client Id"
+      }
+     },
+     {
+      "name": "gap_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Gap Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/KnowledgeGapMergeIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/KnowledgeGapActionOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/clients/{client_id}/knowledge-gaps/{gap_id}/dismiss": {
+   "post": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Dismiss Knowledge Gap",
+    "description": "Descarta el hueco: una pregunta parecida no lo reabre.",
+    "operationId": "dismiss_knowledge_gap_api_v1_clients__client_id__knowledge_gaps__gap_id__dismiss_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "client_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Client Id"
+      }
+     },
+     {
+      "name": "gap_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Gap Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/KnowledgeGapActionOut"
         }
        }
       }
@@ -27095,6 +28394,16 @@
       "title": "Model",
       "description": "El id del modelo en el servidor"
      },
+     "task": {
+      "type": "string",
+      "enum": [
+       "chat",
+       "embedding"
+      ],
+      "title": "Task",
+      "description": "chat (conversación) o embedding (base de conocimiento); inmutable",
+      "default": "chat"
+     },
      "provider": {
       "anyOf": [
        {
@@ -27133,6 +28442,13 @@
       "additionalProperties": true,
       "type": "object",
       "title": "Thinking Defaults"
+     },
+     "query_prefix": {
+      "type": "string",
+      "maxLength": 500,
+      "title": "Query Prefix",
+      "description": "Prefijo que se antepone solo a la consulta (embeddings; Qwen3-Embedding lo pide)",
+      "default": ""
      },
      "is_default": {
       "type": "boolean",
@@ -27180,6 +28496,14 @@
       "type": "string",
       "title": "Model"
      },
+     "task": {
+      "type": "string",
+      "enum": [
+       "chat",
+       "embedding"
+      ],
+      "title": "Task"
+     },
      "provider": {
       "anyOf": [
        {
@@ -27217,6 +28541,10 @@
       "additionalProperties": true,
       "type": "object",
       "title": "Thinking Defaults"
+     },
+     "query_prefix": {
+      "type": "string",
+      "title": "Query Prefix"
      },
      "is_default": {
       "type": "boolean",
@@ -27259,6 +28587,17 @@
       "description": "Agentes vigentes que la usan",
       "default": 0
      },
+     "index": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/InferenceIndexOut"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Avance del reindexado; solo en el default de embeddings"
+     },
      "created_at": {
       "type": "string",
       "format": "date-time",
@@ -27278,11 +28617,13 @@
      "description",
      "server_id",
      "model",
+     "task",
      "provider",
      "reasoning",
      "params",
      "defaults",
      "thinking_defaults",
+     "query_prefix",
      "is_default",
      "enabled",
      "last_test_at",
@@ -27356,6 +28697,22 @@
       ],
       "title": "Model"
      },
+     "task": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "chat",
+         "embedding"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Task",
+      "description": "Inmutable: no se puede cambiar"
+     },
      "provider": {
       "anyOf": [
        {
@@ -27420,6 +28777,18 @@
       ],
       "title": "Thinking Defaults"
      },
+     "query_prefix": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 500
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Query Prefix"
+     },
      "is_default": {
       "anyOf": [
        {
@@ -27445,6 +28814,26 @@
     },
     "type": "object",
     "title": "InferenceCatalogModelPatch"
+   },
+   "InferenceIndexOut": {
+    "properties": {
+     "done": {
+      "type": "integer",
+      "title": "Done",
+      "description": "Entradas y huecos con la huella actual"
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total",
+      "description": "Total de entradas y huecos"
+     }
+    },
+    "type": "object",
+    "required": [
+     "done",
+     "total"
+    ],
+    "title": "InferenceIndexOut"
    },
    "InferenceKeyUsageOut": {
     "properties": {
@@ -27559,6 +28948,45 @@
      "data"
     ],
     "title": "InferenceModelsOut"
+   },
+   "InferenceReindexPreviewOut": {
+    "properties": {
+     "entries": {
+      "type": "integer",
+      "title": "Entries",
+      "description": "Entradas que quedarían con otra huella"
+     },
+     "gaps": {
+      "type": "integer",
+      "title": "Gaps",
+      "description": "Huecos que quedarían con otra huella"
+     },
+     "tokens": {
+      "type": "integer",
+      "title": "Tokens",
+      "description": "Tokens estimados (caracteres / 4)"
+     },
+     "cost_usd": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Cost Usd",
+      "description": "Costo estimado con el precio público de OpenRouter; null si no es OpenRouter o no trae precio"
+     }
+    },
+    "type": "object",
+    "required": [
+     "entries",
+     "gaps",
+     "tokens",
+     "cost_usd"
+    ],
+    "title": "InferenceReindexPreviewOut"
    },
    "InferenceRequestsOut": {
     "properties": {
@@ -28118,6 +29546,1027 @@
     "title": "IpPhoneStatusOut",
     "description": "El teléfono IP de una persona, como lo ve la API y el MCP: sin secretos."
    },
+   "KnowledgeAgentRef": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "slug": {
+      "type": "string",
+      "title": "Slug"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "slug",
+     "name"
+    ],
+    "title": "KnowledgeAgentRef"
+   },
+   "KnowledgeBaseIn": {
+    "properties": {
+     "slug": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{1,63}$",
+      "title": "Slug",
+      "description": "Minusculas, numeros y _ (ej. precios), de 2 a 64"
+     },
+     "name": {
+      "type": "string",
+      "maxLength": 100,
+      "minLength": 1,
+      "title": "Name"
+     },
+     "description": {
+      "type": "string",
+      "maxLength": 500,
+      "title": "Description",
+      "description": "Que hay en la base: la lee el modelo para elegirla",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "slug",
+     "name"
+    ],
+    "title": "KnowledgeBaseIn",
+    "description": "Crear una base de conocimiento del cliente (Admin)."
+   },
+   "KnowledgeBaseOut": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "slug": {
+      "type": "string",
+      "title": "Slug"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "description": {
+      "type": "string",
+      "title": "Description"
+     },
+     "revision": {
+      "type": "integer",
+      "title": "Revision",
+      "description": "Sube con cada cambio de entradas"
+     },
+     "used_by": {
+      "items": {
+       "$ref": "#/components/schemas/KnowledgeAgentRef"
+      },
+      "type": "array",
+      "title": "Used By",
+      "description": "Agentes vigentes que la usan"
+     },
+     "has_media": {
+      "type": "boolean",
+      "title": "Has Media",
+      "description": "Tiene fotos o videos en entradas habilitadas: el agente ofrece send_media"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Updated At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "slug",
+     "name",
+     "description",
+     "revision",
+     "used_by",
+     "has_media",
+     "created_at",
+     "updated_at"
+    ],
+    "title": "KnowledgeBaseOut"
+   },
+   "KnowledgeBaseUpdate": {
+    "properties": {
+     "name": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 100,
+        "minLength": 1
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     },
+     "description": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 500
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Description"
+     }
+    },
+    "type": "object",
+    "title": "KnowledgeBaseUpdate",
+    "description": "PATCH: solo los campos enviados reemplazan a los anteriores; el slug no se cambia."
+   },
+   "KnowledgeEntryIn": {
+    "properties": {
+     "title": {
+      "type": "string",
+      "maxLength": 300,
+      "minLength": 1,
+      "title": "Title",
+      "description": "La pregunta (lo que la persona podria preguntar)"
+     },
+     "content": {
+      "type": "string",
+      "maxLength": 4000,
+      "title": "Content",
+      "description": "La respuesta; vacio si la entrada tiene medios",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "title"
+    ],
+    "title": "KnowledgeEntryIn",
+    "description": "Crear una entrada (pregunta/respuesta). El contenido puede quedar vacio si la entrada tiene medios."
+   },
+   "KnowledgeEntryOut": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "base": {
+      "type": "string",
+      "title": "Base",
+      "description": "Slug de la base"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "content": {
+      "type": "string",
+      "title": "Content"
+     },
+     "enabled": {
+      "type": "boolean",
+      "title": "Enabled"
+     },
+     "source": {
+      "type": "string",
+      "enum": [
+       "manual",
+       "gap",
+       "import"
+      ],
+      "title": "Source"
+     },
+     "media_text": {
+      "type": "string",
+      "title": "Media Text",
+      "description": "Texto de las descripciones de los medios, para la busqueda"
+     },
+     "embedded": {
+      "type": "boolean",
+      "title": "Embedded",
+      "description": "Tiene embedding; false: pendiente, lo completa el barrido"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Updated At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "base",
+     "title",
+     "content",
+     "enabled",
+     "source",
+     "media_text",
+     "embedded",
+     "created_at",
+     "updated_at"
+    ],
+    "title": "KnowledgeEntryOut"
+   },
+   "KnowledgeEntryPage": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/KnowledgeEntryOut"
+      },
+      "type": "array",
+      "title": "Items"
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     }
+    },
+    "type": "object",
+    "required": [
+     "items",
+     "total"
+    ],
+    "title": "KnowledgeEntryPage"
+   },
+   "KnowledgeEntryUpdate": {
+    "properties": {
+     "title": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 300,
+        "minLength": 1
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Title"
+     },
+     "content": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 4000
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Content"
+     },
+     "enabled": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Enabled"
+     }
+    },
+    "type": "object",
+    "title": "KnowledgeEntryUpdate",
+    "description": "PATCH: solo los campos enviados; `enabled` la activa o desactiva."
+   },
+   "KnowledgeGapActionOut": {
+    "properties": {
+     "gap_id": {
+      "type": "string",
+      "title": "Gap Id"
+     },
+     "entry_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Entry Id"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "pending",
+       "answered",
+       "dismissed"
+      ],
+      "title": "Status"
+     }
+    },
+    "type": "object",
+    "required": [
+     "gap_id",
+     "entry_id",
+     "status"
+    ],
+    "title": "KnowledgeGapActionOut"
+   },
+   "KnowledgeGapAnswerIn": {
+    "properties": {
+     "base": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{1,63}$",
+      "title": "Base",
+      "description": "Slug de la base donde crear la entrada"
+     },
+     "title": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 300,
+        "minLength": 1
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Title",
+      "description": "Pregunta de la entrada; si falta, la del hueco"
+     },
+     "content": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 4000
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Content",
+      "description": "Respuesta; puede quedar vacia si se le agregan medios despues"
+     }
+    },
+    "type": "object",
+    "required": [
+     "base"
+    ],
+    "title": "KnowledgeGapAnswerIn",
+    "description": "Responder un hueco con una entrada nueva (source=gap)."
+   },
+   "KnowledgeGapAnsweredEntry": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "base": {
+      "type": "string",
+      "title": "Base",
+      "description": "Slug de la base"
+     },
+     "enabled": {
+      "type": "boolean",
+      "title": "Enabled",
+      "description": "Si la entrada esta activa"
+     },
+     "in_agent": {
+      "type": "boolean",
+      "title": "In Agent",
+      "description": "Si la base de la entrada esta en la version vigente del agente del hueco"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "title",
+     "base",
+     "enabled",
+     "in_agent"
+    ],
+    "title": "KnowledgeGapAnsweredEntry"
+   },
+   "KnowledgeGapConversationOut": {
+    "properties": {
+     "conversation_id": {
+      "type": "string",
+      "title": "Conversation Id"
+     },
+     "excerpt": {
+      "type": "string",
+      "title": "Excerpt",
+      "description": "La pregunta de esa conversacion"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "conversation_id",
+     "excerpt",
+     "created_at"
+    ],
+    "title": "KnowledgeGapConversationOut"
+   },
+   "KnowledgeGapEntryRef": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "base": {
+      "type": "string",
+      "title": "Base",
+      "description": "Slug de la base"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "base",
+     "title"
+    ],
+    "title": "KnowledgeGapEntryRef"
+   },
+   "KnowledgeGapMergeIn": {
+    "properties": {
+     "entry_id": {
+      "type": "string",
+      "title": "Entry Id",
+      "description": "La entrada con la que fusionar"
+     },
+     "content": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 4000
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Content",
+      "description": "Si viene, reemplaza el contenido de la entrada"
+     }
+    },
+    "type": "object",
+    "required": [
+     "entry_id"
+    ],
+    "title": "KnowledgeGapMergeIn",
+    "description": "Fusionar un hueco con una entrada existente del cliente."
+   },
+   "KnowledgeGapOut": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "question": {
+      "type": "string",
+      "title": "Question"
+     },
+     "occurrences": {
+      "type": "integer",
+      "title": "Occurrences"
+     },
+     "last_seen_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Last Seen At"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "pending",
+       "answered",
+       "dismissed"
+      ],
+      "title": "Status"
+     },
+     "team_answer": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Team Answer",
+      "description": "Lo que contesto una persona del equipo, como borrador"
+     },
+     "agent_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Agent Id"
+     },
+     "base": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Base",
+      "description": "Slug de la base sugerida para la respuesta"
+     },
+     "entry_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Entry Id",
+      "description": "La entrada creada o fusionada al responder"
+     },
+     "answered_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Answered At",
+      "description": "Cuando se respondio o fusiono; en un pending reabierto, la respuesta anterior"
+     },
+     "answered_entry": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/KnowledgeGapAnsweredEntry"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "La entrada que lo respondia (null si se borro)"
+     },
+     "similar_entry": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/KnowledgeGapEntryRef"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Entrada parecida de las bases del agente"
+     },
+     "conversations": {
+      "items": {
+       "$ref": "#/components/schemas/KnowledgeGapConversationOut"
+      },
+      "type": "array",
+      "title": "Conversations"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "question",
+     "occurrences",
+     "last_seen_at",
+     "status",
+     "team_answer",
+     "agent_id",
+     "base",
+     "entry_id",
+     "similar_entry",
+     "conversations",
+     "created_at"
+    ],
+    "title": "KnowledgeGapOut"
+   },
+   "KnowledgeGapPage": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/KnowledgeGapOut"
+      },
+      "type": "array",
+      "title": "Items"
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total",
+      "description": "Huecos del filtro pedido"
+     },
+     "pending": {
+      "type": "integer",
+      "title": "Pending",
+      "description": "Total de huecos pendientes del cliente (para el contador)"
+     }
+    },
+    "type": "object",
+    "required": [
+     "items",
+     "total",
+     "pending"
+    ],
+    "title": "KnowledgeGapPage"
+   },
+   "KnowledgeImportError": {
+    "properties": {
+     "row": {
+      "type": "integer",
+      "title": "Row",
+      "description": "Numero de linea original (1 = primer registro)"
+     },
+     "message": {
+      "type": "string",
+      "title": "Message"
+     }
+    },
+    "type": "object",
+    "required": [
+     "row",
+     "message"
+    ],
+    "title": "KnowledgeImportError"
+   },
+   "KnowledgeImportOut": {
+    "properties": {
+     "created": {
+      "type": "integer",
+      "title": "Created",
+      "description": "Entradas creadas (las filas validas)"
+     },
+     "errors": {
+      "items": {
+       "$ref": "#/components/schemas/KnowledgeImportError"
+      },
+      "type": "array",
+      "title": "Errors",
+      "description": "Las filas que no entraron, con el motivo"
+     }
+    },
+    "type": "object",
+    "required": [
+     "created",
+     "errors"
+    ],
+    "title": "KnowledgeImportOut"
+   },
+   "KnowledgeMediaOut": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "entry_id": {
+      "type": "string",
+      "title": "Entry Id",
+      "description": "Entrada a la que pertenece"
+     },
+     "tipo": {
+      "type": "string",
+      "title": "Tipo",
+      "description": "imagen o video"
+     },
+     "mime": {
+      "type": "string",
+      "title": "Mime"
+     },
+     "description": {
+      "type": "string",
+      "title": "Description",
+      "description": "Que muestra; es lo que la busqueda ve"
+     },
+     "position": {
+      "type": "integer",
+      "title": "Position",
+      "description": "Orden dentro de la entrada (0 primero)"
+     },
+     "width": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Width"
+     },
+     "height": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Height"
+     },
+     "duration_ms": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Duration Ms"
+     },
+     "bytes": {
+      "type": "integer",
+      "title": "Bytes"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "entry_id",
+     "tipo",
+     "mime",
+     "description",
+     "position",
+     "width",
+     "height",
+     "duration_ms",
+     "bytes",
+     "created_at"
+    ],
+    "title": "KnowledgeMediaOut"
+   },
+   "KnowledgeMediaUpdate": {
+    "properties": {
+     "description": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 200,
+        "minLength": 1
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Description"
+     },
+     "position": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Position"
+     }
+    },
+    "type": "object",
+    "title": "KnowledgeMediaUpdate",
+    "description": "PATCH: solo los campos enviados reemplazan."
+   },
+   "KnowledgeSearchIn": {
+    "properties": {
+     "query": {
+      "type": "string",
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Query"
+     },
+     "bases": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array",
+        "maxItems": 10
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bases",
+      "description": "Solo estas bases (slugs); vacio: todas las del cliente"
+     },
+     "max_results": {
+      "type": "integer",
+      "maximum": 10.0,
+      "minimum": 1.0,
+      "title": "Max Results",
+      "default": 3
+     },
+     "channel": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Channel",
+      "description": "voice, whatsapp o webchat (para los medios)"
+     }
+    },
+    "type": "object",
+    "required": [
+     "query"
+    ],
+    "title": "KnowledgeSearchIn",
+    "description": "Probar la busqueda que usa el agente (docs/features/CONOCIMIENTO.md): la misma consulta, con puntajes."
+   },
+   "KnowledgeSearchMedia": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "tipo": {
+      "type": "string",
+      "title": "Tipo",
+      "description": "imagen o video"
+     },
+     "descripcion": {
+      "type": "string",
+      "title": "Descripcion"
+     },
+     "url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Url",
+      "description": "Ruta del panel para la miniatura"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "tipo",
+     "descripcion"
+    ],
+    "title": "KnowledgeSearchMedia"
+   },
+   "KnowledgeSearchOut": {
+    "properties": {
+     "results": {
+      "items": {
+       "$ref": "#/components/schemas/KnowledgeSearchResult"
+      },
+      "type": "array",
+      "title": "Results"
+     },
+     "ok": {
+      "type": "boolean",
+      "title": "Ok",
+      "description": "Si hubo embedding de la consulta; si es false no hay resultados"
+     },
+     "reason": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reason",
+      "description": "Por que fallo la busqueda (sin modelo, key ilegible, circuito abierto, timeout o error)"
+     }
+    },
+    "type": "object",
+    "required": [
+     "results",
+     "ok",
+     "reason"
+    ],
+    "title": "KnowledgeSearchOut"
+   },
+   "KnowledgeSearchResult": {
+    "properties": {
+     "entry_id": {
+      "type": "string",
+      "title": "Entry Id"
+     },
+     "base": {
+      "type": "string",
+      "title": "Base"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "content": {
+      "type": "string",
+      "title": "Content"
+     },
+     "semantic_score": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Semantic Score",
+      "description": "Coseno contra la consulta; null si entro solo por la lexica"
+     },
+     "lexical_score": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Lexical Score",
+      "description": "Ranking de la busqueda lexica; null si entro solo por la semantica"
+     },
+     "score": {
+      "type": "number",
+      "title": "Score",
+      "description": "La fusion RRF (semantica + lexica)"
+     },
+     "media": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/KnowledgeSearchMedia"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Media",
+      "description": "Fotos y videos de la entrada; solo si el canal los muestra"
+     }
+    },
+    "type": "object",
+    "required": [
+     "entry_id",
+     "base",
+     "title",
+     "content",
+     "semantic_score",
+     "lexical_score",
+     "score"
+    ],
+    "title": "KnowledgeSearchResult"
+   },
    "LegalAcceptIn": {
     "properties": {
      "terms_version": {
@@ -28315,6 +30764,7 @@
        "max_call_links",
        "max_team_members",
        "max_tools",
+       "max_knowledge_entries",
        "media_storage_mb",
        "max_web_widgets",
        "web_chat_conversations_month",
@@ -28414,6 +30864,7 @@
        "max_call_links",
        "max_team_members",
        "max_tools",
+       "max_knowledge_entries",
        "media_storage_mb",
        "max_web_widgets",
        "web_chat_conversations_month",
@@ -28535,6 +30986,7 @@
        "max_call_links",
        "max_team_members",
        "max_tools",
+       "max_knowledge_entries",
        "media_storage_mb",
        "max_web_widgets",
        "web_chat_conversations_month",
@@ -28697,6 +31149,39 @@
        }
       ],
       "title": "Tool"
+     },
+     "origen": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Origen"
+     },
+     "entrada": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Entrada"
+     },
+     "base": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Base"
      }
     },
     "type": "object",
@@ -31671,7 +34156,8 @@
         "advanced_reports",
         "direct_calls",
         "web_chat",
-        "whatsapp_qr"
+        "whatsapp_qr",
+        "knowledge"
        ]
       },
       "type": "object",
@@ -38704,6 +41190,20 @@
       "description": "Herramientas del cliente (APIs y codigo). null: sin tope; 0: no incluido",
       "default": 0
      },
+     "max_knowledge_entries": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Max Knowledge Entries",
+      "description": "Entradas de la base de conocimiento por cliente. null: sin tope; 0: no incluido",
+      "default": 0
+     },
      "media_storage_mb": {
       "anyOf": [
        {
@@ -39105,6 +41605,17 @@
       ],
       "title": "Max Tools"
      },
+     "max_knowledge_entries": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Max Knowledge Entries"
+     },
      "media_storage_mb": {
       "anyOf": [
        {
@@ -39241,6 +41752,7 @@
      "whatsapp",
      "external_agent",
      "max_tools",
+     "max_knowledge_entries",
      "media_storage_mb",
      "code_tools",
      "max_web_widgets",
@@ -39597,6 +42109,18 @@
        }
       ],
       "title": "Max Tools"
+     },
+     "max_knowledge_entries": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Max Knowledge Entries"
      },
      "media_storage_mb": {
       "anyOf": [
@@ -40887,6 +43411,27 @@
       "examples": [
        "Cuando la persona pide que repitas, dice que no escuchó o contesta con una duda"
       ]
+     },
+     "knowledge_when": {
+      "type": "string",
+      "title": "Knowledge When",
+      "examples": [
+       "Cuando te pregunten por algo de la empresa que no está en tus instrucciones…"
+      ]
+     },
+     "knowledge_media_when": {
+      "type": "string",
+      "title": "Knowledge Media When",
+      "examples": [
+       "Cuando la persona pida ver algo, o una foto o un video ayude a responder"
+      ]
+     },
+     "gaps_instructions": {
+      "type": "string",
+      "title": "Gaps Instructions",
+      "examples": [
+       "En knowledge_gaps, las preguntas de la persona sobre la empresa…"
+      ]
      }
     },
     "type": "object",
@@ -40895,7 +43440,10 @@
      "channel_instructions",
      "summary_instructions",
      "handoff_summary_prompt",
-     "repeat_when"
+     "repeat_when",
+     "knowledge_when",
+     "knowledge_media_when",
+     "gaps_instructions"
     ],
     "title": "VariableDefaultsOut",
     "description": "Textos de la plataforma. `analysis_prompt`: el del extractor cuando `analysis.prompt` está vacío (botones\n\"Partir del predeterminado\" y \"Restaurar el predeterminado\"). El resto, los sugeridos de la definición: el valor\nde cada campo cuando falta (`null` o ausente) y el que pone \"Restaurar texto sugerido\"."
@@ -44072,6 +46620,64 @@
     ],
     "title": "WhatsAppInfo",
     "description": "La conversacion por WhatsApp: contacto, numero del negocio y envios fallidos."
+   },
+   "KnowledgeImportIn": {
+    "description": "CSV (coma o punto y coma, encabezado opcional; como archivo, UTF-8 con o sin BOM o cp1252):\n`base,pregunta,respuesta` o `pregunta,respuesta` (la base puede venir por columna o tomarla la ruta).",
+    "properties": {
+     "csv": {
+      "maxLength": 900000,
+      "minLength": 1,
+      "title": "Csv",
+      "type": "string"
+     }
+    },
+    "required": [
+     "csv"
+    ],
+    "title": "KnowledgeImportIn",
+    "type": "object"
+   },
+   "KnowledgeMediaUploadIn": {
+    "description": "Subir una foto o un video a una entrada. Por JSON (`data_base64` o `url` https publica, lo usa el\nMCP) o por multipart con el archivo `file` (el panel). La descripcion es obligatoria.",
+    "properties": {
+     "description": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Description",
+      "type": "string"
+     },
+     "data_base64": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "El archivo en base64 (hasta 16 MB)",
+      "title": "Data Base64"
+     },
+     "url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "URL https publica del archivo (hasta 16 MB)",
+      "title": "Url"
+     }
+    },
+    "required": [
+     "description"
+    ],
+    "title": "KnowledgeMediaUploadIn",
+    "type": "object"
    }
   },
   "securitySchemes": {

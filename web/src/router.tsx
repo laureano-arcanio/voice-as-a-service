@@ -184,6 +184,10 @@ export const routes: RouteObject[] = [
         path: 'agents/:id/*',
         ...page(async () => (await import('@/features/agents/AgentDetailPage')).AgentDetailPage),
       },
+      {
+        path: 'knowledge',
+        ...page(async () => (await import('@/features/knowledge/KnowledgePage')).KnowledgePage),
+      },
       { path: 'voices', ...page(async () => (await import('@/features/voices/VoicesPage')).VoicesPage) },
       {
         path: 'texto-a-voz',

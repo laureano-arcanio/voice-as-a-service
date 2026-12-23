@@ -253,9 +253,12 @@ producción: LiveKit Cloud no se usa. Detalle, formatos de número, síntomas y 
 - El monitoreo, el CRM y Registros vuelven por `restart: unless-stopped`.
 - **Disco de datos de server2** (`DATA_DISK`, ext4, `/etc/fstab` por UUID, antes de Docker, `nofail`): `audios/`
   (`RECORDINGS_DIR`, con el spool `line-spool/` de Asterisk, el Estudio en `studio/`, el contenido de la API de inferencia en
-  `api/` y los medios de las herramientas en `media/`; todo menos `line-spool/` y `media/` se sincroniza sin cifrar a
-  R2; con menos de `API_CONTENT_MIN_FREE_GB` libres no se guarda contenido de la API ni medios) y `backups/` (`BACKUP_DIR`).
+  `api/`, los medios de las herramientas en `media/` y los de la base de conocimiento en `knowledge/`; todo menos
+  `line-spool/` y `media/` se sincroniza sin cifrar a R2; con menos de `API_CONTENT_MIN_FREE_GB` libres no se guarda
+  contenido de la API ni medios) y `backups/` (`BACKUP_DIR`).
   `media/` vive solo en el disco de datos: queda fuera de R2 y del backup y lo vence el barrido de la app (30 días).
+  `knowledge/` (`<cliente>/<sha256>.<ext>`) va al espejo de R2 sin cifrar, como los audios; no lo vence ningún
+  barrido y no se borra en R2 al borrarse en el server.
   `/etc/hdparm.conf` le saca el reposo: la grabación escribe en el
   event loop del worker. Sin montar, el backup falla a propósito y el chequeo avisa.
 
@@ -275,7 +278,7 @@ producción: LiveKit Cloud no se usa. Detalle, formatos de número, síntomas y 
   agentes en JSON, `storage/`, `secrets/` (Google Analytics del CRM y clave del registro MCP),
   certificado SIP y embeddings, cifrados con `deploy/backup-key.asc`, y
   `latest` apunta al último completo. Los **audios** (`RECORDINGS_DIR`, sin `line-spool/` ni `media/`, incluido el
-  Estudio y `api/`) y el **checkpoint del TTS** van como espejo incremental bajo `audios/` y `tts/`, sin
+  Estudio, `api/` y los medios de la base en `knowledge/`) y el **checkpoint del TTS** van como espejo incremental bajo `audios/` y `tts/`, sin
   cifrar: no se re-suben ni se borran al borrarse en el server. Restaurar: `make backup-fetch TTS=1 AUDIOS=1`.
   `make backup-list` lista los últimos. Costo hoy ~5 GB (checkpoint 4,3 GB, audios 254 MB y 60
   instantáneas): dentro del plan gratuito de R2 (10 GB y egress 0). Los audios crecen ~27 MB/día, así que

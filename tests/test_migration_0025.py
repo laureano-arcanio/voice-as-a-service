@@ -30,7 +30,8 @@ def test_0025_upgrade_downgrade_upgrade(tmp_path):
              "'max_web_widgets'", "'web_chat_conversations_month'", "'web_chat_max_concurrent'",
              "'web_chat_turns_month'", "ck_tiers_web_",
              "'max_wa_qr_accounts'", "ck_tiers_wa_qr",
-             "'media_storage_mb'", "ck_tiers_media_storage")      # ... 0036, 0037, 0039, 0062, 0071, 0076 y 0078
+             "'media_storage_mb'", "ck_tiers_media_storage",
+             "'max_knowledge_entries'", "ck_tiers_knowledge_entries")      # ... 0036, 0037, 0039, 0062, 0071, 0076, 0078 y 0079
     assert [d for d in diff if "tiers" in repr(d) and not any(c in repr(d) for c in later)] == []
     assert tuple(rows["Free"])[1:] == (0, "[]", 0, 0, 1)
     assert tuple(rows["Mostrador"])[1:] == (1, "[]", None, None, None)

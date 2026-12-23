@@ -369,6 +369,9 @@ agents-reference: ## Pasa a los agentes de atentina (comercial, demo y landing) 
 dev-agents-reference: ## agents-reference sobre la base de desarrollo. Ej: make dev-agents-reference SLUG=atentina_comercial APPLY=1
 	$(DEV_COMPOSE) exec -T app python -m app.cli agents-reference $(if $(SLUG),--slug $(SLUG)) $(if $(APPLY),--apply)
 
+knowledge-reindex: ## Fuerza el recálculo de embeddings (la app lo hace sola). Idempotente
+	$(COMPOSE) run --rm --no-deps app python -m app.cli knowledge-reindex
+
 create-admin: ## Crea un admin o le cambia la clave (la pide). Ej: make create-admin EMAIL=vos@empresa.com
 	$(COMPOSE) run --rm --no-deps app python -m app.cli create-admin $(EMAIL)
 

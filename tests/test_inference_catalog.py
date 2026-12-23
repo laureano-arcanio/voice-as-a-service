@@ -5,21 +5,42 @@ import asyncio
 import json
 
 import httpx
+import numpy as np
 import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy import select
 
 from app.agents.templates import reference_data
-from app.cli import seed_inference
+from app.cli import seed_embeddings, seed_inference
 from app.config import settings
 from app.conversation.engine import ConversationEngine
 from app.conversation.models import AgentTurn, Workflow
+from app.db import utcnow
 from app.llm import checks
 from app.llm import client as client_module
-from app.llm.catalog import DEFAULT_SLUG, DbCatalog, EnvCatalog, set_catalog
+from app.llm import embeddings as inference_embeddings
+from app.llm import openrouter
+from app.llm.catalog import (
+    DEFAULT_EMBEDDING_SLUG,
+    DEFAULT_SLUG,
+    DbCatalog,
+    EnvCatalog,
+    env_embedding_spec,
+    set_catalog,
+)
 from app.llm.resolver import BREAKER_FAILS, LLMResolver
-from app.llm.spec import env_spec
-from app.models import Agent, InferenceModel, InferenceServer, InferenceServerClient
+from app.llm.spec import OPENROUTER_HEADERS, OPENROUTER_URL, env_spec
+from app.models import (
+    Agent,
+    InferenceModel,
+    InferenceServer,
+    InferenceServerClient,
+    KnowledgeBase,
+    KnowledgeEntry,
+    KnowledgeGap,
+)
+from app.services import inference_catalog as inference_catalog_service
+from app.services import knowledge
 
 from .helpers import FakeLLM
 from .test_api import V1, admin, client_user, make_client  # noqa: F401
@@ -49,6 +70,14 @@ def new_model(admin, server, slug="mi-modelo", **extra):
             "reasoning": "template", "params": ["temperature", "max_tokens", "enable_thinking"],
             "defaults": {"temperature": 0.5, "max_tokens": 128}, "thinking_defaults": {"temperature": 0.5},
             **extra}
+    r = admin.post(f"{V1}/admin/llm-models", json=body)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def new_embedding(admin, server, slug="embeddings", **extra):
+    body = {"slug": slug, "label": slug, "server_id": server["id"], "model": "qwen/qwen3-embedding-8b",
+            "task": "embedding", "query_prefix": "Instruct: x\nQuery: ", **extra}
     r = admin.post(f"{V1}/admin/llm-models", json=body)
     assert r.status_code == 201, r.text
     return r.json()
@@ -546,3 +575,371 @@ def test_fila_con_key_ilegible_no_sirve_ni_cae_a_la_global(api, admin, monkeypat
     monkeypatch.setattr(settings, "wa_token_key", "")
     catalog.refresh()
     assert catalog.available("externo", acme["id"]) is False
+
+
+# --- embeddings en el catalogo (E1, migracion 0080) --------------------------------------------
+
+def test_catalogo_separa_chat_de_embeddings(api, admin):  # noqa: F811
+    seed_default(api)
+    server = new_server(admin, name="OpenRouter", kind="openrouter", api_key="sk-or-v1-1234")
+    emb = new_embedding(admin, server, slug="embeddings", is_default=True)
+    assert (emb["task"], emb["query_prefix"]) == ("embedding", "Instruct: x\nQuery: ")
+    catalog = catalog_of(api)
+
+    # default, entries y get son solo chat.
+    assert catalog.default() == env_spec()
+    assert DEFAULT_SLUG in catalog.entries() and "embeddings" not in catalog.entries()
+    assert catalog.get("embeddings") is None
+    assert catalog.available("embeddings", None) is False
+    assert catalog.access("embeddings", None).allowed is False
+
+    # El default de embeddings sale de la base, con los headers de OpenRouter y el prefijo.
+    spec = catalog.embedding_default()
+    assert (spec.slug, spec.model, spec.url, spec.query_prefix) == (
+        "embeddings", "qwen/qwen3-embedding-8b", OPENROUTER_URL, "Instruct: x\nQuery: ")
+    assert spec.headers == OPENROUTER_HEADERS and spec.key == "sk-or-v1-1234"
+    assert "sk-or-v1-1234" not in repr(spec)
+    assert "embeddings" in catalog.embedding_entries()
+
+    # Ningun agente puede usar un slug de embeddings en una etapa ni en analysis.llm.
+    acme = make_client(admin, "acme")
+    user = client_user(api, admin, acme, email="acme-emb@example.com")
+    r = admin.post(f"{V1}/agents", json={"client_id": acme["id"], "name": "E", "slug": "e",
+                                         "definition": definition("embeddings")})
+    assert r.status_code == 422 and r.json()["errors"][0]["path"] == "llm.stages.0.model", r.text
+    base = reference_data("sales_discovery")
+    r = admin.post(f"{V1}/agents", json={
+        "client_id": acme["id"], "name": "E2", "slug": "e2",
+        "definition": {**base, "analysis": {**base["analysis"], "llm": {"model": "embeddings"}}}})
+    assert r.status_code == 422 and r.json()["errors"][0]["path"] == "analysis.llm.model", r.text
+
+    # GET /llm/models igual que hoy: solo chat, con las mismas claves y sin el de embeddings.
+    models = user.get(f"{V1}/llm/models").json()
+    assert [m["slug"] for m in models] == [DEFAULT_SLUG]
+    assert set(models[0]) == {"slug", "label", "description", "is_default", "params", "defaults",
+                              "thinking_defaults"}
+    assert "embeddings" not in user.get(f"{V1}/llm/params").text
+    rows = {r["slug"]: r for r in admin.get(f"{V1}/admin/llm-models").json()}
+    assert (rows[DEFAULT_SLUG]["task"], rows["embeddings"]["task"], rows["embeddings"]["used_by"]) == (
+        "chat", "embedding", 0)
+
+
+def test_default_por_task_y_task_inmutable(api, admin):
+    server = new_server(admin)
+    chat = new_model(admin, server, slug="chat", is_default=True)
+    emb1 = new_embedding(admin, server, slug="emb1", is_default=True)
+    emb2 = new_embedding(admin, server, slug="emb2")
+    # Marcar otro default de embeddings no toca el de chat.
+    r = admin.patch(f"{V1}/admin/llm-models/{emb2['id']}", json={"is_default": True})
+    assert r.status_code == 200, r.text
+    with api.sessions() as s:
+        rows = {row.slug: row.is_default for row in s.scalars(select(InferenceModel))}
+    assert rows == {"chat": True, "emb1": False, "emb2": True}
+    # El tipo no se cambia.
+    for model in (emb2, chat):
+        r = admin.patch(f"{V1}/admin/llm-models/{model['id']}", json={"task": "chat" if model is emb2 else "embedding"})
+        assert r.status_code == 422 and r.json()["code"] == "task_immutable"
+    r = admin.patch(f"{V1}/admin/llm-models/{emb2['id']}", json={"query_prefix": ""})
+    assert r.status_code == 200 and r.json()["query_prefix"] == ""
+
+
+def test_embedding_sin_params_y_query_prefix_hasta_500(api, admin):
+    server = new_server(admin)
+    for extra in ({"params": ["temperature"]}, {"defaults": {"temperature": 0.5}},
+                  {"thinking_defaults": {"temperature": 0.5}}, {"reasoning": "template"},
+                  {"provider": {"only": ["baseten"]}}):
+        r = admin.post(f"{V1}/admin/llm-models", json={
+            "slug": "mala", "label": "x", "server_id": server["id"], "model": "m",
+            "task": "embedding", **extra})
+        assert r.status_code == 422 and r.json()["code"] == "invalid_embedding", extra
+    r = admin.post(f"{V1}/admin/llm-models", json={
+        "slug": "larga", "label": "x", "server_id": server["id"], "model": "m",
+        "task": "embedding", "query_prefix": "x" * 501})
+    assert r.status_code == 422
+    ok = new_embedding(admin, server, slug="justa", query_prefix="x" * 500)
+    assert len(ok["query_prefix"]) == 500
+    # Un chat conserva params, defaults y razonamiento como hoy.
+    chat = new_model(admin, server, slug="conv")
+    assert chat["params"] == ["temperature", "max_tokens", "enable_thinking"]
+
+
+def test_rotar_key_y_deshabilitar_openrouter_con_default_de_embeddings(api, admin):  # noqa: F811
+    seed_default(api)
+    server = new_server(admin, name="OpenRouter", kind="openrouter", api_key="sk-or-v1-1111")
+    new_embedding(admin, server, slug="embeddings", is_default=True)
+    # Rotar la key de OpenRouter funciona: el default de embeddings puede estar en un servidor restringido.
+    r = admin.patch(f"{V1}/admin/llm-servers/{server['id']}", json={"api_key": "sk-or-v1-2222"})
+    assert r.status_code == 200 and r.json()["last4"] == "2222", r.text
+    catalog = catalog_of(api)
+    assert catalog.embedding_default().key == "sk-or-v1-2222"
+    # Deshabilitar el servidor del default de embeddings no.
+    r = admin.patch(f"{V1}/admin/llm-servers/{server['id']}", json={"enabled": False})
+    assert r.status_code == 422 and r.json()["code"] == "default_server_disabled"
+    # Un default de chat en OpenRouter sigue prohibido.
+    r = admin.post(f"{V1}/admin/llm-models", json={"slug": "chat-or", "label": "x", "server_id": server["id"],
+                                                   "model": "vendor/m", "is_default": True})
+    assert r.status_code == 422 and r.json()["code"] == "default_restricted"
+
+
+def test_embedding_access_global_key_propia_e_ilegible(api, admin, monkeypatch):  # noqa: F811
+    seed_default(api)
+    server = new_server(admin, name="OpenRouter", kind="openrouter", api_key="sk-global-1111")
+    new_embedding(admin, server, slug="embeddings", is_default=True)
+    acme, otro, tercero = (make_client(admin, "acme"), make_client(admin, "otro"),
+                           make_client(admin, "tercero"))
+    enable(admin, server, otro, api_key="sk-otro-2222")
+    enable(admin, server, tercero)              # fila sin key propia: la global
+    catalog = catalog_of(api)
+    assert catalog.embedding_default().key == "sk-global-1111"
+    # Sin fila: la key global. La del cliente que no tiene equipo: la global.
+    for client_id in (acme["id"], None):
+        access = catalog.embedding_access(client_id)
+        assert access.allowed is True and access.key is None
+    own = catalog.embedding_access(otro["id"])
+    assert own.allowed is True and own.key == "sk-otro-2222"
+    shared = catalog.embedding_access(tercero["id"])
+    assert shared.allowed is True and shared.key is None
+    # Key ilegible: no cae a la global; el cliente sin fila sigue con la global. La key del servidor sigue bien.
+    from app.whatsapp import crypto
+    k1 = settings.wa_token_key
+    monkeypatch.setattr(settings, "wa_token_key", Fernet.generate_key().decode())
+    with api.sessions() as s:
+        row = s.get(InferenceServerClient, (server["id"], otro["id"]))
+        row.api_key_enc = crypto.encrypt("sk-otro-2222")
+        s.commit()
+    monkeypatch.setattr(settings, "wa_token_key", k1)
+    catalog.refresh()
+    bad = catalog.embedding_access(otro["id"])
+    assert bad.allowed is False and "descifrar" in bad.reason and bad.key is None
+    assert catalog.embedding_access(acme["id"]).allowed is True
+
+
+def test_dbcatalog_start_carga_sincronica_antes_de_leer(api, admin, monkeypatch):  # noqa: F811
+    """F1: un DbCatalog con el refresco en segundo plano apagado ya tiene cargado el default de la DB al
+    construir; no usa el fallback del .env con default en la base."""
+    from app.llm.catalog import DbCatalog
+
+    seed_default(api)
+    server = new_server(admin, name="OpenRouter", kind="openrouter", api_key="sk-or-v1-1234")
+    new_embedding(admin, server, slug="qa-embed-e3b", model="qa-embed-e3c", is_default=True)
+    monkeypatch.setattr(settings, "embeddings_api_key", "sk-env")
+    monkeypatch.setattr(settings, "embeddings_model", "env-old-model")
+    monkeypatch.setattr(DbCatalog, "_loop", lambda self: None)
+    catalog = DbCatalog(api.sessions, start=True)
+    assert catalog.embedding_default().slug == "qa-embed-e3b"
+    assert catalog.embedding_default().model == "qa-embed-e3c"
+    assert catalog.embedding_default().key == "sk-or-v1-1234"
+
+
+def test_embedding_test_model_embebe_dos_textos(api, admin, monkeypatch):  # noqa: F811
+    server = new_server(admin, name="OpenRouter", kind="openrouter", api_key="sk-or-v1-9999")
+    row = new_embedding(admin, server, slug="embeddings")
+    calls = []
+
+    def fake_embed_sync(emb, texts, timeout):
+        calls.append((emb, texts, timeout))
+        return [np.ones(4096, dtype=np.float32), np.ones(4096, dtype=np.float32)]
+
+    monkeypatch.setattr(inference_embeddings, "embed_sync", fake_embed_sync)
+    out = admin.post(f"{V1}/admin/llm-models/{row['id']}/test").json()
+    assert out["last_test_ok"] is True
+    assert out["last_test_detail"].startswith("4096 dimensiones · ") and out["last_test_detail"].endswith(" ms")
+    emb, texts, _ = calls[0]
+    assert len(texts) == 2 and emb.url == OPENROUTER_URL and emb.key == "sk-or-v1-9999"
+
+    def fail(emb, texts, timeout):
+        raise inference_embeddings.EmbedError("embeddings: HTTP 401")
+
+    monkeypatch.setattr(inference_embeddings, "embed_sync", fail)
+    out = admin.post(f"{V1}/admin/llm-models/{row['id']}/test").json()
+    assert out["last_test_ok"] is False and out["last_test_detail"] == "embeddings: HTTP 401"
+    assert "sk-or-v1-9999" not in json.dumps(out)
+
+    monkeypatch.setattr(inference_embeddings, "embed_sync", lambda emb, texts, timeout: [np.ones(3), np.ones(4)])
+    out = admin.post(f"{V1}/admin/llm-models/{row['id']}/test").json()
+    assert out["last_test_ok"] is False and "dimensiones distintas" in out["last_test_detail"]
+
+
+def test_seed_embeddings_sin_key_log_y_nada(sessions, capsys, monkeypatch):
+    monkeypatch.setattr(settings, "embeddings_api_key", "")
+    with sessions() as s:
+        seed_embeddings(s)
+        s.commit()
+        assert s.query(InferenceModel).count() == 0 and s.query(InferenceServer).count() == 0
+    assert "EMBEDDINGS_API_KEY" in capsys.readouterr().out
+
+
+def test_seed_embeddings_sin_wa_token_key(sessions, capsys, monkeypatch):
+    monkeypatch.setattr(settings, "embeddings_api_key", "sk-or-v1-emb-1234")
+    monkeypatch.setattr(settings, "wa_token_key", "")
+    with sessions() as s:
+        seed_embeddings(s)
+        s.commit()
+        assert s.query(InferenceModel).count() == 0 and s.query(InferenceServer).count() == 0
+    assert "WA_TOKEN_KEY" in capsys.readouterr().out
+
+
+def test_seed_embeddings_crea_servidor_y_modelo_idempotente(sessions, monkeypatch):
+    monkeypatch.setattr(settings, "embeddings_url", OPENROUTER_URL)
+    monkeypatch.setattr(settings, "embeddings_api_key", "sk-or-v1-emb-1234")
+    monkeypatch.setattr(settings, "embeddings_model", "qwen/qwen3-embedding-8b")
+    monkeypatch.setattr(settings, "embeddings_query_prefix", "Instruct: x\nQuery: ")
+    with sessions() as s:
+        seed_embeddings(s)
+        seed_embeddings(s)
+        s.commit()
+        server = s.scalar(select(InferenceServer))
+        assert (server.kind, server.base_url, server.last4) == ("openrouter", OPENROUTER_URL, "1234")
+        assert server.api_key_enc.startswith("fernet:") and "emb-1234" not in server.api_key_enc
+        model = s.scalar(select(InferenceModel).where(InferenceModel.task == "embedding"))
+        assert (model.slug, model.model, model.query_prefix, model.is_default) == (
+            DEFAULT_EMBEDDING_SLUG, "qwen/qwen3-embedding-8b", "Instruct: x\nQuery: ", True)
+    catalog = DbCatalog(sessions, start=False)
+    assert catalog.refresh() is True
+    # Sembrar no cambia la huella: el default de la base es el mismo del .env (mismo slug y modelo).
+    assert catalog.embedding_default() == env_embedding_spec()
+    assert catalog.embedding_default().slug == DEFAULT_EMBEDDING_SLUG
+
+
+def test_seed_embeddings_servidor_compatible_interno(sessions, monkeypatch):
+    monkeypatch.setattr(settings, "inference_internal_hosts", "vllm-emb")
+    monkeypatch.setattr(settings, "embeddings_url", "http://vllm-emb:8000/v1")
+    monkeypatch.setattr(settings, "embeddings_api_key", "k-emb-5678")
+    with sessions() as s:
+        seed_embeddings(s)
+        s.commit()
+        server = s.scalar(select(InferenceServer))
+        assert (server.kind, server.base_url, server.last4) == (
+            "openai_compatible", "http://vllm-emb:8000/v1", "5678")
+
+
+def test_catalogo_sin_embedding_en_la_base_usa_el_env(sessions, monkeypatch):
+    monkeypatch.setattr(settings, "embeddings_api_key", "sk-env-1")
+    monkeypatch.setattr(settings, "embeddings_model", "env/model")
+    with sessions() as s:
+        seed_inference(s)
+        s.commit()
+    catalog = DbCatalog(sessions, start=False)
+    assert catalog.refresh() is True
+    spec = catalog.embedding_default()
+    assert spec.slug == DEFAULT_EMBEDDING_SLUG and spec.model == "env/model"
+    assert spec == env_embedding_spec()
+    monkeypatch.setattr(settings, "embeddings_api_key", "")
+    assert catalog.embedding_default() is None
+
+
+# --- avance, reindex-preview y kick del default de embeddings (E3) ---------------------------
+
+def _conocimiento(api, admin, *, slug="acme"):
+    client = make_client(admin, slug, max_knowledge_entries=10)
+    with api.sessions() as s:
+        base = KnowledgeBase(client_id=client["id"], slug="info", name="Info")
+        s.add(base)
+        s.flush()
+        s.commit()
+        return client, base.id
+
+
+def test_index_del_default_de_embeddings(api, admin):  # noqa: F811
+    seed_default(api)
+    server = new_server(admin, name="OpenRouter", kind="openrouter", api_key="sk-or-v1-1234")
+    emb = new_embedding(admin, server, slug="embeddings", is_default=True)
+    otro = new_embedding(admin, server, slug="otra", model="otro/model")
+    client, base_id = _conocimiento(api, admin)
+    current = "atentina:embeddings:qwen/qwen3-embedding-8b"
+    with api.sessions() as s:
+        s.add(KnowledgeEntry(base_id=base_id, client_id=client["id"], title="Hecha", content="Texto",
+                             source="manual", embedding=b"\x00" * 16, embedding_model=current))
+        s.add(KnowledgeEntry(base_id=base_id, client_id=client["id"], title="Pendiente", content="Texto",
+                             source="manual"))
+        s.add(KnowledgeGap(client_id=client["id"], question="¿Pregunta?", question_norm="pregunta",
+                           occurrences=1, last_seen_at=utcnow(), status="pending",
+                           embedding=b"\x00" * 16, embedding_model=current))
+        s.commit()
+    rows = {r["slug"]: r for r in admin.get(f"{V1}/admin/llm-models").json()}
+    assert rows[emb["slug"]]["index"] == {"done": 2, "total": 3}
+    assert rows[otro["slug"]]["index"] is None
+    assert rows[DEFAULT_SLUG]["index"] is None
+
+
+def test_reindex_preview_filas_tokens_y_costo(api, admin, monkeypatch):  # noqa: F811
+    seed_default(api)
+    # Servidor interno (no OpenRouter): no consulta precio y el costo es null.
+    interno = new_server(admin)
+    emb = new_embedding(admin, interno, slug="emb-interno", is_default=True)
+    client, base_id = _conocimiento(api, admin, slug="qa_preview")
+    current = f"atentina:emb-interno:{emb['model']}"
+    with api.sessions() as s:
+        s.add(KnowledgeEntry(base_id=base_id, client_id=client["id"], title="Hola", content="Mundo",
+                             source="manual", embedding=b"\x00" * 16, embedding_model=current))
+        s.add(KnowledgeEntry(base_id=base_id, client_id=client["id"], title="Pendiente", content="Texto",
+                             source="manual"))
+        s.add(KnowledgeGap(client_id=client["id"], question="¿Pregunta?", question_norm="pregunta",
+                           occurrences=1, last_seen_at=utcnow(), status="pending"))
+        s.commit()
+
+    async def no_llamar(_model):
+        raise AssertionError("un servidor que no es OpenRouter no consulta precio")
+
+    monkeypatch.setattr(inference_catalog_service.openrouter, "model_price", no_llamar)
+    out = admin.get(f"{V1}/admin/llm-models/{emb['id']}/reindex-preview").json()
+    chars = len("Pendiente\nTexto") + len("¿Pregunta?")
+    assert out == {"entries": 1, "gaps": 1, "tokens": chars // 4, "cost_usd": None}
+    # Con otro modelo cambia la huella: entra también la que estaba con la huella vieja.
+    out = admin.get(f"{V1}/admin/llm-models/{emb['id']}/reindex-preview",
+                    params={"model": "vendor/nuevo"}).json()
+    chars += len("Hola\nMundo")
+    assert out["entries"] == 2 and out["tokens"] == chars // 4
+
+    # OpenRouter: con precio de la API publica, costo = tokens * precio; sin precio, null.
+    or_server = new_server(admin, name="OpenRouter", kind="openrouter", api_key="sk-or-v1-1234")
+    emb_or = new_embedding(admin, or_server, slug="emb-or", model="qwen/qwen3-embedding-8b", is_default=True)
+    pedidos = []
+
+    async def precio(model):
+        pedidos.append(model)
+        return 0.000002
+
+    monkeypatch.setattr(inference_catalog_service.openrouter, "model_price", precio)
+    out = admin.get(f"{V1}/admin/llm-models/{emb_or['id']}/reindex-preview",
+                    params={"model": "qwen/otro-embedding"}).json()
+    assert pedidos == ["qwen/otro-embedding"]
+    assert out["entries"] == 2 and out["gaps"] == 1
+    assert out["cost_usd"] == pytest.approx(out["tokens"] * 0.000002)
+
+    async def sin_precio(_model):
+        return None
+
+    monkeypatch.setattr(inference_catalog_service.openrouter, "model_price", sin_precio)
+    out = admin.get(f"{V1}/admin/llm-models/{emb_or['id']}/reindex-preview").json()
+    assert out["cost_usd"] is None
+
+
+def test_cambiar_default_de_embeddings_refresca_y_despierta(api, admin, monkeypatch):  # noqa: F811
+    seed_default(api)
+    server = new_server(admin, name="OpenRouter", kind="openrouter", api_key="sk-or-v1-1234")
+    emb1 = new_embedding(admin, server, slug="emb1", is_default=True)
+    emb2 = new_embedding(admin, server, slug="emb2")
+    catalog = catalog_of(api)
+    assert catalog.embedding_default().slug == "emb1"
+    kicks = []
+    monkeypatch.setattr(knowledge, "kick", lambda: kicks.append(1))
+
+    # Editar el label de un embedding no despierta al barredor.
+    r = admin.patch(f"{V1}/admin/llm-models/{emb1['id']}", json={"label": "Otro"})
+    assert r.status_code == 200 and kicks == []
+    # Marcar otro default refresca el catálogo en el acto y despierta al barredor.
+    r = admin.patch(f"{V1}/admin/llm-models/{emb2['id']}", json={"is_default": True})
+    assert r.status_code == 200 and kicks == [1]
+    assert catalog.embedding_default().slug == "emb2"
+    # Cambiar el model del default también.
+    r = admin.patch(f"{V1}/admin/llm-models/{emb2['id']}", json={"model": "vendor/nuevo"})
+    assert r.status_code == 200 and kicks == [1, 1]
+    assert catalog.embedding_default().model == "vendor/nuevo"
+    # Crear un embedding default despierta y refresca.
+    emb3 = new_embedding(admin, server, slug="emb3", is_default=True)
+    assert kicks == [1, 1, 1] and catalog.embedding_default().slug == emb3["slug"]
+
+    # Un modelo de chat no despierta al barredor de embeddings.
+    chat = new_model(admin, new_server(admin, name="otro"), slug="chat-2", is_default=True)
+    assert chat["is_default"] is True and kicks == [1, 1, 1]

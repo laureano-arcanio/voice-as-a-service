@@ -200,6 +200,9 @@ class TierIn(BaseModel):
                                                             "detras de su endpoint, con la voz de la plataforma")
     max_tools: int | None = Field(default=0, ge=0, description="Herramientas del cliente (APIs y codigo). "
                                                                "null: sin tope; 0: no incluido")
+    max_knowledge_entries: int | None = Field(default=0, ge=0,
+                                              description="Entradas de la base de conocimiento por cliente. "
+                                                          "null: sin tope; 0: no incluido")
     media_storage_mb: int | None = Field(default=200, ge=0, description="Espacio para imagenes y videos que "
                                                                         "devuelven las herramientas (MB). "
                                                                         "null: sin tope; 0: no incluido")
@@ -253,6 +256,7 @@ class TierUpdate(BaseModel):
     whatsapp: bool | None = None
     external_agent: bool | None = None
     max_tools: int | None = Field(default=None, ge=0)
+    max_knowledge_entries: int | None = Field(default=None, ge=0)
     media_storage_mb: int | None = Field(default=None, ge=0)
     code_tools: bool | None = None
     max_web_widgets: int | None = Field(default=None, ge=0)
@@ -298,6 +302,7 @@ class TierOut(ORM):
     whatsapp: bool
     external_agent: bool
     max_tools: int | None
+    max_knowledge_entries: int | None
     media_storage_mb: int | None
     code_tools: bool
     max_web_widgets: int | None
@@ -377,7 +382,7 @@ LimitField = Literal[
     "call_minutes", "inbound_minutes", "outbound_minutes", "max_phone_numbers",
     "api_llm_input_tokens", "api_llm_output_tokens", "api_tts_minutes", "api_stt_minutes", "api_rate_limit",
     "max_campaigns_per_month", "max_campaign_contacts", "max_campaign_concurrency", "max_contacts",
-    "max_call_links", "max_team_members", "max_tools", "media_storage_mb",
+    "max_call_links", "max_team_members", "max_tools", "max_knowledge_entries", "media_storage_mb",
     "max_web_widgets", "web_chat_conversations_month", "web_chat_max_concurrent", "web_chat_turns_month",
     "max_wa_qr_accounts",
 ]
@@ -1189,6 +1194,7 @@ class LlmConnectionOut(ORM):
 
 InferenceServerKind = Literal["openai_compatible", "openrouter"]
 InferenceReasoning = Literal["template", "effort", "none"]
+InferenceTask = Literal["chat", "embedding"]
 INFERENCE_SLUG = r"^[a-z0-9][a-z0-9._-]{0,63}$"
 
 
@@ -1266,12 +1272,17 @@ class InferenceCatalogModelIn(BaseModel):
     description: str = Field(default="", max_length=2000)
     server_id: str
     model: str = Field(min_length=1, max_length=128, description="El id del modelo en el servidor")
+    task: InferenceTask = Field(default="chat",
+                                description="chat (conversación) o embedding (base de conocimiento); inmutable")
     provider: OpenRouterProvider | None = Field(
         default=None, description="Enrutado a proveedores de OpenRouter (solo en un servidor openrouter)")
     reasoning: InferenceReasoning = "none"
     params: list[str] = Field(default_factory=list, description="Los parametros que acepta el servidor")
     defaults: dict[str, Any] = Field(default_factory=dict)
     thinking_defaults: dict[str, Any] = Field(default_factory=dict)
+    query_prefix: str = Field(default="", max_length=500,
+                              description="Prefijo que se antepone solo a la consulta (embeddings; Qwen3-Embedding "
+                                          "lo pide)")
     is_default: bool = False
     enabled: bool = True
 
@@ -1282,13 +1293,28 @@ class InferenceCatalogModelPatch(BaseModel):
     description: str | None = Field(default=None, max_length=2000)
     server_id: str | None = None
     model: str | None = Field(default=None, min_length=1, max_length=128)
+    task: InferenceTask | None = Field(default=None, description="Inmutable: no se puede cambiar")
     provider: OpenRouterProvider | None = None
     reasoning: InferenceReasoning | None = None
     params: list[str] | None = None
     defaults: dict[str, Any] | None = None
     thinking_defaults: dict[str, Any] | None = None
+    query_prefix: str | None = Field(default=None, max_length=500)
     is_default: bool | None = None
     enabled: bool | None = None
+
+
+class InferenceIndexOut(BaseModel):
+    done: int = Field(description="Entradas y huecos con la huella actual")
+    total: int = Field(description="Total de entradas y huecos")
+
+
+class InferenceReindexPreviewOut(BaseModel):
+    entries: int = Field(description="Entradas que quedarían con otra huella")
+    gaps: int = Field(description="Huecos que quedarían con otra huella")
+    tokens: int = Field(description="Tokens estimados (caracteres / 4)")
+    cost_usd: float | None = Field(
+        description="Costo estimado con el precio público de OpenRouter; null si no es OpenRouter o no trae precio")
 
 
 class InferenceCatalogModelOut(ORM):
@@ -1298,17 +1324,21 @@ class InferenceCatalogModelOut(ORM):
     description: str
     server_id: str
     model: str
+    task: InferenceTask
     provider: dict[str, Any] | None
     reasoning: InferenceReasoning
     params: list[str]
     defaults: dict[str, Any]
     thinking_defaults: dict[str, Any]
+    query_prefix: str
     is_default: bool
     enabled: bool
     last_test_at: UTCDateTime | None
     last_test_ok: bool | None
     last_test_detail: str
     used_by: int = Field(default=0, description="Agentes vigentes que la usan")
+    index: InferenceIndexOut | None = Field(
+        default=None, description="Avance del reindexado; solo en el default de embeddings")
     created_at: UTCDateTime
     updated_at: UTCDateTime
 
@@ -1854,6 +1884,11 @@ class LlmCall(BaseModel):
     # Herramienta del cliente (docs/features/HERRAMIENTAS.md): slug, type, revision, ok, status, ms y, si hubo, el pedido
     # (con los secretos tachados) y los logs del codigo.
     tool: dict[str, Any] | None = None
+    # Control de un medio de la base de conocimiento (send_media): origen knowledge, entrada y base
+    # (docs/features/CONOCIMIENTO.md, Medios).
+    origen: str | None = None
+    entrada: str | None = None
+    base: str | None = None
 
 
 class MessageOut(BaseModel):
@@ -2011,6 +2046,9 @@ class VariableDefaultsOut(BaseModel):
     summary_instructions: str = Field(examples=["En summary, un resumen breve de la conversación: …"])
     handoff_summary_prompt: str = Field(examples=["Resumí la llamada para la persona del equipo que la va a atender, …"])
     repeat_when: str = Field(examples=["Cuando la persona pide que repitas, dice que no escuchó o contesta con una duda"])
+    knowledge_when: str = Field(examples=["Cuando te pregunten por algo de la empresa que no está en tus instrucciones…"])
+    knowledge_media_when: str = Field(examples=["Cuando la persona pida ver algo, o una foto o un video ayude a responder"])
+    gaps_instructions: str = Field(examples=["En knowledge_gaps, las preguntas de la persona sobre la empresa…"])
 
 
 class ProtocolEntryOut(BaseModel):
@@ -3076,7 +3114,7 @@ class CampaignStatsOut(BaseModel):
 
 PlanFeatureKey = Literal["outbound_calls", "campaigns_voice", "campaigns_whatsapp", "whatsapp", "contacts",
                          "team", "call_links", "external_agent", "custom_tools", "code_tools", "white_label",
-                         "advanced_reports", "direct_calls", "web_chat", "whatsapp_qr"]
+                         "advanced_reports", "direct_calls", "web_chat", "whatsapp_qr", "knowledge"]
 
 
 class PlanFeatureOut(BaseModel):
@@ -4377,3 +4415,221 @@ class TestRunOut(BaseModel):
     started_at: UTCDateTime | None
     finished_at: UTCDateTime | None
     cancel_requested_at: UTCDateTime | None = None
+
+
+# ---------- base de conocimiento (docs/features/CONOCIMIENTO.md) ----------
+
+KnowledgeSource = Literal["manual", "gap", "import"]
+
+
+class KnowledgeBaseIn(BaseModel):
+    """Crear una base de conocimiento del cliente (Admin)."""
+    slug: str = Field(pattern=r"^[a-z][a-z0-9_]{1,63}$",
+                      description="Minusculas, numeros y _ (ej. precios), de 2 a 64")
+    name: str = Field(min_length=1, max_length=100)
+    description: str = Field(default="", max_length=500,
+                             description="Que hay en la base: la lee el modelo para elegirla")
+
+
+class KnowledgeBaseUpdate(BaseModel):
+    """PATCH: solo los campos enviados reemplazan a los anteriores; el slug no se cambia."""
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    description: str | None = Field(default=None, max_length=500)
+
+
+class KnowledgeAgentRef(BaseModel):
+    id: str
+    slug: str
+    name: str
+
+
+class KnowledgeBaseOut(BaseModel):
+    id: str
+    slug: str
+    name: str
+    description: str
+    revision: int = Field(description="Sube con cada cambio de entradas")
+    used_by: list[KnowledgeAgentRef] = Field(description="Agentes vigentes que la usan")
+    has_media: bool = Field(
+        description="Tiene fotos o videos en entradas habilitadas: el agente ofrece send_media")
+    created_at: UTCDateTime
+    updated_at: UTCDateTime
+
+
+class KnowledgeEntryIn(BaseModel):
+    """Crear una entrada (pregunta/respuesta). El contenido puede quedar vacio si la entrada tiene medios."""
+    title: str = Field(min_length=1, max_length=300, description="La pregunta (lo que la persona podria preguntar)")
+    content: str = Field(default="", max_length=4000, description="La respuesta; vacio si la entrada tiene medios")
+
+
+class KnowledgeEntryUpdate(BaseModel):
+    """PATCH: solo los campos enviados; `enabled` la activa o desactiva."""
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    content: str | None = Field(default=None, max_length=4000)
+    enabled: bool | None = None
+
+
+class KnowledgeEntryOut(BaseModel):
+    id: str
+    base: str = Field(description="Slug de la base")
+    title: str
+    content: str
+    enabled: bool
+    source: KnowledgeSource
+    media_text: str = Field(description="Texto de las descripciones de los medios, para la busqueda")
+    embedded: bool = Field(description="Tiene embedding; false: pendiente, lo completa el barrido")
+    created_at: UTCDateTime
+    updated_at: UTCDateTime
+
+
+class KnowledgeEntryPage(BaseModel):
+    items: list[KnowledgeEntryOut]
+    total: int
+
+
+class KnowledgeImportIn(BaseModel):
+    """CSV (coma o punto y coma, encabezado opcional; como archivo, UTF-8 con o sin BOM o cp1252):
+    `base,pregunta,respuesta` o `pregunta,respuesta` (la base puede venir por columna o tomarla la ruta)."""
+    csv: str = Field(min_length=1, max_length=900_000)
+
+
+class KnowledgeImportError(BaseModel):
+    row: int = Field(description="Numero de linea original (1 = primer registro)")
+    message: str
+
+
+class KnowledgeImportOut(BaseModel):
+    created: int = Field(description="Entradas creadas (las filas validas)")
+    errors: list[KnowledgeImportError] = Field(description="Las filas que no entraron, con el motivo")
+
+
+class KnowledgeSearchIn(BaseModel):
+    """Probar la busqueda que usa el agente (docs/features/CONOCIMIENTO.md): la misma consulta, con puntajes."""
+    query: str = Field(min_length=1, max_length=500)
+    bases: list[str] | None = Field(default=None, max_length=10,
+                                    description="Solo estas bases (slugs); vacio: todas las del cliente")
+    max_results: int = Field(default=3, ge=1, le=10)
+    channel: str | None = Field(default=None, description="voice, whatsapp o webchat (para los medios)")
+
+
+class KnowledgeSearchResult(BaseModel):
+    entry_id: str
+    base: str
+    title: str
+    content: str
+    semantic_score: float | None = Field(description="Coseno contra la consulta; null si entro solo por la lexica")
+    lexical_score: float | None = Field(description="Ranking de la busqueda lexica; null si entro solo por la semantica")
+    score: float = Field(description="La fusion RRF (semantica + lexica)")
+    media: list["KnowledgeSearchMedia"] | None = Field(
+        default=None, description="Fotos y videos de la entrada; solo si el canal los muestra")
+
+
+class KnowledgeSearchMedia(BaseModel):
+    id: str
+    tipo: str = Field(description="imagen o video")
+    descripcion: str
+    url: str | None = Field(default=None, description="Ruta del panel para la miniatura")
+
+
+class KnowledgeSearchOut(BaseModel):
+    results: list[KnowledgeSearchResult]
+    ok: bool = Field(description="Si hubo embedding de la consulta; si es false no hay resultados")
+    reason: str | None = Field(description="Por que fallo la busqueda (sin modelo, key ilegible, circuito abierto, timeout o error)")
+
+
+class KnowledgeMediaOut(BaseModel):
+    id: str
+    entry_id: str = Field(description="Entrada a la que pertenece")
+    tipo: str = Field(description="imagen o video")
+    mime: str
+    description: str = Field(description="Que muestra; es lo que la busqueda ve")
+    position: int = Field(description="Orden dentro de la entrada (0 primero)")
+    width: int | None
+    height: int | None
+    duration_ms: int | None
+    bytes: int
+    created_at: UTCDateTime
+
+
+class KnowledgeMediaUploadIn(BaseModel):
+    """Subir una foto o un video a una entrada. Por JSON (`data_base64` o `url` https publica, lo usa el
+    MCP) o por multipart con el archivo `file` (el panel). La descripcion es obligatoria."""
+    description: str = Field(min_length=1, max_length=200)
+    data_base64: str | None = Field(default=None, description="El archivo en base64 (hasta 16 MB)")
+    url: str | None = Field(default=None, description="URL https publica del archivo (hasta 16 MB)")
+
+
+class KnowledgeMediaUpdate(BaseModel):
+    """PATCH: solo los campos enviados reemplazan."""
+    description: str | None = Field(default=None, min_length=1, max_length=200)
+    position: int | None = Field(default=None, ge=0)
+
+
+KnowledgeGapStatus = Literal["pending", "answered", "dismissed"]
+
+
+class KnowledgeGapConversationOut(BaseModel):
+    conversation_id: str
+    excerpt: str = Field(description="La pregunta de esa conversacion")
+    created_at: UTCDateTime
+
+
+class KnowledgeGapEntryRef(BaseModel):
+    id: str
+    base: str = Field(description="Slug de la base")
+    title: str
+
+
+class KnowledgeGapAnsweredEntry(BaseModel):
+    id: str
+    title: str
+    base: str = Field(description="Slug de la base")
+    enabled: bool = Field(description="Si la entrada esta activa")
+    in_agent: bool = Field(description="Si la base de la entrada esta en la version vigente del agente del hueco")
+
+
+class KnowledgeGapOut(BaseModel):
+    id: str
+    question: str
+    occurrences: int
+    last_seen_at: UTCDateTime
+    status: KnowledgeGapStatus
+    team_answer: str | None = Field(description="Lo que contesto una persona del equipo, como borrador")
+    agent_id: str | None
+    base: str | None = Field(description="Slug de la base sugerida para la respuesta")
+    entry_id: str | None = Field(description="La entrada creada o fusionada al responder")
+    answered_at: UTCDateTime | None = Field(
+        default=None, description="Cuando se respondio o fusiono; en un pending reabierto, la respuesta anterior")
+    answered_entry: KnowledgeGapAnsweredEntry | None = Field(
+        default=None, description="La entrada que lo respondia (null si se borro)")
+    similar_entry: KnowledgeGapEntryRef | None = Field(description="Entrada parecida de las bases del agente")
+    conversations: list[KnowledgeGapConversationOut]
+    created_at: UTCDateTime
+
+
+class KnowledgeGapPage(BaseModel):
+    items: list[KnowledgeGapOut]
+    total: int = Field(description="Huecos del filtro pedido")
+    pending: int = Field(description="Total de huecos pendientes del cliente (para el contador)")
+
+
+class KnowledgeGapAnswerIn(BaseModel):
+    """Responder un hueco con una entrada nueva (source=gap)."""
+    base: str = Field(pattern=r"^[a-z][a-z0-9_]{1,63}$", description="Slug de la base donde crear la entrada")
+    title: str | None = Field(default=None, min_length=1, max_length=300,
+                             description="Pregunta de la entrada; si falta, la del hueco")
+    content: str | None = Field(default=None, max_length=4000,
+                                description="Respuesta; puede quedar vacia si se le agregan medios despues")
+
+
+class KnowledgeGapMergeIn(BaseModel):
+    """Fusionar un hueco con una entrada existente del cliente."""
+    entry_id: str = Field(description="La entrada con la que fusionar")
+    content: str | None = Field(default=None, max_length=4000,
+                                description="Si viene, reemplaza el contenido de la entrada")
+
+
+class KnowledgeGapActionOut(BaseModel):
+    gap_id: str
+    entry_id: str | None
+    status: KnowledgeGapStatus

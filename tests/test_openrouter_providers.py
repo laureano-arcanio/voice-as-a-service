@@ -18,9 +18,11 @@ def cache_limpia():
     """El catalogo cachea 5 min por modelo en memoria (y los 404): cada test arranca y termina sin entradas."""
     openrouter._catalog.clear()
     openrouter._missing.clear()
+    openrouter._prices.clear()
     yield
     openrouter._catalog.clear()
     openrouter._missing.clear()
+    openrouter._prices.clear()
 
 
 def mock_openrouter(monkeypatch, handler):
@@ -169,3 +171,56 @@ def test_model_status_inexistente_o_invalido(monkeypatch):
     mock_openrouter(monkeypatch, lambda r: httpx.Response(404, json={"error": {"message": "no"}}))
     assert asyncio.run(openrouter.model_status("otro/model")) == "not_found"
     assert asyncio.run(openrouter.model_status("sin-autor")) == "invalid"   # no llega a la red
+
+
+def test_model_price_lee_pricing_prompt_y_cachea(monkeypatch):
+    seen = []
+    hits = {"n": 0}
+
+    def handler(r):
+        seen.append(str(r.url))
+        hits["n"] += 1
+        return httpx.Response(200, json={"data": {"pricing": {"prompt": "0.0000025", "completion": "0.00001"},
+                                                  "endpoints": []}})
+
+    mock_openrouter(monkeypatch, handler)
+    assert asyncio.run(openrouter.model_price("  Vendor/Model ")) == pytest.approx(0.0000025)
+    assert asyncio.run(openrouter.model_price("vendor/model")) == pytest.approx(0.0000025)
+    assert seen == ["https://openrouter.ai/api/v1/models/vendor/model/endpoints"] and hits["n"] == 1
+    # Otro modelo pide de nuevo.
+    asyncio.run(openrouter.model_price("otro/model"))
+    assert hits["n"] == 2
+
+
+def test_model_price_pricing_en_endpoints(monkeypatch):
+    payload = {"data": {"endpoints": [{"pricing": {"prompt": "0.0000005"}}]}}
+    mock_openrouter(monkeypatch, lambda r: httpx.Response(200, json=payload))
+    assert asyncio.run(openrouter.model_price("vendor/model")) == pytest.approx(0.0000005)
+
+
+def test_model_price_sin_precio_cachea_none(monkeypatch):
+    # Sin precio (o precio invalido): None, y se cachea para no volver a pedir en 5 min.
+    vistos = {"n": 0}
+
+    def sin_precio(r):
+        vistos["n"] += 1
+        return httpx.Response(200, json={"data": {"pricing": {"completion": "0.1"}, "endpoints": []}})
+
+    mock_openrouter(monkeypatch, sin_precio)
+    assert asyncio.run(openrouter.model_price("vendor/sin")) is None
+    assert asyncio.run(openrouter.model_price("vendor/sin")) is None
+    assert vistos["n"] == 1
+
+
+def test_model_price_error_de_red_o_modelo_invalido(monkeypatch):
+    vistos = []
+
+    def caido(r):
+        vistos.append(r)
+        raise httpx.ConnectError("sin red", request=r)
+
+    mock_openrouter(monkeypatch, caido)
+    assert asyncio.run(openrouter.model_price("sin-autor")) is None
+    assert vistos == []
+    assert asyncio.run(openrouter.model_price("vendor/model")) is None
+    assert len(vistos) == 1

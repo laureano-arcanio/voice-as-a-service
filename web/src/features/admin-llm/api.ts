@@ -14,9 +14,11 @@ export type InferenceServerTest = S['InferenceServerTestOut'];
 export type InferenceModel = S['InferenceCatalogModelOut'];
 export type InferenceModelIn = S['InferenceCatalogModelIn'];
 export type InferenceModelPatch = S['InferenceCatalogModelPatch'];
+export type InferenceReindexPreview = S['InferenceReindexPreviewOut'];
 export type ServerClient = S['InferenceServerClientOut'];
 export type Reasoning = InferenceModel['reasoning'];
 export type ServerKind = InferenceServer['kind'];
+export type ModelTask = InferenceModel['task'];
 
 const SERVERS = '/api/v1/admin/llm-servers';
 const MODELS = '/api/v1/admin/llm-models';
@@ -63,10 +65,19 @@ export function useTestInferenceServer() {
   });
 }
 
-export function useInferenceModels() {
+export function useInferenceModels(poll = false) {
   return useQuery({
     queryKey: adminLlmKeys.models,
     queryFn: () => unwrap(api.GET(MODELS)),
+    // Avance del reindexado del default de embeddings: refresca cada 5 s mientras falte.
+    refetchInterval: poll
+      ? (q) =>
+          q.state.data?.some(
+            (m) => m.task === 'embedding' && m.is_default && m.index && m.index.done < m.index.total,
+          )
+            ? 5_000
+            : false
+      : false,
   });
 }
 
@@ -84,6 +95,18 @@ export function useUpdateInferenceModel() {
     mutationFn: ({ id, body }: { id: string; body: InferenceModelPatch }) =>
       unwrap(api.PATCH(`${MODELS}/{model_id}`, { params: { path: { model_id: id } }, body })),
     onSuccess: () => void qc.invalidateQueries({ queryKey: adminLlmKeys.models }),
+  });
+}
+
+/** Lo que se recalcula si el modelo `model` queda en el default de embeddings `id` (filas, tokens y costo). */
+export function useReindexPreview() {
+  return useMutation({
+    mutationFn: ({ id, model }: { id: string; model: string }) =>
+      unwrap(
+        api.GET(`${MODELS}/{model_id}/reindex-preview`, {
+          params: { path: { model_id: id }, query: { model } },
+        }),
+      ),
   });
 }
 

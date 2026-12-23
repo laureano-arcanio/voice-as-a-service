@@ -30,8 +30,13 @@ UPLOAD_PATH = "/api/v1/inference/audio/transcriptions"
 STUDIO_UPLOAD_PATH = "/api/v1/studio/transcriptions"
 IMAGE_UPLOAD_PATH = re.compile(
     r"^/api/v1/(agents/[^/]+/(call-link|web-widget)/image|clients/[^/]+/branding/logo)$")
+# Medios de la base de conocimiento (services/knowledge_media.py): un archivo de hasta 16 MB
+# (tool_media.MAX_MEDIA_BYTES) en multipart o en base64 (4/3) dentro del JSON.
+KNOWLEDGE_MEDIA_UPLOAD_PATH = re.compile(
+    r"^/api/v1/clients/[^/]+/knowledge-bases/[^/]+/entries/[^/]+/media$")
 IMAGE_MAX_BYTES = 5 * 1024 * 1024
 UPLOAD_OVERHEAD_BYTES = 64 * 1024
+KNOWLEDGE_MEDIA_MAX_BYTES = 16 * 1024 * 1024 * 4 // 3 + UPLOAD_OVERHEAD_BYTES
 
 
 def _is_api(scope: Scope) -> bool:
@@ -59,6 +64,8 @@ class BodyLimitMiddleware:
             limit = settings.studio_stt_max_bytes + UPLOAD_OVERHEAD_BYTES   # audio del Estudio
         elif IMAGE_UPLOAD_PATH.match(scope["path"]):
             limit = IMAGE_MAX_BYTES + UPLOAD_OVERHEAD_BYTES
+        elif KNOWLEDGE_MEDIA_UPLOAD_PATH.match(scope["path"]):
+            limit = KNOWLEDGE_MEDIA_MAX_BYTES
         too_big = {"detail": "Pedido demasiado grande", "code": "payload_too_large", "errors": []}
         length = dict(scope["headers"]).get(b"content-length")
         if length is not None:

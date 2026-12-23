@@ -1,8 +1,13 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ADMIN, jsonResponse, renderWithProviders } from '@/test/render';
-import type { InferenceModel, InferenceServer, ServerClient } from './api';
+import type {
+  InferenceModel,
+  InferenceReindexPreview,
+  InferenceServer,
+  ServerClient,
+} from './api';
 import { AdminLlmPage } from './AdminLlmPage';
 
 const NOW = '2026-12-02T12:00:00Z';
@@ -46,11 +51,13 @@ const QWEN: InferenceModel = {
   description: '',
   server_id: 'srv-own',
   model: 'RedHatAI/Qwen3.5-9B-quantized.w4a16',
+  task: 'chat',
   provider: null,
   reasoning: 'template',
   params: ['temperature', 'top_p', 'max_tokens'],
   defaults: { temperature: 0.7, top_p: 0.8, max_tokens: 128 },
   thinking_defaults: {},
+  query_prefix: '',
   is_default: true,
   enabled: true,
   last_test_at: NOW,
@@ -68,11 +75,13 @@ const GLM: InferenceModel = {
   description: '',
   server_id: 'srv-or',
   model: 'z-ai/glm-5.3-flash',
+  task: 'chat',
   provider: null,
   reasoning: 'effort',
   params: ['temperature', 'top_p', 'max_tokens', 'reasoning_effort'],
   defaults: {},
   thinking_defaults: {},
+  query_prefix: '',
   is_default: false,
   enabled: true,
   last_test_at: null,
@@ -93,6 +102,45 @@ const QWEN_QA: InferenceModel = {
   model: 'model-a',
   reasoning: 'template',
   params: ['temperature'],
+};
+
+/** El default de embeddings: puede vivir en OpenRouter (restringido) y lleva el avance del reindexado. */
+const EMB: InferenceModel = {
+  ...GLM,
+  id: 'm-emb',
+  slug: 'atentina-embeddings-v1',
+  label: 'Embeddings Atentina',
+  server_id: 'srv-or',
+  model: 'qwen/qwen3-embedding-8b',
+  task: 'embedding',
+  provider: null,
+  reasoning: 'none',
+  params: [],
+  defaults: {},
+  thinking_defaults: {},
+  query_prefix: 'Instruct: Given a customer question, retrieve the knowledge base entries that answer it\nQuery: ',
+  is_default: true,
+  enabled: true,
+  last_test_at: NOW,
+  last_test_ok: true,
+  last_test_detail: '4096 dimensiones · 180 ms',
+  used_by: 0,
+  index: { done: 12000, total: 12000 },
+};
+
+/** Otro modelo de embeddings, no predeterminado y sin probar. */
+const EMB_QA: InferenceModel = {
+  ...EMB,
+  id: 'm-emb2',
+  slug: 'qa-embeddings',
+  label: 'Embeddings QA',
+  model: 'qwen/qwen3-embedding-4b',
+  query_prefix: '',
+  is_default: false,
+  last_test_at: null,
+  last_test_ok: null,
+  last_test_detail: '',
+  index: null,
 };
 
 const PARAMS = {
@@ -136,14 +184,33 @@ const PARAMS = {
 interface Call {
   method: string;
   path: string;
+  query: string;
   body: unknown;
 }
 
-function mockApi({ models = [QWEN, GLM, QWEN_QA] as InferenceModel[], clients = [] as ServerClient[] } = {}) {
+const DEFAULT_PREVIEW: InferenceReindexPreview = {
+  entries: 3400,
+  gaps: 12,
+  tokens: 120000,
+  cost_usd: 0.12,
+};
+
+function mockApi({
+  models = [QWEN, GLM, QWEN_QA, EMB, EMB_QA] as InferenceModel[],
+  clients = [] as ServerClient[],
+  preview = DEFAULT_PREVIEW,
+  onModels,
+}: {
+  models?: InferenceModel[];
+  clients?: ServerClient[];
+  preview?: InferenceReindexPreview;
+  onModels?: (get: number) => InferenceModel[] | null;
+} = {}) {
   const calls: Call[] = [];
   const servers = [OWN, OPENROUTER];
   let modelRows = [...models];
   let enabled: ServerClient[] = [...clients];
+  let modelGets = 0;
 
   vi.stubGlobal(
     'fetch',
@@ -151,11 +218,16 @@ function mockApi({ models = [QWEN, GLM, QWEN_QA] as InferenceModel[], clients = 
       const req = input instanceof Request ? input : new Request(input);
       const url = new URL(req.url);
       const body = req.method === 'GET' ? null : await req.clone().json().catch(() => null);
-      calls.push({ method: req.method, path: url.pathname, body });
+      calls.push({ method: req.method, path: url.pathname, query: url.search, body });
       const key = `${req.method} ${url.pathname}`;
 
       if (key === 'GET /api/v1/admin/llm-servers') return jsonResponse(servers);
-      if (key === 'GET /api/v1/admin/llm-models') return jsonResponse(modelRows);
+      if (key === 'GET /api/v1/admin/llm-models') {
+        modelGets += 1;
+        const next = onModels?.(modelGets);
+        if (next) modelRows = next;
+        return jsonResponse(modelRows);
+      }
       if (key === 'GET /api/v1/llm/params') return jsonResponse(PARAMS);
       if (key === 'GET /api/v1/clients')
         return jsonResponse([
@@ -163,6 +235,24 @@ function mockApi({ models = [QWEN, GLM, QWEN_QA] as InferenceModel[], clients = 
           { id: 'c-2', name: 'Otro cliente' },
         ]);
       if (key === 'GET /api/v1/llm/openrouter-providers') return jsonResponse([]);
+      const previewMatch = /^\/api\/v1\/admin\/llm-models\/([^/]+)\/reindex-preview$/.exec(url.pathname);
+      if (req.method === 'GET' && previewMatch) return jsonResponse(preview);
+      const modelTest = /^\/api\/v1\/admin\/llm-models\/([^/]+)\/test$/.exec(url.pathname);
+      if (req.method === 'POST' && modelTest) {
+        const id = modelTest[1];
+        let tested: InferenceModel | undefined;
+        modelRows = modelRows.map((m) => {
+          if (m.id !== id) return m;
+          tested = {
+            ...m,
+            last_test_at: NOW,
+            last_test_ok: true,
+            last_test_detail: m.task === 'embedding' ? '4096 dimensiones · 180 ms' : 'json_schema · 320 ms',
+          };
+          return tested;
+        });
+        return jsonResponse(tested ?? { ...GLM, id });
+      }
       if (key === 'POST /api/v1/admin/llm-servers/test' || key.endsWith('/test') && req.method === 'POST') {
         if (url.pathname === '/api/v1/admin/llm-servers/srv-own/test')
           return jsonResponse({ ok: true, detail: '2 modelos', models: ['model-a', 'model-b'] });
@@ -179,10 +269,11 @@ function mockApi({ models = [QWEN, GLM, QWEN_QA] as InferenceModel[], clients = 
       if (key.startsWith('PATCH /api/v1/admin/llm-models/')) {
         const id = url.pathname.split('/').pop()!;
         const patch = body as Partial<InferenceModel>;
+        const task = modelRows.find((m) => m.id === id)?.task;
         modelRows = modelRows.map((m) =>
           m.id === id
             ? { ...m, ...patch }
-            : patch.is_default
+            : patch.is_default && m.task === task
               ? { ...m, is_default: false }
               : m,
         );
@@ -360,5 +451,183 @@ describe('AdminLlmPage', () => {
     expect(await within(dialog).findByText('…5678')).toBeInTheDocument();
     expect(within(dialog).getByText('clave global del servidor')).toBeInTheDocument();
     expect(dialog.textContent).not.toContain('sk-or-v1-secret-5678');
+  });
+
+  it('filtra la lista entre Conversación y Embeddings con su predeterminado por tipo', async () => {
+    mockApi();
+    renderWithProviders(<AdminLlmPage />, { me: ADMIN });
+    expect(await screen.findByText('Qwen 3.5 9B')).toBeInTheDocument();
+    expect(screen.getByText('Predeterminado').closest('tr')).toHaveTextContent('Qwen 3.5 9B');
+    expect(screen.queryByText('Embeddings Atentina')).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('radio', { name: 'Embeddings' }));
+    expect(await screen.findByText('Embeddings Atentina')).toBeInTheDocument();
+    expect(screen.queryByText('Qwen 3.5 9B')).not.toBeInTheDocument();
+    expect(screen.getAllByText('Predeterminado')).toHaveLength(1);
+    expect(screen.getByText('Predeterminado').closest('tr')).toHaveTextContent('Embeddings Atentina');
+    expect(screen.getByText('Al día')).toBeInTheDocument();
+  });
+
+  it('crea un modelo de embeddings sin parámetros, razonamiento ni proveedores, con prefijo de la consulta', async () => {
+    const calls = mockApi();
+    renderWithProviders(<AdminLlmPage />, { me: ADMIN });
+    await userEvent.click(await screen.findByRole('radio', { name: 'Embeddings' }));
+    await userEvent.click(await screen.findByRole('button', { name: /Nuevo modelo/ }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByLabelText(/Tipo/)).toBeEnabled();
+    const prefix = within(dialog).getByLabelText(/Prefijo de la consulta/);
+    expect(prefix.tagName).toBe('TEXTAREA');
+    expect(within(dialog).queryByLabelText(/Razonamiento/)).not.toBeInTheDocument();
+    expect(within(dialog).queryByLabelText(/Parámetros aceptados/)).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: /Valores por defecto/ })).not.toBeInTheDocument();
+    expect(within(dialog).queryByLabelText(/Proveedores de OpenRouter/)).not.toBeInTheDocument();
+
+    await userEvent.type(within(dialog).getByLabelText(/Slug/), 'qwen-embeddings-qa');
+    await userEvent.type(within(dialog).getByLabelText(/Nombre/), 'Qwen Embeddings QA');
+    await userEvent.type(within(dialog).getByLabelText(/Modelo en el servidor/), 'qwen/qwen3-embedding-8b');
+    await userEvent.type(prefix, 'Instruct: buscar{enter}Query: ');
+    expect(prefix).toHaveValue('Instruct: buscar\nQuery: ');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Crear modelo' }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'POST' && c.path === '/api/v1/admin/llm-models')).toBe(true),
+    );
+    const created = calls.find((c) => c.method === 'POST' && c.path === '/api/v1/admin/llm-models')!;
+    expect(created.body).toMatchObject({
+      slug: 'qwen-embeddings-qa',
+      label: 'Qwen Embeddings QA',
+      task: 'embedding',
+      server_id: 'srv-own',
+      model: 'qwen/qwen3-embedding-8b',
+      query_prefix: 'Instruct: buscar\nQuery: ',
+      provider: null,
+      reasoning: 'none',
+      params: [],
+      defaults: {},
+      thinking_defaults: {},
+      is_default: false,
+      enabled: true,
+    });
+    expect(calls.some((c) => c.path.endsWith('/reindex-preview'))).toBe(false);
+  });
+
+  it('muestra y conserva los saltos de línea del prefijo de la consulta al editar', async () => {
+    const calls = mockApi();
+    renderWithProviders(<AdminLlmPage />, { me: ADMIN });
+    await userEvent.click(await screen.findByRole('radio', { name: 'Embeddings' }));
+    const row = (await screen.findByText('Embeddings Atentina')).closest('tr')!;
+    await userEvent.click(within(row).getByRole('button', { name: 'Editar' }));
+    const dialog = await screen.findByRole('dialog');
+    const prefix = within(dialog).getByLabelText(/Prefijo de la consulta/);
+    expect(prefix.tagName).toBe('TEXTAREA');
+    expect(prefix).toHaveValue(EMB.query_prefix);
+    await userEvent.type(prefix, 'Z');
+    expect(prefix).toHaveValue(`${EMB.query_prefix}Z`);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Guardar cambios' }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'PATCH' && c.path === '/api/v1/admin/llm-models/m-emb')).toBe(true),
+    );
+    expect(calls.find((c) => c.method === 'PATCH')!.body).toMatchObject({
+      query_prefix: `${EMB.query_prefix}Z`,
+      is_default: true,
+    });
+  });
+
+  it('la prueba de un modelo de embeddings muestra dimensiones y tiempo', async () => {
+    const calls = mockApi();
+    renderWithProviders(<AdminLlmPage />, { me: ADMIN });
+    await userEvent.click(await screen.findByRole('radio', { name: 'Embeddings' }));
+    let row = (await screen.findByText('Embeddings QA')).closest('tr')!;
+    expect(within(row).getByText('Sin probar')).toBeInTheDocument();
+    await userEvent.click(within(row).getByRole('button', { name: 'Probar' }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'POST' && c.path === '/api/v1/admin/llm-models/m-emb2/test')).toBe(
+        true,
+      ),
+    );
+    row = (await screen.findByText('Embeddings QA')).closest('tr')!;
+    expect(await within(row).findByText('4096 dimensiones · 180 ms')).toBeInTheDocument();
+  });
+
+  it('pide reindex-preview y confirma con filas, tokens y costo antes de marcar otro default de embeddings', async () => {
+    const calls = mockApi();
+    renderWithProviders(<AdminLlmPage />, { me: ADMIN });
+    await userEvent.click(await screen.findByRole('radio', { name: 'Embeddings' }));
+    const row = (await screen.findByText('Embeddings QA')).closest('tr')!;
+    await userEvent.click(within(row).getByRole('button', { name: 'Editar' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByLabelText(/Tipo/)).toBeDisabled();
+    await userEvent.click(within(dialog).getByRole('switch', { name: /Predeterminado/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Guardar cambios' }));
+    expect(
+      await screen.findByText(
+        /Se recalculan 3\.400 entradas y 12 huecos de todos los clientes \(~120\.000 tokens, ~US\$ 0,12\)\. Mientras tanto, la búsqueda por significado solo ve lo recalculado; la búsqueda por palabras ve todo\./,
+      ),
+    ).toBeInTheDocument();
+    const preview = calls.find((c) => c.path === '/api/v1/admin/llm-models/m-emb2/reindex-preview')!;
+    expect(preview.method).toBe('GET');
+    expect(preview.query).toContain('model=qwen%2Fqwen3-embedding-4b');
+    expect(calls.some((c) => c.method === 'PATCH')).toBe(false);
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmar' }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'PATCH' && c.path === '/api/v1/admin/llm-models/m-emb2')).toBe(true),
+    );
+    expect(calls.find((c) => c.method === 'PATCH')!.body).toMatchObject({ is_default: true });
+  });
+
+  it('cambiar el modelo del default de embeddings pide preview y confirma sin US$ si no hay precio', async () => {
+    const calls = mockApi({ preview: { entries: 10, gaps: 2, tokens: 500, cost_usd: null } });
+    renderWithProviders(<AdminLlmPage />, { me: ADMIN });
+    await userEvent.click(await screen.findByRole('radio', { name: 'Embeddings' }));
+    const row = (await screen.findByText('Embeddings Atentina')).closest('tr')!;
+    await userEvent.click(within(row).getByRole('button', { name: 'Editar' }));
+    const dialog = await screen.findByRole('dialog');
+    const modelInput = within(dialog).getByLabelText(/Modelo en el servidor/);
+    await userEvent.clear(modelInput);
+    await userEvent.type(modelInput, 'qwen/qwen3-embedding-4b');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Guardar cambios' }));
+    expect(
+      await screen.findByText(
+        /Se recalculan 10 entradas y 2 huecos de todos los clientes \(~500 tokens\)\. Mientras tanto, la búsqueda por significado solo ve lo recalculado; la búsqueda por palabras ve todo\./,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/US\$/)).not.toBeInTheDocument();
+    const preview = calls.find((c) => c.path === '/api/v1/admin/llm-models/m-emb/reindex-preview')!;
+    expect(preview.query).toContain('model=qwen%2Fqwen3-embedding-4b');
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmar' }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'PATCH' && c.path === '/api/v1/admin/llm-models/m-emb')).toBe(true),
+    );
+    expect(calls.find((c) => c.method === 'PATCH')!.body).toMatchObject({
+      model: 'qwen/qwen3-embedding-4b',
+      is_default: true,
+    });
+  });
+
+  it('muestra el avance del reindexado y lo refresca cada 5 s hasta quedar Al día', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const reindexing: InferenceModel = { ...EMB, index: { done: 3400, total: 12000 } };
+      const done: InferenceModel = { ...EMB, index: { done: 12000, total: 12000 } };
+      let modelGets = 0;
+      mockApi({
+        models: [QWEN, reindexing],
+        onModels: () => {
+          modelGets += 1;
+          return modelGets >= 2 ? [QWEN, done] : [QWEN, reindexing];
+        },
+      });
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      renderWithProviders(<AdminLlmPage />, { me: ADMIN });
+      await user.click(await screen.findByRole('radio', { name: 'Embeddings' }));
+      expect(await screen.findByText('Recalculando 3.400 de 12.000')).toBeInTheDocument();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6000);
+      });
+      expect(await screen.findByText('Al día')).toBeInTheDocument();
+      expect(screen.queryByText(/Recalculando/)).not.toBeInTheDocument();
+      expect(modelGets).toBeGreaterThanOrEqual(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

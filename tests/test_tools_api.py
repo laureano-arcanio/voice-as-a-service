@@ -112,6 +112,15 @@ def test_invalid_tool_has_the_path(api, admin):
     assert r.json()["errors"][0]["path"].startswith("definition.http")
 
 
+@pytest.mark.parametrize("slug", ["end_call", "transfer_call", "repeat_last_reply", "send_media", "search_knowledge"])
+def test_reserved_platform_names_are_rejected(api, admin, slug):
+    """Una herramienta del cliente no puede llamarse como una de la plataforma (422 al crear o guardar)."""
+    c = make_client(admin, max_tools=None)
+    r = admin.post(f"{V1}/clients/{c['id']}/tools", json={**turnos_tool(), "slug": slug})
+    assert r.status_code == 422 and r.json()["code"] == "invalid_tool"
+    assert slug in r.json()["errors"][0]["message"]
+
+
 def test_confirm_deprecado_queda_en_la_descripcion(api, admin):
     """Una definicion vieja con confirm: true se guarda sin la clave y con la frase en la descripcion; volver a
     guardarla tal cual no la duplica ni sube la revision."""

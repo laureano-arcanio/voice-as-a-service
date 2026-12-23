@@ -11,17 +11,18 @@ si el cliente puede usar el modelo y con que key (la de su fila o la global del 
 `allowed`.
 
 `DbCatalog` los lee de `inference_servers`, `inference_models` e `inference_server_clients`
-(docs/features/LLM_CONEXIONES.md, "Modelos de Atentina"): carga en un hilo al arrancar y refresca cada 30 s,
-fuera del turno, sirviendo lo ultimo cargado. Tambien descifra ahi las keys por cliente: una fila sin
-`WA_TOKEN_KEY` o con una key ilegible no sirve (no cae a la global). Mientras no cargo (o si la base falla al
-arrancar), responde el `EnvCatalog`; sin default en la base, tambien. `EnvCatalog` tiene un solo modelo, el del
-.env (`env_spec`); lo usan los tests y el respaldo.
+(docs/features/LLM_CONEXIONES.md, "Modelos de Atentina"): la primera carga es sincronica al crear/arrancar el
+catalogo (asi un CLI o los primeros pedidos ya ven el default de la base y no el fallback del .env) y despues
+refresca cada 30 s en un hilo, fuera del turno, sirviendo lo ultimo cargado. Tambien descifra ahi las keys por
+cliente: una fila sin `WA_TOKEN_KEY` o con una key ilegible no sirve (no cae a la global). Si la carga falla al
+arrancar, o si no hay default en la base, responde el `EnvCatalog`; `EnvCatalog` tiene un solo modelo, el del .env
+(`env_spec`); lo usan los tests y el respaldo.
 """
 import logging
 import threading
 from abc import ABC, abstractmethod
 from collections.abc import Hashable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
 from sqlalchemy import select
@@ -31,11 +32,13 @@ from ..db import get_sessionmaker
 from ..models import InferenceModel, InferenceServer, InferenceServerClient
 from ..whatsapp import crypto
 from . import params as llm_params
-from .spec import NONE, OPENROUTER_HEADERS, Dialect, ModelSpec, Server, env_spec
+from .spec import NONE, OPENROUTER_HEADERS, OPENROUTER_URL, Dialect, ModelSpec, Server, env_spec
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_SLUG = "atentina-conversational-v1"
+# El slug fijo del default de embeddings del .env y del seed: sembrar no cambia la huella (E1).
+DEFAULT_EMBEDDING_SLUG = "atentina-embeddings-v1"
 OPENROUTER = llm_params.OPENROUTER
 
 
@@ -75,22 +78,46 @@ class CatalogEntry:
     server_id: str | None = None
 
 
+@dataclass(frozen=True)
+class EmbeddingSpec:
+    """El modelo default de embeddings (uno para todos los clientes): URL del servidor, key global, headers de
+    OpenRouter (si es OpenRouter), modelo en el servidor, prefijo de la consulta y slug. La key no se imprime."""
+    url: str
+    key: str = field(repr=False)
+    headers: dict | None
+    model: str
+    query_prefix: str
+    slug: str
+
+
+def env_embedding_spec() -> EmbeddingSpec | None:
+    """El modelo de embeddings del .env (slug fijo DEFAULT_EMBEDDING_SLUG), el mismo que siembra el seed.
+    None sin EMBEDDINGS_API_KEY o sin EMBEDDINGS_MODEL: sin key no hay default de embeddings."""
+    if not settings.embeddings_api_key or not settings.embeddings_model:
+        return None
+    url = settings.embeddings_url.rstrip("/")
+    headers = OPENROUTER_HEADERS if url == OPENROUTER_URL else None
+    return EmbeddingSpec(url=url, key=settings.embeddings_api_key, headers=headers,
+                         model=settings.embeddings_model, query_prefix=settings.embeddings_query_prefix,
+                         slug=DEFAULT_EMBEDDING_SLUG)
+
+
 class ModelCatalog(ABC):
     @abstractmethod
     def default(self) -> ModelSpec:
-        """El modelo de la plataforma."""
+        """El modelo de chat de la plataforma."""
 
     @abstractmethod
     def get(self, slug: str) -> ModelSpec | None:
-        """El modelo con ese slug, o None si no existe o esta deshabilitado."""
+        """El modelo de chat con ese slug, o None si no existe o esta deshabilitado."""
 
     @property
     @abstractmethod
     def stamp(self) -> Hashable:
-        """Cambia cuando cambia algun modelo del catalogo."""
+        """Cambia cuando cambia algun modelo de chat del catalogo."""
 
     def entries(self) -> dict[str, CatalogEntry]:
-        """Los modelos con sus metadatos, por slug (para el editor y el admin)."""
+        """Los modelos de chat con sus metadatos, por slug (para el editor y el admin)."""
         return {}
 
     def available(self, slug: str, client_id: str | None = None) -> bool:
@@ -103,15 +130,36 @@ class ModelCatalog(ABC):
         y la key global del servidor."""
         return Access(self.available(slug, client_id))
 
+    def embedding_default(self) -> EmbeddingSpec | None:
+        """El modelo default de embeddings, o None si no hay."""
+        return None
+
+    def embedding_entries(self) -> dict[str, CatalogEntry]:
+        """Los modelos de embeddings con sus metadatos, por slug (para el admin)."""
+        return {}
+
+    def embedding_access(self, client_id: str | None = None) -> Access:
+        """La habilitacion y la key propia del cliente para el default de embeddings (`key=None`: la global).
+        Sin fila del cliente, o si el servidor no es restringido, la key global."""
+        return Access(False, reason="sin modelo de embeddings")
+
+    @property
+    def embedding_stamp(self) -> Hashable:
+        """Cambia cuando cambia el default de embeddings o sus keys."""
+        return ("embeddings", self.stamp)
+
 
 class EnvCatalog(ModelCatalog):
-    """Un solo modelo, `DEFAULT_SLUG`, armado del .env en cada lectura (es barato): si la configuracion cambia
-    (los tests la pisan), el stamp cambia y el resolver arma clientes nuevos."""
+    """Un solo modelo de chat, `DEFAULT_SLUG`, y uno de embeddings, `DEFAULT_EMBEDDING_SLUG`, armados del .env
+    en cada lectura (es barato): si la configuracion cambia (los tests la pisan), el stamp cambia y el resolver
+    arma clientes nuevos."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._spec: ModelSpec | None = None
         self._stamp = 0
+        self._embedding: EmbeddingSpec | None = None
+        self._embedding_stamp = 0
 
     def _current(self) -> tuple[int, ModelSpec]:
         spec = env_spec()
@@ -119,6 +167,13 @@ class EnvCatalog(ModelCatalog):
             if spec != self._spec:
                 self._spec, self._stamp = spec, self._stamp + 1
             return self._stamp, self._spec
+
+    def _current_embedding(self) -> tuple[int, EmbeddingSpec | None]:
+        spec = env_embedding_spec()
+        with self._lock:
+            if spec != self._embedding:
+                self._embedding, self._embedding_stamp = spec, self._embedding_stamp + 1
+            return self._embedding_stamp, self._embedding
 
     def default(self) -> ModelSpec:
         return self._current()[1]
@@ -133,6 +188,24 @@ class EnvCatalog(ModelCatalog):
     def entries(self) -> dict[str, CatalogEntry]:
         spec = self.default()
         return {DEFAULT_SLUG: CatalogEntry(DEFAULT_SLUG, spec.label, "", True, True)}
+
+    def embedding_default(self) -> EmbeddingSpec | None:
+        return self._current_embedding()[1]
+
+    def embedding_entries(self) -> dict[str, CatalogEntry]:
+        spec = self.embedding_default()
+        if spec is None:
+            return {}
+        return {spec.slug: CatalogEntry(spec.slug, "Embeddings", "", True, True)}
+
+    def embedding_access(self, client_id: str | None = None) -> Access:
+        if self.embedding_default() is None:
+            return Access(False, reason="sin modelo de embeddings")
+        return Access(True)
+
+    @property
+    def embedding_stamp(self) -> Hashable:
+        return ("env", self._current_embedding()[0])
 
 
 def server_key(server: InferenceServer) -> str:
@@ -166,6 +239,14 @@ def server_spec(server: InferenceServer, model: InferenceModel) -> ModelSpec:
     )
 
 
+def embedding_spec(server: InferenceServer, model: InferenceModel) -> EmbeddingSpec:
+    """La fila de un modelo de embeddings como `EmbeddingSpec` (E1): sin dialecto ni defaults."""
+    return EmbeddingSpec(
+        url=server.base_url.rstrip("/"), key=server_key(server),
+        headers=OPENROUTER_HEADERS if server.kind == OPENROUTER else None,
+        model=model.model, query_prefix=model.query_prefix or "", slug=model.slug)
+
+
 def client_access(row: InferenceServerClient) -> Access:
     """La fila de un cliente en un servidor: habilitado con su key, con la global (sin key) o no sirve (key
     ilegible). Se descifra en el refresco, fuera del turno."""
@@ -181,8 +262,9 @@ def client_access(row: InferenceServerClient) -> Access:
 
 
 class DbCatalog(ModelCatalog):
-    """El catalogo de la base. Un hilo lo refresca cada `refresh_seconds`; las lecturas del turno nunca van a
-    la base. Si el refresco falla, sigue sirviendo lo ultimo cargado."""
+    """El catalogo de la base. La primera carga es sincronica (al construirlo/arrancarlo) y despues un hilo lo
+    refresca cada `refresh_seconds`; las lecturas del turno nunca van a la base. Si el refresco falla, sigue
+    sirviendo lo ultimo cargado; si nunca cargo, responde el EnvCatalog."""
 
     def __init__(self, sessions=None, *, refresh_seconds: float = 30, start: bool = True) -> None:
         self._sessions = sessions or get_sessionmaker()
@@ -194,6 +276,12 @@ class DbCatalog(ModelCatalog):
         # Por slug, los clientes habilitados: solo en los modelos de un servidor restringido.
         self._access: dict[str, dict[str, Access]] = {}
         self._default_slug: str | None = None
+        # Embeddings: aparte del chat (`entries`, `get`, `default`, `access` y `stamp` son solo chat).
+        self._embedding_specs: dict[str, EmbeddingSpec] = {}
+        self._embedding_entries: dict[str, CatalogEntry] = {}
+        self._embedding_access: dict[str, dict[str, Access]] = {}
+        self._embedding_default_slug: str | None = None
+        self._embedding_version = 0
         self._loaded = False
         self._version = 0
         self._stop = threading.Event()
@@ -204,6 +292,10 @@ class DbCatalog(ModelCatalog):
 
     def start(self) -> None:
         if self._thread is None:
+            # Carga inicial sincronica: la primera lectura (CLI, arranque de la app o worker) ya ve el default
+            # de la base y no el fallback del .env mientras el hilo todavia no cargo. Si la base falla, sigue
+            # sin cargar y responde el EnvCatalog.
+            self.refresh()
             self._thread = threading.Thread(target=self._loop, name="inference-catalog", daemon=True)
             self._thread.start()
 
@@ -214,41 +306,54 @@ class DbCatalog(ModelCatalog):
             thread.join(timeout=2.0)
 
     def _loop(self) -> None:
-        while not self._stop.is_set():
+        while not self._stop.wait(self._refresh_seconds):
             self.refresh()
-            if self._stop.wait(self._refresh_seconds):
-                return
 
     def refresh(self) -> bool:
-        """Trae servidores, modelos y clientes habilitados. Devuelve si cambio algo. Sin base, conserva lo ultimo
-        cargado."""
+        """Trae servidores, modelos (chat y embeddings) y clientes habilitados. Devuelve si cambio algo. Sin base,
+        conserva lo ultimo cargado."""
         try:
-            specs, entries, access, default_slug = self._load()
+            chat, embedding = self._load()
         except Exception as e:                      # noqa: BLE001  base caida o esquema sin migrar: sigue lo ultimo
             logger.warning("catalogo de inferencia: no se pudo refrescar (%s); sigue lo ultimo cargado",
                            type(e).__name__)
             return False
+        specs, entries, access, default_slug = chat
+        emb_specs, emb_entries, emb_access, emb_default = embedding
         with self._lock:
-            changed = (not self._loaded or specs != self._specs or entries != self._entries
-                       or access != self._access or default_slug != self._default_slug)
-            if changed:
-                self._specs, self._entries, self._access = specs, entries, access
-                self._default_slug = default_slug
-                self._loaded = True
+            chat_changed = (not self._loaded or specs != self._specs or entries != self._entries
+                            or access != self._access or default_slug != self._default_slug)
+            emb_changed = (not self._loaded or emb_specs != self._embedding_specs
+                           or emb_entries != self._embedding_entries or emb_access != self._embedding_access
+                           or emb_default != self._embedding_default_slug)
+            if chat_changed:
+                self._specs, self._entries, self._access, self._default_slug = specs, entries, access, default_slug
                 self._version += 1
+            if emb_changed:
+                self._embedding_specs, self._embedding_entries = emb_specs, emb_entries
+                self._embedding_access, self._embedding_default_slug = emb_access, emb_default
+                self._embedding_version += 1
+            if chat_changed or emb_changed:
+                self._loaded = True
         if default_slug is None and entries and not self._warned_no_default:
             self._warned_no_default = True
             logger.warning("catalogo de inferencia: no hay modelo default en la base; se usa el del .env")
         elif default_slug is not None:
             self._warned_no_default = False
-        return changed
+        return chat_changed or emb_changed
 
-    def _load(self) -> tuple[dict[str, ModelSpec], dict[str, CatalogEntry], dict[str, dict[str, Access]],
-                             str | None]:
+    def _load(self) -> tuple[
+        tuple[dict[str, ModelSpec], dict[str, CatalogEntry], dict[str, dict[str, Access]], str | None],
+        tuple[dict[str, EmbeddingSpec], dict[str, CatalogEntry], dict[str, dict[str, Access]], str | None],
+    ]:
         specs: dict[str, ModelSpec] = {}
         entries: dict[str, CatalogEntry] = {}
         access: dict[str, dict[str, Access]] = {}
         default_slug: str | None = None
+        emb_specs: dict[str, EmbeddingSpec] = {}
+        emb_entries: dict[str, CatalogEntry] = {}
+        emb_access: dict[str, dict[str, Access]] = {}
+        emb_default: str | None = None
         with self._sessions() as s:
             servers = {row.id: row for row in s.scalars(select(InferenceServer))}
             by_server: dict[str, dict[str, Access]] = {}
@@ -265,9 +370,25 @@ class DbCatalog(ModelCatalog):
                 if server is None:
                     continue
                 enabled = bool(server.enabled and model.enabled)
-                entries[model.slug] = CatalogEntry(
-                    slug=model.slug, label=model.label, description=model.description or "",
-                    enabled=enabled, is_default=bool(model.is_default), server_id=model.server_id)
+                entry = CatalogEntry(slug=model.slug, label=model.label, description=model.description or "",
+                                     enabled=enabled, is_default=bool(model.is_default),
+                                     server_id=model.server_id)
+                if (model.task or "chat") == "embedding":
+                    emb_entries[model.slug] = entry
+                    if not enabled:
+                        continue
+                    try:
+                        emb_specs[model.slug] = embedding_spec(server, model)
+                    except crypto.TokenKeyMissing:
+                        logger.warning("catalogo de inferencia: la key del servidor %s no se descifra; sus modelos "
+                                       "quedan fuera hasta corregirla", server.id)
+                        continue
+                    if restricted(server):
+                        emb_access[model.slug] = by_server.get(server.id, {})
+                    if model.is_default:
+                        emb_default = model.slug
+                    continue
+                entries[model.slug] = entry
                 if not enabled:
                     continue
                 try:
@@ -280,7 +401,7 @@ class DbCatalog(ModelCatalog):
                     access[model.slug] = by_server.get(server.id, {})
                 if model.is_default:
                     default_slug = model.slug
-        return specs, entries, access, default_slug
+        return (specs, entries, access, default_slug), (emb_specs, emb_entries, emb_access, emb_default)
 
     def default(self) -> ModelSpec:
         with self._lock:
@@ -324,6 +445,40 @@ class DbCatalog(ModelCatalog):
             if rows is None or client_id is None:
                 return Access(True)
             return rows.get(client_id) or Access(False, reason="modelo no disponible para el cliente")
+
+    def embedding_default(self) -> EmbeddingSpec | None:
+        """El default de embeddings de la base, o el del .env si no cargo o no hay default de embeddings."""
+        with self._lock:
+            loaded, slug = self._loaded, self._embedding_default_slug
+            spec = self._embedding_specs.get(slug) if slug else None
+        if not loaded or spec is None:
+            return env_embedding_spec()
+        return spec
+
+    def embedding_entries(self) -> dict[str, CatalogEntry]:
+        with self._lock:
+            if not self._loaded or self._embedding_default_slug is None:
+                return self._env.embedding_entries()
+            return dict(self._embedding_entries)
+
+    def embedding_access(self, client_id: str | None = None) -> Access:
+        """La key para el default de embeddings: la propia del cliente si tiene fila con key en el servidor
+        (aunque el servidor sea restringido: el default de embeddings lo usan todos), o la global (`key=None`).
+        Una fila con key ilegible no cae a la global."""
+        with self._lock:
+            if not self._loaded or self._embedding_default_slug is None:
+                return self._env.embedding_access(client_id)
+            rows = self._embedding_access.get(self._embedding_default_slug)
+            if rows is None or client_id is None:
+                return Access(True)
+            return rows.get(client_id, Access(True))
+
+    @property
+    def embedding_stamp(self) -> Hashable:
+        with self._lock:
+            if not self._loaded or self._embedding_default_slug is None:
+                return self._env.embedding_stamp
+            return ("db", self._embedding_version)
 
 
 _catalog: ModelCatalog | None = None
