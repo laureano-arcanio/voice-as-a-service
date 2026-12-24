@@ -391,11 +391,16 @@ def drop_media_upload(s: Session, account_id: str, sha256: str) -> None:
         s.delete(row)
 
 
+QR_WAMID_RE = re.compile(r"^qr[0-9a-f]{30}:")
+
+
 def apply_status(s: Session, *, wamid: str, status: str, error: dict | None,
                  meta_ts: datetime.datetime | None, account_id: str | None, wa_id: str) -> None:
     """Webhook statuses (sent/delivered/read/failed) de un saliente."""
     msg = s.scalar(select(WaMessage).where(WaMessage.wamid == wamid))
     if msg is None:
+        if QR_WAMID_RE.match(wamid):
+            return      # por QR el sidecar solo reenvia estados de lo que mandamos: sin fila no hay nada que actualizar
         # Llego antes que la respuesta de send_text, o es de un envio fuera de la app (scripts/wa.py).
         s.add(WaMessage(wamid=wamid, account_id=account_id, client_id=_account_client(s, account_id),
                         direction="out", wa_id=wa_id, type="other",

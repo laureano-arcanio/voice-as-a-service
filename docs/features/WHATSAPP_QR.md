@@ -356,7 +356,8 @@ límites del cliente (grupo WhatsApp).
    respuesta trae medios de una herramienta, van después del texto o el audio con `QrChannel.send_media`
    (`POST /sessions/{sid}/media`), uno por mensaje.
 3. El eco del dueño (`echo`) entra al hilo como assistant "Dueño" si hay un hilo abierto; los `status` avanzan
-   `sent → delivered → read`.
+   `sent → delivered → read`. El sidecar solo emite `status` de mensajes `fromMe` y fuera del chat propio; la app
+   ignora un `status` de wamid `qr…:` sin fila (no crea filas `other` huérfanas).
 4. `GET /accounts/{id}/qr` reconcilia el estado si se perdió un evento de `connection`; si la cuenta está inactiva
    devuelve `disconnected` con su motivo o `account_deactivated`, sin QR ni código y sin consultar el sidecar; si está
    activa y bloqueada por cliente o plan devuelve `disconnected` con el motivo, sin QR, y programa el cierre.

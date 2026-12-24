@@ -136,3 +136,11 @@ def test_archived_pin_es_del_mismo_cliente_y_la_ultima(sessions, acc, monkeypatc
         newer.archived_at = row.archived_at + datetime.timedelta(seconds=1)
         s.commit()
         assert store.archived_pin(s, "1", client_id) == "222222"
+
+
+def test_apply_status_qr_sin_fila_no_crea_huerfana(sessions):
+    wamid = "qr" + "a" * 30 + ":3EB0ABC"
+    with sessions() as s:
+        store.apply_status(s, wamid=wamid, status="delivered", error=None, meta_ts=None, account_id=None, wa_id="54")
+        s.commit()
+        assert s.query(WaMessage).count() == 0
