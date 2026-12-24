@@ -158,7 +158,7 @@ test('LID sin teléfono no emite mensaje, eco ni estado y avisa sin datos', () =
   assert.deepEqual(contacts, []);
 
   const updateEvents = eventsFromUpdates([
-    { key: { id: 'L5', remoteJid: lidJid }, update: { status: 3 } },
+    { key: { id: 'L5', remoteJid: lidJid, fromMe: true }, update: { status: 3 } },
   ], {
     lidPhones: new Map(),
     onUnresolved: () => unresolved.push(1),
@@ -191,9 +191,21 @@ test('mapa de estados y messages.update', () => {
   assert.equal(statusFromCode(1), null);
 
   const events = eventsFromUpdates([
-    { key: { id: 'M1', remoteJid: '5493511234567@s.whatsapp.net' }, update: { status: 3 } },
-    { key: { id: 'M2', remoteJid: '5493511234567@s.whatsapp.net' }, update: { status: 1 } },
-    { key: { id: 'M3', remoteJid: '5493511234567@s.whatsapp.net' }, update: {} },
+    { key: { id: 'M1', remoteJid: '5493511234567@s.whatsapp.net', fromMe: true }, update: { status: 3 } },
+    { key: { id: 'M2', remoteJid: '5493511234567@s.whatsapp.net', fromMe: true }, update: { status: 1 } },
+    { key: { id: 'M3', remoteJid: '5493511234567@s.whatsapp.net', fromMe: true }, update: {} },
   ]);
   assert.deepEqual(events, [{ type: 'status', id: 'M1', to: '5493511234567', status: 'delivered' }]);
+});
+
+test('estados: sin recibidos ni chat propio (por teléfono o LID resuelto)', () => {
+  const own = '5493513962553';
+  const lid = '999@lid';
+  const events = eventsFromUpdates([
+    { key: { id: 'R1', remoteJid: '5493511234567@s.whatsapp.net', fromMe: false }, update: { status: 3 } },
+    { key: { id: 'S1', remoteJid: `${own}@s.whatsapp.net`, fromMe: true }, update: { status: 3 } },
+    { key: { id: 'S2', remoteJid: lid, fromMe: true }, update: { status: 3 } },
+    { key: { id: 'OK', remoteJid: '5493511234567@s.whatsapp.net', fromMe: true }, update: { status: 4 } },
+  ], { ownPhone: own, lidPhones: new Map([[lid, `${own}@s.whatsapp.net`]]) });
+  assert.deepEqual(events, [{ type: 'status', id: 'OK', to: '5493511234567', status: 'read' }]);
 });

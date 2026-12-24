@@ -174,18 +174,22 @@ export function statusFromCode(code) {
   }
 }
 
-export function eventsFromUpdates(updates, { lidPhones, onContact, onUnresolved } = {}) {
+// Solo estados de lo que mandamos (`fromMe`) y fuera del chat propio: el resto
+// (recibidos, chat con uno mismo) no tiene fila a la que aplicarse. No se filtra
+// por `sentIds` (en memoria): tras un reinicio se perderían estados legítimos.
+export function eventsFromUpdates(updates, { lidPhones, ownPhone, onContact, onUnresolved } = {}) {
   if (!Array.isArray(updates)) return [];
   const events = [];
   for (const item of updates) {
     const key = item?.key;
     const status = statusFromCode(item?.update?.status);
-    if (!status || !key?.id || !key.remoteJid || isIgnoredJid(key.remoteJid)) continue;
+    if (!status || !key?.id || !key.fromMe || !key.remoteJid || isIgnoredJid(key.remoteJid)) continue;
     const contact = contactFor(key, lidPhones);
     if (!contact) {
       onUnresolved?.();
       continue;
     }
+    if (ownPhone && contact.waId === ownPhone) continue;
     onContact?.(contact.waId, contact.jid);
     events.push({ type: 'status', id: key.id, to: contact.waId, status });
   }

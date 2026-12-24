@@ -569,6 +569,7 @@ export function createSessionManager({
     if (session.deleted) return;
     const events = eventsFromUpdates(updates, {
       lidPhones,
+      ownPhone: session.phone,
       onContact: (waId, jid) => rememberContact(session, waId, jid),
       onUnresolved: () => logWarn('contacto sin telefono; evento descartado'),
     });
