@@ -108,6 +108,13 @@ services:
       file: docker-compose.yml
       service: wa-qr-gw
 
+  # Puente de las llamadas de WhatsApp por QR (perfil wa-qr-calls, hereda el de producción; toma LIVEKIT_URL y
+  # WA_QR_MEDIA_TOKEN de .env.dev). Sin voz en el worktree: se prueba en el :8211 (T7).
+  wa-qr-media:
+    extends:
+      file: docker-compose.yml
+      service: wa-qr-media
+
   tools-runner:
     extends:
       file: docker-compose.yml

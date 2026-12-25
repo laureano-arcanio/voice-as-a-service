@@ -84,6 +84,7 @@ export function createSessionManager({
   store,
   emit,
   openSocket = defaultOpenSocket,
+  calls = null,
   qrToDataUrl = defaultQrToDataUrl,
   log = console,
   now = () => Math.floor(Date.now() / 1000),
@@ -604,6 +605,7 @@ export function createSessionManager({
         onUpsert: (data) => handleUpsert(session, generation, data),
         onUpdate: (list) => handleUpdate(session, generation, list),
         onStoreUnreadable: () => handleStoreUnreadable(session, generation),
+        calls,
       });
       if (session.deleted || session.closing || generation !== session.connectionGen) {
         await driver.close?.().catch(() => {});

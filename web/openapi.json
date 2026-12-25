@@ -5412,7 +5412,7 @@
      "whatsapp"
     ],
     "summary": "Update Account",
-    "description": "access_token \"\" o null lo borra (vuelve a WA_ACCESS_TOKEN). Usuario del cliente:\nsolo agent_id, name, attendance y active. En una cuenta QR los campos de admin dan 409 account_is_qr;\nactive=false cierra la sesion en el sidecar y active=true vuelve a chequear cliente y cupo (409 client_inactive)\ny queda disconnected.",
+    "description": "access_token \"\" o null lo borra (vuelve a WA_ACCESS_TOKEN). Usuario del cliente:\nsolo agent_id, name, attendance, active, show_owner_messages y answer_calls (solo cuenta QR). En una cuenta QR los campos de admin dan 409 account_is_qr;\nactive=false cierra la sesion en el sidecar y active=true vuelve a chequear cliente y cupo (409 client_inactive)\ny queda disconnected.",
     "operationId": "update_account_api_v1_whatsapp_accounts__account_id__patch",
     "security": [
      {
@@ -22395,6 +22395,19 @@
       "type": "string",
       "title": "Mode"
      },
+     "via": {
+      "anyOf": [
+       {
+        "type": "string",
+        "const": "whatsapp_qr"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Via",
+      "description": "whatsapp_qr: llamada de voz de WhatsApp por QR; null, el resto"
+     },
      "phone": {
       "anyOf": [
        {
@@ -23142,6 +23155,19 @@
        }
       ],
       "title": "Latency Avg"
+     },
+     "via": {
+      "anyOf": [
+       {
+        "type": "string",
+        "const": "whatsapp_qr"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Via",
+      "description": "whatsapp_qr: llamada de voz de WhatsApp por QR; null, el resto"
      },
      "user_id": {
       "anyOf": [
@@ -43676,6 +43702,12 @@
       "title": "Show Owner Messages",
       "default": false
      },
+     "answer_calls": {
+      "type": "boolean",
+      "title": "Answer Calls",
+      "description": "Cuenta QR: el agente atiende las llamadas de voz",
+      "default": false
+     },
      "on_biz_app": {
       "anyOf": [
        {
@@ -43862,6 +43894,18 @@
       ],
       "title": "Show Owner Messages",
       "description": "Mensajes muestra lo que el dueño escribe desde la app de WhatsApp Business"
+     },
+     "answer_calls": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Answer Calls",
+      "description": "Cuenta QR: el agente atiende las llamadas de voz de WhatsApp (409 account_is_not_qr en otra cuenta; 409 calls_disabled si la plataforma no las habilita)"
      },
      "display_phone_number": {
       "anyOf": [
@@ -44433,6 +44477,12 @@
       "type": "boolean",
       "title": "Qr",
       "description": "WhatsApp por QR (no oficial) disponible",
+      "default": false
+     },
+     "qr_calls": {
+      "type": "boolean",
+      "title": "Qr Calls",
+      "description": "Las cuentas QR pueden atender llamadas de voz (answer_calls)",
       "default": false
      },
      "qr_risk_url": {

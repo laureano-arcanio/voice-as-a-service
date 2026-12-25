@@ -47,7 +47,7 @@ INFERENCE_SERVICES := vllm-llm vllm-embed stt-parakeet vllm-tts
         registros-db registros-migrate registros-up registros-down registros-restore registros-logs registros-psql registros-cli registros-test registros-dev registros-dev-down registros-ops-test \
         rama-nueva rama-cerrar promover sobras dev-solo-principal dev-wt-up dev-wt-down \
         dev-env dev-wa-qr-env dev-up dev-down dev-restart dev-ps dev-logs dev-migrate dev-psql dev-web dev-health dev-login dev-reset deploy-status \
-        dev-wa-qr-up dev-wa-qr-down dev-wa-qr-logs wa-qr-db wa-qr-test wa-qr-gw-test wa-qr-wg-keys \
+        dev-wa-qr-up dev-wa-qr-down dev-wa-qr-logs wa-qr-db wa-qr-test wa-qr-gw-test wa-qr-media-test wa-qr-wg-keys up-wa-qr-media wa-qr-calls-active dev-wa-qr-calls-active \
         wa-qr-vps-deploy wa-qr-vps-status wa-qr-vps-down wa-qr-tunnel-status \
         dev-wa-qr-vps-deploy dev-wa-qr-vps-status dev-wa-qr-vps-down dev-wa-qr-tunnel-status \
         db-reset clean
@@ -255,7 +255,19 @@ dev-wa-qr-logs: ## Logs del bucle local de WhatsApp por QR: stack del VPS (gw y 
 	@$(DEV_COMPOSE) logs --tail=100 wa-qr-gw
 	@[ ! -f $(WA_QR_VPS_DEV_ENV) ] || $(VPS_DEV_COMPOSE) logs -f --tail=200 $(S)
 
-wa-qr-vps-deploy: solo-principal ## Construye waqr-gw y waqr-sidecar, los lleva al VPS y levanta ~/waqr (docs/features/WHATSAPP_QR.md). No corta llamadas
+# Ventana de "activa": CALL_MAX_DURATION_SECONDS + 600 s, la misma de busy_channels (quota.STALE_MARGIN_SECONDS).
+QR_CALLS_WINDOW = $(shell v=$$(grep -E '^CALL_MAX_DURATION_SECONDS=[0-9]+' $(1) 2>/dev/null | tail -1 | cut -d= -f2); echo $$(( $${v:-900} + 600 )))
+
+wa-qr-calls-active: ## Llamadas de WhatsApp por QR en curso (ventana de CALL_MAX_DURATION_SECONDS + 600 s, como busy_channels). Falla si hay alguna; FORCE=1 la saltea en los targets que la usan
+	@n=$$($(COMPOSE) exec -T db sh -c 'psql -U "$$POSTGRES_USER" "$$POSTGRES_DB" -tAc "select count(*) from call_logs where wa_account_id is not null and status in ('"'"'pendiente'"'"','"'"'sonando'"'"','"'"'en_curso'"'"') and created_at > now() - make_interval(secs => $(call QR_CALLS_WINDOW,.env))"'); \
+		echo "Llamadas QR en curso: $$n"; [ "$$n" = 0 ] || { echo "Hay llamadas de WhatsApp por QR en curso: esperar (o FORCE=1)"; exit 1; }
+
+dev-wa-qr-calls-active: ## [dev] Como wa-qr-calls-active, contra la base del stack de desarrollo
+	@n=$$($(DEV_COMPOSE) exec -T db sh -c 'psql -U "$$POSTGRES_USER" "$$POSTGRES_DB" -tAc "select count(*) from call_logs where wa_account_id is not null and status in ('"'"'pendiente'"'"','"'"'sonando'"'"','"'"'en_curso'"'"') and created_at > now() - make_interval(secs => $(call QR_CALLS_WINDOW,.env.dev))"'); \
+		echo "Llamadas QR en curso (dev): $$n"; [ "$$n" = 0 ] || { echo "Hay llamadas de WhatsApp por QR en curso: esperar (o FORCE=1)"; exit 1; }
+
+wa-qr-vps-deploy: solo-principal ## Construye waqr-gw y waqr-sidecar, los lleva al VPS y levanta ~/waqr (docs/features/WHATSAPP_QR.md). Recrea el sidecar: se niega con llamadas QR en curso (FORCE=1)
+	@[ "$(FORCE)" = 1 ] || $(MAKE) --no-print-directory wa-qr-calls-active
 	scripts/ops/wa_qr_vps.sh deploy .env
 
 wa-qr-vps-status: solo-principal ## Estado de los contenedores del stack de WhatsApp por QR en el VPS
@@ -268,6 +280,7 @@ wa-qr-tunnel-status: solo-principal ## Chequea el túnel de WhatsApp por QR (han
 	scripts/ops/wa_qr_vps.sh tunnel .env
 
 dev-wa-qr-vps-deploy: ## [dev] Como wa-qr-vps-deploy contra el VPS real, leyendo .env.dev (gw de dev en .99)
+	@[ "$(FORCE)" = 1 ] || $(MAKE) --no-print-directory dev-wa-qr-calls-active
 	scripts/ops/wa_qr_vps.sh deploy .env.dev
 
 dev-wa-qr-vps-status: ## [dev] Estado del stack de WhatsApp por QR en el VPS real (lee .env.dev)
@@ -282,16 +295,29 @@ dev-wa-qr-tunnel-status: ## [dev] Chequea el túnel de WhatsApp por QR contra el
 wa-qr-db: ## Crea el rol wa_qr (solo wa_qr_auth) en la base principal (docs/features/WHATSAPP_QR.md). Idempotente
 	@scripts/ops/wa_qr_db.sh
 
-up-wa-qr-gw: solo-principal ## Levanta el gateway WireGuard/nginx del sidecar de WhatsApp por QR (perfil wa-qr-gw, docs/features/WHATSAPP_QR.md); crea el rol wa_qr. No corta llamadas
+up-wa-qr-gw: solo-principal ## Levanta el gateway WireGuard/nginx del sidecar de WhatsApp por QR (perfil wa-qr-gw, docs/features/WHATSAPP_QR.md); crea el rol wa_qr. Se niega con llamadas QR en curso (FORCE=1)
+	@[ "$(FORCE)" = 1 ] || $(MAKE) --no-print-directory wa-qr-calls-active
 	@for v in WA_QR_TOKEN WA_QR_WG_PRIVATE_KEY WA_QR_VPS_WG_PUBLIC_KEY WA_QR_VPS_ENDPOINT; do grep -qE "^$$v=.+" .env || { echo "Falta $$v en .env (docs/features/WHATSAPP_QR.md)"; exit 1; }; done
 	@$(MAKE) --no-print-directory wa-qr-db
 	$(COMPOSE) --profile wa-qr-gw up -d --build --no-deps wa-qr-gw
+
+up-wa-qr-media: solo-principal ## Levanta el puente de audio de las llamadas de WhatsApp por QR (perfil wa-qr-calls; solo con WA_QR_CALLS_ENABLED=true; docs/features/WHATSAPP_QR.md). Se niega con llamadas QR en curso (FORCE=1)
+	@grep -qE "^WA_QR_CALLS_ENABLED=true" .env || { echo "WA_QR_CALLS_ENABLED no es true en .env: el puente no se levanta"; exit 1; }
+	@grep -qE "^WA_QR_MEDIA_TOKEN=.+" .env || { echo "Falta WA_QR_MEDIA_TOKEN en .env (docs/features/WHATSAPP_QR.md)"; exit 1; }
+	@[ "$(FORCE)" = 1 ] || $(MAKE) --no-print-directory wa-qr-calls-active
+	$(COMPOSE) --profile wa-qr-calls up -d --build --no-deps wa-qr-media
 
 wa-qr-test: ## Tests del sidecar de WhatsApp por QR (node --test en node:22-alpine con un postgres:16-alpine temporal)
 	scripts/ops/wa_qr_test.sh
 
 wa-qr-gw-test: ## Prueba aislada del gateway WireGuard+nginx de wa-qr (red Docker temporal, limpia todo)
 	scripts/ops/wa_qr_gw_test.sh
+
+wa-qr-media-test: ## Tests del puente wa-qr-media contra el LiveKit de desarrollo (URL y claves de .env.dev; rooms qa-wa-media-* que borra). ARGS pasa a pytest
+	@for v in DEMO_LIVEKIT_URL LIVEKIT_API_KEY LIVEKIT_API_SECRET; do grep -qE "^$$v=.+" .env.dev || { echo "Falta $$v en .env.dev"; exit 1; }; done
+	@env_dev() { grep -E "^$$1=" .env.dev | tail -1 | cut -d= -f2-; }; \
+	$(COMPOSE) run --rm --no-deps -e WA_QR_MEDIA_TEST_LIVEKIT_URL="$$(env_dev DEMO_LIVEKIT_URL)" -e WA_QR_MEDIA_TEST_LIVEKIT_KEY="$$(env_dev LIVEKIT_API_KEY)" -e WA_QR_MEDIA_TEST_LIVEKIT_SECRET="$$(env_dev LIVEKIT_API_SECRET)" \
+		-v $(CURDIR)/tests:/app/tests -v $(CURDIR)/pytest.ini:/app/pytest.ini -v $(CURDIR)/app:/app/app -v $(CURDIR)/deploy:/app/deploy:ro -v $(CURDIR)/docker-compose.yml:/app/docker-compose.yml:ro -v $(CURDIR)/docker-compose.dev.yml:/app/docker-compose.dev.yml:ro -v $(CURDIR)/.env.example:/app/.env.example:ro -v $(CURDIR)/.env.dev.example:/app/.env.dev.example:ro app pytest -q -p no:cacheprovider tests/test_wa_qr_media.py $(ARGS)
 
 wa-qr-wg-keys: ## Imprime un par de claves WireGuard (privada y pública) generado en la imagen del gw de wa-qr
 	@docker build -q -t waqr-gw deploy/wa-qr-gw >/dev/null

@@ -19,6 +19,7 @@ import {
   IconKey,
   IconLink,
   IconPencil,
+  IconPhone,
   IconPlayerPause,
   IconPlayerPlay,
   IconPlus,
@@ -39,7 +40,7 @@ import { useAgents } from '@/features/agents/api';
 import { useCurrentUser } from '@/features/auth/api';
 import { formatDate } from '@/lib/format';
 import { notifyError, notifySuccess } from '@/lib/notify';
-import { EditWaAccountModal, NewWaAccountModal } from './AccountModal';
+import { EditWaAccountModal, NewWaAccountModal, QrCallsModal } from './AccountModal';
 import {
   useArchiveWaAccount,
   useDeactivateWaAccount,
@@ -73,6 +74,7 @@ type Dialog =
   | { kind: 'own-app-update'; account: WaAccount }
   | { kind: 'webhook'; account: WaAccount }
   | { kind: 'edit'; account: WaAccount }
+  | { kind: 'qr-calls'; account: WaAccount }
   | { kind: 'routes'; account: WaAccount }
   | { kind: 'register'; account: WaAccount }
   | null;
@@ -428,6 +430,14 @@ export function WhatsAppPage() {
                                     Volver a vincular
                                   </Menu.Item>
                                 )}
+                                {a.source === 'qr' && config.data?.qr_calls && canArchive && (
+                                  <Menu.Item
+                                    leftSection={<IconPhone size={16} />}
+                                    onClick={() => setDialog({ kind: 'qr-calls', account: a })}
+                                  >
+                                    Llamadas {a.answer_calls ? '(atiende el agente)' : '(apagadas)'}
+                                  </Menu.Item>
+                                )}
                                 {a.source === 'own_app' && (
                                   <>
                                     <Menu.Item
@@ -546,6 +556,9 @@ export function WhatsAppPage() {
       {dialog?.kind === 'manual' && <NewWaAccountModal onClose={() => setDialog(null)} />}
       {dialog?.kind === 'edit' && (
         <EditWaAccountModal account={dialog.account} onClose={() => setDialog(null)} />
+      )}
+      {dialog?.kind === 'qr-calls' && (
+        <QrCallsModal account={dialog.account} onClose={() => setDialog(null)} />
       )}
       {dialog?.kind === 'routes' && (
         <WaRoutesModal account={dialog.account} onClose={() => setDialog(null)} />

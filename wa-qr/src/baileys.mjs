@@ -73,6 +73,7 @@ export async function openSocket({
   onUpsert,
   onUpdate,
   onStoreUnreadable,
+  calls = null,
 }) {
   const { state, saveCreds } = await store.authState(sessionId);
   const cachedKeys = makeCacheableSignalKeyStore(state.keys, quietLogger());
@@ -100,6 +101,30 @@ export async function openSocket({
     shouldSyncHistoryMessage: () => false,
   });
 
+  // Llamadas (WA_QR_CALLS_ENABLED): sin `calls` no se carga baileys-voip ni se crea el manager. Un fallo al
+  // engancharlas no tumba el socket: las llamadas suenan en el celular.
+  let detachCalls = null;
+  const resolvePn = async (lid) => {
+    try {
+      const pn = await sock.signalRepository?.lidMapping?.getPNForLID?.(lid);
+      return typeof pn === 'string' && pn ? pn : null;
+    } catch {
+      return null;
+    }
+  };
+  if (calls) {
+    try {
+      detachCalls = await calls.attach(sessionId, sock, { resolvePn });
+    } catch (error) {
+      console.warn(`[wa-qr] llamadas no disponibles (${error?.name || 'error'})`);
+    }
+  }
+  const closeCalls = () => {
+    const detach = detachCalls;
+    detachCalls = null;
+    if (detach) Promise.resolve(detach()).catch(() => {});
+  };
+
   sock.ev.on('creds.update', () => {
     if (closed) return;
     saveCreds().catch((error) => {
@@ -112,6 +137,7 @@ export async function openSocket({
       onOpen?.({ phone: jidDigits(state.creds.me?.id) });
     }
     if (update.connection === 'close') {
+      closeCalls();
       const message = update.lastDisconnect?.error?.message || '';
       onClose?.({
         code: closeCode(update),
@@ -175,14 +201,7 @@ export async function openSocket({
         mimeType: typeof mime === 'string' && mime ? mime : DEFAULT_AUDIO_MIME,
       };
     },
-    async resolvePn(lid) {
-      try {
-        const pn = await sock.signalRepository?.lidMapping?.getPNForLID?.(lid);
-        return typeof pn === 'string' && pn ? pn : null;
-      } catch {
-        return null;
-      }
-    },
+    resolvePn,
     async markRead(keysToRead) {
       await sock.readMessages(keysToRead);
     },
@@ -194,6 +213,7 @@ export async function openSocket({
     },
     async close() {
       closed = true;
+      closeCalls();
       try {
         await sock.end(undefined);
       } catch {

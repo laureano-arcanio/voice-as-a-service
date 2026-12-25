@@ -74,6 +74,8 @@ class WaAccount(IdMixin, TimestampMixin, Base):
     connected_by: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("users.id", ondelete="SET NULL", name="fk_wa_accounts_connected_by_users"),
         nullable=True)
+    # Cuenta QR: el agente atiende las llamadas de voz de WhatsApp (docs/features/WHATSAPP_QR.md, "Llamadas").
+    answer_calls: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # Archivada (POST /archive): no atiende, no se lista ni se edita (store la ignora) y conserva el historial.
     archived_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
 

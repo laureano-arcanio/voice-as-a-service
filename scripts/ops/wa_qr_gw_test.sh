@@ -14,6 +14,7 @@ VPSGW="$NAME-gw-vps"
 APP="$NAME-app"
 DB="$NAME-db"
 WAQR="$NAME-waqr"
+MEDIA="$NAME-media"
 BAD="$NAME-bad"
 GW_IMAGE="$NAME:img"
 
@@ -23,7 +24,7 @@ HAD_TAG_IMAGE=0
 docker image inspect waqr-gw >/dev/null 2>&1 && HAD_TAG_IMAGE=1
 
 cleanup() {
-    docker rm -f "$S2GW" "$VPSGW" "$APP" "$DB" "$WAQR" "$BAD" >/dev/null 2>&1 || true
+    docker rm -f "$S2GW" "$VPSGW" "$APP" "$DB" "$WAQR" "$MEDIA" "$BAD" >/dev/null 2>&1 || true
     docker network rm "$NET_WAN" "$NET_S2" "$NET_LINK" >/dev/null 2>&1 || true
     docker rmi -f "$GW_IMAGE" >/dev/null 2>&1 || true
     [ "$HAD_TAG_IMAGE" = 1 ] || docker rmi -f waqr-gw >/dev/null 2>&1 || true
@@ -57,6 +58,17 @@ if (mode === 'app') {
                 });
                 res.writeHead(200, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(out) });
                 res.end(out);
+            });
+            return;
+        }
+        if (req.method === 'POST' && req.url === '/internal/wa-qr/calls/offer') {
+            const chunks = [];
+            req.on('data', (c) => chunks.push(c));
+            req.on('end', () => {
+                if ('cf-connecting-ip' in req.headers) { res.writeHead(404); res.end(); return; }
+                const body = Buffer.concat(chunks).toString('utf8');
+                res.writeHead(200, { 'content-type': 'application/json' });
+                res.end(JSON.stringify({ action: 'ignore', echo: body, auth: req.headers['authorization'] || '' }));
             });
             return;
         }
@@ -151,6 +163,52 @@ if (mode === 'app') {
         if (!ok) console.error('events:', JSON.stringify(out));
         process.exit(ok ? 0 : 1);
     })();
+} else if (mode === 'media') {
+    net.createServer((sock) => {
+        sock.on('data', (d) => sock.write('m:' + d.toString('utf8')));
+        sock.on('error', () => {});
+    }).listen(8092, '0.0.0.0');
+} else if (mode === 'offer') {
+    const [host, port] = process.argv.slice(3);
+    const body = JSON.stringify({ session_id: 'qr' + 'a'.repeat(30), call_id: 'c1', from: '+5491100000000', is_video: false, is_group: false });
+    const hdrs = { 'Content-Type': 'application/json', 'Authorization': 'Bearer token-de-prueba' };
+    const request = (method, path, bodyBuf) => new Promise((resolve) => {
+        const h = Object.assign({}, hdrs);
+        if (bodyBuf) h['Content-Length'] = String(Buffer.byteLength(bodyBuf));
+        const req = http.request({ host, port: Number(port), path, method, headers: h }, (res) => {
+            const chunks = [];
+            res.on('data', (c) => chunks.push(c));
+            res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+        });
+        req.on('error', (e) => resolve({ error: e.message }));
+        req.end(bodyBuf || undefined);
+    });
+    (async () => {
+        const out = {
+            post: await request('POST', '/internal/wa-qr/calls/offer', body),
+            get: await request('GET', '/internal/wa-qr/calls/offer'),
+            other: await request('POST', '/internal/wa-qr/calls/otra', body),
+            sub: await request('POST', '/internal/wa-qr/calls/offer/x', body),
+            big: await request('POST', '/internal/wa-qr/calls/offer', Buffer.alloc(4097, 0x61)),
+        };
+        let echo = null;
+        try { echo = JSON.parse(out.post.body); } catch (e) { /* queda null */ }
+        const ok = out.post.status === 200 && echo && echo.echo === body && echo.auth === 'Bearer token-de-prueba' &&
+            out.get.status === 404 && out.other.status === 404 && out.sub.status === 404 && out.big.status === 413;
+        if (!ok) console.error('offer:', JSON.stringify(out));
+        process.exit(ok ? 0 : 1);
+    })();
+} else if (mode === 'tcp-echo') {
+    // expect = echo (vuelve "m:hola") o closed (la conexión se cierra o se rechaza sin datos).
+    const [host, port, expect] = process.argv.slice(3);
+    const sock = net.createConnection({ host, port: Number(port) });
+    let got = '';
+    const end = (ok, why) => { console.log(JSON.stringify({ ok, why, got })); process.exit(ok ? 0 : 1); };
+    setTimeout(() => end(expect === 'closed' && got === '', 'timeout'), 6000);
+    sock.on('connect', () => sock.write('hola\n'));
+    sock.on('data', (d) => { got += d.toString('utf8'); if (expect === 'echo' && got === 'm:hola\n') end(true, 'echo'); });
+    sock.on('error', () => end(expect === 'closed' && got === '', 'error'));
+    sock.on('close', () => end(expect === 'closed' && got === '', 'close'));
 } else if (mode === 'http-status') {
     const [host, port, method, path] = process.argv.slice(3);
     const req = http.request({ host, port: Number(port), path, method }, (res) => {
@@ -348,6 +406,27 @@ s2_audio_rule="$(docker exec "$VPSGW" sh -c 'printf "GET / HTTP/1.0\r\nHost: x\r
 # :8090 del vps escucha solo en wg0 (10.77.0.2), no en la red link.
 link_out="$(docker exec "$WAQR" node /test.js http-status 10.231.2.2 8090 GET /health 2>&1 || true)"
 [ "$link_out" != "200" ] || failed ":8090 del vps responde a la red link"
+
+# --- 1 ter: oferta de llamada por :8091 (solo POST, 4 KB) y audio por :8092 -----------------------
+docker exec "$WAQR" node /test.js offer 10.231.2.2 8091 \
+    || failed "la oferta por gw:8091 no llegó intacta o las rutas/métodos/tope no dieron 404/413"
+ok "POST /internal/wa-qr/calls/offer intacto por :8091; GET, otra ruta y subruta 404; 4 KB+1 = 413"
+# Sin wa-qr-media (perfil apagado): el gw arranca y :8092 cierra la conexión.
+closed_out="$(docker exec "$WAQR" node /test.js tcp-echo 10.231.2.2 8092 closed 2>&1)" \
+    || failed ":8092 sin puente no cerró la conexión: $closed_out"
+ok ":8092 sin wa-qr-media: el gw sigue vivo y cierra la conexión"
+[ "$(health_status "$S2GW")" = 200 ] || failed "el gw de server2 dejó de dar health 200 sin wa-qr-media"
+docker run -d --name "$MEDIA" --network "$NET_S2" --ip 10.231.1.5 --network-alias wa-qr-media \
+    -v "$TMP/test.js:/test.js:ro" --entrypoint node node:22-alpine /test.js media >/dev/null
+sleep 0.5
+echo_out="$(docker exec "$WAQR" node /test.js tcp-echo 10.231.2.2 8092 echo 2>&1)" \
+    || failed ":8092 no llegó al puente por el túnel: $echo_out"
+ok ":8092 del VPS llega a wa-qr-media por el túnel (TCP pasante)"
+# server2 escucha :8092 solo en wg0 (10.77.0.1) y con allow del VPS: la red de compose no llega.
+s2_net_out="$(docker exec "$APP" node /test.js tcp-echo 10.231.1.2 8092 closed 2>&1)" \
+    || failed ":8092 de server2 respondió a la red de compose: $s2_net_out"
+docker exec "$S2GW" sh -c 'grep -q "allow 10.77.0.2;" /run/nginx.conf' || failed "falta allow del VPS en :8092 de server2"
+ok ":8092 de server2 no es alcanzable desde la red de compose y solo permite 10.77.0.2"
 
 # --- 2: :8090 del server2 al wa-qr con 4 MB de cuerpo y 4 MB de respuesta en stream -------------
 audio_out="$(docker exec "$APP" node /test.js http-audio 10.231.1.2 8090 2>&1)" \

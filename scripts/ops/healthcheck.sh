@@ -48,6 +48,12 @@ if [[ -n "$(env_get WA_QR_VPS_ENDPOINT)" ]]; then
     fi
 fi
 
+# Puente de las llamadas de WhatsApp por QR: solo se chequea con el interruptor prendido.
+if [[ "$(env_get WA_QR_CALLS_ENABLED)" == true ]]; then
+    media_state="$(docker inspect -f '{{.State.Status}}' voice-as-a-service-wa-qr-media-1 2>/dev/null || echo ausente)"
+    [[ "$media_state" == running ]] || problems+=("wa-qr-media: $media_state")
+fi
+
 # Disco de datos (DATA_DISK en .env: audios y backups): si no está montado, los audios caen en el disco del sistema.
 disk="$(env_get DATA_DISK)"
 if [[ -n "$disk" ]]; then

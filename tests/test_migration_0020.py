@@ -24,7 +24,8 @@ def test_0020_upgrade_downgrade_upgrade(tmp_path):
     # call_logs.room es de la 0021; user_id, answered_by, opted_out_confirmed y direct_recording_notice, de la 0039;
     # line_id, de la 0056;
     # clients.industry y website, de la 0044; store_api_content y api_content_retention_days, de la 0058.
-    later = ("'from_landing'", "'room'", "'user_id'", "'answered_by'", "'opted_out_confirmed'", "ix_call_logs_user_id",
+    later = ("wa_account_id", "answer_calls",     # 0081
+             "'from_landing'", "'room'", "'user_id'", "'answered_by'", "'opted_out_confirmed'", "ix_call_logs_user_id",
              "'line_id'", "ix_call_logs_line_id",
              "'direct_recording_notice'", "Column('industry',", "Column('website',",
              "Column('store_api_content',", "Column('api_content_retention_days',",

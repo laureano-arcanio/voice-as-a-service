@@ -62,7 +62,9 @@ def test_0005_upgrade_downgrade_upgrade(tmp_path):
              # 0068 (ecos del dueño en Mensajes).
              "Column('show_owner_messages',",
              # 0077 (cuentas archivadas).
-             "Column('archived_at',", "uq_wa_accounts_phone_number_id_live")
+             "Column('archived_at',", "uq_wa_accounts_phone_number_id_live",
+             # 0081 (llamadas de WhatsApp por QR).
+             "Column('wa_account_id',", "ix_call_logs_wa_account_id", "Column('answer_calls',")
     touched = [d for d in diff if not (isinstance(d, tuple) and d[0] == "add_table")
                and ("wa_accounts" in repr(d) or "'users'" in repr(d)) and not any(c in repr(d) for c in later)]
     assert touched == []

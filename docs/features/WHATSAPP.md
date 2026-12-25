@@ -14,7 +14,7 @@ cliente. Estado: en producción desde el 1-oct-2026 (llamadas por SIP con el nú
 | Ruteo por contacto (`wa_routes`) | En producción |
 | Editar y borrar plantillas (`PUT/DELETE /accounts/{id}/templates/{template_id}`) | API y panel (`Templates.tsx`) implementados y probados en local con Meta simulado; sin desplegar, sin probar con una plantilla real (el entorno de desarrollo no tiene WABA) |
 | Derivación a personas del equipo (rotación, aviso, reenvío) | Implementada y probada en local con Meta simulado; sin desplegar, sin probar con un toque de botón real ni con un `failed` real de Meta |
-| WhatsApp por QR (no oficial, cuentas `source=qr`) | En desarrollo para producción (rama `whatsapp-qr`, solo desarrollo; `WA_QR_ENABLED`): [WHATSAPP_QR.md](WHATSAPP_QR.md) |
+| WhatsApp por QR (no oficial, cuentas `source=qr`) | Mensajes en producción desde el 19-dic-2026 (`WA_QR_ENABLED`, plan Interno); llamadas de voz apagadas hasta probarlas con celular (`WA_QR_CALLS_ENABLED`): [WHATSAPP_QR.md](WHATSAPP_QR.md) |
 
 Revisión de Meta (Tech Provider y App Review): [META_APP_REVIEW.md](META_APP_REVIEW.md).
 

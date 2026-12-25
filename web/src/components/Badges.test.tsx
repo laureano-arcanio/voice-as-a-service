@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { MantineProvider } from '@mantine/core';
 import { endReasonLabel, isUnanswered } from '@/lib/labels';
-import { CallStatusBadge } from './Badges';
+import { CallStatusBadge, OriginBadge, ViaBadge } from './Badges';
 
 const view = (ui: React.ReactElement) => render(<MantineProvider>{ui}</MantineProvider>);
 
@@ -43,5 +43,25 @@ describe('CallStatusBadge', () => {
   it('una finalizada sin motivo conocido (llamadas viejas) sigue siendo "Finalizada"', () => {
     view(<CallStatusBadge status="finalizada" endedReason="" />);
     expect(screen.getByText('Finalizada')).toBeInTheDocument();
+  });
+});
+
+describe('ViaBadge', () => {
+  it('whatsapp_qr se marca "WhatsApp (QR)"; sin via no muestra nada', () => {
+    const a = view(<ViaBadge via="whatsapp_qr" />);
+    expect(screen.getByText('WhatsApp (QR)')).toBeInTheDocument();
+    a.unmount();
+    const b = view(<OriginBadge mode="entrante" via="whatsapp_qr" />);
+    expect(screen.getByText('WhatsApp (QR)')).toBeInTheDocument();
+    b.unmount();
+    view(<ViaBadge via={null} />);
+    expect(screen.queryByText('WhatsApp (QR)')).toBeNull();
+  });
+
+  it('los motivos de las llamadas de WhatsApp por QR están traducidos', () => {
+    for (const r of ['wa_missed', 'wa_ended_elsewhere', 'wa_accept_failed', 'wa_not_active', 'wa_bridge_failed', 'wa_shutdown', 'wa_qr_busy', 'wa_qr_capacity']) {
+      expect(endReasonLabel(r)).not.toBe(r);
+    }
+    expect(endReasonLabel('blocked_number')).toBe('Número bloqueado');
   });
 });

@@ -10,6 +10,7 @@ import {
   SENDS_PER_HOUR,
   TYPING_DEFAULTS,
 } from './behavior.mjs';
+import { bridgeBaseUrl, callsEnabled, createCalls } from './calls.mjs';
 import { createEventSender } from './events.mjs';
 import { isValidSid, normalizePhone } from './messages.mjs';
 import { createSessionManager, SessionError, SHUTDOWN_TIMEOUT_MS } from './sessions.mjs';
@@ -388,6 +389,7 @@ export async function shutdownSidecar({
   manager,
   emit,
   store,
+  calls = null,
   exit = (code) => process.exit(code),
   timeoutMs = SHUTDOWN_TIMEOUT_MS,
 }) {
@@ -399,6 +401,8 @@ export async function shutdownSidecar({
     forceTimer = setTimeout(resolve, Math.max(0, timeoutMs));
   });
   const work = (async () => {
+    // Primero las llamadas (cuelga y encola call_end `shutdown`), después las sesiones.
+    await calls?.shutdown?.().catch(() => {});
     await manager.shutdown({ timeoutMs: remaining() }).catch(() => {});
     if (typeof emit?.flush === 'function') {
       const left = remaining();
@@ -412,6 +416,17 @@ export async function shutdownSidecar({
     clearTimeout(forceTimer);
   }
   exit(0);
+}
+
+// Sin WA_QR_CALLS_ENABLED=true (y WA_QR_MEDIA_TOKEN) no hay `calls`: no se importa baileys-voip ni se crea manager.
+export function createCallsFromEnv(env, { appUrl, token, emit, log = console }) {
+  if (!callsEnabled(env)) return null;
+  const mediaToken = env.WA_QR_MEDIA_TOKEN || '';
+  if (!mediaToken) {
+    log.warn('wa-qr: llamadas prendidas sin WA_QR_MEDIA_TOKEN; quedan apagadas');
+    return null;
+  }
+  return createCalls({ appUrl, token, mediaUrl: bridgeBaseUrl(env), mediaToken, emit });
 }
 
 async function main() {
@@ -448,9 +463,11 @@ async function main() {
   await Promise.all([waitForDb(() => store.ping()), versions.start()]);
 
   const emit = createEventSender({ appUrl, token });
+  const calls = createCallsFromEnv(process.env, { appUrl, token, emit });
   const manager = createSessionManager({
     store,
     emit,
+    calls,
     ...behavior,
     getVersion: () => versions.version,
   });
@@ -464,7 +481,7 @@ async function main() {
     if (shuttingDown) return;
     shuttingDown = true;
     versions.stop();
-    void shutdownSidecar({ server, manager, emit, store });
+    void shutdownSidecar({ server, manager, emit, store, calls });
   };
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);

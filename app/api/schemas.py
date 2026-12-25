@@ -634,6 +634,9 @@ class WaAccountPatch(BaseModel):
         default=None, description="agent: responde el agente. owner: lo atiende el dueño y el agente no contesta")
     show_owner_messages: bool | None = Field(
         default=None, description="Mensajes muestra lo que el dueño escribe desde la app de WhatsApp Business")
+    answer_calls: bool | None = Field(
+        default=None, description="Cuenta QR: el agente atiende las llamadas de voz de WhatsApp (409 "
+                                 "account_is_not_qr en otra cuenta; 409 calls_disabled si la plataforma no las habilita)")
     display_phone_number: str | None = Field(default=None, min_length=1, max_length=32)
     name: str | None = Field(default=None, max_length=128)
     access_token: str | None = Field(default=None, description="\"\" lo borra: vuelve al token global")
@@ -671,6 +674,7 @@ class WaAccountOut(BaseModel):
     active: bool
     attendance: Literal["agent", "owner"] = "agent"
     show_owner_messages: bool = False
+    answer_calls: bool = Field(default=False, description="Cuenta QR: el agente atiende las llamadas de voz")
     on_biz_app: bool | None = Field(
         default=None, description="Coexistencia: el número sigue en la app de WhatsApp Business del dueño")
     status: Literal["connected", "pending", "disconnected"] = Field(
@@ -717,6 +721,7 @@ class WaConfigOut(BaseModel):
     sdk_locale: str
     coexistence: bool = Field(default=True, description="El alta ofrece conectar un número que ya está en la app")
     qr: bool = Field(default=False, description="WhatsApp por QR (no oficial) disponible")
+    qr_calls: bool = Field(default=False, description="Las cuentas QR pueden atender llamadas de voz (answer_calls)")
     qr_risk_url: str | None = Field(default=None, description="Link a la versión vigente del aviso de riesgo de "
                                                               "WhatsApp por QR")
     qr_risk_statement: str | None = Field(default=None, description="Texto de la casilla que se acepta al crear una "
@@ -1739,6 +1744,8 @@ class CallSummary(BaseModel):
     duration_seconds: int
     ended_reason: str
     latency_avg: float | None
+    via: Literal["whatsapp_qr"] | None = Field(default=None, description="whatsapp_qr: llamada de voz de WhatsApp "
+                                                                          "por QR; null, el resto")
     # Llamadas directas (docs/features/EQUIPO_TELEFONIA.md): quien llamo o atendio, quien atiende la entrante y si se
     # llamo a un contacto dado de baja con confirmacion.
     user_id: str | None = None
@@ -1844,6 +1851,8 @@ class TeamOutcome(BaseModel):
 
 class CallInfo(BaseModel):
     mode: str
+    via: Literal["whatsapp_qr"] | None = Field(default=None, description="whatsapp_qr: llamada de voz de WhatsApp "
+                                                                          "por QR; null, el resto")
     phone: str | None
     client_number: str | None
     status: str

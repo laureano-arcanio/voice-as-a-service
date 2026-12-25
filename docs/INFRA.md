@@ -60,6 +60,7 @@ termina con `make livekit-sip`. Por partes: `make up-agent`, `make up-app`, `mak
 | `crm` | CRM de ventas: API y UI ([`features/CRM.md`](features/CRM.md)) | build | 127.0.0.1:8030 | — |
 | `registros` | App de fichas (`apps/registros/`, [`features/REGISTROS.md`](features/REGISTROS.md)): perfil de compose `registros`, sin `.env` de la plataforma, rol y base propios, pool de 7 conexiones | build (`apps/registros/`) | 127.0.0.1:8040 | — |
 | `wa-qr-gw` | Gateway WireGuard/nginx del sidecar de WhatsApp por QR (`deploy/wa-qr-gw/`, [`features/WHATSAPP_QR.md`](features/WHATSAPP_QR.md)): perfil `wa-qr-gw` fuera de `COMPOSE_PROFILES`, rol server2 (el VPS corre el sidecar en `~/waqr/`), sin puertos publicados; `read_only`, `cap_drop: ALL`, 64 MB / 64 pids | build (`deploy/wa-qr-gw/`) | — | — |
+| `wa-qr-media` | Puente de audio de las llamadas de WhatsApp por QR (`app/wa_qr_media/`, [`features/WHATSAPP_QR.md`](features/WHATSAPP_QR.md)): imagen de `app`, perfil `wa-qr-calls` fuera de `COMPOSE_PROFILES` (`boot.sh` lo levanta solo con `WA_QR_CALLS_ENABLED=true`; `make up-wa-qr-media`), sin puertos ni `env_file`, `read_only`, `cap_drop: ALL`; RSS 56-60 MB y 6-16 % de 1 vCPU con 1-2 llamadas (prototipo, 24-dic-2026) -> `mem_limit: 192m`, `cpus: 1.0`. Recrearlo corta las llamadas QR | build | — | — |
 | `tools-runner` | Sandbox de las herramientas de código: un proceso Deno por función, solo en la red interna `atentina-tools` | build (`tools-runner/`) | — | — |
 | `tools-egress` | Única salida de `tools-runner`: Smokescreen, niega IPs privadas, loopback y metadata | build | — | — |
 | `vllm-llm` | LLM `RedHatAI/Qwen3.5-9B-quantized.w4a16`, parser de herramientas `qwen3_coder` | vllm/vllm-openai:latest | 127.0.0.1:8101 | 0 |
@@ -89,7 +90,7 @@ Santiago, 1 vCPU, 950 MB de RAM + 2,3 GB de swap, Docker): stack `deploy/wa-qr-v
 de `boot.sh` nunca lo esperan; `deploy/boot.sh` lo levanta al final, sin `--wait`, solo si `WA_QR_VPS_ENDPOINT` está
 cargado, y su falla no cuenta; `scripts/ops/healthcheck.sh` chequea gw, handshake y `/health` por el túnel si la clave
 está). `make up-wa-qr-gw` (se niega sin `WA_QR_TOKEN`, `WA_QR_WG_PRIVATE_KEY`, `WA_QR_VPS_WG_PUBLIC_KEY` o
-`WA_QR_VPS_ENDPOINT`; corre `make wa-qr-db` y levanta `wa-qr-gw` con `--no-deps`) no corta llamadas. Del VPS: deploy con
+`WA_QR_VPS_ENDPOINT`; corre `make wa-qr-db` y levanta `wa-qr-gw` con `--no-deps`) se niega con llamadas QR en curso (`make wa-qr-calls-active`, `FORCE=1`). Del VPS: deploy con
 `make wa-qr-vps-deploy` (construye `waqr-gw` y `waqr-sidecar`, `docker save | ssh docker load`, copia
 `deploy/wa-qr-vps/{docker-compose.yml,Makefile,.env.example}` a `~/waqr/` y corre `make up`; falla si falta `~/waqr/.env`
 0600 o Docker en el VPS), `make wa-qr-vps-status`, `make wa-qr-vps-down` y `make wa-qr-tunnel-status` (handshake,
@@ -106,7 +107,7 @@ base; después de restaurar, `make wa-qr-db` y nunca dos sidecars con el mismo s
 15-dic-2026 con `docker stats`); **con sesión vinculada queda PENDIENTE DE MEDIR**: fijar `mem_limit` y
 `WA_QR_MAX_SESSIONS` (hoy 4, provisorio) con `docker stats --no-stream waqr-wa-qr-1` en el VPS tras vincular una cuenta de
 prueba; el número va también en el comentario de `deploy/wa-qr-vps/docker-compose.yml`. Recrear `wa-qr` en el VPS corta las
-sesiones unos segundos, no llamadas. Apagar: `WA_QR_ENABLED=false` y `make up-app`; antes de revertir la migración 0076 o
+sesiones unos segundos y las llamadas QR en curso (`wa-qr-vps-deploy` se niega con alguna). Apagar: `WA_QR_ENABLED=false` y `make up-app`; antes de revertir la migración 0076 o
 retirar el sidecar, desactivar las cuentas QR (logout, `DELETE` de la sesión): el downgrade borra `wa_qr_auth` y los
 celulares quedan mostrando el dispositivo vinculado sin servicio. El VPS no se migra con server2
 ([`MIGRACION_SERVER.md`](MIGRACION_SERVER.md)).
@@ -253,7 +254,7 @@ producción: LiveKit Cloud no se usa. Detalle, formatos de número, síntomas y 
   segundo `up` de hasta 5 min levanta lo que quedó sin crear por una dependencia que Docker reinició), el
   túnel, `make livekit-sip` (hasta 4 intentos), el calentamiento del TTS (solo con `vllm-tts` healthy, espera hasta 5 min) y, si el `.env`
   tiene `REGISTROS_HEALTH_URL`, Registros (sin `--wait`), y si tiene `WA_QR_VPS_ENDPOINT`, `wa-qr-gw` (perfil `wa-qr-gw`,
-  sin `--wait`, a lo último; su falla no cuenta ni traba `cloudflared`). Un paso que falla no corta los siguientes: al final sale con 1 y la
+  sin `--wait`, a lo último; su falla no cuenta ni traba `cloudflared`) y, con `WA_QR_CALLS_ENABLED=true`, `wa-qr-media` (perfil `wa-qr-calls`). Un paso que falla no corta los siguientes: al final sale con 1 y la
   unidad queda `failed` con la lista en `journalctl -u atentina-stack`. En la réplica, solo los modelos y el calentamiento.
 - `atentina-hostmon.service`: colector del host para Prometheus (`make monitoring-host-install`), solo server2.
 - El monitoreo, el CRM y Registros vuelven por `restart: unless-stopped`.

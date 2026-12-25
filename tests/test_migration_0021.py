@@ -18,7 +18,8 @@ def test_0021_upgrade_downgrade_upgrade(tmp_path):
     assert "room" in {c["name"] for c in inspector.get_columns("call_logs")}
     with engine.connect() as conn:
         diff = compare_metadata(MigrationContext.configure(conn, opts={"compare_type": True}), Base.metadata)
-    later = ("'from_landing'", "'user_id'", "'answered_by'", "'opted_out_confirmed'", "ix_call_logs_user_id",
+    later = ("wa_account_id", "answer_calls",     # 0081
+             "'from_landing'", "'user_id'", "'answered_by'", "'opted_out_confirmed'", "ix_call_logs_user_id",
              "'line_id'", "ix_call_logs_line_id",     # 0039, 0046, 0056
              "'split_arm'", "'split_reason'", "'split_percent'", "'split_experiment'")     # 0060
     assert [d for d in diff if ("blocked_numbers" in repr(d) or "call_logs" in repr(d))

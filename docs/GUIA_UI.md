@@ -554,7 +554,8 @@ alcanza. En la navegación, arriba de todo.
 - Tabla paginada, filtrable además por estado y origen. Cada conversación ocupa una fila de una línea, con las
   columnas **Fecha**, **Cliente**, **Atendió**, **Contacto**, **Empresa**, **Número**, **Duración** y **Estado**;
   lo que falta se ve con una raya. **Cliente** y **Empresa** son solo del admin: el cliente no las ve. Una llamada
-  en curso suma la marca **En vivo** en la duración; las de WhatsApp no tienen duración.
+  en curso suma la marca **En vivo** en la duración; las de WhatsApp no tienen duración. Las llamadas de voz de
+  WhatsApp por QR llevan la insignia **WhatsApp (QR)** al lado del número (y en **Origen** del detalle).
 - **Estado:** los datos extraídos del análisis, `captured/total datos`, con un punto: verde si están todos,
   amarillo si falta alguno y rojo si no se extrajo ninguno. Sin datos que extraer (llamadas directas sin campos de
   análisis) va una raya. Mientras la extracción final de una llamada de voz está en la cola de la app, dice
@@ -991,7 +992,10 @@ estado. El modal pide agente, nombre opcional y la casilla del aviso de riesgo (
 exacta del texto): sin la casilla el alta está deshabilitada. En soporte el alta está oculta y se explica el
 motivo; ver el QR, renovarlo o pedir código sí. Los motivos de estado de una cuenta QR y los errores 429/409 se
 muestran traducidos; en `connection_lost` la cuenta se reconecta sola y **Volver a vincular** pide confirmación
-antes de borrar la vinculación. Ver [`WHATSAPP_QR.md`](features/WHATSAPP_QR.md).
+antes de borrar la vinculación. Con `WA_QR_CALLS_ENABLED=true`, el Admin del cliente ve en el menú de la cuenta QR
+**Llamadas**: el interruptor **Atender llamadas** (apagado por defecto) hace que el agente atienda las llamadas de voz
+de WhatsApp al número. Las que no atiende siguen sonando en el celular, y las atendidas gastan minutos entrantes.
+Ver [`WHATSAPP_QR.md`](features/WHATSAPP_QR.md).
 
 1. **Conectar WhatsApp** (Embedded Signup, hacia el final de esta sección): en la ventana de Meta podés conectar
    un número nuevo o el que ya usás en la app de WhatsApp Business; ese sigue en el teléfono (coexistencia). Elegí

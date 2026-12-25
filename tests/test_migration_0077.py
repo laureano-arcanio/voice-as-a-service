@@ -57,7 +57,9 @@ def test_0077_archived_at_y_numero_unico_entre_las_vivas(tmp_path):
         _account(conn, "dup", "111")
     with engine.connect() as conn:
         diff = compare_metadata(MigrationContext.configure(conn, opts={"compare_type": True}), Base.metadata)
-    assert [d for d in diff if "wa_accounts" in repr(d) and "wa_media_uploads" not in repr(d)] == []
+    # 0081 agrega wa_accounts.answer_calls y call_logs.wa_account_id.
+    assert [d for d in diff if "wa_accounts" in repr(d) and "wa_media_uploads" not in repr(d)
+            and "wa_account_id" not in repr(d) and "answer_calls" not in repr(d)] == []
 
     _run(engine, command.downgrade, "0076")
     pnids = _pnids(engine)

@@ -58,7 +58,7 @@ from ..schemas import (
 router = APIRouter(prefix="/whatsapp", tags=["whatsapp"])
 
 # Lo que puede cambiar un usuario del cliente en su cuenta (el resto es de admin).
-CLIENT_PATCH_FIELDS = {"agent_id", "name", "attendance", "active", "show_owner_messages"}
+CLIENT_PATCH_FIELDS = {"agent_id", "name", "attendance", "active", "show_owner_messages", "answer_calls"}
 
 signup_limit = rate_limit("wa_signup", lambda: Limit(settings.wa_signup_per_hour, 3600), per="client",
                           message="Demasiados intentos de conectar WhatsApp. Probá en una hora.")
@@ -86,7 +86,8 @@ def _out(db, a: WaAccount) -> WaAccountOut:
         agent_name=agent.name if agent else None, phone_number_id=a.phone_number_id, waba_id=a.waba_id,
         business_id=a.business_id, display_phone_number=a.display_phone_number, name=a.name,
         has_token=bool(a.access_token), has_pin=bool(a.pin_enc), active=a.active, attendance=a.attendance,
-        show_owner_messages=a.show_owner_messages, on_biz_app=a.on_biz_app, status=a.status,
+        show_owner_messages=a.show_owner_messages, answer_calls=a.answer_calls, on_biz_app=a.on_biz_app,
+        status=a.status,
         status_reason=a.status_reason, status_changed_at=a.status_changed_at, quality_rating=a.quality_rating,
         messaging_limit=a.messaging_limit, source=a.source, webhook_url=own_app.webhook_url(a),
         verify_token=own_app.verify_token_for(a) if a.webhook_key else None, has_app_secret=bool(a.app_secret),
@@ -157,6 +158,7 @@ def get_config(_: UserPrincipal):
     return WaConfigOut(enabled=problem is None, reason=problem, app_id=settings.wa_app_id or None,
                        config_id=settings.wa_config_id or None, graph_version=settings.wa_graph_version,
                        sdk_locale=settings.wa_sdk_locale, coexistence=settings.wa_coexistence, qr=qr.enabled(),
+                       qr_calls=qr.calls_enabled(),
                        qr_risk_url=qr_risk.url if qr_risk else None,
                        qr_risk_statement=legal_service.WHATSAPP_QR_STATEMENT if qr_risk else None)
 
@@ -184,7 +186,8 @@ def create_account(body: WaAccountIn, p: ClientAdminPrincipal, db: DB):
 @router.patch("/accounts/{account_id}", response_model=WaAccountOut)
 async def update_account(account_id: str, body: WaAccountPatch, p: ClientAdminPrincipal, db: DB):
     """access_token "" o null lo borra (vuelve a WA_ACCESS_TOKEN). Usuario del cliente:
-    solo agent_id, name, attendance y active. En una cuenta QR los campos de admin dan 409 account_is_qr;
+    solo agent_id, name, attendance, active, show_owner_messages y answer_calls (solo cuenta QR). En una cuenta QR
+    los campos de admin dan 409 account_is_qr;
     active=false cierra la sesion en el sidecar y active=true vuelve a chequear cliente y cupo (409 client_inactive)
     y queda disconnected."""
     a = _get(db, account_id, p)
@@ -195,6 +198,11 @@ async def update_account(account_id: str, body: WaAccountPatch, p: ClientAdminPr
         raise Forbidden("Solo un admin puede cambiar " + ", ".join(sorted(set(changes) - CLIENT_PATCH_FIELDS)))
     # Columnas NOT NULL: null es "sin cambio". El token si se puede borrar.
     changes = {k: v for k, v in changes.items() if v is not None or k == "access_token"}
+    if "answer_calls" in changes:
+        if a.source != qr.SOURCE:
+            raise Conflict("Atender llamadas es solo de las cuentas de WhatsApp por QR", code="account_is_not_qr")
+        if changes["answer_calls"] and not qr.calls_enabled():     # apagar siempre se permite
+            raise Conflict("Las llamadas de WhatsApp por QR no están habilitadas", code="calls_disabled")
     if a.source != qr.SOURCE:
         # Reactivar o cambiar el numero visible no puede dejar el mismo numero activo en una cuenta QR.
         number = changes.get("display_phone_number", a.display_phone_number)

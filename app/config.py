@@ -323,6 +323,12 @@ class Settings(BaseSettings):
     # ventana movil. Sin medir: tienen que quedar debajo de WA_QR_SENDS_PER_HOUR/DAY del VPS.
     wa_qr_campaign_per_hour: int = 60
     wa_qr_campaign_per_day: int = 400
+    # Llamadas de voz por QR (docs/features/WHATSAPP_QR.md, "Llamadas"). Apagado: la oferta da 404 y nada nuevo corre.
+    wa_qr_calls_enabled: bool = False
+    # Tope global de llamadas QR activas (CPU y memoria del sidecar; sin medir, lo fija el despliegue).
+    wa_qr_max_calls: int = 1
+    # Lo que espera el worker a que el puente entre a la room antes de dar la llamada por fallida.
+    wa_qr_call_join_seconds: int = 45
     wa_signup_per_hour: int = 10      # por cliente
     wa_templates_per_hour: int = 20   # plantillas creadas, por cliente
     # Envios por API (POST /whatsapp/accounts/{id}/messages), por cliente; cuenta tambien los rechazados. Sin medir:

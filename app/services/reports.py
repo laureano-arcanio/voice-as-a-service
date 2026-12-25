@@ -214,6 +214,7 @@ class Reports:
             "outcome": self.outcome(conv),
             "captured": sum(f.get(n) is not None for n in names), "total": len(names),
             "mode": mode, "phone": phone,
+            "via": "whatsapp_qr" if call and call.wa_account_id else None,
             "status": call.status if call else None,
             "duration_seconds": call.duration_seconds if call else 0,
             "ended_reason": call.ended_reason if call else "",
@@ -306,6 +307,7 @@ class Reports:
             "analysis_status": conv.analysis_status,
             "call": None if call is None else {
                 "mode": call.mode, "phone": call.phone, "status": call.status,
+                "via": "whatsapp_qr" if call.wa_account_id else None,
                 "client_number": number.e164 if number else None,
                 "ended_reason": call.ended_reason, "error": call.error,
                 "duration_seconds": call.duration_seconds, "latency": call.latency,

@@ -17,7 +17,7 @@ import { IconLogin2, IconTrash } from '@tabler/icons-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import type { CallSummary } from '@/api/types';
-import { Dash, LiveBadge, StatusDot } from '@/components/Badges';
+import { Dash, LiveBadge, StatusDot, ViaBadge } from '@/components/Badges';
 import { confirmAction } from '@/components/confirm';
 import { EmptyState, ErrorAlert } from '@/components/QueryState';
 import { RowLink } from '@/components/RowLink';
@@ -354,13 +354,16 @@ export function CallsTable({
                   <Table.Td>{formatValue(c.contact_name) || <Dash />}</Table.Td>
                   {isAdmin && <Table.Td>{formatValue(c.company) || <Dash />}</Table.Td>}
                   <Table.Td>
-                    {c.phone ? (
-                      <Text span className="mono">
-                        {c.phone}
-                      </Text>
-                    ) : (
-                      <Dash />
-                    )}
+                    <Group gap={6} wrap="nowrap">
+                      {c.phone ? (
+                        <Text span className="mono">
+                          {c.phone}
+                        </Text>
+                      ) : (
+                        !c.via && <Dash />
+                      )}
+                      <ViaBadge via={c.via} />
+                    </Group>
                   </Table.Td>
                   <Table.Td>
                     <Group gap={6} wrap="nowrap">
