@@ -11,6 +11,7 @@ import {
 } from '@mantine/core';
 import { IconAlertTriangle } from '@tabler/icons-react';
 import { useForm } from '@mantine/form';
+import { useState } from 'react';
 import type { WaAccount, WaAccountPatch } from '@/api/types';
 import { ModalSelect } from '@/components/ModalDropdown';
 import { useAgents } from '@/features/agents/api';
@@ -242,6 +243,51 @@ export function EditWaAccountModal({ account, onClose }: { account: WaAccount; o
           </Group>
         </Stack>
       </form>
+    </Modal>
+  );
+}
+
+/** Cuenta QR: que el agente atienda las llamadas de voz de WhatsApp (solo Admin del cliente). */
+export function QrCallsModal({ account, onClose }: { account: WaAccount; onClose: () => void }) {
+  const update = useUpdateWaAccount();
+  const [on, setOn] = useState(account.answer_calls ?? false);
+  return (
+    <Modal opened onClose={onClose} title={`Llamadas de ${account.display_phone_number}`}>
+      <Stack>
+        <Switch
+          label="Atender llamadas"
+          description="El agente atiende las llamadas de voz de WhatsApp a este número. Las que no atiende (apagado, número ocupado, sin minutos) siguen sonando en el celular."
+          checked={on}
+          onChange={(e) => setOn(e.currentTarget.checked)}
+          data-autofocus
+        />
+        <Alert color="yellow" icon={<IconAlertTriangle size={18} />}>
+          Cada llamada atendida gasta minutos entrantes del plan. Con WhatsApp por QR (no oficial), WhatsApp puede
+          bloquear el número.
+        </Alert>
+        <Group justify="flex-end">
+          <Button variant="default" onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button
+            loading={update.isPending}
+            onClick={() =>
+              update.mutate(
+                { id: account.id, body: { answer_calls: on } },
+                {
+                  onSuccess: () => {
+                    notifySuccess('Listo.');
+                    onClose();
+                  },
+                  onError: (e) => notifyError(e),
+                },
+              )
+            }
+          >
+            Guardar
+          </Button>
+        </Group>
+      </Stack>
     </Modal>
   );
 }

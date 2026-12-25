@@ -264,6 +264,43 @@ services:
       start_period: 5s
       retries: 3
 
+  # --- Puente de audio de las llamadas de WhatsApp por QR (docs/features/WHATSAPP_QR.md, "Llamadas") ---
+  # Imagen de `app`; entra a la room de LiveKit como la persona y habla con el sidecar por el gw (:8092 del túnel).
+  # Perfil propio `wa-qr-calls`: fuera de COMPOSE_PROFILES, no lo levantan `make up`, `up-wa-qr-gw` ni boot.sh salvo con
+  # WA_QR_CALLS_ENABLED=true (make up-wa-qr-media). Sin ports, sin env_file (no ve la base ni las claves de LiveKit) y
+  # nadie depende de él. Recrearlo corta las llamadas QR en curso. Llega a LIVEKIT_URL por la red default como `app`
+  # (no comprobado en server2).
+  # mem_limit y cpus: medidos en el prototipo (24-dic-2026, mismo host que LiveKit): RSS 53 MB en reposo, 56 MB con 1
+  # llamada y 60 MB con 2; CPU ~6 % de 1 vCPU con 1 llamada y 10-16 % con 2. 192m deja 3x sobre 2 llamadas, 1 CPU 6x.
+  wa-qr-media:
+    profiles: ["wa-qr-calls"]
+    build:
+      context: .
+      args:
+        UID: ${UID:-1000}
+        GID: ${GID:-1000}
+    restart: unless-stopped
+    command: ["python", "-m", "app.wa_qr_media"]
+    environment:
+      WA_QR_MEDIA_TOKEN: ${WA_QR_MEDIA_TOKEN:-}
+      # Solo entra a este LiveKit, aunque el pedido traiga otra URL.
+      LIVEKIT_URL: ${LIVEKIT_URL:-}
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 192m
+    cpus: 1.0
+    pids_limit: 128
+    stop_grace_period: 20s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8092/health', timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      start_period: 5s
+      retries: 3
+
   # --- Inferencia local, GPU-only ----------------------------------------
   # LLM, STT y TTS con API compatible con OpenAI. `app` y `agent` les hablan con
   # los plugins livekit.plugins.openai, apuntando base_url a cada uno. Requieren

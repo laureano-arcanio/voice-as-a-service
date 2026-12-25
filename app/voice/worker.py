@@ -549,6 +549,7 @@ async def entrypoint(ctx: JobContext):
         return
 
     conversation_id = metadata.get("conversation_id")
+    wa_qr = bool(metadata.get("wa_qr"))
     dialed = caller_number = None
     team_started: float | None = None   # entrante al equipo que paso al agente: los minutos corren desde ahi
     team_attempts = 0                    # sus intentos a celulares: la derivacion del agente sigue la numeracion
@@ -602,7 +603,10 @@ async def entrypoint(ctx: JobContext):
                 return
             team_started, team_attempts = team
     else:
-        mode = (CallMode.celular if metadata.get("trial")
+        # Llamada de WhatsApp por QR: la despacha la app (calls.start_wa_qr) y el puente entra a la room como la
+        # persona; cuenta como una entrante (minutos, reportes).
+        mode = (CallMode.entrante if wa_qr
+                else CallMode.celular if metadata.get("trial")
                 else CallMode.saliente if metadata.get("phone")
                 else CallMode.loadtest if metadata.get("loadtest")
                 else CallMode.web if metadata.get("call_link_id") else CallMode.prueba)
@@ -612,7 +616,8 @@ async def entrypoint(ctx: JobContext):
     phone = metadata.get("phone")
     # Prueba del panel: no hay quien llame; el número simulado queda en progress.call y también es el
     # `cliente` de la derivación, como en una llamada real.
-    caller_number = caller_number or phone or (state.progress.call or {}).get("phone") or ""
+    # En la de WhatsApp por QR no hay `phone` (marcaria por SIP): quien llama viene en `caller`.
+    caller_number = caller_number or (metadata.get("caller") if wa_qr else None) or phone or (state.progress.call or {}).get("phone") or ""
 
     def update_call(**values) -> None:
         with sessions() as s:
@@ -704,8 +709,14 @@ async def entrypoint(ctx: JobContext):
     ctx.add_shutdown_callback(finalize)
 
     def fail(error: str, reason: str, result: str = "failed", sip_status: int | None = None):
-        update_call(status=CallStatus.fallida, error=error[:2000], ended_reason=reason, ended_at=utcnow(),
-                    sip_status=sip_status)
+        # WhatsApp por QR: una llamada que ya tiene motivo (la cerro call_end del sidecar o la API) lo conserva.
+        closed = None
+        if wa_qr:
+            with sessions() as s:
+                closed = s.scalar(select(CallRow.ended_reason).where(CallRow.conversation_id == conversation_id))
+        if not closed:
+            update_call(status=CallStatus.fallida, error=error[:2000], ended_reason=reason, ended_at=utcnow(),
+                        sip_status=sip_status)
         # Intento de una campaña de voz: ocupado, no atiende, numero inexistente... (plan, seccion 5).
         with sessions() as s:
             campaign_calls.close_attempt(s, conversation_id, result,
@@ -971,6 +982,16 @@ async def entrypoint(ctx: JobContext):
     ctx.room.on("participant_disconnected", on_participant_left)
     # Cortada desde la API (call_service.hang_up borra la room sin la salida del cliente) o se cerro la room.
     ctx.room.on("disconnected", lambda *_: end.mark())
+
+    # WhatsApp por QR: el puente entra a la room despues del despacho; sin el, el pre-call vería la room vacia
+    # (gone_during_pre_call) y el saludo sonaria al vacio. Si no llega, la room vence sin minutos.
+    if wa_qr:
+        join_timeout = metadata.get("join_timeout_seconds") or settings.wa_qr_call_join_seconds
+        try:
+            await asyncio.wait_for(ctx.wait_for_participant(), timeout=join_timeout)
+        except asyncio.TimeoutError:
+            fail(f"El puente de WhatsApp no entró a la room ({join_timeout} s)", "wa_join_timeout")
+            return
 
     # Campaña de voz: si lo primero que dice quien atiende suena a buzon, el intento queda `voicemail`
     # (se reintenta segun la campaña) y se corta (app/campaigns/voicemail.py).

@@ -18,6 +18,7 @@ from scripts.tools import mock_api
 
 from .test_api import V1, admin  # noqa: F401  (admin: fixture)
 from .tools_mock import mock_api_url, mock_server  # noqa: F401  (fixtures)
+from .voice_harness import FakeCtx as FakeCtxClass
 from .voice_harness import (
     CALLER,
     CUSTOMER,
@@ -1128,3 +1129,97 @@ def test_the_call_does_not_leave_a_summary_email_pending(api, admin, client, moc
     asyncio.run(h.run({}, attributes=inbound_attributes()))
     with api.sessions() as s:
         assert s.get(CallRow, inbound_id(api)).summary_email is None
+
+
+# --- Llamada de WhatsApp por QR (metadata `wa_qr`, contrato D de services/calls.start_wa_qr) -----------------
+
+BRIDGE = "wa-abcd1234"
+
+
+def wa_qr_call(api, agent, client, **extra) -> tuple[str, dict]:
+    conversation_id = seed_call(api, agent["id"], client["id"], CallMode.entrante, CALLER)
+    return conversation_id, {"conversation_id": conversation_id, "wa_qr": True, "caller": CALLER,
+                             "join_timeout_seconds": 5, "max_duration_seconds": 600, "handoff": True, **extra}
+
+
+def test_wa_qr_waits_for_the_bridge_then_runs_pre_call_without_dialing(api, agent, client, monkeypatch):
+    conversation_id, metadata = wa_qr_call(api, agent, client)
+    h = Harness(api, monkeypatch)
+    h.on_pre_call(monkeypatch)
+    log = h.log
+
+    async def wait_for_participant(self):
+        log.append("wait_for_participant")
+        return self.room.join(BRIDGE)
+
+    monkeypatch.setattr(FakeCtxClass, "wait_for_participant", wait_for_participant)
+    asyncio.run(h.run(metadata))
+
+    assert "create_sip_participant" not in h.order
+    assert h.order.index("wait_for_participant") < h.order.index("pre_call") < h.order.index("session.start")
+    assert h.order[-1] == "say:Hola María Gómez, soy Ana."
+    call = h.call(conversation_id)
+    assert call.mode == CallMode.entrante and call.started_at     # llegó a en_curso (finalize corrió después)
+    got = identify_requests()
+    assert json.loads(got[0]["body"])["from"] == CALLER      # {{call.phone}}: quien llama, de `caller`
+
+
+def test_wa_qr_arms_the_minute_cut_and_the_max_duration(api, admin, client, monkeypatch):
+    agent = add_agent(admin, client)
+    conversation_id, metadata = wa_qr_call(api, agent, client)
+    monkeypatch.setattr(settings, "quota_check_seconds", 7777)
+    h = Harness(api, monkeypatch)
+    seen: list[str] = []
+
+    async def during(h):
+        seen.extend(t.get_coro().__name__ for t in asyncio.all_tasks())
+
+    asyncio.run(h.run(metadata, during=during))
+    assert "quota_watchdog" in seen and "duration_limit" in seen
+    assert "create_sip_participant" not in h.order
+
+
+def test_wa_qr_bridge_that_never_joins_fails_with_wa_join_timeout(api, admin, client, monkeypatch):
+    agent = add_agent(admin, client)
+    conversation_id, metadata = wa_qr_call(api, agent, client, join_timeout_seconds=0.01)
+
+    async def never(self):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(FakeCtxClass, "wait_for_participant", never)
+    h = Harness(api, monkeypatch)
+    asyncio.run(h.run(metadata))
+    call = h.call(conversation_id)
+    assert (call.status, call.ended_reason) == (CallStatus.fallida, "wa_join_timeout")
+    assert "session.start" not in h.order and h.ctx.reason == "wa_join_timeout"
+
+
+def test_wa_qr_timeout_keeps_the_reason_of_a_call_already_closed(api, admin, client, monkeypatch):
+    # call_end (missed) ya la dejo fallida: el timeout del worker no la pisa.
+    agent = add_agent(admin, client)
+    conversation_id, metadata = wa_qr_call(api, agent, client, join_timeout_seconds=0.01)
+    with api.sessions() as s:
+        call_service.update_call(s, conversation_id, status=CallStatus.fallida, ended_reason="wa_missed")
+
+    async def never(self):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(FakeCtxClass, "wait_for_participant", never)
+    h = Harness(api, monkeypatch)
+    asyncio.run(h.run(metadata))
+    call = h.call(conversation_id)
+    assert (call.status, call.ended_reason) == (CallStatus.fallida, "wa_missed")
+    assert not call.error
+
+
+def test_wa_qr_customer_hangup_ends_as_a_normal_call(api, admin, client, monkeypatch):
+    agent = add_agent(admin, client)
+    conversation_id, metadata = wa_qr_call(api, agent, client)
+    h = Harness(api, monkeypatch)
+
+    async def during(h):
+        h.ctx.room.leave(next(iter(h.ctx.room.remote_participants)))
+
+    asyncio.run(h.run(metadata, during=during))
+    call = h.call(conversation_id)
+    assert (call.status, call.ended_reason) == (CallStatus.finalizada, "customer_hangup")

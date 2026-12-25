@@ -164,7 +164,7 @@ Con backup: `cp ~/atentina-backups/env/env-<último> ~/voice-as-a-service/.env &
 | Variable | Valor actual | Cambia si… |
 |---|---|---|
 | `COMPOSE_FILE` | `docker-compose.yml:docker-compose.livekit.yml` más los overrides de [`INFRA.md`](INFRA.md) (LiveKit propio vigente; el LLM Qwen3.5-9B viene en el compose principal) | no cambia. Con Gemma, si el usuario o la ruta de `~/Models` cambian, ajustar el volumen de su override (ruta fija `/home/laureano/Models`) |
-| `COMPOSE_PROFILES` | `registros` si Registros está activo (sin `wa-qr`) | agregar `registros` si está activo. No agregar `wa-qr`: el perfil `wa-qr-gw` queda fuera de `COMPOSE_PROFILES`; `deploy/boot.sh` lo levanta al final sin `--wait` si `WA_QR_VPS_ENDPOINT` está cargado y `make up-wa-qr-gw` lo levanta aparte |
+| `COMPOSE_PROFILES` | `registros` si Registros está activo (sin `wa-qr`) | agregar `registros` si está activo. No agregar `wa-qr`: el perfil `wa-qr-gw` queda fuera de `COMPOSE_PROFILES`; `deploy/boot.sh` lo levanta al final sin `--wait` si `WA_QR_VPS_ENDPOINT` está cargado y `make up-wa-qr-gw` lo levanta aparte. Tampoco `wa-qr-calls`: el puente de las llamadas QR solo corre con `WA_QR_CALLS_ENABLED=true` (`make up-wa-qr-media`) |
 | `LIVEKIT_URL` | `ws://192.168.1.99:7880` | cambia la IP de la LAN. **Si el nuevo convive con el viejo en otra IP, poner la del nuevo antes del primer arranque** |
 | `LIVEKIT_LOCAL_NODE_IP` | `192.168.1.99` | cambia la IP de la LAN |
 | `LIVEKIT_NODE_IP`, `PUBLIC_HOST` | `181.104.113.28` | cambia la IP pública |
@@ -207,7 +207,7 @@ Sin backup (`.env` desde cero, `make setup`): completar cada secreto según esta
 | `ALERT_NTFY_TOPIC` | `make alert-ntfy-setup` (activo: alertas del chequeo y de Alertmanager) | conservar: el celular ya está suscripto al tema |
 | `HEALTHCHECKS_PING_URL` | healthchecks.io, pendiente | — |
 | `BACKUP_EXTRA_DBS`, `REGISTROS_DB_PASSWORD`, `REGISTROS_SESSION_SECRET`, `REGISTROS_PUBLIC_URL`, `REGISTROS_HEALTH_URL` | Registros ([`features/REGISTROS.md`](features/REGISTROS.md)); las claves con `openssl rand -hex 32` | `REGISTROS_DB_PASSWORD` se puede regenerar (`make registros-db` crea el rol con ella y el volcado no trae roles) y `REGISTROS_SESSION_SECRET`, también (cierra las sesiones). La ruta `registros.` del túnel (a `http://127.0.0.1:8040`) viene con el túnel. Sin `REGISTROS_HEALTH_URL`, `boot.sh` no levanta Registros |
-| `WA_QR_ENABLED`, `WA_QR_TOKEN`, `WA_QR_DB_PASSWORD`, `WA_QR_WG_PRIVATE_KEY`, `WA_QR_VPS_WG_PUBLIC_KEY`, `WA_QR_VPS_ENDPOINT`, `WA_QR_VPS_SSH`, `WA_QR_VPS_SSH_KEY`, `WA_QR_MAX_SESSIONS`, `WA_QR_LINKS_PER_HOUR` | WhatsApp por QR ([`features/WHATSAPP_QR.md`](features/WHATSAPP_QR.md)): server2 `.env`; `WA_QR_TOKEN` `openssl rand -hex 24`, `WA_QR_DB_PASSWORD` `openssl rand -hex 24` (solo letras, números, `_` y `-`), par WireGuard con `make wa-qr-wg-keys`, `WA_QR_VPS_ENDPOINT=64.176.22.8:51820`, `WA_QR_VPS_SSH=linuxuser@64.176.22.8` | `WA_QR_TOKEN` y `WA_QR_DB_PASSWORD` van también en `~/waqr/.env` del VPS (el sidecar no se migra); `WA_QR_STORE_KEY` y `WA_QR_DB_NAME` viven solo en ese `.env` del VPS (0600) y la store key en el gestor de secretos: **no se regenera** (sin ella hay que volver a vincular). `WA_QR_DB_PASSWORD` se puede regenerar con `make wa-qr-db` y reiniciando el sidecar del VPS. `WA_QR_ENABLED=false` hasta resolver D1 y habilitar `max_wa_qr_accounts` en un plan |
+| `WA_QR_ENABLED`, `WA_QR_TOKEN`, `WA_QR_DB_PASSWORD`, `WA_QR_WG_PRIVATE_KEY`, `WA_QR_VPS_WG_PUBLIC_KEY`, `WA_QR_VPS_ENDPOINT`, `WA_QR_VPS_SSH`, `WA_QR_VPS_SSH_KEY`, `WA_QR_MAX_SESSIONS`, `WA_QR_LINKS_PER_HOUR`, `WA_QR_CALLS_ENABLED`, `WA_QR_MEDIA_TOKEN`, `WA_QR_MAX_CALLS` | WhatsApp por QR ([`features/WHATSAPP_QR.md`](features/WHATSAPP_QR.md)): server2 `.env`; `WA_QR_TOKEN` `openssl rand -hex 24`, `WA_QR_DB_PASSWORD` `openssl rand -hex 24` (solo letras, números, `_` y `-`), par WireGuard con `make wa-qr-wg-keys`, `WA_QR_VPS_ENDPOINT=64.176.22.8:51820`, `WA_QR_VPS_SSH=linuxuser@64.176.22.8` | `WA_QR_TOKEN` y `WA_QR_DB_PASSWORD` van también en `~/waqr/.env` del VPS, y `WA_QR_MEDIA_TOKEN` (`openssl rand -hex 24`) y `WA_QR_CALLS_ENABLED` si se prenden las llamadas (el sidecar no se migra); `WA_QR_STORE_KEY` y `WA_QR_DB_NAME` viven solo en ese `.env` del VPS (0600) y la store key en el gestor de secretos: **no se regenera** (sin ella hay que volver a vincular). `WA_QR_DB_PASSWORD` se puede regenerar con `make wa-qr-db` y reiniciando el sidecar del VPS. `WA_QR_ENABLED=false` hasta resolver D1 y habilitar `max_wa_qr_accounts` en un plan |
 
 Variables del `.env` actual que el código no usa: `AGENT_NAME`, `COMPANY_NAME`, `VLLM_TTS_SPEED`. Se
 pueden omitir.
@@ -256,7 +256,7 @@ con el superusuario, la app da `permission denied`. `make registros-up` lo levan
 trae `wa_qr_auth` o se va a usar WhatsApp por QR), correr `make wa-qr-db`; es idempotente y le da `CONNECT` explícito
 aunque `registros_db.sh` haya quitado el de `PUBLIC`. El sidecar del VPS no se migra con server2: sigue en `~/waqr/`
 con su `.env` (allí viven `WA_QR_STORE_KEY`, `WA_QR_DB_NAME` y su copia de token/clave del rol); en el server nuevo se
-levantan `make up-wa-qr-gw` (mismas claves WireGuard y endpoint del `.env`) y `make wa-qr-tunnel-status`. Nunca dos
+levantan `make up-wa-qr-gw` (mismas claves WireGuard y endpoint del `.env`), `make up-wa-qr-media` si las llamadas QR están prendidas y `make wa-qr-tunnel-status`. Nunca dos
 sidecars con el mismo store: el gw del viejo se para en el corte y no se levanta un sidecar en el host nuevo ni contra
 una copia restaurada.
 
@@ -456,8 +456,8 @@ llamadas de WhatsApp. Verificar a mano una vez: `scripts/ops/backup.sh` (dice "b
 
 Ventana: avisar, elegir un horario sin campañas; 15–30 min sin servicio.
 
-1. **En el viejo:** `docker compose stop asterisk app agent` (y `docker compose --profile wa-qr-gw stop wa-qr-gw` si
-   corre) y `docker compose -f docker-compose.tunnel.yml stop tunnel`. Asterisk se desregistra de Anura y
+1. **En el viejo:** `docker compose stop asterisk app agent` (y `docker compose --profile wa-qr-gw --profile wa-qr-calls stop wa-qr-gw wa-qr-media` si
+   corren; antes, `make wa-qr-calls-active`) y `docker compose -f docker-compose.tunnel.yml stop tunnel`. Asterisk se desregistra de Anura y
    cloudflared deja el túnel. `sudo systemctl disable atentina-stack` para que no vuelvan si se reinicia. El VPS del
    sidecar de WhatsApp por QR queda como está: lo alcanza el gw del server nuevo.
 2. **Dump final en el viejo:** `scripts/ops/backup.sh`; copiar el `.sql.gz` nuevo al nuevo.

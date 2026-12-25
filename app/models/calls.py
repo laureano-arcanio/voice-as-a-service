@@ -53,6 +53,10 @@ class CallRow(Base):
     # Numero del cliente: el marcado (entrante) o el caller ID (saliente).
     phone_number_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("phone_numbers.id", ondelete="SET NULL"), nullable=True)
+    # Llamada de voz de WhatsApp por QR: la cuenta que la recibio (services/calls.start_wa_qr). NULL en las demas.
+    wa_account_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("wa_accounts.id", ondelete="SET NULL", name="fk_call_logs_wa_account_id"),
+        nullable=True, index=True)
     # Si es un intento de una campaña de voz: el contacto de la campaña (app/models/campaigns.py).
     campaign_contact_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("campaign_contacts.id", ondelete="SET NULL"), nullable=True, index=True)

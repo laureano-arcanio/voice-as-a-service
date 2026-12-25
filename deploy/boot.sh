@@ -88,6 +88,12 @@ if [[ -n "$(env_get WA_QR_VPS_ENDPOINT)" ]]; then
     docker compose --profile wa-qr-gw up -d --no-deps wa-qr-gw || log "AVISO: wa-qr-gw no arrancó"
 fi
 
+# Puente de audio de las llamadas de WhatsApp por QR (perfil wa-qr-calls): solo con el interruptor prendido.
+if [[ "$(env_get WA_QR_CALLS_ENABLED)" == true ]]; then
+    log "puente de llamadas de WhatsApp por QR"
+    docker compose --profile wa-qr-calls up -d --no-deps wa-qr-media || log "AVISO: wa-qr-media no arrancó"
+fi
+
 if (( ${#failed[@]} )); then
     log "terminó con fallas:"
     printf '  - %s\n' "${failed[@]}"

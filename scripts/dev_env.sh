@@ -123,7 +123,7 @@ s2_pub = wg_public(s2_priv)
 def generated(key, values):
     if key == "WA_QR_TOKEN":
         return usable(values, key) or secrets.token_hex(24)
-    if key == "WA_QR_DB_PASSWORD":
+    if key in ("WA_QR_DB_PASSWORD", "WA_QR_MEDIA_TOKEN"):
         return usable(values, key) or secrets.token_hex(24)
     if key == "WA_QR_WG_PRIVATE_KEY":
         return s2_priv
@@ -166,6 +166,7 @@ if new_dev_text != dev_text:
 final_dev = parse_env(new_dev_text)
 token = usable(final_dev, "WA_QR_TOKEN") or desired["WA_QR_TOKEN"]
 db_password = usable(final_dev, "WA_QR_DB_PASSWORD") or desired["WA_QR_DB_PASSWORD"]
+media_token = usable(final_dev, "WA_QR_MEDIA_TOKEN") or desired["WA_QR_MEDIA_TOKEN"]
 db_name = usable(final_dev, "POSTGRES_DB") or "atentina_dev"
 store_key = usable(local, "WA_QR_STORE_KEY") or base64.b64encode(secrets.token_bytes(32)).decode()
 wg_port = usable(local, "WA_QR_WG_PORT") or "51821"
@@ -176,6 +177,7 @@ local_path.write_text(
     "# En el VPS real el .env se crea a mano desde deploy/wa-qr-vps/.env.example.\n"
     f"WA_QR_TOKEN={token}\n"
     f"WA_QR_DB_PASSWORD={db_password}\n"
+    f"WA_QR_MEDIA_TOKEN={media_token}\n"
     f"WA_QR_DB_NAME={db_name}\n"
     f"WA_QR_STORE_KEY={store_key}\n"
     f"WA_QR_VPS_WG_PRIVATE_KEY={vps_priv}\n"
@@ -204,13 +206,14 @@ read -r vps_priv vps_pub <<<"$(wg_pair)"
 waqr="$(openssl rand -hex 24)"
 waqrkey="$(openssl rand -base64 32)"
 waqrdb="$(openssl rand -hex 24)"
+waqrmedia="$(openssl rand -hex 24)"
 awk -v host="$host" -v key="$(de_env VLLM_API_KEY)" -v stt="$(de_env VLLM_STT_MODEL)" -v tts="$(de_env VLLM_TTS_MODEL)" \
     -v voz="$(de_env VLLM_TTS_VOICE)" -v fernet="$(openssl rand -base64 32 | tr '+/' '-_')" \
-    -v waqr="$waqr" -v waqrdb="$waqrdb" -v s2priv="$s2_priv" -v vpspub="$vps_pub" '
+    -v waqr="$waqr" -v waqrdb="$waqrdb" -v waqrmedia="$waqrmedia" -v s2priv="$s2_priv" -v vpspub="$vps_pub" '
   /__RANDOM__/ { cmd = "openssl rand -hex 24"; cmd | getline r; close(cmd); gsub(/__RANDOM__/, r) }
   { gsub(/__DEV_HOST__/, host); gsub(/__VLLM_API_KEY__/, key); gsub(/__VLLM_STT_MODEL__/, stt);
     gsub(/__VLLM_TTS_MODEL__/, tts); gsub(/__VLLM_TTS_VOICE__/, voz); gsub(/__WA_TOKEN_KEY__/, fernet);
-    gsub(/__WA_QR_TOKEN__/, waqr); gsub(/__WA_QR_DB_PASSWORD__/, waqrdb);
+    gsub(/__WA_QR_TOKEN__/, waqr); gsub(/__WA_QR_DB_PASSWORD__/, waqrdb); gsub(/__WA_QR_MEDIA_TOKEN__/, waqrmedia);
     gsub(/__WA_QR_WG_PRIVATE_KEY__/, s2priv); gsub(/__WA_QR_VPS_WG_PUBLIC_KEY__/, vpspub); print }
 ' .env.dev.example > .env.dev
 dbname="$(sed -n 's/^POSTGRES_DB=//p' .env.dev | tail -1)"
@@ -220,6 +223,7 @@ cat > deploy/wa-qr-vps/.env.dev-local <<EOF
 # En el VPS real el .env se crea a mano desde deploy/wa-qr-vps/.env.example.
 WA_QR_TOKEN=$waqr
 WA_QR_DB_PASSWORD=$waqrdb
+WA_QR_MEDIA_TOKEN=$waqrmedia
 WA_QR_DB_NAME=$dbname
 WA_QR_STORE_KEY=$waqrkey
 WA_QR_VPS_WG_PRIVATE_KEY=$vps_priv

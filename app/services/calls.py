@@ -1,6 +1,7 @@
 """Inicio de llamadas (salientes, de prueba, de loadtest y entrantes) con los limites del tier,
 y borrado de conversaciones (admin)."""
 import asyncio
+import datetime
 import logging
 import random
 import re
@@ -31,6 +32,7 @@ from ..models import (
     PhoneNumber,
     PhoneNumberMember,
     TeamMember,
+    WaAccount,
     WaMessage,
     WaThread,
     WebChat,
@@ -488,6 +490,163 @@ def start_inbound(s: Session, engine: ConversationEngine, dialed: str | None, ca
     s.add(call)
     s.commit()
     return InboundCall(conversation_id=state.conversation_id, client_id=number.client_id, opening=opening, team=team)
+
+
+# ---------- llamadas de WhatsApp por QR (docs/features/WHATSAPP_QR.md, "Llamadas") ----------
+
+# Motivos con los que el sidecar avisa que la llamada termino sin llegar a conectar (evento call_end).
+WA_QR_END_REASONS = frozenset({"missed", "ended_elsewhere", "accept_failed", "not_active", "bridge_failed", "shutdown"})
+# Clave del advisory lock del tope global de llamadas QR (el lock del cliente no ordena clientes distintos).
+_WA_QR_LOCK = "wa_qr_calls"
+
+
+@dataclass
+class WaQrOffer:
+    """Respuesta a la oferta del sidecar: `ignore` (suena en el celular) o `accept` con lo que necesita el puente."""
+    action: str
+    reason: str | None = None
+    conversation_id: str | None = None
+    room: str | None = None
+    token: str | None = None
+    livekit_url: str | None = None
+    max_seconds: int | None = None
+    metadata: dict | None = None
+
+
+def _wa_qr_ignore_reason(s: Session, account, caller: str, is_video: bool, is_group: bool) -> str | None:
+    """Por que la cuenta no atiende esta oferta (sin dejar registro: suena en el celular), o None."""
+    # Import tardio: whatsapp.service importa estos servicios.
+    from ..whatsapp.service import block_reason
+
+    if account is None or account.source != "qr":
+        return "no_account"
+    if is_group:
+        return "group"
+    if is_video:
+        return "video"
+    if not account.active:
+        return "account_inactive"
+    if account.status == "disconnected":
+        return "disconnected"
+    if account.attendance == "owner":
+        return "attendance_owner"
+    if not account.answer_calls:
+        return "answer_calls_off"
+    if block_reason(s, account):
+        return "blocked_by_plan"
+    return None
+
+
+def _wa_qr_active_counts(s: Session, account_id: str) -> tuple[int, int]:
+    """Llamadas QR activas de la cuenta y en total, bajo el advisory lock global (en Postgres, hasta el commit)."""
+    if s.get_bind().dialect.name == "postgresql":
+        s.execute(select(func.pg_advisory_xact_lock(func.hashtext(_WA_QR_LOCK))))
+    stale = utcnow() - datetime.timedelta(seconds=settings.call_max_duration_seconds + quota.STALE_MARGIN_SECONDS)
+    active = (CallRow.wa_account_id.is_not(None), CallRow.status.in_(ACTIVE_CALL_STATUSES),
+              CallRow.created_at >= stale)
+    total = s.scalar(select(func.count()).select_from(CallRow).where(*active)) or 0
+    mine = s.scalar(select(func.count()).select_from(CallRow).where(*active, CallRow.wa_account_id == account_id)) or 0
+    return mine, total
+
+
+def decide_wa_qr(s: Session, engine: ConversationEngine, session_id: str, caller_digits: str, is_video: bool,
+                 is_group: bool) -> WaQrOffer:
+    """Decide la oferta de una llamada de WhatsApp por QR. La cuenta sale de `session_id` en la base. Atiende solo si
+    la cuenta tiene `answer_calls`, no es de grupo ni video, el agente sirve, el numero no esta bloqueado y hay
+    minutos, concurrencia y lugar (1 por cuenta y WA_QR_MAX_CALLS en total). Sin lugar, queda `rechazada` con el
+    motivo. En todo `ignore` la llamada sigue sonando en el celular."""
+    from ..whatsapp import store
+    account = store.account_by_pnid(s, session_id)
+    reason = _wa_qr_ignore_reason(s, account, caller_digits, is_video, is_group)
+    if reason:
+        return WaQrOffer("ignore", reason)
+    agent_id = wa_routing.resolve_agent_id(s, account, caller_digits)
+    if not _answerable_agent(s, agent_id):
+        return WaQrOffer("ignore", "agent_unavailable")
+    phone = f"+{caller_digits}"
+    try:
+        state, _ = engine.new_conversation(
+            agent_id, client_id=account.client_id, session=s,
+            call={"from": phone, "to": account.display_phone_number, "phone": phone, "direction": "inbound",
+                  "mode": str(CallMode.entrante)})
+    except KeyError:
+        return WaQrOffer("ignore", "agent_unavailable")
+    call = CallRow(conversation_id=state.conversation_id, client_id=account.client_id, mode=CallMode.entrante,
+                   phone=phone, wa_account_id=account.id, answered_by="agent")
+    try:
+        if blocked_numbers.is_blocked(s, account.client_id, caller_digits):
+            raise Forbidden("El número que llama está bloqueado", "blocked_number")
+        remaining = quota.admit(s, account.client_id, CallMode.entrante)
+        mine, total = _wa_qr_active_counts(s, account.id)
+        if mine >= 1:
+            raise QuotaExceeded("La cuenta ya tiene una llamada de WhatsApp en curso", "wa_qr_busy")
+        if total >= settings.wa_qr_max_calls:
+            raise QuotaExceeded("No hay lugar para otra llamada de WhatsApp por QR", "wa_qr_capacity")
+    except (QuotaExceeded, Forbidden) as e:
+        s.rollback()
+        state.messages = []     # la apertura no llego a sonar
+        call.status, call.ended_reason, call.ended_at = CallStatus.rechazada, e.code, utcnow()
+        engine.store.add(s, state)
+        s.flush()
+        s.add(call)
+        s.commit()
+        return WaQrOffer("ignore", e.code, conversation_id=state.conversation_id)
+    engine.store.add(s, state)
+    s.flush()
+    s.add(call)
+    s.commit()
+    room = f"call-{state.conversation_id}"
+    max_seconds = min(v for v in (settings.call_max_duration_seconds, remaining) if v is not None)
+    join = settings.wa_qr_call_join_seconds
+    # Sin `phone`: con `phone` el worker marcaria por SIP; el que llama va en `caller`.
+    metadata = {"conversation_id": state.conversation_id, "wa_qr": True, "caller": phone,
+                "join_timeout_seconds": join, "max_duration_seconds": max_seconds, "handoff": True}
+    token = livekit.participant_token(room, f"wa-{state.conversation_id[:8]}", phone,
+                                      ttl=datetime.timedelta(seconds=join + max_seconds + 60))
+    return WaQrOffer("accept", conversation_id=state.conversation_id, room=room, token=token,
+                     livekit_url=settings.livekit_url, max_seconds=max_seconds, metadata=metadata)
+
+
+async def start_wa_qr(s: Session, engine: ConversationEngine, session_id: str, caller_digits: str,
+                      is_video: bool, is_group: bool) -> WaQrOffer:
+    """decide_wa_qr (en un thread: I/O de base) y despacho al worker. Si el despacho falla, la llamada queda
+    fallida (dispatch_failed) y el sidecar la deja sonar en el celular."""
+    offer = await asyncio.to_thread(decide_wa_qr, s, engine, session_id, caller_digits, is_video, is_group)
+    if offer.action != "accept":
+        return offer
+    try:
+        await livekit.dispatch_call(offer.room, offer.metadata)
+    except Exception as e:
+        logger.exception("despacho de la llamada %s", offer.conversation_id)
+        await asyncio.to_thread(_mark_failed, s, offer.conversation_id, str(e), "dispatch_failed")
+        return WaQrOffer("ignore", "dispatch_failed", conversation_id=offer.conversation_id)
+    return offer
+
+
+async def end_wa_qr(s: Session, session_id: str, conversation_id: str, reason: str) -> bool:
+    """Fin de una llamada QR que no llego a conectar (evento call_end del sidecar, idempotente). Si es de una cuenta
+    de esa sesion y sigue pendiente o sonando, queda `fallida` con `wa_<reason>` y se cierra la room. En curso, o de
+    otra sesion, no toca nada (el worker cierra por la salida del participante). True si la cerro."""
+    if reason not in WA_QR_END_REASONS:
+        return False
+
+    def mark() -> bool:
+        call = s.scalar(select(CallRow).join(WaAccount, WaAccount.id == CallRow.wa_account_id).where(
+            CallRow.conversation_id == conversation_id, WaAccount.phone_number_id == session_id)
+            .with_for_update(of=CallRow))
+        if call is None or call.status not in (CallStatus.pendiente, CallStatus.sonando):
+            s.rollback()
+            return False
+        update_call(s, conversation_id, status=CallStatus.fallida, ended_reason=f"wa_{reason}", ended_at=utcnow())
+        return True
+
+    if not await asyncio.to_thread(mark):
+        return False
+    try:
+        await livekit.delete_room(f"call-{conversation_id}")
+    except Exception:
+        logger.exception("no se pudo cerrar la room de la llamada QR %s", conversation_id)
+    return True
 
 
 def update_call(s: Session, conversation_id: str, **values) -> None:

@@ -306,6 +306,45 @@ describe('WhatsAppPage', () => {
     expect(within(dialog).queryByRole('switch')).toBeNull();
   });
 
+  it('QR: "Llamadas" prende answer_calls con el PATCH; sin config.qr_calls no se ofrece', async () => {
+    const qrAccount = { ...ACCOUNT, source: 'qr', status: 'connected', answer_calls: false } as WaAccount;
+    const calls = mockApi({
+      'GET /api/v1/whatsapp/accounts': () => jsonResponse([qrAccount]),
+      'GET /api/v1/whatsapp/config': () => jsonResponse({ ...ENABLED, qr: true, qr_calls: true }),
+      'PATCH /api/v1/whatsapp/accounts/wa-1': () => jsonResponse({ ...qrAccount, answer_calls: true }),
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<WhatsAppPage />, { me: CLIENT_USER });
+    await user.click(await actionItem(user, /^Llamadas/));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/siguen sonando en el celular/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/minutos entrantes/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('switch', { name: /Atender llamadas/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Guardar' }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ answer_calls: true }),
+    );
+  });
+
+  it('QR: sin config.qr_calls o sin ser admin del cliente no hay opción de llamadas', async () => {
+    const qrAccount = { ...ACCOUNT, source: 'qr', status: 'connected' } as WaAccount;
+    for (const [cfg, me] of [
+      [{ ...ENABLED, qr: true, qr_calls: false }, CLIENT_USER],
+      [{ ...ENABLED, qr: true, qr_calls: true }, { ...CLIENT_USER, client_role: 'user' as const }],
+    ] as const) {
+      mockApi({
+        'GET /api/v1/whatsapp/accounts': () => jsonResponse([qrAccount]),
+        'GET /api/v1/whatsapp/config': () => jsonResponse(cfg),
+      });
+      const user = userEvent.setup();
+      const { unmount } = renderWithProviders(<WhatsAppPage />, { me });
+      await user.click(await screen.findByRole('button', { name: /Acciones de \+54 351 555 0000/ }));
+      await screen.findAllByRole('menuitem', { hidden: true });
+      expect(screen.queryByRole('menuitem', { name: /^Llamadas/, hidden: true })).toBeNull();
+      unmount();
+    }
+  });
+
   it('modo Dueño: badge en la lista y ruteo por contacto deshabilitado con el motivo', async () => {
     mockApi({
       'GET /api/v1/whatsapp/accounts': () =>

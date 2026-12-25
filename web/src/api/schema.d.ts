@@ -1568,7 +1568,7 @@ export interface paths {
         /**
          * Update Account
          * @description access_token "" o null lo borra (vuelve a WA_ACCESS_TOKEN). Usuario del cliente:
-         *     solo agent_id, name, attendance y active. En una cuenta QR los campos de admin dan 409 account_is_qr;
+         *     solo agent_id, name, attendance, active, show_owner_messages y answer_calls (solo cuenta QR). En una cuenta QR los campos de admin dan 409 account_is_qr;
          *     active=false cierra la sesion en el sidecar y active=true vuelve a chequear cliente y cupo (409 client_inactive)
          *     y queda disconnected.
          */
@@ -6346,6 +6346,11 @@ export interface components {
         CallInfo: {
             /** Mode */
             mode: string;
+            /**
+             * Via
+             * @description whatsapp_qr: llamada de voz de WhatsApp por QR; null, el resto
+             */
+            via?: "whatsapp_qr" | null;
             /** Phone */
             phone: string | null;
             /** Client Number */
@@ -6594,6 +6599,11 @@ export interface components {
             ended_reason: string;
             /** Latency Avg */
             latency_avg: number | null;
+            /**
+             * Via
+             * @description whatsapp_qr: llamada de voz de WhatsApp por QR; null, el resto
+             */
+            via?: "whatsapp_qr" | null;
             /** User Id */
             user_id?: string | null;
             /** User Name */
@@ -14579,6 +14589,12 @@ export interface components {
              */
             show_owner_messages?: boolean;
             /**
+             * Answer Calls
+             * @description Cuenta QR: el agente atiende las llamadas de voz
+             * @default false
+             */
+            answer_calls?: boolean;
+            /**
              * On Biz App
              * @description Coexistencia: el número sigue en la app de WhatsApp Business del dueño
              */
@@ -14651,6 +14667,11 @@ export interface components {
              * @description Mensajes muestra lo que el dueño escribe desde la app de WhatsApp Business
              */
             show_owner_messages?: boolean | null;
+            /**
+             * Answer Calls
+             * @description Cuenta QR: el agente atiende las llamadas de voz de WhatsApp (409 account_is_not_qr en otra cuenta; 409 calls_disabled si la plataforma no las habilita)
+             */
+            answer_calls?: boolean | null;
             /** Display Phone Number */
             display_phone_number?: string | null;
             /** Name */
@@ -14865,6 +14886,12 @@ export interface components {
              * @default false
              */
             qr?: boolean;
+            /**
+             * Qr Calls
+             * @description Las cuentas QR pueden atender llamadas de voz (answer_calls)
+             * @default false
+             */
+            qr_calls?: boolean;
             /**
              * Qr Risk Url
              * @description Link a la versión vigente del aviso de riesgo de WhatsApp por QR

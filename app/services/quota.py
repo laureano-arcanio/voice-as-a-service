@@ -179,7 +179,7 @@ def handoff_seconds(s: Session, client_id: str, start: datetime.datetime, end: d
     return int(done) + sum(seconds(max((now - t).total_seconds(), 0)) for t in running if t)
 
 
-# Las que van por Anura (las de WhatsApp tambien entran como entrante: se cuentan de mas, del lado seguro).
+# Las que van por Anura. Las llamadas de WhatsApp por QR (wa_account_id) entran como entrante pero no ocupan canal.
 ANURA_MODES = (CallMode.entrante, CallMode.saliente, CallMode.directa, CallMode.celular)
 
 
@@ -190,7 +190,8 @@ def busy_channels(s: Session, now: datetime.datetime | None = None) -> int:
     now = now or utcnow()
     stale = now - datetime.timedelta(seconds=settings.call_max_duration_seconds + STALE_MARGIN_SECONDS)
     calls = s.scalar(select(func.count()).select_from(CallRow).where(
-        CallRow.mode.in_(ANURA_MODES), CallRow.status.in_(ACTIVE_CALL_STATUSES), CallRow.created_at >= stale)) or 0
+        CallRow.mode.in_(ANURA_MODES), CallRow.status.in_(ACTIVE_CALL_STATUSES), CallRow.created_at >= stale,
+        CallRow.wa_account_id.is_(None))) or 0
     legs = s.scalar(select(func.count()).select_from(HandoffLeg).where(
         HandoffLeg.ended_at.is_(None), HandoffLeg.created_at >= stale, HandoffLeg.ip_phone.is_(False))) or 0
     return calls + legs

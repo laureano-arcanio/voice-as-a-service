@@ -1,8 +1,8 @@
 # WhatsApp por QR (no oficial)
 
 Conexión de un número de WhatsApp por QR o código de 8 caracteres, con Baileys en un sidecar Node (`wa-qr/`), como
-otro `source` de `wa_accounts` (`qr`). **Estado: en desarrollo para producción (rama `whatsapp-qr`, solo en
-desarrollo)**: `WA_QR_ENABLED=false` por defecto; el gateway `wa-qr-gw` está en `docker-compose.yml` detrás del perfil
+otro `source` de `wa_accounts` (`qr`). **Estado: los mensajes están en producción desde el 19-dic-2026 (plan Interno); las llamadas de voz
+están hechas y apagadas** (`WA_QR_CALLS_ENABLED=false`) hasta la prueba con celular. `WA_QR_ENABLED=false` por defecto; el gateway `wa-qr-gw` está en `docker-compose.yml` detrás del perfil
 `wa-qr-gw` (apagado por defecto, no arranca con `make up`) y el sidecar corre en el stack del VPS
 (`deploy/wa-qr-vps/`, proyecto `waqr`). Es un canal no oficial:
 WhatsApp puede bloquear el número sin apelación; usar solo números de prueba (ni el de Atentina ni el de un cliente).
@@ -75,9 +75,13 @@ con el módulo `stream` y `su-exec`). La misma imagen sirve a las dos puntas; el
 |---|---|---|---|---|
 | server2 | `10.77.0.1:8091` (wg0) | `10.77.0.2` | `http://app:8011` | Solo `POST /internal/wa-qr/events`, cuerpo hasta 1 MB; resto 404 |
 | server2 | `0.0.0.0:8090` (compose) | red de compose; `deny 10.77.0.0/24` | `http://10.77.0.2:8090` | Cuerpo hasta `max(WA_AUDIO_MAX_BYTES, WA_QR_MEDIA_MAX_BYTES)` + 1 MB, sin buffering de pedido ni respuesta, lectura y envío 60 s |
+| server2 | `10.77.0.1:8091` (wg0) | `10.77.0.2` | `http://app:8011` | Además `POST /internal/wa-qr/calls/offer` (oferta de llamada), cuerpo hasta 4 KB, lectura 5 s |
+| server2 | `10.77.0.1:8092` (wg0, stream TCP) | solo `10.77.0.2` | `wa-qr-media:8092` | Audio de las llamadas; connect 5 s, `proxy_timeout` 5 min. Sin el puente (perfil `wa-qr-calls` apagado) la conexión se cierra y el gw sigue sano |
 | server2 | `10.77.0.1:5432` (wg0, stream TCP) | solo `10.77.0.2` | `db:5432` | Connect 5 s, `proxy_timeout` 1 h |
 | vps | `10.77.0.2:8090` (wg0) | solo `10.77.0.1` | `http://wa-qr:8090` | Mismos topes y tiempos que `:8090` de server2 |
 | vps | `0.0.0.0:8091` (red link) | red link | `http://10.77.0.1:8091` | Solo `POST /internal/wa-qr/events`, 1 MB; resto 404 |
+| vps | `0.0.0.0:8091` (red link) | red link | `http://10.77.0.1:8091` | Además `POST /internal/wa-qr/calls/offer`, 4 KB, connect 3 s, lectura 4 s (el sidecar no reintenta) |
+| vps | `0.0.0.0:8092` (red link, stream TCP) | red link | `10.77.0.1:8092` | Audio de las llamadas; connect 5 s, `proxy_timeout` 5 min |
 | vps | `0.0.0.0:5432` (red link, stream TCP) | red link | `10.77.0.1:5432` | Connect 5 s, `proxy_timeout` 1 h |
 | ambos | `127.0.0.1:8099/health` (loopback) | local | (local) | 200 si `wg0` está armada y nginx corre, haya handshake o no; si no 503 con el motivo (`reason`) |
 
@@ -310,11 +314,12 @@ Las altas, renovaciones y códigos tienen `rate_limit` por cliente (`WA_QR_LINKS
 | `GET /accounts/{id}/qr` | Proxy del `GET` del sidecar (`{status, qr_png, pairing_code, phone, reason}`) y sincroniza estado/teléfono si difiere; si la cuenta está inactiva devuelve `disconnected` con su motivo o `account_deactivated`, sin QR ni código y sin consultar el sidecar (programa el cierre); si está activa y bloqueada por cliente o plan devuelve `disconnected` con el motivo y sin QR, y programa el cierre; 502 `wa_qr_unavailable` si el sidecar no responde (cuenta activa) |
 | `POST /accounts/{id}/qr/renew` | `DELETE` de la sesión vieja y `POST` de una nueva; la cuenta vuelve a `pending`; 409 `account_inactive`/`client_inactive`; 429 `whatsapp_not_in_plan`/`whatsapp_qr_not_in_plan` (`qr.ensure_linkable`) |
 | `POST /accounts/{id}/qr/pairing-code {phone}` | Pide el código de 8 caracteres al sidecar; 409 `qr_not_ready` si no está en `qr`; 409 `account_inactive`/`client_inactive`; 429 `whatsapp_not_in_plan`/`whatsapp_qr_not_in_plan` (`qr.ensure_linkable`) |
-| `GET /config` | Suma `qr: bool` (`WA_QR_ENABLED`), `qr_risk_url` (la versión vigente exacta del aviso) y `qr_risk_statement` (el texto de la casilla) |
+| `GET /config` | Suma `qr: bool` (`WA_QR_ENABLED`), `qr_calls: bool` (llamadas habilitadas, [Llamadas](#llamadas)), `qr_risk_url` (la versión vigente exacta del aviso) y `qr_risk_statement` (el texto de la casilla) |
 
 `whatsapp.py` además: `_get_managed` responde 409 `account_is_qr` en una cuenta QR (registro, refresh y plantillas);
 `_get_sender` (campañas) usa `_get` con una QR y `_get_managed` con una de Meta;
 `PATCH /accounts/{id}` da 409 `account_is_qr` en sus campos de admin (también por MCP `update_whatsapp_account`),
+`answer_calls` solo en una cuenta QR (409 `account_is_not_qr`; con las llamadas apagadas, `true` da 409 `calls_disabled` y `false` pasa),
 con `active=false` cierra la sesión igual que `POST /accounts/{id}/deactivate`, y con `active=true` pasa por
 `qr.ensure_linkable` (409 `client_inactive`) y `limits.check_wa_qr` (429 `whatsapp_not_in_plan` o de cupo).
 
@@ -342,6 +347,16 @@ se reconecta sola). Los motivos de estado se traducen en `labels.ts` (`WA_QR_REA
 `start_failed`, `store_unreadable`, `account_deactivated`, cliente inactivo, plan sin WhatsApp y plan sin WhatsApp
 por QR). El cupo por plan se edita como **Números por QR** en Tiers (sección WhatsApp por QR) y en los ajustes de
 límites del cliente (grupo WhatsApp).
+
+**Uso (UI).** Con `config.qr_calls` (`WA_QR_CALLS_ENABLED=true`), el Admin del cliente ve en el menú de la cuenta QR
+**Llamadas** (`QrCallsModal`): el interruptor **Atender llamadas** manda `PATCH {answer_calls}`. El texto avisa que las
+llamadas que el agente no atiende siguen sonando en el celular y que las atendidas gastan minutos entrantes. En la
+lista de conversaciones y en el detalle, `via = "whatsapp_qr"` muestra la insignia **WhatsApp (QR)**; los motivos `wa_*`,
+`wa_qr_busy`, `wa_qr_capacity` y `blocked_number` se traducen en `web/src/lib/labels.ts` (`CALL_END_REASON`).
+
+**Reportes.** Son llamadas `entrante` sin número de la plataforma (`phone_number_id` nulo): suman en los totales de
+consultas, minutos y entrantes, pero no aparecen en "por línea" (`by_line` une con los números de la plataforma) ni en el filtro
+por línea de Reportes.
 
 ## Flujo de un mensaje
 
@@ -395,6 +410,86 @@ límites del cliente (grupo WhatsApp).
   esperan, los avisos quedan `failed` y cortan la lista, y la respuesta del agente queda `failed` sin reintento. Un
   envío que falla (409 o 502) devuelve el cupo.
 
+## Llamadas
+
+El agente de la cuenta atiende las llamadas de voz de WhatsApp al número vinculado, por el mismo camino que las demás
+(room, worker, registro, análisis, minutos). **Estado: la app (decisión, registro, minutos, `call_end`), el puente `wa-qr-media` y el
+sidecar (`wa-qr/src/calls.mjs`) están hechos y probados sin celular; falta la prueba con celular (T7).** Con `WA_QR_CALLS_ENABLED=false` (default)
+no corre nada nuevo: la oferta da 404, `call_end` se descarta sin tocar la base, `PATCH answer_calls=true` da 409
+`calls_disabled` y `GET /config` trae `qr_calls=false`.
+
+**Modelo (0081).** `wa_accounts.answer_calls` (bool, default false) y `call_logs.wa_account_id` (FK `SET NULL`, con
+índice). La API las expone como `answer_calls` (`WaAccountOut`, `PATCH`, también por el MCP `update_whatsapp_account`) y
+`via: "whatsapp_qr"` en las llamadas (lista y detalle). Sin modo nuevo: es `entrante`, y cuenta en minutos y reportes.
+
+**Contrato A, oferta.** `POST /internal/wa-qr/calls/offer` (Bearer `WA_QR_TOKEN`; 404 sin `WA_QR_ENABLED`,
+`WA_QR_CALLS_ENABLED`, sin token o con `cf-connecting-ip`; 400 con el cuerpo mal formado). Cuerpo `{session_id, call_id,
+from, is_video, is_group}`. Respuesta 200 `{action: "accept", conversation_id, room, token, livekit_url, max_seconds}` o
+`{action: "ignore", reason}`. La cuenta sale de `session_id` en la base (`calls.start_wa_qr`): el cliente, el agente
+(`wa_routes` o el de la cuenta), los bloqueados y los minutos son los de ese cliente. El token de LiveKit sirve solo
+para esa room (identidad `wa-<conversation_id[:8]>`, TTL = espera + duración + 60 s). Metadata del worker: `{conversation_id,
+wa_qr: true, caller, join_timeout_seconds, max_duration_seconds, handoff}`, nunca `phone` (con `phone` el worker marca por SIP).
+
+`ignore` sin registro (la llamada sigue sonando en el celular): `no_account` (sin cuenta QR viva con esa sesión),
+`group`, `video`, `account_inactive`, `disconnected`, `attendance_owner`, `answer_calls_off`, `blocked_by_plan`,
+`agent_unavailable` y `dispatch_failed` (la llamada queda `fallida`). `ignore` con la llamada `rechazada` y su motivo en
+`ended_reason`: `blocked_number`, `concurrency_limit` y `inbound_minutes`/`calls_per_*` (los de `quota.admit`),
+`wa_qr_busy` (1 llamada activa por cuenta) y `wa_qr_capacity` (`WA_QR_MAX_CALLS` activas en total). La reserva usa el lock
+del cliente de `quota.admit` y, en la misma transacción, un `pg_advisory_xact_lock` para el tope global (el lock del
+cliente no ordena clientes distintos); las activas se cuentan con el mismo vencimiento que `busy_channels`.
+`busy_channels` no cuenta las QR: no usan canal de Anura (sí cuentan en la concurrencia del plan).
+
+**Contrato B, fin sin conexión.** Evento `{session_id, type: "call_end", conversation_id, reason}` por
+`/internal/wa-qr/events` (no pasa por `handle_payload`). `reason`: `missed`, `ended_elsewhere`, `accept_failed`,
+`not_active`, `bridge_failed` o `shutdown`. Si la llamada es de una cuenta de esa sesión y sigue `pendiente` o `sonando`,
+queda `fallida` con `ended_reason = wa_<reason>` y se cierra la room; es idempotente y no toca una `en_curso`, de otra
+sesión ni con otro motivo. Siempre 204.
+
+**Contrato C, puente `wa-qr-media`** (`app/wa_qr_media/`, imagen de `app`, aiohttp, `:8092`). El sidecar abre
+`ws://gw:8092/calls/{conversation_id}` con Bearer `WA_QR_MEDIA_TOKEN` y manda `{livekit_url, room, token}`; el puente entra
+a la room como la persona (`rtc.AudioSource` y `rtc.AudioStream` a 16 kHz mono), contesta `{"type":"ready"}` y pasa
+binarios s16le de 60 ms en los dos sentidos: hacia el sidecar un cuadro cada 60 ms (el player del sidecar no escribe
+silencio, así que el puente lo manda), con cola de 3 cuadros que descarta el más viejo; hacia LiveKit, cola de 300 ms.
+Cierres: 1000 normal, 1001 apagado del puente, 4001 Bearer inválido, 4002 primer frame inválido, no pudo entrar en 10 s,
+`livekit_url` distinta de `LIVEKIT_URL` o más de 4 llamadas (el puente no arranca sin `LIVEKIT_URL`), 4003 room cerrada o salió el agente. Endurecido: no importa
+`app.config`, sin `env_file`, base ni clave de LiveKit (el token llega por llamada y sirve solo para su room), `read_only`,
+`cap_drop: ALL`. Medido en el prototipo (24-dic-2026): RSS 56 MB con 1 llamada y 60 MB con 2, CPU 6 % y 10-16 % de 1 vCPU;
+`mem_limit: 192m` y `cpus: 1.0` en el compose. Retardo que suma: ~40 ms hacia el agente y ~120 ms hacia el sidecar, más
+2 x 33 ms de RTT del túnel. Tests: `make wa-qr-media-test` (LiveKit de desarrollo, rooms `qa-wa-media-*`) y
+`make wa-qr-gw-test` (rutas del gw).
+
+**Sidecar** (`wa-qr/src/calls.mjs`). Con `WA_QR_CALLS_ENABLED=true` y `WA_QR_MEDIA_TOKEN`, `openSocket` importa `baileys-voip`
+(0.1.3 exacta, sin `node-datachannel`) y crea un manager por socket (`createCallManager(sock, {dialRelay: createUdpDialer()})`),
+que se destruye con el socket. Apagado (default), o prendido sin token, no se importa la librería ni se crea el manager: la
+llamada suena en el celular como siempre. Ciclo de una oferta, todo con `try/catch` (un fallo corta esa llamada, nunca el
+proceso; sin `reject()`, que cortaría en todos los dispositivos):
+1. `from`: `callerPn` o, con un LID, `resolvePn` (tope 2 s); sin teléfono, no hace nada. Contrato A con 4 s de tope; cualquier
+   fallo o `ignore` deja sonar el celular.
+2. `accept` -> `offer.accept()` -> `Active` en 30 s -> recién ahí WebSocket a `ws://<host de APP_URL>:8092/calls/{conversation_id}`
+   (Bearer `WA_QR_MEDIA_TOKEN`, primer frame `{livekit_url, room, token}`) y espera `ready` (15 s).
+3. Audio: de quien llama (`call.receiver.subscribe()`) al puente, descartando si el WebSocket acumula más de 8 cuadros; del
+   puente al player (`createAudioPlayer` + `createAudioResource` raw) con búfer de 3 cuadros que descarta el más viejo; el
+   player no escribe silencio, lo manda el puente.
+4. Fin. Antes de conectar: `missed`/`endedElsewhere` (también durante la oferta o el `accept`), `accept` fallido, sin `Active` o puente
+   que no contesta encolan `call_end` (`missed`, `ended_elsewhere`, `accept_failed`, `not_active`, `bridge_failed`) y cuelga. Con
+   la llamada viva: cuelga quien llama -> cierra el WebSocket (1000) y el worker corta por la salida del participante; cierre
+   4003 del puente -> `call.hangup()`; otro cierre o caída -> `hangup` y `bridge_failed`; corte propio a `max_seconds` + 30 s.
+5. SIGTERM: primero las llamadas (`hangup` y `call_end shutdown`, que la cola entrega antes de salir), después las sesiones.
+Logs sin teléfonos, ids de WhatsApp ni audio. Tests: `make wa-qr-test` (`wa-qr/test/calls.test.mjs`: la oferta se guiona en el
+borde de `baileys-voip`; app y puente son servidores locales reales). Medido el 24-dic-2026 con el puente real y el LiveKit de
+desarrollo (agente falso, `baileys-voip` falso): 98 de ~100 cuadros llegan en 6 s, 99 suben y borrar la room cuelga la llamada (4003).
+Sin comprobar hasta T7: oferta real, códec, relay UDP desde el VPS, CPU de una llamada real y reconexión 515 en plena llamada.
+
+**Perfil y operación.** El servicio `wa-qr-media` tiene perfil `wa-qr-calls`, fuera de `COMPOSE_PROFILES`: no lo levantan
+`make up`, `up-wa-qr-gw` ni `boot.sh` salvo con `WA_QR_CALLS_ENABLED=true`, y con el flag apagado el gw recibe la oferta
+en un 404 y `:8092` en un upstream que no resuelve. `make up-wa-qr-media` lo levanta (exige el flag y `WA_QR_MEDIA_TOKEN`).
+Recrear el puente, un gw o el sidecar corta las llamadas QR en curso: `up-wa-qr-gw`, `up-wa-qr-media` y `wa-qr-vps-deploy`
+se niegan si `make wa-qr-calls-active` ve alguna (ventana `CALL_MAX_DURATION_SECONDS` + 600 s, la de `busy_channels`; `FORCE=1` lo saltea). Los límites del `wa-qr` del VPS y
+`WA_QR_MAX_CALLS=1` son provisorios hasta medir una llamada real (T7).
+
+**Config.** `WA_QR_CALLS_ENABLED` (false), `WA_QR_MEDIA_TOKEN` (el mismo en server2 y en `~/waqr/.env`), `WA_QR_MAX_CALLS` (1, sin medir) y `WA_QR_CALL_JOIN_SECONDS` (45, lo que
+espera el worker al puente).
+
 ## Configuración
 
 En server2 (`.env`): `WA_QR_ENABLED` (false), `WA_QR_URL` (`http://wa-qr-gw:8090`), `WA_QR_TOKEN` (vacíos = el
@@ -425,7 +520,8 @@ interna no tendría ruta de vuelta hacia el endpoint de server2). `wa-qr-gw` tie
 falla no cuenta ni traba el boot ni `cloudflared`), y `scripts/ops/healthcheck.sh` chequea gw, handshake y `/health`
 del sidecar por el túnel cuando esa clave está. En server2: `make wa-qr-vps-deploy`, `wa-qr-vps-status`,
 `wa-qr-vps-down` y `wa-qr-tunnel-status` (los cuatro con `solo-principal`); desde .99, sus equivalentes
-`dev-wa-qr-vps-deploy`, `dev-wa-qr-vps-status`, `dev-wa-qr-vps-down` y `dev-wa-qr-tunnel-status` leen `.env.dev`.
+`dev-wa-qr-vps-deploy`, `dev-wa-qr-vps-status`, `dev-wa-qr-vps-down` y `dev-wa-qr-tunnel-status` leen `.env.dev`. Con las
+llamadas prendidas, `boot.sh` levanta también `wa-qr-media` (perfil `wa-qr-calls`) y `healthcheck.sh` lo chequea.
 
 ## Trampas
 
@@ -605,7 +701,9 @@ VPS va antes que server2: primero `make wa-qr-vps-deploy` y después `make up-ap
 mandar la query, un server2 nuevo contra un sidecar viejo pierde el pie de foto; con la doble escritura actual no se
 pierde en ningún orden, pero se mantiene VPS primero.
 
-Recrear `wa-qr-gw` o el sidecar del VPS corta las sesiones unos segundos, no llamadas. **Vuelta atrás:** primero
+Recrear `wa-qr-gw` o el sidecar del VPS corta las sesiones unos segundos y, con las llamadas prendidas, las llamadas QR en
+curso (los targets se niegan: `make wa-qr-calls-active`, `FORCE=1`). Prender las llamadas, solo después de T7: los dos
+`WA_QR_CALLS_ENABLED=true` (server2 y `~/waqr/.env`) y `WA_QR_MEDIA_TOKEN`, `make up-wa-qr-media`, `make up-app` y `make wa-qr-vps-deploy`. **Vuelta atrás:** primero
 desactivar las cuentas QR (logout, `DELETE` de la sesión), `make wa-qr-vps-down`, `docker compose rm -sf wa-qr-gw` en
 server2, revert y deploy. El downgrade de 0076 borra `wa_qr_auth` y los celulares siguen mostrando el dispositivo
 vinculado. Después de restaurar la base, correr `make wa-qr-db`; nunca dos sidecars con el mismo store

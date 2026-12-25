@@ -565,7 +565,7 @@ def test_config_endpoint(api, meta, acme, monkeypatch):
     cfg = user.get(f"{V1}/whatsapp/config").json()
     assert cfg == {"enabled": True, "reason": None, "app_id": "2192489028351511", "config_id": "cfg-123",
                    "graph_version": settings.wa_graph_version, "sdk_locale": settings.wa_sdk_locale,
-                   "coexistence": True, "qr": False, "qr_risk_url": None, "qr_risk_statement": None}
+                   "coexistence": True, "qr": False, "qr_calls": False, "qr_risk_url": None, "qr_risk_statement": None}
     monkeypatch.setattr(settings, "wa_config_id", "")
     cfg = user.get(f"{V1}/whatsapp/config").json()
     assert cfg["enabled"] is False and "WA_CONFIG_ID" in cfg["reason"]

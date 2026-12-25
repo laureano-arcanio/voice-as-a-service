@@ -253,6 +253,7 @@ function CallHeader({ c }: { c: CallDetail }) {
               mode={call ? call.mode : 'api'}
               phone={call?.phone}
               answeredBy={call?.answered_by}
+              via={call?.via}
               wrap
             />
           )}

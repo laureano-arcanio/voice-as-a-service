@@ -72,6 +72,11 @@ def enabled() -> bool:
     return bool(settings.wa_qr_enabled)
 
 
+def calls_enabled() -> bool:
+    """Si las llamadas de voz por QR estan habilitadas (WA_QR_ENABLED y WA_QR_CALLS_ENABLED)."""
+    return bool(settings.wa_qr_enabled and settings.wa_qr_calls_enabled)
+
+
 def new_session_id() -> str:
     """Id de sesión y phone_number_id de la cuenta: `qr` + 30 hex (String(32))."""
     return SID_PREFIX + secrets.token_hex(15)

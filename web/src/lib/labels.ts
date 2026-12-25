@@ -68,6 +68,14 @@ export const CALL_END_REASON: Record<string, string> = {
   voicemail: 'Contestador',
   user_not_joined: 'No entró quien llamaba',
   test_mode_timeout: 'Nadie entró a la prueba',
+  wa_missed: 'La persona cortó antes de que atendiera el agente',
+  wa_ended_elsewhere: 'Se atendió en otro dispositivo',
+  wa_accept_failed: 'No se pudo atender la llamada de WhatsApp',
+  wa_not_active: 'La llamada de WhatsApp ya no estaba activa',
+  wa_bridge_failed: 'Falló el audio de la llamada de WhatsApp',
+  wa_shutdown: 'Se reinició el servicio de WhatsApp por QR',
+  wa_qr_busy: 'Ya había una llamada de WhatsApp en curso en este número',
+  wa_qr_capacity: 'Sin cupo para más llamadas de WhatsApp por QR',
   sip_call_failed: 'No se pudo marcar',
   max_duration: 'Duración máxima',
   quota_exhausted: 'Sin minutos',
@@ -98,6 +106,11 @@ export const CALL_MODE: Record<string, Label> = {
   loadtest: { label: 'Loadtest', color: 'gray' },
   api: { label: 'API (texto)', color: 'gray' },
   whatsapp: { label: 'WhatsApp', color: 'gray' },
+};
+
+/** `via` de una llamada (CallSummary.via): por dónde entró, además del modo. */
+export const CALL_VIA: Record<string, Label> = {
+  whatsapp_qr: { label: 'WhatsApp (QR)', color: 'gray' },
 };
 
 /** Quién atiende las entrantes (CallSummary.answered_by): el agente o el equipo (llamadas directas). */

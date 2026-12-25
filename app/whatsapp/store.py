@@ -21,7 +21,7 @@ from . import crypto
 # Estados de un saliente: nunca retrocede (los statuses llegan fuera de orden); failed gana.
 OUT_RANK = {"sent": 1, "delivered": 2, "read": 3}
 ACCOUNT_FIELDS = ("agent_id", "display_phone_number", "name", "access_token", "active", "waba_id",
-                  "attendance", "show_owner_messages")
+                  "attendance", "show_owner_messages", "answer_calls")
 ACCOUNT_STATUSES = ("connected", "pending", "disconnected")
 # Cache del media_id de Meta para medios subidos: Meta lo guarda un tiempo acotado y se renueva subiendo de nuevo.
 MEDIA_UPLOAD_DAYS = 25

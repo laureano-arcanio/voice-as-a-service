@@ -63,6 +63,12 @@ const listRoutes = (items: CallSummary[], deleted = 1) => ({
 afterEach(() => vi.unstubAllGlobals());
 
 describe('conversaciones', () => {
+  it('una llamada de WhatsApp por QR lleva la insignia "WhatsApp (QR)" y la otra no', async () => {
+    mockApi(listRoutes([{ ...CALL, id: 'c-qr', via: 'whatsapp_qr', mode: 'entrante' }, { ...CALL, id: 'c-2' }]));
+    renderWithProviders(<ConversationsPage />, { me: ADMIN });
+    expect(await screen.findAllByText('WhatsApp (QR)')).toHaveLength(1);
+  });
+
   it('admin: selecciona y borra en bulk, confirmando antes', async () => {
     const calls = mockApi(listRoutes([CALL]));
     renderWithProviders(<ConversationsPage />, { me: ADMIN });

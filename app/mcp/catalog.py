@@ -796,7 +796,8 @@ _WRITE: tuple[Tool, ...] = (
     # ---------- whatsapp ----------
     Tool("update_whatsapp_account", "whatsapp", "Editar una cuenta de WhatsApp",
          "Cambia el agente por defecto, el nombre o quién atiende una cuenta de WhatsApp (attendance: agent, responde "
-         "el agente; owner, lo atiende el dueño y el agente no contesta).", method="PATCH",
+         "el agente; owner, lo atiende el dueño y el agente no contesta). En una cuenta QR, answer_calls hace que el "
+         "agente atienda las llamadas de voz de WhatsApp.", method="PATCH",
          path="/whatsapp/accounts/{account_id}", params={"account_id": _s("ID de la cuenta.")},
          required=("account_id",), body="WaAccountPatch", features=("whatsapp",)),
     Tool("archive_whatsapp_account", "whatsapp", "Archivar una cuenta de WhatsApp",

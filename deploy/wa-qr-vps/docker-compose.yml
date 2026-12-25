@@ -57,6 +57,8 @@ services:
       APP_URL: http://gw:8091
       WA_AUDIO_MAX_BYTES: ${WA_AUDIO_MAX_BYTES:-4194304}
       WA_QR_MEDIA_MAX_BYTES: ${WA_QR_MEDIA_MAX_BYTES:-16777216}
+      WA_QR_CALLS_ENABLED: ${WA_QR_CALLS_ENABLED:-false}
+      WA_QR_MEDIA_TOKEN: ${WA_QR_MEDIA_TOKEN:-}
       WA_QR_BROWSER: ${WA_QR_BROWSER:-}
       WA_QR_TYPING_MS_PER_CHAR: ${WA_QR_TYPING_MS_PER_CHAR:-}
       WA_QR_TYPING_MIN_MS: ${WA_QR_TYPING_MIN_MS:-}
@@ -76,6 +78,8 @@ services:
     # 39 MiB y 47 MiB con una sesión esperando QR (medido el 15-dic-2026 con docker stats); falta el
     # RSS con la cuenta conectada, que fija mem_limit y WA_QR_MAX_SESSIONS (hoy 4 en .env). Medir con
     # `docker stats --no-stream waqr-wa-qr-1` y ajustar los dos.
+    # Con llamadas (WA_QR_CALLS_ENABLED) el códec WASM corre en el hilo de Node y 1 vCPU puede no alcanzar: los límites y
+    # WA_QR_MAX_CALLS=1 son PROVISORIOS hasta medir una llamada real en T7 (docs/features/WHATSAPP_QR.md, "Llamadas").
     mem_limit: 512m
     # Node en reposo usa 11 pids (medido el 15-dic-2026); 128 deja margen y corta fork/exec si se compromete.
     pids_limit: 128

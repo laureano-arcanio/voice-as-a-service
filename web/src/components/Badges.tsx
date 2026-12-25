@@ -2,6 +2,7 @@ import { Badge, Group, Text } from '@mantine/core';
 import type { ReactNode } from 'react';
 import {
   CALL_MODE,
+  CALL_VIA,
   CALL_STATUS,
   CALL_UNANSWERED,
   finishedLabel,
@@ -61,17 +62,26 @@ export function WorkflowBadge({ status }: { status: string | null | undefined })
   return <MappedBadge map={WORKFLOW_STATUS} value={status} />;
 }
 
+/** Por dónde entró la llamada (`via`): "WhatsApp (QR)". Sin `via` no muestra nada. */
+export function ViaBadge({ via }: { via: string | null | undefined }) {
+  if (!via) return null;
+  const l = CALL_VIA[via] ?? { label: via, color: 'gray' };
+  return <Badge color={l.color}>{l.label}</Badge>;
+}
+
 /** Modo de la llamada con el telefono al lado (o debajo, con `wrap`, si no entra). */
 export function OriginBadge({
   mode,
   phone,
   answeredBy,
+  via,
   wrap = false,
 }: {
   mode: string | null | undefined;
   phone?: string | null;
   /** Quién atendió la entrante: con `team` es "Entrante del equipo". */
   answeredBy?: string | null;
+  via?: string | null;
   wrap?: boolean;
 }) {
   return (
@@ -81,6 +91,7 @@ export function OriginBadge({
       ) : (
         <MappedBadge map={CALL_MODE} value={mode} />
       )}
+      <ViaBadge via={via} />
       {phone && (
         <Text span c="dimmed" className="mono">
           {phone}
