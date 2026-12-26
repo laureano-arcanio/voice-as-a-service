@@ -307,12 +307,14 @@ export function createCalls({
         await finish(rec, { reason: rec.notice || 'accept_failed' });
         return;
       }
-      rec.call.on('error', (error) => warn(`llamada ${rec.tag}: error de la llamada (${error?.name || 'error'})`));
+      // La librería emite `call media failed: ...` si el canal al relay no abre; el mensaje no lleva teléfonos.
+      rec.call.on('error', (error) => warn(`llamada ${rec.tag}: error de la llamada (${error?.message || error?.name || 'error'})`));
       rec.call.on('stateChange', (_old, state) => {
         if (state?.status !== voip.CallStatus.Ended) return;
         // Cuelga quien llama (o se pierde la conexión): sin conexión al puente es call_end; con ella, el cierre del
         // WebSocket hace salir al puente y el worker corta por la salida del participante.
-        void finish(rec, { reason: rec.live ? null : (rec.notice || 'missed') });
+        // Sin aviso del manager (missed/endedElsewhere) y sin conexión, el cierre es un fallo de medios.
+        void finish(rec, { reason: rec.live ? null : (rec.notice || 'not_active') });
       });
       if (rec.done) return;
       try {
@@ -344,7 +346,7 @@ export function createCalls({
     // manager y las llamadas de esa sesión (el socket se cierra o se reconecta).
     async attach(sid, sock, { resolvePn } = {}) {
       const voip = await getVoip();
-      const manager = voip.createCallManager(sock, { dialRelay: voip.createUdpDialer() });
+      const manager = voip.createCallManager(sock, { dialRelay: voip.createNodeDatachannelDialer() });
       manager.on('error', (error) => warn(`manager de llamadas (${error?.name || 'error'})`));
       manager.on('incoming', (offer) => {
         try {

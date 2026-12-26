@@ -215,7 +215,7 @@ test('flujo QR, pairing-code, envío, eco propio descartado y conexión', async 
       { key: { id: 'IN1', remoteJid: '5493511234567@s.whatsapp.net', fromMe: false }, messageTimestamp: now, pushName: 'Ana', message: { conversation: 'hola' } },
     ],
   });
-  handlers.onUpdate([{ key: { id: 'OUT1', remoteJid: '5493511234567@s.whatsapp.net' }, update: { status: 3 } }]);
+  handlers.onUpdate([{ key: { id: 'OUT1', remoteJid: '5493511234567@s.whatsapp.net', fromMe: true }, update: { status: 3 } }]);
   await waitFor(() => emitted.length >= 4);
   assert.ok(emitted.some((e) => e.sessionId === SID && e.event.type === 'message' && e.event.id === 'IN1'));
   assert.ok(!emitted.some((e) => e.event.type === 'echo' && e.event.id === 'OUT1'));
