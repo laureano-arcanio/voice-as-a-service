@@ -459,8 +459,8 @@ Cierres: 1000 normal, 1001 apagado del puente, 4001 Bearer inválido, 4002 prime
 `make wa-qr-gw-test` (rutas del gw).
 
 **Sidecar** (`wa-qr/src/calls.mjs`). Con `WA_QR_CALLS_ENABLED=true` y `WA_QR_MEDIA_TOKEN`, `openSocket` importa `baileys-voip`
-(0.1.3 exacta, sin `node-datachannel`) y crea un manager por socket (`createCallManager(sock, {dialRelay: createUdpDialer()})`),
-que se destruye con el socket. Apagado (default), o prendido sin token, no se importa la librería ni se crea el manager: la
+(0.1.3 exacta) y crea un manager por socket (`createCallManager(sock, {dialRelay: createNodeDatachannelDialer()})`, con `node-datachannel` 0.33.7 exacta),
+que se destruye con el socket. Una sesión por QR es un companion tipo WhatsApp Web: su relay habla DTLS + SCTP + data channel (ICE ufrag = `auth_token`), así que el dialer UDP (`createUdpDialer`, solo para identidad Android) no sirve: medido en producción el 26-dic-2026, el canal al relay no abría y a los 10 s la llamada caía (`call media failed`). El binario musl de `node-datachannel` (imagen `node:22-alpine`) enlaza OpenSSL 1.1.1w (issue #463 de node-datachannel): riesgo aceptado. Un error de medios o un cierre antes de `Active` sin aviso del manager (`missed`, `endedElsewhere`) encola `call_end` `not_active` (o `accept_failed` si falla el `accept`), no `missed`; el log lleva el mensaje de la librería, sin teléfonos. Apagado (default), o prendido sin token, no se importa la librería ni se crea el manager: la
 llamada suena en el celular como siempre. Ciclo de una oferta, todo con `try/catch` (un fallo corta esa llamada, nunca el
 proceso; sin `reject()`, que cortaría en todos los dispositivos):
 1. `from`: `callerPn` o, con un LID, `resolvePn` (tope 2 s); sin teléfono, no hace nada. Contrato A con 4 s de tope; cualquier
@@ -478,7 +478,7 @@ proceso; sin `reject()`, que cortaría en todos los dispositivos):
 Logs sin teléfonos, ids de WhatsApp ni audio. Tests: `make wa-qr-test` (`wa-qr/test/calls.test.mjs`: la oferta se guiona en el
 borde de `baileys-voip`; app y puente son servidores locales reales). Medido el 24-dic-2026 con el puente real y el LiveKit de
 desarrollo (agente falso, `baileys-voip` falso): 98 de ~100 cuadros llegan en 6 s, 99 suben y borrar la room cuelga la llamada (4003).
-Sin comprobar hasta T7: oferta real, códec, relay UDP desde el VPS, CPU de una llamada real y reconexión 515 en plena llamada.
+Sin comprobar hasta T7: oferta real, códec, relay por data channel desde el VPS, CPU de una llamada real y reconexión 515 en plena llamada.
 
 **Perfil y operación.** El servicio `wa-qr-media` tiene perfil `wa-qr-calls`, fuera de `COMPOSE_PROFILES`: no lo levantan
 `make up`, `up-wa-qr-gw` ni `boot.sh` salvo con `WA_QR_CALLS_ENABLED=true`, y con el flag apagado el gw recibe la oferta
@@ -697,13 +697,13 @@ No toca `agent` ni corta llamadas. `WA_QR_ENABLED` sigue en `false` hasta que el
 6. Con D1 resuelto y un plan o cliente con `max_wa_qr_accounts > 0`: `WA_QR_ENABLED=true` y `make up-app`.
 
 Con la transición a `X-Wa-Caption` (Python manda header y query; el sidecar acepta ambos y prioriza el header), el
-VPS va antes que server2: primero `make wa-qr-vps-deploy` y después `make up-app`. Al revés, cuando la app deje de
+VPS va antes que server2: primero `make wa-qr-vps-deploy` y después `make up-app`, salvo que `wa-qr-calls-active` consulta `call_logs.wa_account_id`: con una migración nueva, `make up-agent` (migra) va antes de `make wa-qr-vps-deploy`. Al revés, cuando la app deje de
 mandar la query, un server2 nuevo contra un sidecar viejo pierde el pie de foto; con la doble escritura actual no se
 pierde en ningún orden, pero se mantiene VPS primero.
 
 Recrear `wa-qr-gw` o el sidecar del VPS corta las sesiones unos segundos y, con las llamadas prendidas, las llamadas QR en
 curso (los targets se niegan: `make wa-qr-calls-active`, `FORCE=1`). Prender las llamadas, solo después de T7: los dos
-`WA_QR_CALLS_ENABLED=true` (server2 y `~/waqr/.env`) y `WA_QR_MEDIA_TOKEN`, `make up-wa-qr-media`, `make up-app` y `make wa-qr-vps-deploy`. **Vuelta atrás:** primero
+`WA_QR_CALLS_ENABLED=true` (server2 y `~/waqr/.env`) y `WA_QR_MEDIA_TOKEN`, `make up-wa-qr-media`, `make up-agent` (migra; `wa-qr-calls-active` lee `call_logs.wa_account_id`), `make up-app` y `make wa-qr-vps-deploy`. **Vuelta atrás:** primero
 desactivar las cuentas QR (logout, `DELETE` de la sesión), `make wa-qr-vps-down`, `docker compose rm -sf wa-qr-gw` en
 server2, revert y deploy. El downgrade de 0076 borra `wa_qr_auth` y los celulares siguen mostrando el dispositivo
 vinculado. Después de restaurar la base, correr `make wa-qr-db`; nunca dos sidecars con el mismo store

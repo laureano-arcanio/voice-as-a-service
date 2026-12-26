@@ -77,7 +77,7 @@ function makeVoip({ activeOk = true, acceptError = null } = {}) {
   const voip = {
     CallStatus,
     StreamType: { Raw: 'raw' },
-    createUdpDialer: () => ({ udp: true }),
+    createNodeDatachannelDialer: () => ({ datachannel: true }),
     createAudioResource(stream) {
       const resource = { frames: [], get readable() { return this.frames.length > 0; } };
       stream.on('data', (c) => resource.frames.push(c));
@@ -161,18 +161,18 @@ test('bridgeBaseUrl: mismo host que APP_URL, puerto 8092', () => {
 
 test('el contrato de baileys-voip que usamos existe en la versión instalada', async () => {
   const voip = await import('baileys-voip');
-  for (const k of ['createCallManager', 'createUdpDialer', 'createAudioPlayer', 'createAudioResource', 'entersState']) {
+  for (const k of ['createCallManager', 'createNodeDatachannelDialer', 'createAudioPlayer', 'createAudioResource', 'entersState']) {
     assert.equal(typeof voip[k], 'function', k);
   }
   assert.equal(voip.StreamType.Raw, 'raw');
   assert.equal(voip.CallStatus.Active, 'active');
-  assert.equal(await import('node-datachannel').then(() => true, () => false), false);
+  assert.equal(await import('node-datachannel').then(() => true, () => false), true);
 });
 
-test('el manager se crea con el dialer UDP sobre el socket', async (t) => {
+test('el manager se crea con el dialer de data channel sobre el socket', async (t) => {
   const { manager } = await setup(t);
   assert.deepEqual(manager.sock, { fakeSock: true });
-  assert.deepEqual(manager.options, { dialRelay: { udp: true } });
+  assert.deepEqual(manager.options, { dialRelay: { datachannel: true } });
 });
 
 test('accept: oferta a la app, accept, Active, puente listo y audio en los dos sentidos', async (t) => {
@@ -279,6 +279,19 @@ test('accept que no llega a Active: cuelga y call_end not_active', async (t) => 
   await until(() => app.events.length === 1);
   assert.equal(app.events[0].reason, 'not_active');
   assert.equal(state.calls[0].hangups, 1);
+  assert.equal(br.conns.length, 0);
+});
+
+test('error de medios tras el accept y cierre antes de Active: call_end not_active, no missed', async (t) => {
+  const { app, br, state, manager, warnings } = await setup(t, { voipOpts: { activeOk: false } });
+  manager.emit('incoming', state.offer());
+  await until(() => state.calls[0]?.listenerCount('stateChange') > 0);
+  state.calls[0].emit('error', new Error('call media failed: relayAllocateFailed'));
+  state.calls[0].state.status = 'ended';
+  state.calls[0].emit('stateChange', {}, state.calls[0].state);
+  await until(() => app.events.length === 1);
+  assert.equal(app.events[0].reason, 'not_active');
+  assert.ok(warnings.some((w) => w.includes('call media failed: relayAllocateFailed')));
   assert.equal(br.conns.length, 0);
 });
 
